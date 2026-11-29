@@ -1,0 +1,274 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Delegated administrator record",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "StudentAccount": {
+      "title": "StudentAccount",
+      "description": "Admin-provisioned student account allocation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "school": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetAward": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "credentialVersion": { "type": "number" },
+        "hasPassword": { "type": "boolean" },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "studentCode",
+        "email",
+        "fullName",
+        "school",
+        "grade",
+        "targetAward",
+        "notes",
+        "status",
+        "credentialVersion",
+        "hasPassword",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccountCodeLookup": {
+      "title": "AccountCodeLookup",
+      "description": "Non-PII activation code index for claiming or password login",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "credentialVersion": { "type": "number" },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "accountId", "status", "credentialVersion", "createdAt", "updatedAt"]
+    },
+    "StudentCredential": {
+      "title": "StudentCredential",
+      "description": "Admin-only password verifier hash for student code + password login",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "verifierHash": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "credentialVersion": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "accountId", "verifierHash", "credentialVersion", "updatedByUid", "updatedAt"]
+    },
+    "StudentSession": {
+      "title": "StudentSession",
+      "description": "Active student session authenticated via student code and password",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "proofKey": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "credentialVersion": { "type": "number" },
+        "status": { "type": "string", "enum": ["active"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "studentCode", "accountId", "proofKey", "credentialVersion", "status", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Personalized user profile, role, and study reminder configuration",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "school": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "targetAward": { "type": "string", "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 32 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["admin", "student"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "reminderSettings": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "school",
+        "grade",
+        "targetAward",
+        "studentCode",
+        "accountId",
+        "role",
+        "status",
+        "reminderSettings",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamAttemptRecord": {
+      "title": "ExamAttemptRecord",
+      "description": "Completed exam or weak-drill attempt belonging to a user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examIdKey": { "type": "string", "maxLength": 32 },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["practice", "mock", "weak_drill"] },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "studentSchool": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "durationSeconds": { "type": "number" },
+        "timedOut": { "type": "boolean" },
+        "score": { "type": "object" },
+        "answers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "examIdKey",
+        "examTitle",
+        "mode",
+        "studentName",
+        "studentSchool",
+        "startedAt",
+        "completedAt",
+        "durationSeconds",
+        "timedOut",
+        "score",
+        "answers",
+        "createdAt"
+      ]
+    },
+    "ActiveExamSessionDoc": {
+      "title": "ActiveExamSessionDoc",
+      "description": "In-progress exam session state per user",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examIdKey": { "type": "string", "maxLength": 32 },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["practice", "mock", "weak_drill"] },
+        "questionIds": { "type": "array" },
+        "currentIndex": { "type": "number" },
+        "answers": { "type": "object" },
+        "checkedInPractice": { "type": "object" },
+        "flaggedIds": { "type": "array" },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "examIdKey",
+        "examTitle",
+        "mode",
+        "questionIds",
+        "currentIndex",
+        "answers",
+        "checkedInPractice",
+        "flaggedIds",
+        "startedAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardScoreEntry": {
+      "title": "LeaderboardScoreEntry",
+      "description": "Shared leaderboard entry without PII",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "school": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "examId": { "type": "number" },
+        "examTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mode": { "type": "string", "enum": ["practice", "mock", "weak_drill"] },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "accuracyPercent": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "studentName",
+        "school",
+        "examId",
+        "examTitle",
+        "mode",
+        "score",
+        "maxScore",
+        "accuracyPercent",
+        "durationSeconds",
+        "completedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Delegated admin users"
+    },
+    "/student_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/StudentAccount" },
+      "description": "Admin-issued student account allocations and activation statuses"
+    },
+    "/account_codes/{code}": {
+      "schema": { "$ref": "#/entities/AccountCodeLookup" },
+      "description": "Activation code lookup table linking student codes to account IDs without exposing PII"
+    },
+    "/student_credentials/{code}": {
+      "schema": { "$ref": "#/entities/StudentCredential" },
+      "description": "Admin-only password verifier hashes and credential version counters"
+    },
+    "/student_sessions/{authUid}": {
+      "schema": { "$ref": "#/entities/StudentSession" },
+      "description": "Rule-verified sessions for students authenticated by student code and password"
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user personalized profile, RBAC role, and study reminder configuration"
+    },
+    "/users/{uid}/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ExamAttemptRecord" },
+      "description": "Per-user exam attempt history and detailed answer records"
+    },
+    "/users/{uid}/active_session/{sessionId}": {
+      "schema": { "$ref": "#/entities/ActiveExamSessionDoc" },
+      "description": "Per-user paused/active exam session"
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardScoreEntry" },
+      "description": "Shared non-PII exam score entries for ranking"
+    }
+  }
+}

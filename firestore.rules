@@ -1,0 +1,563 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nluan5517@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasValidCodeSessionForAccount(accountId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.authUid == request.auth.uid &&
+        get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId == accountId &&
+        get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.status == 'active' &&
+        exists(/databases/$(database)/documents/student_accounts/$(accountId)) &&
+        get(/databases/$(database)/documents/student_accounts/$(accountId)).data.status == 'active' &&
+        exists(/databases/$(database)/documents/student_credentials/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.studentCode)) &&
+        get(/databases/$(database)/documents/student_credentials/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.studentCode)).data.credentialVersion ==
+          get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.credentialVersion;
+    }
+
+    function hasAnyValidCodeSession() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid)) &&
+        hasValidCodeSessionForAccount(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId);
+    }
+
+    function isGoogleProfileOwner(profileId) {
+      return isVerifiedUser() && (
+        request.auth.uid == profileId ||
+        (
+          exists(/databases/$(database)/documents/student_accounts/$(profileId)) &&
+          get(/databases/$(database)/documents/student_accounts/$(profileId)).data.claimedUid == request.auth.uid &&
+          get(/databases/$(database)/documents/student_accounts/$(profileId)).data.status == 'active'
+        )
+      );
+    }
+
+    function canAccessProfile(profileId) {
+      return isAdmin() || isGoogleProfileOwner(profileId) || hasValidCodeSessionForAccount(profileId);
+    }
+
+    function isActiveUser(profileId) {
+      return (
+        exists(/databases/$(database)/documents/users/$(profileId)) &&
+        get(/databases/$(database)/documents/users/$(profileId)).data.status == 'active'
+      ) && (
+        isGoogleProfileOwner(profileId) || hasValidCodeSessionForAccount(profileId)
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminRecord(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        data.uid == uid && isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStudentAccount(data, accountId) {
+      return data.keys().hasAll([
+          'id', 'studentCode', 'email', 'fullName', 'school', 'grade',
+          'targetAward', 'notes', 'status', 'credentialVersion', 'hasPassword',
+          'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'studentCode', 'email', 'fullName', 'school', 'grade',
+          'targetAward', 'notes', 'status', 'credentialVersion', 'hasPassword',
+          'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == accountId && isValidId(data.id) &&
+        isValidCode(data.studentCode) &&
+        data.email is string && data.email.size() <= 200 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.school is string && data.school.size() >= 1 && data.school.size() <= 160 &&
+        data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 40 &&
+        data.targetAward is string && data.targetAward.size() <= 120 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.status in ['active', 'suspended'] &&
+        data.credentialVersion is number && data.credentialVersion >= 1 &&
+        data.hasPassword is bool &&
+        (data.claimedUid == null || isValidId(data.claimedUid)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccountCodeLookup(data, code) {
+      return data.keys().hasAll([
+          'code', 'accountId', 'status', 'credentialVersion', 'claimedUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'accountId', 'status', 'credentialVersion', 'claimedUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.code == code && isValidCode(data.code) &&
+        isValidId(data.accountId) &&
+        data.status in ['active', 'suspended'] &&
+        data.credentialVersion is number && data.credentialVersion >= 1 &&
+        (data.claimedUid == null || isValidId(data.claimedUid)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentCredential(data, code) {
+      return data.keys().hasAll([
+          'code', 'accountId', 'verifierHash', 'credentialVersion', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'accountId', 'verifierHash', 'credentialVersion', 'updatedByUid', 'updatedAt'
+        ]) &&
+        data.code == code && isValidCode(data.code) &&
+        isValidId(data.accountId) &&
+        data.verifierHash is string && data.verifierHash.size() >= 32 && data.verifierHash.size() <= 128 &&
+        data.credentialVersion is number && data.credentialVersion >= 1 &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentSession(data, authUid) {
+      return data.keys().hasAll([
+          'authUid', 'studentCode', 'accountId', 'proofKey', 'credentialVersion', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'authUid', 'studentCode', 'accountId', 'proofKey', 'credentialVersion', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.authUid == authUid && isValidId(data.authUid) &&
+        isValidCode(data.studentCode) &&
+        isValidId(data.accountId) &&
+        data.proofKey is string && data.proofKey.size() == 64 && data.proofKey.matches('^[a-f0-9]{64}$') &&
+        data.credentialVersion is number && data.credentialVersion >= 1 &&
+        data.status == 'active' &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReminderSettings(rs) {
+      return rs is map &&
+        rs.keys().hasAll([
+          'enabled', 'timeOfDay', 'daysOfWeek', 'dailyQuestionGoal',
+          'soundAlert', 'browserNotifications', 'focusWeakTopicReminder', 'lastDismissedDate'
+        ]) &&
+        rs.keys().hasOnly([
+          'enabled', 'timeOfDay', 'daysOfWeek', 'dailyQuestionGoal',
+          'soundAlert', 'browserNotifications', 'focusWeakTopicReminder', 'lastDismissedDate'
+        ]) &&
+        rs.enabled is bool &&
+        rs.timeOfDay is string && rs.timeOfDay.size() == 5 &&
+        rs.daysOfWeek is list && rs.daysOfWeek.size() >= 1 && rs.daysOfWeek.size() <= 7 && rs.daysOfWeek[0] is number &&
+        rs.dailyQuestionGoal is number && rs.dailyQuestionGoal >= 1 && rs.dailyQuestionGoal <= 200 &&
+        rs.soundAlert is bool &&
+        rs.browserNotifications is bool &&
+        rs.focusWeakTopicReminder is bool &&
+        (rs.lastDismissedDate == null || (rs.lastDismissedDate is string && rs.lastDismissedDate.size() <= 16));
+    }
+
+    function isValidUserProfile(data, profileId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'school', 'grade', 'targetAward',
+          'studentCode', 'accountId', 'role', 'status', 'reminderSettings',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'school', 'grade', 'targetAward',
+          'studentCode', 'accountId', 'role', 'status', 'reminderSettings',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == profileId && isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.school is string && data.school.size() >= 1 && data.school.size() <= 160 &&
+        data.grade is string && data.grade.size() >= 1 && data.grade.size() <= 40 &&
+        data.targetAward is string && data.targetAward.size() <= 120 &&
+        data.studentCode is string && data.studentCode.size() <= 32 &&
+        data.accountId is string && data.accountId.size() <= 128 &&
+        data.role in ['admin', 'student'] &&
+        data.status in ['active', 'suspended'] &&
+        isValidReminderSettings(data.reminderSettings) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttempt(data, attemptId, profileId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'examIdKey', 'examTitle', 'mode', 'studentName',
+          'studentSchool', 'startedAt', 'completedAt', 'durationSeconds',
+          'timeLimitSeconds', 'timedOut', 'score', 'answers', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'examIdKey', 'examTitle', 'mode', 'studentName',
+          'studentSchool', 'startedAt', 'completedAt', 'durationSeconds',
+          'timeLimitSeconds', 'timedOut', 'score', 'answers', 'createdAt'
+        ]) &&
+        data.id == attemptId && isValidId(data.id) &&
+        data.userId == profileId && isValidId(data.userId) &&
+        data.examIdKey is string && data.examIdKey.size() >= 1 && data.examIdKey.size() <= 32 &&
+        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 160 &&
+        data.mode in ['practice', 'mock', 'weak_drill'] &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.studentSchool is string && data.studentSchool.size() >= 1 && data.studentSchool.size() <= 160 &&
+        data.startedAt is string && data.startedAt.size() <= 64 &&
+        data.completedAt is string && data.completedAt.size() <= 64 &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+        (data.timeLimitSeconds == null || (data.timeLimitSeconds is number && data.timeLimitSeconds >= 0 && data.timeLimitSeconds <= 86400)) &&
+        data.timedOut is bool &&
+        data.score is map &&
+        data.score.keys().hasAll([
+          'correctCount', 'wrongCount', 'skippedCount', 'totalQuestions',
+          'basePoints', 'correctPointsTotal', 'wrongPenaltyTotal',
+          'finalScore', 'maxScore', 'accuracyPercent', 'predictedAward'
+        ]) &&
+        data.score.finalScore is number &&
+        data.score.maxScore is number &&
+        data.answers is list && data.answers.size() >= 1 && data.answers.size() <= 30 && data.answers[0] is map &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActiveSession(data, sessionId, profileId) {
+      return sessionId == 'current' &&
+        data.keys().hasAll([
+          'userId', 'examIdKey', 'examTitle', 'mode', 'questionIds',
+          'currentIndex', 'answers', 'checkedInPractice', 'flaggedIds',
+          'startedAt', 'remainingSeconds', 'totalLimitSeconds', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'examIdKey', 'examTitle', 'mode', 'questionIds',
+          'currentIndex', 'answers', 'checkedInPractice', 'flaggedIds',
+          'startedAt', 'remainingSeconds', 'totalLimitSeconds', 'updatedAt'
+        ]) &&
+        data.userId == profileId && isValidId(data.userId) &&
+        data.examIdKey is string && data.examIdKey.size() >= 1 && data.examIdKey.size() <= 32 &&
+        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 160 &&
+        data.mode in ['practice', 'mock', 'weak_drill'] &&
+        data.questionIds is list && data.questionIds.size() >= 1 && data.questionIds.size() <= 30 && data.questionIds[0] is string &&
+        data.currentIndex is number && data.currentIndex >= 0 && data.currentIndex < 30 &&
+        data.answers is map &&
+        data.checkedInPractice is map &&
+        data.flaggedIds is list && data.flaggedIds.size() <= 30 &&
+        data.startedAt is string && data.startedAt.size() <= 64 &&
+        (data.remainingSeconds == null || (data.remainingSeconds is number && data.remainingSeconds >= 0 && data.remainingSeconds <= 86400)) &&
+        (data.totalLimitSeconds == null || (data.totalLimitSeconds is number && data.totalLimitSeconds >= 0 && data.totalLimitSeconds <= 86400)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'studentName', 'school', 'examId', 'examTitle',
+          'mode', 'score', 'maxScore', 'accuracyPercent', 'durationSeconds',
+          'completedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'studentName', 'school', 'examId', 'examTitle',
+          'mode', 'score', 'maxScore', 'accuracyPercent', 'durationSeconds',
+          'completedAt', 'createdAt'
+        ]) &&
+        data.id == entryId && isValidId(data.id) &&
+        isValidId(data.userId) &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.school is string && data.school.size() >= 1 && data.school.size() <= 160 &&
+        data.examId is number && data.examId >= 1 && data.examId <= 99 &&
+        data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 160 &&
+        data.mode in ['practice', 'mock', 'weak_drill'] &&
+        data.score is number && data.score >= 0 && data.score <= 500 &&
+        data.maxScore is number && data.maxScore >= 1 && data.maxScore <= 500 &&
+        data.accuracyPercent is number && data.accuracyPercent >= 0 && data.accuracyPercent <= 100 &&
+        data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+        data.completedAt is string && data.completedAt.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidAdminRecord(incoming(), uid) && isAdmin() && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    match /student_accounts/{accountId} {
+      allow get: if isValidId(accountId) && (
+        (isVerifiedUser() && (
+          existing().claimedUid == request.auth.uid ||
+          (existing().email != '' && existing().email == request.auth.token.email)
+        )) ||
+        hasValidCodeSessionForAccount(accountId) ||
+        isAdmin()
+      );
+      allow list: if (
+        isVerifiedUser() && (
+          resource.data.claimedUid == request.auth.uid ||
+          (resource.data.email != '' && resource.data.email == request.auth.token.email)
+        )
+      ) || isAdmin();
+
+      allow create: if isValidId(accountId) &&
+        isValidStudentAccount(incoming(), accountId) &&
+        isAdmin() &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(accountId) &&
+        isValidStudentAccount(incoming(), accountId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            existing().status == 'active' &&
+            existing().claimedUid == null &&
+            incoming().claimedUid == request.auth.uid &&
+            incoming().studentCode == existing().studentCode &&
+            incoming().fullName == existing().fullName &&
+            incoming().school == existing().school &&
+            incoming().grade == existing().grade &&
+            incoming().targetAward == existing().targetAward &&
+            incoming().notes == existing().notes &&
+            incoming().status == existing().status &&
+            incoming().credentialVersion == existing().credentialVersion &&
+            incoming().hasPassword == existing().hasPassword &&
+            (
+              (
+                existing().email != '' &&
+                existing().email == request.auth.token.email &&
+                incoming().email == existing().email &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt'])
+              ) ||
+              (
+                existing().email == '' &&
+                incoming().email == request.auth.token.email &&
+                getAfter(/databases/$(database)/documents/account_codes/$(existing().studentCode)).data.claimedUid == request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'email', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(accountId) && isAdmin();
+    }
+
+    match /account_codes/{code} {
+      allow get: if isValidCode(code) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidCode(code) &&
+        isValidAccountCodeLookup(incoming(), code) &&
+        isAdmin() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId));
+
+      allow update: if isValidCode(code) &&
+        isValidAccountCodeLookup(incoming(), code) &&
+        incoming().code == existing().code &&
+        incoming().accountId == existing().accountId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            existing().status == 'active' &&
+            existing().claimedUid == null &&
+            incoming().claimedUid == request.auth.uid &&
+            incoming().status == existing().status &&
+            incoming().credentialVersion == existing().credentialVersion &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data.claimedUid == request.auth.uid
+          )
+        );
+
+      allow delete: if isValidCode(code) && isAdmin();
+    }
+
+    match /student_credentials/{code} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidCode(code) &&
+        isValidStudentCredential(incoming(), code) &&
+        isAdmin() &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidCode(code) && isAdmin();
+    }
+
+    match /student_sessions/{authUid} {
+      allow get: if isValidId(authUid) && ((isSignedIn() && request.auth.uid == authUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(authUid) &&
+        isSignedIn() &&
+        request.auth.uid == authUid &&
+        isValidStudentSession(incoming(), authUid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
+        get(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.studentCode == incoming().studentCode &&
+        exists(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)) &&
+        get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.accountId == incoming().accountId &&
+        get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.credentialVersion == incoming().credentialVersion &&
+        hashing.sha256(incoming().proofKey.toUtf8()).toBase64() ==
+          get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.verifierHash;
+
+      allow update: if isValidId(authUid) &&
+        isSignedIn() &&
+        request.auth.uid == authUid &&
+        isValidStudentSession(incoming(), authUid) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
+        get(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.studentCode == incoming().studentCode &&
+        exists(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)) &&
+        get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.accountId == incoming().accountId &&
+        get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.credentialVersion == incoming().credentialVersion &&
+        hashing.sha256(incoming().proofKey.toUtf8()).toBase64() ==
+          get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.verifierHash;
+
+      allow delete: if isValidId(authUid) && ((isSignedIn() && request.auth.uid == authUid) || isAdmin());
+    }
+
+    match /users/{profileId} {
+      allow get: if isValidId(profileId) && canAccessProfile(profileId);
+      allow list: if isAdmin();
+      allow create: if isValidId(profileId) &&
+        isValidUserProfile(incoming(), profileId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isGoogleProfileOwner(profileId) &&
+            incoming().role == 'student' &&
+            incoming().status == 'active' &&
+            incoming().email == request.auth.token.email &&
+            incoming().accountId != '' &&
+            existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
+            getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.claimedUid == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.status == 'active'
+          ) ||
+          (
+            hasValidCodeSessionForAccount(profileId) &&
+            incoming().role == 'student' &&
+            incoming().status == 'active' &&
+            incoming().accountId == profileId &&
+            incoming().studentCode == get(/databases/$(database)/documents/student_accounts/$(profileId)).data.studentCode
+          )
+        );
+
+      allow update: if isValidId(profileId) &&
+        isValidUserProfile(incoming(), profileId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            (isGoogleProfileOwner(profileId) || hasValidCodeSessionForAccount(profileId)) &&
+            existing().status == 'active' &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().email == existing().email &&
+            incoming().accountId == existing().accountId &&
+            incoming().studentCode == existing().studentCode &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'school', 'grade', 'targetAward', 'reminderSettings', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(profileId) && isAdmin();
+
+      match /attempts/{attemptId} {
+        allow get: if isValidId(profileId) && isValidId(attemptId) && canAccessProfile(profileId);
+        allow list: if isValidId(profileId) && canAccessProfile(profileId);
+        allow create: if isValidId(profileId) && isValidId(attemptId) &&
+          isValidAttempt(incoming(), attemptId, profileId) &&
+          incoming().createdAt == request.time && (
+            isAdmin() ||
+            isActiveUser(profileId)
+          );
+        allow update: if isValidId(profileId) && isValidId(attemptId) && isValidAttempt(incoming(), attemptId, profileId) && isAdmin();
+        allow delete: if isValidId(profileId) && isValidId(attemptId) && canAccessProfile(profileId);
+      }
+
+      match /active_session/{sessionId} {
+        allow get: if isValidId(profileId) && isValidId(sessionId) && canAccessProfile(profileId);
+        allow list: if false;
+        allow create: if isValidId(profileId) && isValidId(sessionId) &&
+          isValidActiveSession(incoming(), sessionId, profileId) &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            isActiveUser(profileId)
+          );
+        allow update: if isValidId(profileId) && isValidId(sessionId) &&
+          isValidActiveSession(incoming(), sessionId, profileId) &&
+          incoming().userId == existing().userId &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            isActiveUser(profileId)
+          );
+        allow delete: if isValidId(profileId) && isValidId(sessionId) && canAccessProfile(profileId);
+      }
+    }
+
+    match /leaderboard/{entryId} {
+      allow get: if isValidId(entryId) && (isVerifiedUser() || hasAnyValidCodeSession());
+      allow list: if isVerifiedUser() || hasAnyValidCodeSession();
+      allow create: if isValidId(entryId) &&
+        isValidLeaderboardEntry(incoming(), entryId) &&
+        incoming().createdAt == request.time && (
+          isAdmin() ||
+          (isVerifiedUser() && isActiveUser(incoming().userId) && incoming().userId == request.auth.uid) ||
+          (isVerifiedUser() && isActiveUser(incoming().userId)) ||
+          (hasValidCodeSessionForAccount(incoming().userId) && isActiveUser(incoming().userId))
+        );
+      allow update: if false;
+      allow delete: if isValidId(entryId) && (
+        isAdmin() ||
+        (isVerifiedUser() && isGoogleProfileOwner(existing().userId)) ||
+        hasValidCodeSessionForAccount(existing().userId)
+      );
+    }
+  }
+}
