@@ -233,7 +233,8 @@ export function generateSmartRecommendations(
 export function mergeAndRankLeaderboard(
   seedEntries: LeaderboardEntry[],
   userAttempts: ExamAttempt[],
-  filterExamId: number | 'all'
+  filterExamId: number | 'all',
+  options?: { onlyAppParticipants?: boolean }
 ): Array<LeaderboardEntry & { rank: number }> {
   const userEntries: LeaderboardEntry[] = userAttempts
     .filter((a): a is ExamAttempt & { examId: number } => typeof a.examId === 'number')
@@ -250,11 +251,16 @@ export function mergeAndRankLeaderboard(
       durationSeconds: a.durationSeconds,
       completedAt: a.completedAt,
       isCurrentUser: true,
+      isAppParticipant: true,
     }));
 
-  const combined = [...seedEntries, ...userEntries].filter((entry) =>
-    filterExamId === 'all' ? true : entry.examId === filterExamId
-  );
+  const onlyApp = Boolean(options?.onlyAppParticipants);
+
+  const combined = [...seedEntries, ...userEntries]
+    .filter((entry) => (onlyApp ? Boolean(entry.isAppParticipant) : true))
+    .filter((entry) =>
+      filterExamId === 'all' ? true : entry.examId === filterExamId
+    );
 
   // Sort by score ratio desc, then raw score desc, then faster duration asc
   combined.sort((a, b) => {
@@ -341,3 +347,35 @@ export function isReminderDueNow(
   const targetMinutes = hh * 60 + mm;
   return currentMinutes >= targetMinutes;
 }
+
+export function getWeeklyStudyStatus(
+  attempts: ExamAttempt[],
+  now = new Date()
+): Array<{ dayId: number; short: string; dateKey: string; completed: boolean; isToday: boolean }> {
+  const completedDates = new Set(
+    attempts.map((a) => getTodayDateKey(new Date(a.completedAt)))
+  );
+  const todayKey = getTodayDateKey(now);
+  const dayIndex = now.getDay(); // 0=Sun..6=Sat
+  const offsetFromMonday = dayIndex === 0 ? 6 : dayIndex - 1;
+  const monday = new Date(now);
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(now.getDate() - offsetFromMonday);
+
+  const labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+  const dayIds = [1, 2, 3, 4, 5, 6, 0];
+
+  return labels.map((short, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const key = getTodayDateKey(d);
+    return {
+      dayId: dayIds[i],
+      short,
+      dateKey: key,
+      completed: completedDates.has(key),
+      isToday: key === todayKey,
+    };
+  });
+}
+

@@ -8,13 +8,19 @@ import { deleteDoc, doc } from 'firebase/firestore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AuthGateView } from './components/AuthGateView';
+import {
+  ChatbotInitialTab,
+  ContactChatbotModal,
+} from './components/ContactChatbotModal';
 import { DashboardView } from './components/DashboardView';
 import { ExamWorkspace } from './components/ExamWorkspace';
 import { HistoryView } from './components/HistoryView';
 import { LeaderboardView } from './components/LeaderboardView';
+import { ProfileView } from './components/ProfileView';
 import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { AppTab, TopNav } from './components/TopNav';
+import { MessageSquare } from 'lucide-react';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
 import {
   DEFAULT_PROFILE,
@@ -23,7 +29,6 @@ import {
 } from './data/seedData';
 import { auth, db, googleProvider } from './firebase';
 import {
-  claimAccountByStudentCode,
   clearActiveSessionFromCloud,
   deleteUserAttemptFromCloud,
   resolveAuthenticatedAccount,
@@ -32,8 +37,10 @@ import {
   signInWithStudentCodeAndPassword,
   subscribeActiveSession,
   subscribeAllStudentAccounts,
+  subscribeAllSupportMessages,
   subscribeAllUserProfiles,
   subscribeLeaderboardFromCloud,
+  subscribeStudentSupportMessages,
   subscribeUserAttempts,
   updateUserPreferencesInCloud,
 } from './services/accountService';
@@ -47,8 +54,10 @@ import {
   ReminderSettings,
   SmartRecommendation,
   StudentProfile,
+  SupportMessage,
   UserAccountDoc,
 } from './types/exam';
+import { BOOTSTRAPPED_ADMIN_EMAIL } from './utils/accountValidation';
 import {
   analyzeTopicPerformance,
   buildAnswerRecords,
@@ -59,7 +68,7 @@ import {
 } from './utils/scoring';
 
 type AppView = AppTab | 'exam' | 'result';
-type AuthPhase = 'loading' | 'signed_out' | 'needs_activation' | 'suspended' | 'ready';
+type AuthPhase = 'loading' | 'signed_out' | 'suspended' | 'ready';
 
 function readNotifStorage(key: string): string | null {
   try {
@@ -114,6 +123,16 @@ export default function App() {
     ProvisionedStudentAccount[]
   >([]);
   const [adminUserProfiles, setAdminUserProfiles] = useState<UserAccountDoc[]>([]);
+  const [studentSupportMessages, setStudentSupportMessages] = useState<
+    SupportMessage[]
+  >([]);
+  const [adminSupportMessages, setAdminSupportMessages] = useState<SupportMessage[]>(
+    []
+  );
+
+  // Contact Chatbot modal state
+  const [chatbotOpen, setChatbotOpen] = useState(false);
+  const [chatbotTab, setChatbotTab] = useState<ChatbotInitialTab>('chat');
 
   const [view, setView] = useState<AppView>('dashboard');
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
@@ -130,6 +149,8 @@ export default function App() {
         setCloudLeaderboard([]);
         setAdminStudentAccounts([]);
         setAdminUserProfiles([]);
+        setStudentSupportMessages([]);
+        setAdminSupportMessages([]);
         setAuthPhase('signed_out');
         return;
       }
@@ -149,13 +170,13 @@ export default function App() {
         } else if (res.state === 'suspended') {
           setAccountDoc(null);
           setAuthPhase('suspended');
-        } else if (res.state === 'signed_out') {
+        } else {
           setAccountDoc(null);
           if (res.reasonVi) setAuthError(res.reasonVi);
           setAuthPhase('signed_out');
-        } else {
-          setAccountDoc(null);
-          setAuthPhase('needs_activation');
+          if (!user.isAnonymous) {
+            void signOut(auth);
+          }
         }
       } catch (error) {
         setAuthError(
@@ -180,19 +201,28 @@ export default function App() {
       setCloudLeaderboard
     );
 
+    const unsubStudentMsgs = subscribeStudentSupportMessages(
+      accountDoc.uid,
+      setStudentSupportMessages
+    );
+
     let unsubAdminAccounts: (() => void) | undefined;
     let unsubAdminUsers: (() => void) | undefined;
+    let unsubAdminMsgs: (() => void) | undefined;
     if (accountDoc.role === 'admin') {
       unsubAdminAccounts = subscribeAllStudentAccounts(setAdminStudentAccounts);
       unsubAdminUsers = subscribeAllUserProfiles(setAdminUserProfiles);
+      unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
     }
 
     return () => {
       unsubAttempts();
       unsubSession();
       unsubLeaderboard();
+      unsubStudentMsgs();
       unsubAdminAccounts?.();
       unsubAdminUsers?.();
+      unsubAdminMsgs?.();
     };
   }, [authPhase, accountDoc]);
 
@@ -215,6 +245,7 @@ export default function App() {
       school: accountDoc.school,
       grade: accountDoc.grade,
       targetAward: accountDoc.targetAward,
+      avatarId: accountDoc.avatarId,
       email: accountDoc.email,
       studentCode: accountDoc.studentCode,
       role: accountDoc.role,
@@ -321,22 +352,6 @@ export default function App() {
     []
   );
 
-  const handleClaimByCode = useCallback(
-    async (code: string) => {
-      if (!firebaseUser) {
-        return { ok: false, errorVi: 'Vui lòng đăng nhập Google trước.' };
-      }
-      const res = await claimAccountByStudentCode(firebaseUser, code);
-      if (res.ok) {
-        setAccountDoc(res.userDoc);
-        setAuthPhase('ready');
-        setView('dashboard');
-      }
-      return res;
-    },
-    [firebaseUser]
-  );
-
   const handleSignOut = useCallback(async () => {
     skipNextAuthResolveRef.current = false;
     const current = auth.currentUser;
@@ -377,6 +392,7 @@ export default function App() {
         school: nextProfile.school,
         grade: nextProfile.grade,
         targetAward: nextProfile.targetAward,
+        avatarId: nextProfile.avatarId ?? accountDoc.avatarId,
       };
       setAccountDoc(updatedDoc);
       void updateUserPreferencesInCloud(accountDoc.uid, {
@@ -384,6 +400,7 @@ export default function App() {
         school: nextProfile.school,
         grade: nextProfile.grade,
         targetAward: nextProfile.targetAward,
+        avatarId: nextProfile.avatarId ?? accountDoc.avatarId,
         reminderSettings: accountDoc.reminderSettings,
       });
     },
@@ -403,6 +420,7 @@ export default function App() {
         school: accountDoc.school,
         grade: accountDoc.grade,
         targetAward: accountDoc.targetAward,
+        avatarId: accountDoc.avatarId,
         reminderSettings: nextSettings,
       });
     },
@@ -540,13 +558,13 @@ export default function App() {
 
       setCloudAttempts((prev) => [newAttempt, ...prev]);
       setCloudActiveSession(null);
-      void saveCompletedAttemptToCloud(accountDoc.uid, newAttempt);
+      void saveCompletedAttemptToCloud(accountDoc.uid, newAttempt, profile.avatarId);
 
       setSelectedAttemptId(newAttempt.id);
       setView('result');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [getScoringConfigForSession, profile.name, profile.school, accountDoc]
+    [getScoringConfigForSession, profile.name, profile.school, profile.avatarId, accountDoc]
   );
 
   const handleDismissReminder = useCallback(() => {
@@ -581,22 +599,35 @@ export default function App() {
     return attempts.find((a) => a.id === selectedAttemptId) ?? attempts[0] ?? null;
   }, [attempts, selectedAttemptId]);
 
+  const handleOpenChatbot = useCallback((initialTab: ChatbotInitialTab = 'chat') => {
+    setChatbotTab(initialTab);
+    setChatbotOpen(true);
+  }, []);
+
   if (
     authPhase === 'loading' ||
     authPhase === 'signed_out' ||
-    authPhase === 'needs_activation' ||
     authPhase === 'suspended'
   ) {
     return (
-      <AuthGateView
-        mode={authPhase}
-        userEmail={firebaseUser?.email}
-        authError={authError}
-        onGoogleSignIn={handleGoogleSignIn}
-        onCodePasswordSignIn={handleCodePasswordSignIn}
-        onClaimByCode={handleClaimByCode}
-        onSignOut={handleSignOut}
-      />
+      <>
+        <AuthGateView
+          mode={authPhase}
+          userEmail={firebaseUser?.email}
+          authError={authError}
+          onGoogleSignIn={handleGoogleSignIn}
+          onCodePasswordSignIn={handleCodePasswordSignIn}
+          onSignOut={handleSignOut}
+          onOpenChatbot={handleOpenChatbot}
+        />
+        <ContactChatbotModal
+          isOpen={chatbotOpen}
+          initialTab={chatbotTab}
+          onClose={() => setChatbotOpen(false)}
+          isSignedIn={false}
+          studentEmail={firebaseUser?.email ?? ''}
+        />
+      </>
     );
   }
 
@@ -607,12 +638,14 @@ export default function App() {
       ? 'leaderboard'
       : view === 'reminders'
       ? 'reminders'
+      : view === 'profile'
+      ? 'profile'
       : view === 'admin' && isAdmin
       ? 'admin'
       : 'dashboard';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <TopNav
         activeTab={topNavTab}
         onSelectTab={handleSelectTab}
@@ -620,11 +653,12 @@ export default function App() {
         isInExam={view === 'exam'}
         isAdmin={isAdmin}
         userLabel={profile.name}
+        avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
         onSignOut={() => void handleSignOut()}
       />
 
-      <main>
+      <main className="flex-1">
         {view === 'exam' && activeSession && activeScoringConfig && (
           <ExamWorkspace
             session={activeSession}
@@ -696,11 +730,25 @@ export default function App() {
           />
         )}
 
+        {view === 'profile' && (
+          <ProfileView
+            profile={profile}
+            attempts={attempts}
+            exams={ALL_EXAMS}
+            topicPerformance={topicPerformance}
+            onUpdateProfile={handleUpdateProfile}
+            onGoToExams={() => handleSelectTab('dashboard')}
+            onOpenHistory={() => handleSelectTab('history')}
+            onOpenChatbot={handleOpenChatbot}
+          />
+        )}
+
         {view === 'admin' && isAdmin && accountDoc && (
           <AdminView
             adminUid={accountDoc.uid}
             accounts={adminStudentAccounts}
             users={adminUserProfiles}
+            supportMessages={adminSupportMessages}
           />
         )}
 
@@ -724,9 +772,51 @@ export default function App() {
             onStartWeakDrill={handleStartWeakDrill}
             onOpenHistory={() => setView('history')}
             onOpenReminders={() => setView('reminders')}
+            onOpenProfile={() => handleSelectTab('profile')}
           />
         )}
       </main>
+
+      {view !== 'exam' && (
+        <footer className="border-t border-slate-200 bg-white py-5 mt-12">
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            <span>HKICO Arena · Luyện thi Blockly (Scratch & Python sắp ra mắt)</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <span>
+                Liên hệ Quản trị viên:{' '}
+                <a
+                  href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
+                  className="font-semibold text-blue-700 hover:underline"
+                >
+                  {BOOTSTRAPPED_ADMIN_EMAIL}
+                </a>
+              </span>
+              <button
+                type="button"
+                onClick={() => handleOpenChatbot('chat')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+              >
+                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                Nhắn qua Chatbot
+              </button>
+            </div>
+          </div>
+        </footer>
+      )}
+
+      <ContactChatbotModal
+        isOpen={chatbotOpen}
+        initialTab={chatbotTab}
+        onClose={() => setChatbotOpen(false)}
+        isSignedIn={authPhase === 'ready' && Boolean(accountDoc)}
+        profileId={accountDoc?.uid}
+        studentName={profile.name}
+        studentCode={profile.studentCode}
+        studentSchool={profile.school}
+        studentGrade={profile.grade}
+        studentEmail={profile.email}
+        studentMessages={studentSupportMessages}
+      />
     </div>
   );
 }

@@ -1,7 +1,14 @@
 import React from 'react';
 import { LogOut } from 'lucide-react';
+import { StudentAvatar } from './StudentAvatar';
 
-export type AppTab = 'dashboard' | 'history' | 'leaderboard' | 'reminders' | 'admin';
+export type AppTab =
+  | 'dashboard'
+  | 'history'
+  | 'leaderboard'
+  | 'reminders'
+  | 'profile'
+  | 'admin';
 
 interface TopNavProps {
   activeTab: AppTab;
@@ -10,15 +17,17 @@ interface TopNavProps {
   isInExam: boolean;
   isAdmin: boolean;
   userLabel: string;
+  avatarId?: string;
   onPrimaryAction: () => void;
   onSignOut: () => void;
 }
 
 const BASE_NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string }> = [
-  { id: 'dashboard', label: 'Kho đề & Luyện tập', mobileLabel: 'Kho đề' },
+  { id: 'dashboard', label: 'Kho đề', mobileLabel: 'Kho đề' },
   { id: 'history', label: 'Lịch sử & Lỗi sai', mobileLabel: 'Lịch sử' },
   { id: 'leaderboard', label: 'Bảng xếp hạng', mobileLabel: 'Xếp hạng' },
-  { id: 'reminders', label: 'Nhắc nhở học tập', mobileLabel: 'Nhắc nhở' },
+  { id: 'reminders', label: 'Nhắc nhở', mobileLabel: 'Nhắc nhở' },
+  { id: 'profile', label: 'Hồ sơ số', mobileLabel: 'Hồ sơ' },
 ];
 
 export const TopNav: React.FC<TopNavProps> = ({
@@ -28,6 +37,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   isInExam,
   isAdmin,
   userLabel,
+  avatarId,
   onPrimaryAction,
   onSignOut,
 }) => {
@@ -37,7 +47,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 h-16">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 h-16">
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
@@ -48,7 +58,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
         <nav
           aria-label="Điều hướng chính"
-          className="hidden md:flex items-center gap-5 overflow-x-auto"
+          className="hidden md:flex items-center gap-4 lg:gap-5 overflow-x-auto"
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
@@ -78,10 +88,21 @@ export const TopNav: React.FC<TopNavProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => onSelectTab('profile')}
+            title={`Hồ sơ số: ${userLabel}`}
+            aria-label={`Mở hồ sơ số của ${userLabel}`}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <StudentAvatar avatarId={avatarId} size="xs" />
+            <span className="max-w-[110px] truncate">{userLabel}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onSignOut}
             title={`Đăng xuất (${userLabel})`}
             aria-label={`Đăng xuất ${userLabel}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
             <span>Đăng xuất</span>
@@ -91,7 +112,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onPrimaryAction}
-              className="rounded-lg bg-blue-700 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              className="rounded-lg bg-blue-700 px-3 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-white transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
             >
               {hasActiveSession ? 'Tiếp tục làm bài' : 'Thi thử ngay'}
             </button>
@@ -102,7 +123,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       {/* Mobile bottom-row sub-nav */}
       <nav
         aria-label="Điều hướng di động"
-        className={`grid ${isAdmin ? 'grid-cols-5' : 'grid-cols-4'} md:hidden border-t border-slate-100 px-2 py-1.5 gap-1`}
+        className={`grid ${isAdmin ? 'grid-cols-6' : 'grid-cols-5'} md:hidden border-t border-slate-100 px-1.5 py-1.5 gap-1`}
       >
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
@@ -111,7 +132,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`px-1.5 py-1.5 rounded-md text-xs font-medium text-center whitespace-nowrap cursor-pointer ${
+              className={`px-1 py-1.5 rounded-md text-[11px] sm:text-xs font-medium text-center whitespace-nowrap cursor-pointer ${
                 isActive
                   ? 'bg-blue-50 text-blue-700 font-semibold'
                   : 'text-slate-600 hover:text-slate-900'

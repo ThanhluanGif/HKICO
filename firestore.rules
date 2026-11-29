@@ -20,7 +20,11 @@ service cloud.firestore {
     }
 
     function isValidCode(code) {
-      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
+      return code is string && code.size() >= 4 && code.size() <= 32 && idSafeCode(code);
+    }
+
+    function idSafeCode(code) {
+      return code.matches('^[A-Z0-9_\\-]+$');
     }
 
     function isSignedIn() {
@@ -31,19 +35,9 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isOwner(uid) {
-      return isVerifiedUser() && request.auth.uid == uid;
-    }
-
-    function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'nluan5517@gmail.com';
-    }
-
+    // Only nluan5517@gmail.com (verified) is permitted via Google Sign-In and is the sole Admin
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isVerifiedUser() && request.auth.token.email == 'nluan5517@gmail.com';
     }
 
     function hasValidCodeSessionForAccount(accountId) {
@@ -65,19 +59,8 @@ service cloud.firestore {
         hasValidCodeSessionForAccount(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId);
     }
 
-    function isGoogleProfileOwner(profileId) {
-      return isVerifiedUser() && (
-        request.auth.uid == profileId ||
-        (
-          exists(/databases/$(database)/documents/student_accounts/$(profileId)) &&
-          get(/databases/$(database)/documents/student_accounts/$(profileId)).data.claimedUid == request.auth.uid &&
-          get(/databases/$(database)/documents/student_accounts/$(profileId)).data.status == 'active'
-        )
-      );
-    }
-
     function canAccessProfile(profileId) {
-      return isAdmin() || isGoogleProfileOwner(profileId) || hasValidCodeSessionForAccount(profileId);
+      return isAdmin() || hasValidCodeSessionForAccount(profileId);
     }
 
     function isActiveUser(profileId) {
@@ -85,19 +68,11 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/users/$(profileId)) &&
         get(/databases/$(database)/documents/users/$(profileId)).data.status == 'active'
       ) && (
-        isGoogleProfileOwner(profileId) || hasValidCodeSessionForAccount(profileId)
+        isAdmin() || hasValidCodeSessionForAccount(profileId)
       );
     }
 
     // --- Validation Blueprints ---
-    function isValidAdminRecord(data, uid) {
-      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'createdAt']) &&
-        data.uid == uid && isValidId(data.uid) &&
-        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
-        data.createdAt is timestamp;
-    }
-
     function isValidStudentAccount(data, accountId) {
       return data.keys().hasAll([
           'id', 'studentCode', 'email', 'fullName', 'school', 'grade',
@@ -106,9 +81,10 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'studentCode', 'email', 'fullName', 'school', 'grade',
-          'targetAward', 'notes', 'status', 'credentialVersion', 'hasPassword',
+          'targetAward', 'notes', 'avatarId', 'status', 'credentialVersion', 'hasPassword',
           'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
+        (!('avatarId' in data) || (data.avatarId is string && data.avatarId.size() <= 32)) &&
         data.id == accountId && isValidId(data.id) &&
         isValidCode(data.studentCode) &&
         data.email is string && data.email.size() <= 200 &&
@@ -202,9 +178,10 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'email', 'displayName', 'school', 'grade', 'targetAward',
-          'studentCode', 'accountId', 'role', 'status', 'reminderSettings',
+          'studentCode', 'accountId', 'avatarId', 'role', 'status', 'reminderSettings',
           'createdAt', 'updatedAt'
         ]) &&
+        (!('avatarId' in data) || (data.avatarId is string && data.avatarId.size() <= 32)) &&
         data.uid == profileId && isValidId(data.uid) &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
@@ -289,10 +266,11 @@ service cloud.firestore {
           'completedAt', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'userId', 'studentName', 'school', 'examId', 'examTitle',
+          'id', 'userId', 'studentName', 'school', 'avatarId', 'examId', 'examTitle',
           'mode', 'score', 'maxScore', 'accuracyPercent', 'durationSeconds',
           'completedAt', 'createdAt'
         ]) &&
+        (!('avatarId' in data) || (data.avatarId is string && data.avatarId.size() <= 32)) &&
         data.id == entryId && isValidId(data.id) &&
         isValidId(data.userId) &&
         data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
@@ -308,30 +286,41 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidSupportMessage(data, messageId) {
+      return data.keys().hasAll([
+          'id', 'profileId', 'studentCode', 'studentName', 'contactEmail',
+          'subject', 'message', 'chatTranscript', 'status', 'adminReply',
+          'repliedByEmail', 'repliedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'profileId', 'studentCode', 'studentName', 'contactEmail',
+          'subject', 'message', 'chatTranscript', 'status', 'adminReply',
+          'repliedByEmail', 'repliedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == messageId && isValidId(data.id) &&
+        isValidId(data.profileId) &&
+        data.studentCode is string && data.studentCode.size() <= 32 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120 &&
+        data.contactEmail is string && data.contactEmail.size() <= 200 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 140 &&
+        data.message is string && data.message.size() >= 4 && data.message.size() <= 2000 &&
+        data.chatTranscript is string && data.chatTranscript.size() <= 4000 &&
+        data.status in ['open', 'replied'] &&
+        data.adminReply is string && data.adminReply.size() <= 2000 &&
+        data.repliedByEmail is string && data.repliedByEmail.size() <= 200 &&
+        (data.repliedAt == null || data.repliedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /admins/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(uid) && isValidAdminRecord(incoming(), uid) && isAdmin() && incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(uid) && isAdmin();
+      allow read, write: if false;
     }
 
     match /student_accounts/{accountId} {
-      allow get: if isValidId(accountId) && (
-        (isVerifiedUser() && (
-          existing().claimedUid == request.auth.uid ||
-          (existing().email != '' && existing().email == request.auth.token.email)
-        )) ||
-        hasValidCodeSessionForAccount(accountId) ||
-        isAdmin()
-      );
-      allow list: if (
-        isVerifiedUser() && (
-          resource.data.claimedUid == request.auth.uid ||
-          (resource.data.email != '' && resource.data.email == request.auth.token.email)
-        )
-      ) || isAdmin();
+      allow get: if isValidId(accountId) && (hasValidCodeSessionForAccount(accountId) || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isValidId(accountId) &&
         isValidStudentAccount(incoming(), accountId) &&
@@ -342,41 +331,11 @@ service cloud.firestore {
 
       allow update: if isValidId(accountId) &&
         isValidStudentAccount(incoming(), accountId) &&
+        isAdmin() &&
         incoming().id == existing().id &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (
-            isVerifiedUser() &&
-            existing().status == 'active' &&
-            existing().claimedUid == null &&
-            incoming().claimedUid == request.auth.uid &&
-            incoming().studentCode == existing().studentCode &&
-            incoming().fullName == existing().fullName &&
-            incoming().school == existing().school &&
-            incoming().grade == existing().grade &&
-            incoming().targetAward == existing().targetAward &&
-            incoming().notes == existing().notes &&
-            incoming().status == existing().status &&
-            incoming().credentialVersion == existing().credentialVersion &&
-            incoming().hasPassword == existing().hasPassword &&
-            (
-              (
-                existing().email != '' &&
-                existing().email == request.auth.token.email &&
-                incoming().email == existing().email &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt'])
-              ) ||
-              (
-                existing().email == '' &&
-                incoming().email == request.auth.token.email &&
-                getAfter(/databases/$(database)/documents/account_codes/$(existing().studentCode)).data.claimedUid == request.auth.uid &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'email', 'updatedAt'])
-              )
-            )
-          )
-        );
+        incoming().updatedAt == request.time;
 
       allow delete: if isValidId(accountId) && isAdmin();
     }
@@ -393,22 +352,11 @@ service cloud.firestore {
 
       allow update: if isValidCode(code) &&
         isValidAccountCodeLookup(incoming(), code) &&
+        isAdmin() &&
         incoming().code == existing().code &&
         incoming().accountId == existing().accountId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          (
-            isVerifiedUser() &&
-            existing().status == 'active' &&
-            existing().claimedUid == null &&
-            incoming().claimedUid == request.auth.uid &&
-            incoming().status == existing().status &&
-            incoming().credentialVersion == existing().credentialVersion &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
-            getAfter(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data.claimedUid == request.auth.uid
-          )
-        );
+        incoming().updatedAt == request.time;
 
       allow delete: if isValidCode(code) && isAdmin();
     }
@@ -468,16 +416,6 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
-            isGoogleProfileOwner(profileId) &&
-            incoming().role == 'student' &&
-            incoming().status == 'active' &&
-            incoming().email == request.auth.token.email &&
-            incoming().accountId != '' &&
-            existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
-            getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.claimedUid == request.auth.uid &&
-            getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data.status == 'active'
-          ) ||
-          (
             hasValidCodeSessionForAccount(profileId) &&
             incoming().role == 'student' &&
             incoming().status == 'active' &&
@@ -493,7 +431,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
-            (isGoogleProfileOwner(profileId) || hasValidCodeSessionForAccount(profileId)) &&
+            hasValidCodeSessionForAccount(profileId) &&
             existing().status == 'active' &&
             incoming().role == existing().role &&
             incoming().status == existing().status &&
@@ -501,7 +439,7 @@ service cloud.firestore {
             incoming().accountId == existing().accountId &&
             incoming().studentCode == existing().studentCode &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'school', 'grade', 'targetAward', 'reminderSettings', 'updatedAt'
+              'displayName', 'school', 'grade', 'targetAward', 'avatarId', 'reminderSettings', 'updatedAt'
             ])
           )
         );
@@ -542,22 +480,51 @@ service cloud.firestore {
     }
 
     match /leaderboard/{entryId} {
-      allow get: if isValidId(entryId) && (isVerifiedUser() || hasAnyValidCodeSession());
-      allow list: if isVerifiedUser() || hasAnyValidCodeSession();
+      allow get: if isValidId(entryId) && (isAdmin() || hasAnyValidCodeSession());
+      allow list: if isAdmin() || hasAnyValidCodeSession();
       allow create: if isValidId(entryId) &&
         isValidLeaderboardEntry(incoming(), entryId) &&
         incoming().createdAt == request.time && (
           isAdmin() ||
-          (isVerifiedUser() && isActiveUser(incoming().userId) && incoming().userId == request.auth.uid) ||
-          (isVerifiedUser() && isActiveUser(incoming().userId)) ||
           (hasValidCodeSessionForAccount(incoming().userId) && isActiveUser(incoming().userId))
         );
       allow update: if false;
       allow delete: if isValidId(entryId) && (
         isAdmin() ||
-        (isVerifiedUser() && isGoogleProfileOwner(existing().userId)) ||
         hasValidCodeSessionForAccount(existing().userId)
       );
+    }
+
+    match /support_messages/{messageId} {
+      allow get: if isValidId(messageId) && canAccessProfile(existing().profileId);
+      allow list: if isAdmin() || hasValidCodeSessionForAccount(existing().profileId);
+      allow create: if isValidId(messageId) &&
+        isValidSupportMessage(incoming(), messageId) &&
+        incoming().status == 'open' &&
+        incoming().adminReply == '' &&
+        incoming().repliedByEmail == '' &&
+        incoming().repliedAt == null &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (hasValidCodeSessionForAccount(incoming().profileId) && isActiveUser(incoming().profileId))
+        );
+      allow update: if isValidId(messageId) &&
+        isAdmin() &&
+        isValidSupportMessage(incoming(), messageId) &&
+        incoming().id == existing().id &&
+        incoming().profileId == existing().profileId &&
+        incoming().studentCode == existing().studentCode &&
+        incoming().studentName == existing().studentName &&
+        incoming().contactEmail == existing().contactEmail &&
+        incoming().subject == existing().subject &&
+        incoming().message == existing().message &&
+        incoming().chatTranscript == existing().chatTranscript &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().repliedByEmail == 'nluan5517@gmail.com' &&
+        incoming().repliedAt == request.time;
+      allow delete: if isValidId(messageId) && isAdmin();
     }
   }
 }

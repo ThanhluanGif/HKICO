@@ -42,33 +42,83 @@ export function normalizeStudentCode(raw: string): string {
     .slice(0, 32);
 }
 
-export function generateStudentCode(sequenceHint?: number): string {
-  const year = new Date().getFullYear();
-  if (typeof sequenceHint === 'number' && sequenceHint >= 0) {
-    return `HS${year}-${String(sequenceHint + 1).padStart(3, '0')}`;
+function randomSixDigits(): number {
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : undefined;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const arr = new Uint32Array(1);
+    cryptoObj.getRandomValues(arr);
+    // Keep within 10000..999999 so codes look like TE-013575 (6 digits, may start with 0)
+    return 10000 + (arr[0] % 990000);
   }
-  const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
-  return `HS${year}-${suffix}`;
+  return 10000 + Math.floor(Math.random() * 990000);
+}
+
+export function generateStudentCode(sequenceHint?: number): string {
+  if (typeof sequenceHint === 'number' && sequenceHint >= 0) {
+    return `TE-${String(sequenceHint).padStart(6, '0')}`;
+  }
+  return `TE-${String(randomSixDigits()).padStart(6, '0')}`;
 }
 
 export function generateUniqueStudentCode(
   usedCodes: Set<string>,
-  startSequence = 0
+  startSequence?: number
 ): string {
-  let seq = Math.max(0, startSequence);
-  for (let attempt = 0; attempt < 5000; attempt += 1) {
-    const candidate = generateStudentCode(seq + attempt);
+  if (typeof startSequence === 'number' && startSequence >= 0) {
+    for (let attempt = 0; attempt < 5000; attempt += 1) {
+      const candidate = generateStudentCode(startSequence + attempt);
+      if (!usedCodes.has(candidate)) {
+        usedCodes.add(candidate);
+        return candidate;
+      }
+    }
+  }
+
+  for (let attempt = 0; attempt < 10000; attempt += 1) {
+    const candidate = generateStudentCode();
     if (!usedCodes.has(candidate)) {
       usedCodes.add(candidate);
       return candidate;
     }
   }
-  let randomCandidate = generateStudentCode();
-  while (usedCodes.has(randomCandidate)) {
-    randomCandidate = generateStudentCode();
+
+  let seq = 1;
+  while (usedCodes.has(generateStudentCode(seq))) {
+    seq += 1;
   }
-  usedCodes.add(randomCandidate);
-  return randomCandidate;
+  const fallback = generateStudentCode(seq);
+  usedCodes.add(fallback);
+  return fallback;
+}
+
+export const DEFAULT_STUDENT_PASSWORD = 'Teky@123';
+
+export const AVATAR_IDS = [
+  'owl',
+  'rocket',
+  'robot',
+  'astronaut',
+  'fox',
+  'cat',
+  'python',
+  'trophy',
+] as const;
+
+export type ValidAvatarId = (typeof AVATAR_IDS)[number];
+
+export function normalizeAvatarId(raw: unknown): ValidAvatarId {
+  const val = String(raw ?? '').trim().toLowerCase();
+  return (AVATAR_IDS as readonly string[]).includes(val)
+    ? (val as ValidAvatarId)
+    : 'owl';
+}
+
+export function pickDefaultAvatarId(seed: string): ValidAvatarId {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_IDS[hash % AVATAR_IDS.length];
 }
 
 const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

@@ -218,6 +218,7 @@ export interface LeaderboardEntry {
   id: string;
   studentName: string;
   school: string;
+  avatarId?: string;
   examId: number;
   examTitle: string;
   mode: ExamMode;
@@ -227,6 +228,7 @@ export interface LeaderboardEntry {
   durationSeconds: number;
   completedAt: string;
   isCurrentUser?: boolean;
+  isAppParticipant?: boolean;
 }
 
 export interface ReminderSettings {
@@ -244,11 +246,22 @@ export type UserRole = 'admin' | 'student';
 
 export type AccountStatus = 'active' | 'suspended';
 
+export type AvatarId =
+  | 'owl'
+  | 'rocket'
+  | 'robot'
+  | 'astronaut'
+  | 'fox'
+  | 'cat'
+  | 'python'
+  | 'trophy';
+
 export interface StudentProfile {
   name: string;
   school: string;
   grade: string;
   targetAward: string;
+  avatarId?: AvatarId;
   email?: string;
   studentCode?: string;
   role?: UserRole;
@@ -264,6 +277,7 @@ export interface ProvisionedStudentAccount {
   grade: string;
   targetAward: string;
   notes: string;
+  avatarId?: AvatarId;
   status: AccountStatus;
   credentialVersion: number;
   hasPassword: boolean;
@@ -282,8 +296,35 @@ export interface UserAccountDoc {
   targetAward: string;
   studentCode: string;
   accountId: string;
+  avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
   reminderSettings: ReminderSettings;
+}
+
+export interface SupportChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+}
+
+export type SupportMessageStatus = 'open' | 'replied';
+
+export interface SupportMessage {
+  id: string;
+  profileId: string;
+  studentCode: string;
+  studentName: string;
+  contactEmail: string;
+  subject: string;
+  message: string;
+  chatTranscript: string;
+  status: SupportMessageStatus;
+  adminReply: string;
+  repliedByEmail: string;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 

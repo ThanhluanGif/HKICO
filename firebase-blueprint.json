@@ -24,6 +24,7 @@
         "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
         "targetAward": { "type": "string", "maxLength": 120 },
         "notes": { "type": "string", "maxLength": 300 },
+        "avatarId": { "type": "string", "maxLength": 32 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "credentialVersion": { "type": "number" },
         "hasPassword": { "type": "boolean" },
@@ -107,6 +108,7 @@
         "targetAward": { "type": "string", "maxLength": 120 },
         "studentCode": { "type": "string", "maxLength": 32 },
         "accountId": { "type": "string", "maxLength": 128 },
+        "avatarId": { "type": "string", "maxLength": 32 },
         "role": { "type": "string", "enum": ["admin", "student"] },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "reminderSettings": { "type": "object" },
@@ -206,6 +208,7 @@
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "school": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "avatarId": { "type": "string", "maxLength": 32 },
         "examId": { "type": "number" },
         "examTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
         "mode": { "type": "string", "enum": ["practice", "mock", "weak_drill"] },
@@ -230,6 +233,43 @@
         "durationSeconds",
         "completedAt",
         "createdAt"
+      ]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Direct chatbot contact message sent by a student or parent to the Admin inbox",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "profileId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "maxLength": 32 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactEmail": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 4, "maxLength": 2000 },
+        "chatTranscript": { "type": "string", "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["open", "replied"] },
+        "adminReply": { "type": "string", "maxLength": 2000 },
+        "repliedByEmail": { "type": "string", "maxLength": 200 },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "profileId",
+        "studentCode",
+        "studentName",
+        "contactEmail",
+        "subject",
+        "message",
+        "chatTranscript",
+        "status",
+        "adminReply",
+        "repliedByEmail",
+        "repliedAt",
+        "createdAt",
+        "updatedAt"
       ]
     }
   },
@@ -269,6 +309,10 @@
     "/leaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/LeaderboardScoreEntry" },
       "description": "Shared non-PII exam score entries for ranking"
+    },
+    "/support_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Support messages sent through the contact chatbot between students/parents and the sole Admin"
     }
   }
 }

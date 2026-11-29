@@ -4,6 +4,7 @@ import {
   analyzeTopicPerformance,
   calculateHkicoScore,
   calculateStudyStreak,
+  getWeeklyStudyStatus,
   isReminderDueNow,
   mergeAndRankLeaderboard,
 } from './scoring';
@@ -234,4 +235,88 @@ test('calculateStudyStreak counts consecutive days', () => {
     now
   );
   assert.equal(streak, 3);
+});
+
+test('mergeAndRankLeaderboard filters to app participants when requested', () => {
+  const entries: LeaderboardEntry[] = [
+    {
+      id: 'ref-1',
+      studentName: 'Tham chiếu',
+      school: 'Vinschool',
+      examId: 1,
+      examTitle: 'Đề số 1',
+      mode: 'mock',
+      score: 100,
+      maxScore: 100,
+      accuracyPercent: 100,
+      durationSeconds: 1000,
+      completedAt: '2026-11-27T10:00:00.000Z',
+      isAppParticipant: false,
+    },
+    {
+      id: 'app-1',
+      studentName: 'Học sinh ứng dụng',
+      school: 'THCS FPT',
+      examId: 1,
+      examTitle: 'Đề số 1',
+      mode: 'mock',
+      score: 88,
+      maxScore: 100,
+      accuracyPercent: 88,
+      durationSeconds: 1300,
+      completedAt: '2026-11-28T10:00:00.000Z',
+      isAppParticipant: true,
+    },
+  ];
+
+  const all = mergeAndRankLeaderboard(entries, [], 'all');
+  assert.equal(all.length, 2);
+
+  const appOnly = mergeAndRankLeaderboard(entries, [], 'all', {
+    onlyAppParticipants: true,
+  });
+  assert.equal(appOnly.length, 1);
+  assert.equal(appOnly[0].studentName, 'Học sinh ứng dụng');
+  assert.equal(appOnly[0].rank, 1);
+});
+
+test('getWeeklyStudyStatus returns 7 days Mon-Sun with accurate completion', () => {
+  // 2026-11-28 is Saturday
+  const now = new Date(2026, 10, 28, 12, 0, 0);
+  const attempt: ExamAttempt = {
+    id: 'w-1',
+    examId: 1,
+    examTitle: 'Đề số 1',
+    mode: 'practice',
+    studentName: 'Minh',
+    studentSchool: 'THCS A',
+    startedAt: '2026-11-28T08:00:00',
+    completedAt: '2026-11-28T08:20:00',
+    durationSeconds: 1200,
+    timeLimitSeconds: null,
+    timedOut: false,
+    score: {
+      correctCount: 10,
+      wrongCount: 0,
+      skippedCount: 0,
+      totalQuestions: 10,
+      basePoints: 20,
+      correctPointsTotal: 40,
+      wrongPenaltyTotal: 0,
+      finalScore: 60,
+      maxScore: 100,
+      accuracyPercent: 100,
+      predictedAward: 'Vàng',
+    },
+    answers: [],
+  };
+
+  const week = getWeeklyStudyStatus([attempt], now);
+  assert.equal(week.length, 7);
+  assert.equal(week[0].short, 'T2');
+  assert.equal(week[6].short, 'CN');
+  const sat = week.find((d) => d.dateKey === '2026-11-28');
+  assert.ok(sat);
+  assert.equal(sat.isToday, true);
+  assert.equal(sat.completed, true);
 });

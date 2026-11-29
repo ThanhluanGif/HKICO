@@ -9,9 +9,12 @@ import {
   FileSpreadsheet,
   KeyRound,
   Lock,
+  Mail,
+  MessageSquare,
   Plus,
   RefreshCw,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -24,19 +27,22 @@ import {
 import {
   ExamAttempt,
   ProvisionedStudentAccount,
+  SupportMessage,
   TOPIC_LABELS,
   UserAccountDoc,
 } from '../types/exam';
 import {
   adminBatchProvisionStudentAccounts,
   adminDeleteStudentAccount,
-  adminGrantAdminRole,
   adminLoadStudentAttempts,
   adminProvisionStudentAccount,
+  adminReplySupportMessage,
   adminSetOrResetStudentPassword,
   adminUpdateStudentAccount,
 } from '../services/accountService';
 import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  DEFAULT_STUDENT_PASSWORD,
   generateStudentPassword,
   generateUniqueStudentCode,
   normalizeStudentCode,
@@ -49,17 +55,20 @@ import {
   parseSpreadsheetFile,
 } from '../utils/excelAccounts';
 import { analyzeTopicPerformance, formatDuration } from '../utils/scoring';
+import { StudentAvatar } from './StudentAvatar';
 
 interface AdminViewProps {
   adminUid: string;
   accounts: ProvisionedStudentAccount[];
   users: UserAccountDoc[];
+  supportMessages: SupportMessage[];
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
   adminUid,
   accounts,
   users,
+  supportMessages,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
@@ -77,11 +86,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // Single create form state
   const [studentCode, setStudentCode] = useState(() =>
-    generateUniqueStudentCode(new Set(accounts.map((a) => a.studentCode)), accounts.length)
+    generateUniqueStudentCode(new Set(accounts.map((a) => a.studentCode)))
   );
-  const [initialPassword, setInitialPassword] = useState(() =>
-    generateStudentPassword(8)
-  );
+  const [initialPassword, setInitialPassword] = useState(DEFAULT_STUDENT_PASSWORD);
   const [showInitialPassword, setShowInitialPassword] = useState(true);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -152,6 +159,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     loading: boolean;
   } | null>(null);
 
+  // Support chatbot inbox reply state
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replySendingId, setReplySendingId] = useState<string | null>(null);
+  const [replyErrorById, setReplyErrorById] = useState<Record<string, string>>({});
+
   const usersByProfileId = useMemo(() => {
     const map = new Map<string, UserAccountDoc>();
     for (const u of users) map.set(u.uid, u);
@@ -200,9 +212,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
     if (payload.password) {
       lines.push(`Mật khẩu đăng nhập: ${payload.password}`);
     }
-    if (payload.email) {
-      lines.push(`Hoặc đăng nhập Google bằng: ${payload.email}`);
-    }
     lines.push(`Link vào thi: ${appUrl}`);
 
     try {
@@ -245,8 +254,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setNotes('');
       const nextUsed = new Set(existingCodesSet);
       nextUsed.add(res.studentCode);
-      setStudentCode(generateUniqueStudentCode(nextUsed, nextUsed.size));
-      setInitialPassword(generateStudentPassword(8));
+      setStudentCode(generateUniqueStudentCode(nextUsed));
+      setInitialPassword(DEFAULT_STUDENT_PASSWORD);
     } finally {
       setCreating(false);
     }
@@ -304,11 +313,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     const used = new Set(existingCodesSet);
     setExcelRows((prev) =>
       prev.map((row) => {
-        const nextCode = generateUniqueStudentCode(used, used.size);
+        const nextCode = generateUniqueStudentCode(used);
         const nextPw =
           row.password && row.password.trim().length >= 4
             ? row.password
-            : generateStudentPassword(8);
+            : DEFAULT_STUDENT_PASSWORD;
         return {
           ...row,
           studentCode: nextCode,
@@ -348,7 +357,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   // --- Password Edit / Reset Handlers ---
   const openPasswordModal = (acc: ProvisionedStudentAccount) => {
     setPasswordModalAccount(acc);
-    setNextPasswordInput(generateStudentPassword(8));
+    setNextPasswordInput(DEFAULT_STUDENT_PASSWORD);
     setShowModalPassword(true);
     setPasswordModalError(null);
     setPasswordSavedValue(null);
@@ -443,6 +452,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
     [excelRows]
   );
 
+  const openSupportCount = useMemo(
+    () => supportMessages.filter((m) => m.status === 'open').length,
+    [supportMessages]
+  );
+
+  const handleSendAdminSupportReply = async (msg: SupportMessage) => {
+    const draft = (replyDrafts[msg.id] ?? '').trim();
+    if (!draft) {
+      setReplyErrorById((prev) => ({
+        ...prev,
+        [msg.id]: 'Vui lòng nhập nội dung phản hồi.',
+      }));
+      return;
+    }
+    setReplySendingId(msg.id);
+    setReplyErrorById((prev) => ({ ...prev, [msg.id]: '' }));
+    try {
+      const res = await adminReplySupportMessage(msg.id, draft);
+      if (!res.ok) {
+        setReplyErrorById((prev) => ({ ...prev, [msg.id]: res.errorVi }));
+        return;
+      }
+      setReplyDrafts((prev) => ({ ...prev, [msg.id]: '' }));
+    } finally {
+      setReplySendingId(null);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
       <header className="space-y-1">
@@ -513,7 +550,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               Cấp tài khoản học sinh mới
             </h2>
             <p className="text-xs text-slate-500">
-              Hệ thống tự động sinh Mã học sinh & Mật khẩu để học sinh đăng nhập ngay (có thể gắn thêm Email Google nếu cần).
+              Hệ thống tự động sinh Mã học sinh (dạng TE-013575) & Mật khẩu để học sinh đăng nhập ngay.
             </p>
           </div>
         </div>
@@ -591,9 +628,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setStudentCode(
-                      generateUniqueStudentCode(new Set(existingCodesSet), accounts.length)
-                    )
+                    setStudentCode(generateUniqueStudentCode(new Set(existingCodesSet)))
                   }
                   className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
                 >
@@ -634,10 +669,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
                 <button
                   type="button"
+                  onClick={() => setInitialPassword(DEFAULT_STUDENT_PASSWORD)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                >
+                  Teky@123
+                </button>
+                <button
+                  type="button"
                   onClick={() => setInitialPassword(generateStudentPassword(8))}
                   className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
                 >
-                  Tạo MK
+                  Ngẫu nhiên
                 </button>
               </div>
             </div>
@@ -684,14 +726,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 htmlFor="admin-email"
                 className="text-xs font-semibold text-slate-700 block"
               >
-                Email Google (không bắt buộc)
+                Email liên hệ (không bắt buộc)
               </label>
               <input
                 id="admin-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="hocsinh@gmail.com"
+                placeholder="lienhe@example.com"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -820,12 +862,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
             />
           </div>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Các cột hỗ trợ: <span className="font-mono text-slate-700">Mã học sinh</span> (tự sinh nếu trống/trùng),{' '}
+            Các cột hỗ trợ: <span className="font-mono text-slate-700">Mã học sinh</span> (tự sinh dạng TE-013575 nếu trống/trùng),{' '}
             <span className="font-mono text-slate-700">Họ và tên</span>,{' '}
             <span className="font-mono text-slate-700">Mật khẩu</span> (tự sinh nếu trống),{' '}
             <span className="font-mono text-slate-700">Trường học</span>,{' '}
             <span className="font-mono text-slate-700">Khối lớp</span>,{' '}
-            <span className="font-mono text-slate-700">Email Google</span>,{' '}
+            <span className="font-mono text-slate-700">Email liên hệ</span>,{' '}
             <span className="font-mono text-slate-700">Ghi chú</span>.
           </p>
         </div>
@@ -1052,18 +1094,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         {acc.studentCode}
                       </td>
                       <td className="px-4 py-3.5">
-                        <div className="font-semibold text-slate-900">
-                          {acc.fullName}
-                          {linkedUser?.role === 'admin' && (
-                            <span className="ml-2 text-xs font-bold text-blue-700">(Admin)</span>
-                          )}
+                        <div className="flex items-center gap-2.5">
+                          <StudentAvatar
+                            avatarId={linkedUser?.avatarId ?? acc.avatarId}
+                            size="sm"
+                          />
+                          <div>
+                            <div className="font-semibold text-slate-900">
+                              {acc.fullName}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {acc.grade} · {acc.school}
+                            </div>
+                            {acc.notes && (
+                              <div className="text-[11px] text-slate-400 mt-0.5">{acc.notes}</div>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-500">
-                          {acc.grade} · {acc.school}
-                        </div>
-                        {acc.notes && (
-                          <div className="text-[11px] text-slate-400 mt-0.5">{acc.notes}</div>
-                        )}
                       </td>
                       <td className="px-4 py-3.5 text-xs">
                         <div className="text-slate-800">
@@ -1164,6 +1211,147 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      {/* Support Chatbot Inbox linked with nluan5517@gmail.com */}
+      <section
+        aria-labelledby="support-inbox-heading"
+        className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-2.5">
+            <MessageSquare className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <h2 id="support-inbox-heading" className="text-base font-bold text-slate-900">
+                Tin nhắn liên hệ từ Chatbot ({supportMessages.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Liên kết trực tiếp với email {BOOTSTRAPPED_ADMIN_EMAIL}. Học sinh và phụ huynh nhắn qua Chatbot sẽ hiển thị tại đây để bạn phản hồi ngay.
+              </p>
+            </div>
+          </div>
+          <span className="font-mono text-xs font-semibold text-amber-700 whitespace-nowrap">
+            {openSupportCount} tin chưa trả lời
+          </span>
+        </div>
+
+        {supportMessages.length === 0 ? (
+          <p className="text-sm text-slate-500 py-2">
+            Chưa có tin nhắn hỗ trợ nào được gửi từ Chatbot.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {supportMessages.map((msg) => {
+              const draft = replyDrafts[msg.id] ?? '';
+              const replyErr = replyErrorById[msg.id];
+              const emailReplyHref = msg.contactEmail
+                ? `mailto:${encodeURIComponent(msg.contactEmail)}?subject=${encodeURIComponent(`Re: ${msg.subject}`)}&body=${encodeURIComponent(`Chào ${msg.studentName},\n\nPhản hồi từ Quản trị viên HKICO Blockly Arena (${BOOTSTRAPPED_ADMIN_EMAIL}):\n\n`)}`
+                : null;
+              return (
+                <article
+                  key={msg.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-bold text-blue-700">
+                          {msg.studentCode}
+                        </span>
+                        <span className="font-semibold text-slate-900">
+                          {msg.studentName}
+                        </span>
+                        {msg.contactEmail && (
+                          <span className="text-slate-500">· {msg.contactEmail}</span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold text-slate-900">{msg.subject}</h3>
+                    </div>
+
+                    <div className="flex items-center gap-2 text-xs">
+                      <span
+                        className={`font-semibold ${
+                          msg.status === 'replied'
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        {msg.status === 'replied' ? 'Đã phản hồi' : 'Chờ phản hồi'}
+                      </span>
+                      {emailReplyHref && (
+                        <a
+                          href={emailReplyHref}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                        >
+                          <Mail className="h-3 w-3" aria-hidden="true" />
+                          Trả lời Email
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-sm text-slate-800 whitespace-pre-wrap bg-white rounded-lg border border-slate-200 p-3">
+                    {msg.message}
+                  </p>
+
+                  {msg.chatTranscript && (
+                    <details className="text-xs text-slate-600">
+                      <summary className="cursor-pointer font-medium text-slate-700 hover:text-slate-900">
+                        Xem ngữ cảnh trao đổi Chatbot đính kèm
+                      </summary>
+                      <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-2.5 font-sans text-xs text-slate-600">
+                        {msg.chatTranscript}
+                      </pre>
+                    </details>
+                  )}
+
+                  {msg.adminReply && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 space-y-1">
+                      <p className="font-semibold">
+                        Đã phản hồi trên Chatbot ({msg.repliedByEmail || BOOTSTRAPPED_ADMIN_EMAIL}):
+                      </p>
+                      <p className="whitespace-pre-wrap">{msg.adminReply}</p>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    {replyErr && (
+                      <p className="text-xs font-semibold text-red-700">{replyErr}</p>
+                    )}
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        aria-label={`Phản hồi tin nhắn của ${msg.studentName}`}
+                        value={draft}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({
+                            ...prev,
+                            [msg.id]: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          msg.adminReply
+                            ? 'Cập nhật nội dung phản hồi tới Chatbot học sinh...'
+                            : 'Nhập phản hồi gửi thẳng về Chatbot của học sinh...'
+                        }
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={replySendingId === msg.id}
+                        onClick={() => void handleSendAdminSupportReply(msg)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      >
+                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                        {replySendingId === msg.id ? 'Đang gửi...' : 'Gửi phản hồi Chatbot'}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
       </section>
@@ -1276,13 +1464,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="button"
                 disabled={passwordSaving}
                 onClick={() => {
-                  const randomPw = generateStudentPassword(8);
-                  void handleSavePassword(randomPw);
+                  void handleSavePassword(DEFAULT_STUDENT_PASSWORD);
                 }}
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                Reset ngẫu nhiên ngay
+                Reset về {DEFAULT_STUDENT_PASSWORD}
               </button>
 
               <div className="flex justify-end gap-2">
@@ -1317,16 +1504,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
         >
           <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 space-y-5 shadow-xl">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
-              <div>
-                <p className="font-mono text-xs font-semibold text-blue-700">
-                  {inspectedStudent.account.studentCode}
-                </p>
-                <h2 id="inspect-student-title" className="text-lg font-bold text-slate-900">
-                  Tiến độ & Điểm yếu: {inspectedStudent.account.fullName}
-                </h2>
-                <p className="text-xs text-slate-500">
-                  {inspectedStudent.account.grade} · {inspectedStudent.account.school}
-                </p>
+              <div className="flex items-center gap-3.5">
+                <StudentAvatar
+                  avatarId={
+                    usersByProfileId.get(inspectedStudent.account.id)?.avatarId ??
+                    inspectedStudent.account.avatarId
+                  }
+                  size="lg"
+                />
+                <div>
+                  <p className="font-mono text-xs font-semibold text-blue-700">
+                    {inspectedStudent.account.studentCode}
+                  </p>
+                  <h2 id="inspect-student-title" className="text-lg font-bold text-slate-900">
+                    Hồ sơ số & Tiến độ: {inspectedStudent.account.fullName}
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {inspectedStudent.account.grade} · {inspectedStudent.account.school}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -1336,6 +1532,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3">
+                <div className="font-bold text-blue-900">Blockly</div>
+                <div className="text-slate-600 mt-0.5">
+                  Đang học · {inspectedStudent.attempts.length} lượt làm
+                </div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div className="font-bold text-slate-800">Scratch</div>
+                <div className="text-slate-500 mt-0.5">Sắp ra mắt</div>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                <div className="font-bold text-slate-800">Python</div>
+                <div className="text-slate-500 mt-0.5">Sắp ra mắt</div>
+              </div>
             </div>
 
             {inspectedStudent.loading ? (
@@ -1408,28 +1621,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                   )}
                 </div>
-
-                {inspectedStudent.account.claimedUid &&
-                  usersByProfileId.get(inspectedStudent.account.claimedUid)?.role !== 'admin' && (
-                    <div className="border-t border-slate-100 pt-3 flex items-center justify-between">
-                      <span className="text-xs text-slate-500">
-                        Cần trợ lý giáo viên cùng quản trị lớp?
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!inspectedStudent.account.claimedUid) return;
-                          void adminGrantAdminRole(
-                            inspectedStudent.account.claimedUid,
-                            inspectedStudent.account.email
-                          );
-                        }}
-                        className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                      >
-                        Nâng cấp làm Đồng quản trị (Admin)
-                      </button>
-                    </div>
-                  )}
               </div>
             )}
           </div>
@@ -1484,7 +1675,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
               <div className="space-y-1">
                 <label htmlFor="edit-email" className="text-xs font-semibold text-slate-700 block">
-                  Email Google
+                  Email liên hệ
                 </label>
                 <input
                   id="edit-email"

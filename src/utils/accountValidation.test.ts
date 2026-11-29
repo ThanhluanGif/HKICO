@@ -3,35 +3,41 @@ import assert from 'node:assert/strict';
 import {
   computeStudentProofKey,
   computeVerifierHashBase64,
+  DEFAULT_STUDENT_PASSWORD,
   generateStudentCode,
   generateStudentPassword,
   generateUniqueStudentCode,
   isBootstrappedAdminEmail,
+  normalizeAvatarId,
   normalizeEmail,
   normalizeGrade,
   normalizeStudentCode,
+  pickDefaultAvatarId,
   sanitizeReminderSettings,
   validateStudentAccountInput,
   validateStudentPassword,
 } from './accountValidation';
 
 test('normalizeStudentCode strips invalid characters and uppercases', () => {
-  assert.equal(normalizeStudentCode(' hs2026 @ a1 '), 'HS2026A1');
-  assert.equal(normalizeStudentCode('hs_01-b'), 'HS_01-B');
+  assert.equal(normalizeStudentCode(' te-013575 @ '), 'TE-013575');
+  assert.equal(normalizeStudentCode('te_01-b'), 'TE_01-B');
 });
 
-test('generateStudentCode matches blueprint code pattern', () => {
-  const code = generateStudentCode(4);
-  assert.match(code, /^[A-Z0-9_-]{4,32}$/);
-  assert.ok(code.endsWith('-005'));
+test('generateStudentCode matches TE-XXXXXX format', () => {
+  const randomCode = generateStudentCode();
+  assert.match(randomCode, /^TE-\d{6}$/);
+  assert.equal(generateStudentCode(13575), 'TE-013575');
 });
 
 test('generateUniqueStudentCode avoids collisions in existing set', () => {
-  const year = new Date().getFullYear();
-  const used = new Set([`HS${year}-001`, `HS${year}-002`]);
-  const next = generateUniqueStudentCode(used, 0);
-  assert.equal(next, `HS${year}-003`);
-  assert.equal(used.has(`HS${year}-003`), true);
+  const used = new Set(['TE-013575', 'TE-013576']);
+  const seqNext = generateUniqueStudentCode(used, 13575);
+  assert.equal(seqNext, 'TE-013577');
+  assert.equal(used.has('TE-013577'), true);
+
+  const randomNext = generateUniqueStudentCode(used);
+  assert.match(randomNext, /^TE-\d{6}$/);
+  assert.equal(used.has(randomNext), true);
 });
 
 test('generateStudentPassword and validateStudentPassword enforce bounds', () => {
@@ -43,15 +49,15 @@ test('generateStudentPassword and validateStudentPassword enforce bounds', () =>
 });
 
 test('computeStudentProofKey and computeVerifierHashBase64 produce deterministic SHA-256 digests', async () => {
-  const proof1 = await computeStudentProofKey('hs2026-001', 'Pass1234');
-  const proof2 = await computeStudentProofKey('HS2026-001', 'Pass1234');
+  const proof1 = await computeStudentProofKey('te-013575', 'Pass1234');
+  const proof2 = await computeStudentProofKey('TE-013575', 'Pass1234');
   assert.equal(proof1.length, 64);
   assert.match(proof1, /^[a-f0-9]{64}$/);
   assert.equal(proof1, proof2);
 
   const verifier1 = await computeVerifierHashBase64(proof1);
   const verifierOther = await computeVerifierHashBase64(
-    await computeStudentProofKey('HS2026-001', 'WrongPass')
+    await computeStudentProofKey('TE-013575', 'WrongPass')
   );
   assert.ok(verifier1.length >= 40);
   assert.notEqual(verifier1, verifierOther);
@@ -124,4 +130,15 @@ test('sanitizeReminderSettings clamps daily goal and ensures non-empty weekdays'
   assert.equal(sanitized.timeOfDay, '19:30');
   assert.deepEqual(sanitized.daysOfWeek, [1, 2, 3, 4, 5, 6]);
   assert.equal(sanitized.dailyQuestionGoal, 200);
+});
+
+test('DEFAULT_STUDENT_PASSWORD is Teky@123 and avatar helpers normalize safely', () => {
+  assert.equal(DEFAULT_STUDENT_PASSWORD, 'Teky@123');
+  assert.equal(validateStudentPassword(DEFAULT_STUDENT_PASSWORD).valid, true);
+  assert.equal(normalizeAvatarId('ROCKET'), 'rocket');
+  assert.equal(normalizeAvatarId('unknown_avatar'), 'owl');
+  const picked1 = pickDefaultAvatarId('TE-013575');
+  const picked2 = pickDefaultAvatarId('TE-013575');
+  assert.equal(picked1, picked2);
+  assert.equal(normalizeAvatarId(picked1), picked1);
 });

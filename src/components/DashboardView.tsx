@@ -26,6 +26,7 @@ import {
   countQuestionsDoneToday,
   formatDuration,
 } from '../utils/scoring';
+import { StudentAvatar } from './StudentAvatar';
 
 interface DashboardViewProps {
   exams: ExamPaper[];
@@ -43,6 +44,7 @@ interface DashboardViewProps {
   onStartWeakDrill: (rec: SmartRecommendation) => void;
   onOpenHistory: () => void;
   onOpenReminders: () => void;
+  onOpenProfile: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -61,6 +63,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onStartWeakDrill,
   onOpenHistory,
   onOpenReminders,
+  onOpenProfile,
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
 
@@ -197,10 +200,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Hero Summary + 4 KPI Strip */}
       <section className="space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <p className="text-xs font-medium text-slate-500">
-              {profile.name} · {profile.grade} · {profile.school}
-            </p>
+          <div className="space-y-3 max-w-2xl">
+            <div className="flex flex-wrap items-center gap-3">
+              <StudentAvatar avatarId={profile.avatarId} size="md" />
+              <div className="text-xs text-slate-600 space-y-0.5">
+                <div className="font-semibold text-slate-900">
+                  {profile.name} · {profile.grade} · {profile.school}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>Khóa học: Blockly (Đang học) · Scratch & Python (Sắp tới)</span>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenProfile}
+                    className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Mở Hồ sơ số →
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 text-balance">
               Luyện thi Olympic Tin học Quốc tế HKICO — Ngôn ngữ Blockly
             </h1>
@@ -242,7 +262,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
               {attempts.length} bài
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 truncate">
               {latestAttempt
                 ? `Gần nhất: ${latestAttempt.examTitle} (${latestAttempt.score.finalScore}/${latestAttempt.score.maxScore})`
                 : 'Chưa có bài làm'}
@@ -257,7 +277,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
               {avgAccuracy}%
             </p>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-slate-500 truncate">
               Mục tiêu: {profile.targetAward}
             </p>
           </div>
