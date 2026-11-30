@@ -34,6 +34,7 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   formatSchoolYearLabel,
   GRADE_OPTIONS,
+  isStaffRole,
   normalizeAvatarId,
   resolveCurrentGrade,
   validatePhone,
@@ -79,7 +80,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenLeaderboard,
   onOpenChatbot,
 }) => {
-  const isAdmin = profile.role === 'admin';
+  const isAdmin = isStaffRole(profile.role);
   const currentAvatar = normalizeAvatarId(profile.avatarId);
   const [name, setName] = useState(profile.name);
   const [phone, setPhone] = useState(profile.phone ?? '');

@@ -3,9 +3,12 @@ import {
   CourseSubject,
   ExamAttempt,
   ReminderSettings,
+  SUBJECT_ORDER,
+  UserRole,
 } from '../types/exam';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'nluan5517@gmail.com';
+export const SUPERADMIN_ACTOR_ID = 'SUPERADMIN';
 
 export const GRADE_OPTIONS = [
   'Lớp 2',
@@ -121,20 +124,39 @@ export function getSubjectByGrade(grade: string): CourseSubject {
   return 'blockly';
 }
 
+export function isSuperadminRole(role: UserRole | 'admin' | null | undefined): boolean {
+  return role === 'superadmin' || role === 'admin';
+}
+
+export function isStaffRole(role: UserRole | 'admin' | null | undefined): boolean {
+  return role === 'superadmin' || role === 'teacher' || role === 'admin';
+}
+
 /**
  * Resolves the exact list of HKICO courses a user is allowed to access.
- * - Admins can access all 3 courses (Scratch, Blockly, Python).
+ * - Superadmins can access all 3 courses (Scratch, Blockly, Python).
+ * - Teachers can access the subjects granted by Superadmin (defaulting to all 3 if unspecified).
  * - Students are strictly locked to their assigned classroom's subject,
  *   or (if not yet placed in a class) their admin-assigned course / grade subject.
  */
 export function getAllowedSubjectsForAccount(params: {
-  role: 'admin' | 'student';
+  role: UserRole | 'admin';
+  teacherAllowedSubjects?: readonly CourseSubject[] | null;
   classSubject?: CourseSubject | null;
   preferredSubject?: CourseSubject | null;
   grade?: string;
 }): CourseSubject[] {
-  if (params.role === 'admin') {
-    return ['scratch', 'blockly', 'python'];
+  if (isSuperadminRole(params.role)) {
+    return [...SUBJECT_ORDER];
+  }
+  if (params.role === 'teacher') {
+    if (params.teacherAllowedSubjects && params.teacherAllowedSubjects.length > 0) {
+      const normalized = Array.from(
+        new Set(params.teacherAllowedSubjects.map((s) => normalizeSubject(s)))
+      );
+      if (normalized.length > 0) return normalized;
+    }
+    return [...SUBJECT_ORDER];
   }
   if (params.classSubject) {
     return [normalizeSubject(params.classSubject)];
@@ -278,6 +300,18 @@ async function sha256Bytes(text: string): Promise<Uint8Array> {
   return new Uint8Array(digest);
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function computeEmailSha256Hex(rawEmail: string): Promise<string> {
+  const email = normalizeEmail(rawEmail);
+  const bytes = await sha256Bytes(email);
+  return bytesToHex(bytes);
+}
+
 export async function computeStudentProofKey(
   rawStudentCode: string,
   rawPassword: string
@@ -285,9 +319,7 @@ export async function computeStudentProofKey(
   const code = normalizeStudentCode(rawStudentCode);
   const password = rawPassword.trim();
   const bytes = await sha256Bytes(`HKICO_V1:${code}:${password}`);
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  return bytesToHex(bytes);
 }
 
 export async function computeVerifierHashBase64(proofKeyHex: string): Promise<string> {
@@ -378,10 +410,13 @@ export interface ClassGroupDraftInput {
   classCode: string;
   className: string;
   subject: CourseSubject;
+  teacherId?: string;
+  teacherUid?: string;
   teacherName: string;
   teacherEmail?: string;
   schedule?: string;
   description?: string;
+  chatEnabled?: boolean;
 }
 
 export interface ClassGroupValidationResult {
@@ -392,10 +427,13 @@ export interface ClassGroupValidationResult {
     classCode: string;
     className: string;
     subject: CourseSubject;
+    teacherId: string;
+    teacherUid: string;
     teacherName: string;
     teacherEmail: string;
     schedule: string;
     description: string;
+    chatEnabled: boolean;
   };
 }
 
@@ -405,6 +443,8 @@ export function validateClassGroupInput(
   const classCode = normalizeClassCode(input.classCode);
   const className = input.className.trim().slice(0, BLUEPRINT_LIMITS.classNameMaxLength);
   const subject = normalizeSubject(input.subject);
+  const teacherId = (input.teacherId ?? '').trim().slice(0, BLUEPRINT_LIMITS.idMaxLength);
+  const teacherUid = (input.teacherUid ?? '').trim().slice(0, BLUEPRINT_LIMITS.idMaxLength);
   const teacherName = input.teacherName.trim().slice(0, BLUEPRINT_LIMITS.teacherNameMaxLength);
   const teacherEmail = normalizeEmail(input.teacherEmail);
   const schedule = (input.schedule ?? '').trim().slice(0, BLUEPRINT_LIMITS.scheduleMaxLength);
@@ -434,12 +474,139 @@ export function validateClassGroupInput(
       classCode,
       className,
       subject,
+      teacherId,
+      teacherUid,
       teacherName,
       teacherEmail,
       schedule,
       description,
+      chatEnabled: input.chatEnabled ?? true,
     },
   };
+}
+
+export interface TeacherAccountDraftInput {
+  teacherCode: string;
+  email: string;
+  fullName: string;
+  phone?: string;
+  school: string;
+  allowedSubjects: CourseSubject[];
+  canCreateClasses?: boolean;
+  canManageStudents?: boolean;
+  notes?: string;
+}
+
+export interface TeacherAccountValidationResult {
+  valid: boolean;
+  errorVi?: string;
+  sanitized?: {
+    teacherCode: string;
+    email: string;
+    fullName: string;
+    phone: string;
+    school: string;
+    allowedSubjects: CourseSubject[];
+    canCreateClasses: boolean;
+    canManageStudents: boolean;
+    notes: string;
+  };
+}
+
+export function generateTeacherCode(sequenceHint?: number): string {
+  if (typeof sequenceHint === 'number' && sequenceHint >= 1) {
+    return `GV-${String(sequenceHint).padStart(4, '0')}`;
+  }
+  return `GV-${String(1000 + (randomSixDigits() % 9000))}`;
+}
+
+export function generateUniqueTeacherCode(
+  usedCodes: Set<string>,
+  startSequence = 1
+): string {
+  for (let i = startSequence; i < startSequence + 5000; i += 1) {
+    const candidate = generateTeacherCode(i);
+    if (!usedCodes.has(candidate)) {
+      usedCodes.add(candidate);
+      return candidate;
+    }
+  }
+  const fallback = generateTeacherCode();
+  usedCodes.add(fallback);
+  return fallback;
+}
+
+export function validateTeacherAccountInput(
+  input: TeacherAccountDraftInput
+): TeacherAccountValidationResult {
+  const teacherCode = normalizeStudentCode(input.teacherCode);
+  const email = normalizeEmail(input.email);
+  const phoneCheck = validatePhone(input.phone);
+  const fullName = input.fullName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength);
+  const school = input.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength);
+  const notes = (input.notes ?? '').trim().slice(0, BLUEPRINT_LIMITS.notesMaxLength);
+  const allowedSubjects = Array.from(
+    new Set((input.allowedSubjects ?? []).map((s) => normalizeSubject(s)))
+  );
+
+  if (!BLUEPRINT_LIMITS.studentCodePattern.test(teacherCode)) {
+    return {
+      valid: false,
+      errorVi:
+        'Mã giáo viên phải dài 4–32 ký tự (chữ in hoa, số, gạch ngang hoặc gạch dưới, ví dụ: GV-0001).',
+    };
+  }
+  if (!email || !email.includes('@') || !email.includes('.')) {
+    return {
+      valid: false,
+      errorVi: 'Vui lòng nhập email Google hợp lệ để giáo viên đăng nhập.',
+    };
+  }
+  if (isBootstrappedAdminEmail(email)) {
+    return {
+      valid: false,
+      errorVi: 'Email này đang là Superadmin duy nhất của hệ thống.',
+    };
+  }
+  if (!fullName) {
+    return { valid: false, errorVi: 'Vui lòng nhập họ và tên giáo viên.' };
+  }
+  if (!phoneCheck.valid) {
+    return { valid: false, errorVi: phoneCheck.errorVi };
+  }
+  if (allowedSubjects.length === 0) {
+    return {
+      valid: false,
+      errorVi: 'Vui lòng cấp ít nhất 1 môn học cho giáo viên.',
+    };
+  }
+
+  return {
+    valid: true,
+    sanitized: {
+      teacherCode,
+      email,
+      fullName,
+      phone: phoneCheck.phone,
+      school: school || 'Trung tâm HKICO Arena',
+      allowedSubjects,
+      canCreateClasses: input.canCreateClasses ?? true,
+      canManageStudents: input.canManageStudents ?? true,
+      notes,
+    },
+  };
+}
+
+export function validateChatMessageInput(rawText: string): {
+  valid: boolean;
+  text: string;
+  errorVi?: string;
+} {
+  const cleaned = rawText.trim().slice(0, 2000);
+  if (!cleaned) {
+    return { valid: false, text: '', errorVi: 'Vui lòng nhập nội dung tin nhắn.' };
+  }
+  return { valid: true, text: cleaned };
 }
 
 export interface StudentAccountDraftInput {

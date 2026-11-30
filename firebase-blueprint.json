@@ -24,7 +24,13 @@
         "teacherEmail": { "type": "string", "maxLength": 200 },
         "schedule": { "type": "string", "maxLength": 120 },
         "description": { "type": "string", "maxLength": 300 },
-        "status": { "type": "string", "enum": ["active", "archived"] },
+        "status": { "type": "string", "enum": ["pending_approval", "active", "rejected", "archived"] },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherUid": { "type": "string", "maxLength": 128 },
+        "chatEnabled": { "type": "boolean" },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
         "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -179,7 +185,9 @@
         "classCode": { "type": "string", "maxLength": 32 },
         "preferredSubject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
         "avatarId": { "type": "string", "maxLength": 32 },
-        "role": { "type": "string", "enum": ["admin", "student"] },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "teacher", "student"] },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "allowedSubjects": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "reminderSettings": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -391,7 +399,19 @@
     },
     "/support_messages/{messageId}": {
       "schema": { "$ref": "#/entities/SupportMessage" },
-      "description": "Support messages sent through the contact chatbot between students/parents and the sole Admin"
+      "description": "Support messages sent through the contact chatbot"
+    },
+    "/teacher_accounts/{teacherId}": {
+      "description": "Superadmin-provisioned teacher accounts with subject permissions and class/student flags"
+    },
+    "/teacher_invites/{emailHash}": {
+      "description": "SHA-256 email hash index authorizing Google Sign-In for active teachers"
+    },
+    "/conversations/{conversationId}": {
+      "description": "Scoped real-time messaging threads (student_teacher, class_group, teacher_superadmin, teacher_teacher, teacher_lounge)"
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "description": "Messages inside a scoped conversation thread"
     }
   }
 }

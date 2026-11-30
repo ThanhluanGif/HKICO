@@ -36,12 +36,46 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
     }
 
-    // Only nluan5517@gmail.com (verified) is permitted via Google Sign-In and is the sole Admin
-    function isAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'nluan5517@gmail.com';
+    // Single Superadmin Authority: nluan5517@gmail.com (verified Google Sign-In)
+    function isSuperadmin() {
+      return isVerifiedUser() && request.auth.token.email.lower() == 'nluan5517@gmail.com';
+    }
+
+    function teacherEmailHash() {
+      return hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower();
+    }
+
+    function hasTeacherInviteDoc() {
+      return isVerifiedUser() &&
+        request.auth.token.email.lower() != 'nluan5517@gmail.com' &&
+        exists(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash()));
+    }
+
+    function isActiveTeacher() {
+      return hasTeacherInviteDoc() &&
+        get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.status == 'active' &&
+        get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.email == request.auth.token.email.lower() &&
+        exists(/databases/$(database)/documents/teacher_accounts/$(get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId)) &&
+        get(/databases/$(database)/documents/teacher_accounts/$(get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId)).data.status == 'active';
+    }
+
+    function currentTeacherId() {
+      return get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId;
+    }
+
+    function teacherAllowedSubjects() {
+      return get(/databases/$(database)/documents/teacher_accounts/$(currentTeacherId())).data.allowedSubjects;
+    }
+
+    function isClassTeacher(classData) {
+      return isActiveTeacher() && (
+        (('teacherId' in classData) && classData.teacherId == currentTeacherId()) ||
+        classData.teacherEmail == request.auth.token.email.lower() ||
+        classData.createdByUid == request.auth.uid
+      );
     }
 
     function hasValidCodeSessionForAccount(accountId) {
@@ -76,8 +110,42 @@ service cloud.firestore {
         );
     }
 
+    function isTeacherOfStudentAccount(accData) {
+      return isActiveTeacher() && (
+        (('teacherId' in accData) && accData.teacherId == currentTeacherId()) ||
+        accData.createdByUid == request.auth.uid ||
+        (
+          'classId' in accData &&
+          accData.classId != '' &&
+          exists(/databases/$(database)/documents/classes/$(accData.classId)) &&
+          isClassTeacher(get(/databases/$(database)/documents/classes/$(accData.classId)).data)
+        )
+      );
+    }
+
+    function isTeacherOfProfile(profileId) {
+      return isActiveTeacher() && (
+        (
+          exists(/databases/$(database)/documents/users/$(profileId)) && (
+            (('teacherId' in get(/databases/$(database)/documents/users/$(profileId)).data) &&
+              get(/databases/$(database)/documents/users/$(profileId)).data.teacherId == currentTeacherId()) ||
+            (('classId' in get(/databases/$(database)/documents/users/$(profileId)).data) &&
+              get(/databases/$(database)/documents/users/$(profileId)).data.classId != '' &&
+              exists(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/users/$(profileId)).data.classId)) &&
+              isClassTeacher(get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/users/$(profileId)).data.classId)).data))
+          )
+        ) || (
+          exists(/databases/$(database)/documents/student_accounts/$(profileId)) &&
+          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(profileId)).data)
+        )
+      );
+    }
+
     function canAccessProfile(profileId) {
-      return isAdmin() || hasValidCodeSessionForAccount(profileId);
+      return isSuperadmin() ||
+        hasValidCodeSessionForAccount(profileId) ||
+        (isVerifiedUser() && request.auth.uid == profileId) ||
+        isTeacherOfProfile(profileId);
     }
 
     function isActiveUser(profileId) {
@@ -85,8 +153,26 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/users/$(profileId)) &&
         get(/databases/$(database)/documents/users/$(profileId)).data.status == 'active'
       ) && (
-        isAdmin() || hasValidCodeSessionForAccount(profileId)
+        isSuperadmin() ||
+        hasValidCodeSessionForAccount(profileId) ||
+        (isActiveTeacher() && request.auth.uid == profileId)
       );
+    }
+
+    function currentActorId() {
+      return isSuperadmin()
+        ? 'SUPERADMIN'
+        : isActiveTeacher()
+          ? currentTeacherId()
+          : get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId;
+    }
+
+    function currentActorRole() {
+      return isSuperadmin()
+        ? 'superadmin'
+        : isActiveTeacher()
+          ? 'teacher'
+          : 'student';
     }
 
     function matchesVerifierHash(proofKey, storedVerifierHash) {
@@ -99,24 +185,80 @@ service cloud.firestore {
     }
 
     // --- Validation Blueprints ---
+    function isValidTeacherAccount(data, teacherId) {
+      return data.keys().hasAll([
+          'id', 'teacherCode', 'email', 'emailHash', 'fullName', 'school',
+          'allowedSubjects', 'canCreateClasses', 'canManageStudents', 'status',
+          'notes', 'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'teacherCode', 'email', 'emailHash', 'fullName', 'phone', 'school',
+          'allowedSubjects', 'canCreateClasses', 'canManageStudents', 'status',
+          'notes', 'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == teacherId && isValidId(data.id) &&
+        isValidCode(data.teacherCode) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.emailHash is string && data.emailHash.size() == 64 && data.emailHash.matches('^[a-f0-9]{64}$') &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+        data.school is string && data.school.size() >= 1 && data.school.size() <= 160 &&
+        data.allowedSubjects is list && data.allowedSubjects.size() >= 1 && data.allowedSubjects.size() <= 3 &&
+        data.canCreateClasses is bool &&
+        data.canManageStudents is bool &&
+        data.status in ['active', 'suspended'] &&
+        data.notes is string && data.notes.size() <= 300 &&
+        (data.claimedUid == null || isValidId(data.claimedUid)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherInvite(data, emailHash) {
+      return data.keys().hasAll([
+          'emailHash', 'email', 'teacherId', 'status', 'allowedSubjects',
+          'claimedUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'emailHash', 'email', 'teacherId', 'status', 'allowedSubjects',
+          'claimedUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.emailHash == emailHash && emailHash.matches('^[a-f0-9]{64}$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        isValidId(data.teacherId) &&
+        data.status in ['active', 'suspended'] &&
+        data.allowedSubjects is list && data.allowedSubjects.size() >= 1 && data.allowedSubjects.size() <= 3 &&
+        (data.claimedUid == null || isValidId(data.claimedUid)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidClassGroup(data, classId) {
       return data.keys().hasAll([
           'id', 'classCode', 'className', 'subject', 'teacherName', 'teacherEmail',
           'schedule', 'description', 'status', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'classCode', 'className', 'subject', 'teacherName', 'teacherEmail',
-          'schedule', 'description', 'status', 'createdByUid', 'createdAt', 'updatedAt'
+          'id', 'classCode', 'className', 'subject', 'teacherId', 'teacherUid',
+          'teacherName', 'teacherEmail', 'schedule', 'description', 'status',
+          'chatEnabled', 'approvedByUid', 'approvedAt', 'rejectionReason',
+          'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id == classId && isValidClassCode(data.id) &&
         data.classCode == classId && isValidClassCode(data.classCode) &&
         data.className is string && data.className.size() >= 1 && data.className.size() <= 120 &&
         data.subject is string && data.subject in ['scratch', 'blockly', 'python'] &&
+        (!('teacherId' in data) || (data.teacherId is string && data.teacherId.size() <= 128)) &&
+        (!('teacherUid' in data) || (data.teacherUid is string && data.teacherUid.size() <= 128)) &&
         data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120 &&
         data.teacherEmail is string && data.teacherEmail.size() <= 200 &&
         data.schedule is string && data.schedule.size() <= 120 &&
         data.description is string && data.description.size() <= 300 &&
-        data.status in ['active', 'archived'] &&
+        data.status in ['pending_approval', 'active', 'rejected', 'archived'] &&
+        (!('chatEnabled' in data) || data.chatEnabled is bool) &&
+        (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128)) &&
+        (!('approvedAt' in data) || data.approvedAt == null || data.approvedAt is timestamp) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
         isValidId(data.createdByUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -151,7 +293,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'studentCode', 'email', 'phone', 'fullName', 'school', 'grade', 'gradeBaseYear',
-          'targetAward', 'notes', 'classId', 'classCode', 'preferredSubject',
+          'targetAward', 'notes', 'classId', 'classCode', 'teacherId', 'preferredSubject',
           'avatarId', 'status', 'credentialVersion', 'hasPassword',
           'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
@@ -160,6 +302,7 @@ service cloud.firestore {
         (!('avatarId' in data) || (data.avatarId is string && data.avatarId.size() <= 32)) &&
         (!('classId' in data) || (data.classId is string && (data.classId == '' || isValidClassCode(data.classId)))) &&
         (!('classCode' in data) || (data.classCode is string && (data.classCode == '' || isValidClassCode(data.classCode)))) &&
+        (!('teacherId' in data) || (data.teacherId is string && data.teacherId.size() <= 128)) &&
         (!('preferredSubject' in data) || (data.preferredSubject is string && data.preferredSubject in ['scratch', 'blockly', 'python'])) &&
         data.id == accountId && isValidId(data.id) &&
         isValidCode(data.studentCode) &&
@@ -254,16 +397,18 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'email', 'phone', 'displayName', 'school', 'grade', 'gradeBaseYear', 'targetAward',
-          'studentCode', 'accountId', 'classId', 'classCode', 'preferredSubject',
-          'avatarId', 'role', 'status', 'reminderSettings',
+          'studentCode', 'accountId', 'teacherId', 'classId', 'classCode', 'preferredSubject',
+          'allowedSubjects', 'avatarId', 'role', 'status', 'reminderSettings',
           'createdAt', 'updatedAt'
         ]) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
         (!('gradeBaseYear' in data) || (data.gradeBaseYear is number && data.gradeBaseYear >= 2000 && data.gradeBaseYear <= 2100)) &&
         (!('avatarId' in data) || (data.avatarId is string && data.avatarId.size() <= 32)) &&
+        (!('teacherId' in data) || (data.teacherId is string && data.teacherId.size() <= 128)) &&
         (!('classId' in data) || (data.classId is string && (data.classId == '' || isValidClassCode(data.classId)))) &&
         (!('classCode' in data) || (data.classCode is string && (data.classCode == '' || isValidClassCode(data.classCode)))) &&
         (!('preferredSubject' in data) || (data.preferredSubject is string && data.preferredSubject in ['scratch', 'blockly', 'python'])) &&
+        (!('allowedSubjects' in data) || (data.allowedSubjects is list && data.allowedSubjects.size() <= 3)) &&
         data.uid == profileId && isValidId(data.uid) &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
@@ -272,7 +417,7 @@ service cloud.firestore {
         data.targetAward is string && data.targetAward.size() <= 120 &&
         data.studentCode is string && data.studentCode.size() <= 32 &&
         data.accountId is string && data.accountId.size() <= 128 &&
-        data.role in ['admin', 'student'] &&
+        data.role in ['superadmin', 'admin', 'teacher', 'student'] &&
         data.status in ['active', 'suspended'] &&
         isValidReminderSettings(data.reminderSettings) &&
         data.createdAt is timestamp &&
@@ -396,110 +541,392 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidConversation(data, convId) {
+      return data.keys().hasAll([
+          'id', 'type', 'title', 'classId', 'subject', 'participantIds',
+          'participantLabels', 'lastMessageText', 'lastMessageAt',
+          'lastSenderId', 'lastSenderName', 'lastReadAtByParticipant',
+          'requestCategory', 'requestStatus', 'createdByActorId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'title', 'classId', 'subject', 'participantIds',
+          'participantLabels', 'lastMessageText', 'lastMessageAt',
+          'lastSenderId', 'lastSenderName', 'lastReadAtByParticipant',
+          'requestCategory', 'requestStatus', 'createdByActorId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == convId && isValidId(data.id) &&
+        data.type in ['student_teacher', 'class_group', 'teacher_superadmin', 'teacher_teacher', 'teacher_lounge'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.classId is string && (data.classId == '' || isValidClassCode(data.classId)) &&
+        data.subject is string && data.subject in ['', 'scratch', 'blockly', 'python'] &&
+        data.participantIds is list && data.participantIds.size() <= 150 &&
+        data.participantLabels is map &&
+        data.lastMessageText is string && data.lastMessageText.size() <= 2000 &&
+        (data.lastMessageAt == null || data.lastMessageAt is timestamp) &&
+        data.lastSenderId is string && data.lastSenderId.size() <= 128 &&
+        data.lastSenderName is string && data.lastSenderName.size() <= 120 &&
+        data.lastReadAtByParticipant is map &&
+        data.requestCategory in ['', 'subject_access', 'class_approval', 'student_quota', 'general'] &&
+        data.requestStatus in ['', 'pending', 'approved', 'resolved', 'rejected'] &&
+        isValidId(data.createdByActorId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, msgId, convId) {
+      return data.keys().hasAll([
+          'id', 'conversationId', 'senderId', 'senderRole', 'senderName',
+          'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'conversationId', 'senderId', 'senderRole', 'senderName',
+          'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId', 'createdAt'
+        ]) &&
+        data.id == msgId && isValidId(data.id) &&
+        data.conversationId == convId && isValidId(data.conversationId) &&
+        isValidId(data.senderId) &&
+        data.senderRole in ['superadmin', 'teacher', 'student'] &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.attachmentType in ['', 'question', 'permission_request'] &&
+        data.attachmentLabel is string && data.attachmentLabel.size() <= 200 &&
+        data.attachmentQuestionId is string && data.attachmentQuestionId.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function canAccessConversation(convData) {
+      return isSuperadmin() ||
+        (convData.type == 'teacher_lounge' && isActiveTeacher()) ||
+        (
+          convData.type == 'class_group' &&
+          convData.classId != '' &&
+          exists(/databases/$(database)/documents/classes/$(convData.classId)) &&
+          (
+            isClassTeacher(get(/databases/$(database)/documents/classes/$(convData.classId)).data) ||
+            (
+              get(/databases/$(database)/documents/classes/$(convData.classId)).data.status == 'active' &&
+              isMemberOfClass(convData.classId)
+            )
+          )
+        ) ||
+        (
+          convData.type in ['student_teacher', 'teacher_superadmin', 'teacher_teacher'] &&
+          (isActiveTeacher() || hasAnyValidCodeSession()) &&
+          currentActorId() in convData.participantIds
+        );
+    }
+
     // --- Collection Rules ---
     match /admins/{uid} {
       allow read, write: if false;
     }
 
-    match /classes/{classId} {
-      allow get: if isValidClassCode(classId) && (isAdmin() || isMemberOfClass(classId));
-      allow list: if isAdmin();
+    match /teacher_invites/{emailHash} {
+      allow get: if emailHash.matches('^[a-f0-9]{64}$') && (
+        isSuperadmin() ||
+        (isVerifiedUser() && teacherEmailHash() == emailHash)
+      );
+      allow list: if isSuperadmin();
+      allow create: if emailHash.matches('^[a-f0-9]{64}$') &&
+        isSuperadmin() &&
+        isValidTeacherInvite(incoming(), emailHash) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if emailHash.matches('^[a-f0-9]{64}$') &&
+        isValidTeacherInvite(incoming(), emailHash) &&
+        incoming().emailHash == existing().emailHash &&
+        incoming().email == existing().email &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isVerifiedUser() &&
+            teacherEmailHash() == emailHash &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
+            incoming().claimedUid == request.auth.uid
+          )
+        );
+      allow delete: if emailHash.matches('^[a-f0-9]{64}$') && isSuperadmin();
+    }
 
-      allow create: if isValidClassCode(classId) &&
-        isAdmin() &&
-        isValidClassGroup(incoming(), classId) &&
+    match /teacher_accounts/{teacherId} {
+      allow get: if isValidId(teacherId) && (
+        isSuperadmin() ||
+        isActiveTeacher() ||
+        (hasTeacherInviteDoc() && get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId == teacherId)
+      );
+      allow list: if isSuperadmin() || isActiveTeacher();
+      allow create: if isValidId(teacherId) &&
+        isSuperadmin() &&
+        isValidTeacherAccount(incoming(), teacherId) &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
+      allow update: if isValidId(teacherId) &&
+        isValidTeacherAccount(incoming(), teacherId) &&
+        incoming().id == existing().id &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            hasTeacherInviteDoc() &&
+            get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId == teacherId &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimedUid', 'updatedAt']) &&
+            incoming().claimedUid == request.auth.uid
+          )
+        );
+      allow delete: if isValidId(teacherId) && isSuperadmin();
+    }
+
+    match /classes/{classId} {
+      allow get: if isValidClassCode(classId) && (
+        isSuperadmin() ||
+        isClassTeacher(existing()) ||
+        (existing().status == 'active' && isMemberOfClass(classId))
+      );
+      allow list: if isSuperadmin() || (
+        isActiveTeacher() && (
+          (('teacherId' in resource.data) && resource.data.teacherId == currentTeacherId()) ||
+          resource.data.teacherEmail == request.auth.token.email.lower() ||
+          resource.data.createdByUid == request.auth.uid
+        )
+      );
+
+      allow create: if isValidClassCode(classId) &&
+        isValidClassGroup(incoming(), classId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            currentTeacherAccount().canCreateClasses == true &&
+            incoming().status == 'pending_approval' &&
+            incoming().teacherId == currentTeacherId() &&
+            incoming().teacherEmail == request.auth.token.email.lower() &&
+            incoming().subject in teacherAllowedSubjects()
+          )
+        );
 
       allow update: if isValidClassCode(classId) &&
-        isAdmin() &&
         isValidClassGroup(incoming(), classId) &&
         incoming().id == existing().id &&
         incoming().classCode == existing().classCode &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isClassTeacher(existing()) &&
+            incoming().subject == existing().subject &&
+            incoming().teacherEmail == existing().teacherEmail &&
+            (
+              (
+                incoming().status == existing().status &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'className', 'schedule', 'description', 'chatEnabled', 'teacherUid', 'updatedAt'
+                ])
+              ) ||
+              (
+                existing().status == 'rejected' &&
+                incoming().status == 'pending_approval' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'className', 'schedule', 'description', 'status', 'rejectionReason', 'chatEnabled', 'teacherUid', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
 
-      allow delete: if isValidClassCode(classId) && isAdmin();
+      allow delete: if isValidClassCode(classId) && (
+        isSuperadmin() ||
+        (isClassTeacher(existing()) && existing().status in ['pending_approval', 'rejected'])
+      );
 
       match /members/{accountId} {
         allow get: if isValidClassCode(classId) &&
           isValidId(accountId) &&
           exists(/databases/$(database)/documents/classes/$(classId)) &&
-          (isAdmin() || isMemberOfClass(classId));
+          (
+            isSuperadmin() ||
+            isClassTeacher(get(/databases/$(database)/documents/classes/$(classId)).data) ||
+            isMemberOfClass(classId)
+          );
 
         allow list: if isValidClassCode(classId) &&
           resource.data.classId == classId &&
-          (isAdmin() || isMemberOfClass(classId));
+          (
+            isSuperadmin() ||
+            isClassTeacher(get(/databases/$(database)/documents/classes/$(classId)).data) ||
+            isMemberOfClass(classId)
+          );
 
         allow create, update: if isValidClassCode(classId) &&
           isValidId(accountId) &&
-          isAdmin() &&
           isValidClassMember(incoming(), classId, accountId) &&
           incoming().joinedAt == request.time &&
-          existsAfter(/databases/$(database)/documents/classes/$(classId));
+          existsAfter(/databases/$(database)/documents/classes/$(classId)) && (
+            isSuperadmin() ||
+            (
+              isActiveTeacher() &&
+              currentTeacherAccount().canManageStudents == true &&
+              getAfter(/databases/$(database)/documents/classes/$(classId)).data.status == 'active' &&
+              isClassTeacher(getAfter(/databases/$(database)/documents/classes/$(classId)).data)
+            )
+          );
 
-        allow delete: if isValidClassCode(classId) && isValidId(accountId) && isAdmin();
+        allow delete: if isValidClassCode(classId) &&
+          isValidId(accountId) && (
+            isSuperadmin() ||
+            isClassTeacher(get(/databases/$(database)/documents/classes/$(classId)).data)
+          );
       }
     }
 
     match /student_accounts/{accountId} {
-      allow get: if isValidId(accountId) && (hasValidCodeSessionForAccount(accountId) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(accountId) && (
+        hasValidCodeSessionForAccount(accountId) ||
+        isSuperadmin() ||
+        isTeacherOfStudentAccount(existing())
+      );
+      allow list: if isSuperadmin() || (
+        isActiveTeacher() && (
+          (('teacherId' in resource.data) && resource.data.teacherId == currentTeacherId()) ||
+          resource.data.createdByUid == request.auth.uid
+        )
+      );
 
       allow create: if isValidId(accountId) &&
         isValidStudentAccount(incoming(), accountId) &&
-        isAdmin() &&
         incoming().createdByUid == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            currentTeacherAccount().canManageStudents == true &&
+            incoming().teacherId == currentTeacherId() &&
+            ('classId' in incoming()) &&
+            incoming().classId != '' &&
+            exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
+            get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'active' &&
+            isClassTeacher(get(/databases/$(database)/documents/classes/$(incoming().classId)).data)
+          )
+        );
 
       allow update: if isValidId(accountId) &&
         isValidStudentAccount(incoming(), accountId) &&
-        isAdmin() &&
         incoming().id == existing().id &&
         incoming().createdByUid == existing().createdByUid &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            currentTeacherAccount().canManageStudents == true &&
+            isTeacherOfStudentAccount(existing()) &&
+            (
+              !('classId' in incoming()) ||
+              incoming().classId == '' ||
+              (
+                exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
+                get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'active' &&
+                isClassTeacher(get(/databases/$(database)/documents/classes/$(incoming().classId)).data)
+              )
+            )
+          )
+        );
 
-      allow delete: if isValidId(accountId) && isAdmin();
+      allow delete: if isValidId(accountId) && (
+        isSuperadmin() ||
+        (isActiveTeacher() && currentTeacherAccount().canManageStudents == true && isTeacherOfStudentAccount(existing()))
+      );
     }
 
     match /account_codes/{code} {
       allow get: if isValidCode(code) && isSignedIn();
-      allow list: if isAdmin();
+      allow list: if isSuperadmin();
       allow create: if isValidCode(code) &&
         isValidAccountCodeLookup(incoming(), code) &&
-        isAdmin() &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId));
+        existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            currentTeacherAccount().canManageStudents == true &&
+            isTeacherOfStudentAccount(getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data)
+          )
+        );
 
       allow update: if isValidCode(code) &&
         isValidAccountCodeLookup(incoming(), code) &&
-        isAdmin() &&
         incoming().code == existing().code &&
         incoming().accountId == existing().accountId &&
         incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            currentTeacherAccount().canManageStudents == true &&
+            exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
+            isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
+          )
+        );
 
-      allow delete: if isValidCode(code) && isAdmin();
+      allow delete: if isValidCode(code) && (
+        isSuperadmin() ||
+        (
+          isActiveTeacher() &&
+          currentTeacherAccount().canManageStudents == true &&
+          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
+          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
+        )
+      );
     }
 
     match /student_credentials/{code} {
-      allow get, list: if isAdmin();
+      allow get: if isValidCode(code) && (
+        isSuperadmin() ||
+        (
+          isActiveTeacher() &&
+          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
+          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
+        )
+      );
+      allow list: if isSuperadmin();
       allow create, update: if isValidCode(code) &&
         isValidStudentCredential(incoming(), code) &&
-        isAdmin() &&
         incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time;
-      allow delete: if isValidCode(code) && isAdmin();
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            currentTeacherAccount().canManageStudents == true &&
+            existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
+            isTeacherOfStudentAccount(getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data)
+          )
+        );
+      allow delete: if isValidCode(code) && (
+        isSuperadmin() ||
+        (
+          isActiveTeacher() &&
+          currentTeacherAccount().canManageStudents == true &&
+          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
+          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
+        )
+      );
     }
 
     match /student_sessions/{authUid} {
-      allow get: if isValidId(authUid) && ((isSignedIn() && request.auth.uid == authUid) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(authUid) && ((isSignedIn() && request.auth.uid == authUid) || isSuperadmin());
+      allow list: if isSuperadmin();
       allow create: if isValidId(authUid) &&
         isSignedIn() &&
         request.auth.uid == authUid &&
@@ -534,17 +961,29 @@ service cloud.firestore {
           get(/databases/$(database)/documents/student_credentials/$(incoming().studentCode)).data.verifierHash
         );
 
-      allow delete: if isValidId(authUid) && ((isSignedIn() && request.auth.uid == authUid) || isAdmin());
+      allow delete: if isValidId(authUid) && ((isSignedIn() && request.auth.uid == authUid) || isSuperadmin());
     }
 
     match /users/{profileId} {
       allow get: if isValidId(profileId) && canAccessProfile(profileId);
-      allow list: if isAdmin();
+      allow list: if isSuperadmin() || (
+        isActiveTeacher() && (
+          ('teacherId' in resource.data) && resource.data.teacherId == currentTeacherId()
+        )
+      );
       allow create: if isValidId(profileId) &&
         isValidUserProfile(incoming(), profileId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            profileId == request.auth.uid &&
+            incoming().role == 'teacher' &&
+            incoming().status == 'active' &&
+            incoming().accountId == currentTeacherId() &&
+            incoming().email == request.auth.token.email.lower()
+          ) ||
           (
             hasValidCodeSessionForAccount(profileId) &&
             incoming().role == 'student' &&
@@ -578,7 +1017,32 @@ service cloud.firestore {
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            profileId == request.auth.uid &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().email == existing().email &&
+            incoming().accountId == existing().accountId &&
+            incoming().studentCode == existing().studentCode &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'school', 'grade', 'targetAward', 'preferredSubject', 'avatarId', 'reminderSettings', 'updatedAt'
+            ])
+          ) ||
+          (
+            isActiveTeacher() &&
+            isTeacherOfProfile(profileId) &&
+            existing().role == 'student' &&
+            incoming().role == 'student' &&
+            incoming().email == existing().email &&
+            incoming().accountId == existing().accountId &&
+            incoming().studentCode == existing().studentCode &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'phone', 'school', 'grade', 'gradeBaseYear', 'targetAward',
+              'classId', 'classCode', 'teacherId', 'preferredSubject', 'status', 'updatedAt'
+            ])
+          ) ||
           (
             hasValidCodeSessionForAccount(profileId) &&
             existing().status == 'active' &&
@@ -594,7 +1058,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isValidId(profileId) && isAdmin();
+      allow delete: if isValidId(profileId) && isSuperadmin();
 
       match /attempts/{attemptId} {
         allow get: if isValidId(profileId) && isValidId(attemptId) && canAccessProfile(profileId);
@@ -602,11 +1066,15 @@ service cloud.firestore {
         allow create: if isValidId(profileId) && isValidId(attemptId) &&
           isValidAttempt(incoming(), attemptId, profileId) &&
           incoming().createdAt == request.time && (
-            isAdmin() ||
+            isSuperadmin() ||
             isActiveUser(profileId)
           );
-        allow update: if isValidId(profileId) && isValidId(attemptId) && isValidAttempt(incoming(), attemptId, profileId) && isAdmin();
-        allow delete: if isValidId(profileId) && isValidId(attemptId) && canAccessProfile(profileId);
+        allow update: if isValidId(profileId) && isValidId(attemptId) && isValidAttempt(incoming(), attemptId, profileId) && isSuperadmin();
+        allow delete: if isValidId(profileId) && isValidId(attemptId) && (
+          isSuperadmin() ||
+          hasValidCodeSessionForAccount(profileId) ||
+          (isActiveTeacher() && request.auth.uid == profileId)
+        );
       }
 
       match /active_session/{sessionId} {
@@ -615,39 +1083,45 @@ service cloud.firestore {
         allow create: if isValidId(profileId) && isValidId(sessionId) &&
           isValidActiveSession(incoming(), sessionId, profileId) &&
           incoming().updatedAt == request.time && (
-            isAdmin() ||
+            isSuperadmin() ||
             isActiveUser(profileId)
           );
         allow update: if isValidId(profileId) && isValidId(sessionId) &&
           isValidActiveSession(incoming(), sessionId, profileId) &&
           incoming().userId == existing().userId &&
           incoming().updatedAt == request.time && (
-            isAdmin() ||
+            isSuperadmin() ||
             isActiveUser(profileId)
           );
-        allow delete: if isValidId(profileId) && isValidId(sessionId) && canAccessProfile(profileId);
+        allow delete: if isValidId(profileId) && isValidId(sessionId) && (
+          isSuperadmin() ||
+          hasValidCodeSessionForAccount(profileId) ||
+          (isActiveTeacher() && request.auth.uid == profileId)
+        );
       }
     }
 
     match /leaderboard/{entryId} {
-      allow get: if isValidId(entryId) && (isAdmin() || hasAnyValidCodeSession());
-      allow list: if isAdmin() || hasAnyValidCodeSession();
+      allow get: if isValidId(entryId) && (isSuperadmin() || isActiveTeacher() || hasAnyValidCodeSession());
+      allow list: if isSuperadmin() || isActiveTeacher() || hasAnyValidCodeSession();
       allow create: if isValidId(entryId) &&
         isValidLeaderboardEntry(incoming(), entryId) &&
         incoming().createdAt == request.time && (
-          isAdmin() ||
+          isSuperadmin() ||
+          (isActiveTeacher() && incoming().userId == request.auth.uid) ||
           (hasValidCodeSessionForAccount(incoming().userId) && isActiveUser(incoming().userId))
         );
       allow update: if false;
       allow delete: if isValidId(entryId) && (
-        isAdmin() ||
-        hasValidCodeSessionForAccount(existing().userId)
+        isSuperadmin() ||
+        hasValidCodeSessionForAccount(existing().userId) ||
+        (isActiveTeacher() && existing().userId == request.auth.uid)
       );
     }
 
     match /support_messages/{messageId} {
       allow get: if isValidId(messageId) && canAccessProfile(existing().profileId);
-      allow list: if isAdmin() || hasValidCodeSessionForAccount(existing().profileId);
+      allow list: if isSuperadmin() || hasValidCodeSessionForAccount(existing().profileId);
       allow create: if isValidId(messageId) &&
         isValidSupportMessage(incoming(), messageId) &&
         incoming().status == 'open' &&
@@ -656,11 +1130,11 @@ service cloud.firestore {
         incoming().repliedAt == null &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          isAdmin() ||
+          isSuperadmin() ||
           (hasValidCodeSessionForAccount(incoming().profileId) && isActiveUser(incoming().profileId))
         );
       allow update: if isValidId(messageId) &&
-        isAdmin() &&
+        isSuperadmin() &&
         isValidSupportMessage(incoming(), messageId) &&
         incoming().id == existing().id &&
         incoming().profileId == existing().profileId &&
@@ -674,7 +1148,90 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().repliedByEmail == 'nluan5517@gmail.com' &&
         incoming().repliedAt == request.time;
-      allow delete: if isValidId(messageId) && isAdmin();
+      allow delete: if isValidId(messageId) && isSuperadmin();
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && canAccessConversation(existing());
+      allow list: if isSuperadmin() || (
+        (isActiveTeacher() || hasAnyValidCodeSession()) && (
+          (resource.data.type == 'teacher_lounge' && isActiveTeacher()) ||
+          (
+            resource.data.type == 'class_group' &&
+            resource.data.classId != '' &&
+            exists(/databases/$(database)/documents/classes/$(resource.data.classId)) && (
+              isClassTeacher(get(/databases/$(database)/documents/classes/$(resource.data.classId)).data) ||
+              (
+                get(/databases/$(database)/documents/classes/$(resource.data.classId)).data.status == 'active' &&
+                isMemberOfClass(resource.data.classId)
+              )
+            )
+          ) ||
+          currentActorId() in resource.data.participantIds
+        )
+      );
+
+      allow create: if isValidId(conversationId) &&
+        isValidConversation(incoming(), conversationId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            (isActiveTeacher() || hasAnyValidCodeSession()) &&
+            canAccessConversation(incoming()) &&
+            incoming().createdByActorId == currentActorId() &&
+            incoming().requestStatus in ['', 'pending']
+          )
+        );
+
+      allow update: if isValidId(conversationId) &&
+        isValidConversation(incoming(), conversationId) &&
+        incoming().id == existing().id &&
+        incoming().type == existing().type &&
+        incoming().classId == existing().classId &&
+        incoming().createdByActorId == existing().createdByActorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            canAccessConversation(existing()) &&
+            incoming().participantIds == existing().participantIds &&
+            (
+              incoming().requestStatus == existing().requestStatus ||
+              (existing().type == 'teacher_superadmin' && isActiveTeacher() && incoming().requestStatus == 'pending')
+            )
+          )
+        );
+
+      allow delete: if isValidId(conversationId) && isSuperadmin();
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) &&
+          isValidId(messageId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
+
+        allow list: if isValidId(conversationId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
+
+        allow create: if isValidId(conversationId) &&
+          isValidId(messageId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
+          isValidChatMessage(incoming(), messageId, conversationId) &&
+          incoming().senderId == currentActorId() &&
+          incoming().senderRole == currentActorRole() &&
+          incoming().createdAt == request.time && (
+            get(/databases/$(database)/documents/conversations/$(conversationId)).data.type != 'class_group' ||
+            currentActorRole() != 'student' ||
+            !('chatEnabled' in get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/conversations/$(conversationId)).data.classId)).data) ||
+            get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/conversations/$(conversationId)).data.classId)).data.chatEnabled == true
+          );
+
+        allow update: if false;
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isSuperadmin();
+      }
     }
   }
 }

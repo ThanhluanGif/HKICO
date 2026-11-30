@@ -21,6 +21,7 @@ import {
   AccountStatus,
   ActiveExamSession,
   AvatarId,
+  ClassApprovalStatus,
   ClassGroup,
   ClassMember,
   CourseSubject,
@@ -30,13 +31,16 @@ import {
   ReminderSettings,
   SupportChatTurn,
   SupportMessage,
+  TeacherAccount,
   UserAccountDoc,
+  UserRole,
 } from '../types/exam';
 import {
   BLUEPRINT_LIMITS,
   buildFirestoreAttemptFields,
   buildFirestoreSessionFields,
   ClassGroupDraftInput,
+  computeEmailSha256Hex,
   computeStudentProofKey,
   computeVerifierHashBase64,
   DEFAULT_STUDENT_PASSWORD,
@@ -53,9 +57,11 @@ import {
   sanitizeId,
   sanitizeReminderSettings,
   StudentAccountDraftInput,
+  TeacherAccountDraftInput,
   validateClassGroupInput,
   validateStudentAccountInput,
   validateStudentPassword,
+  validateTeacherAccountInput,
 } from '../utils/accountValidation';
 import { generateLocalTutorReply } from '../utils/localTutorEngine';
 import { getSubjectByExamId } from '../utils/scoring';
@@ -77,6 +83,42 @@ function timestampToIso(value: unknown): string {
   return new Date().toISOString();
 }
 
+function normalizeClassApprovalStatus(raw: unknown): ClassApprovalStatus {
+  if (raw === 'pending_approval' || raw === 'rejected' || raw === 'archived') {
+    return raw;
+  }
+  return 'active';
+}
+
+function mapTeacherAccount(
+  id: string,
+  data: Record<string, unknown>
+): TeacherAccount {
+  const rawSubjects = Array.isArray(data.allowedSubjects)
+    ? data.allowedSubjects.map((s) => normalizeSubject(s))
+    : ['scratch', 'blockly', 'python'];
+  const allowedSubjects = Array.from(new Set(rawSubjects)) as CourseSubject[];
+  return {
+    id,
+    teacherCode: String(data.teacherCode ?? ''),
+    email: normalizeEmail(String(data.email ?? '')),
+    emailHash: String(data.emailHash ?? ''),
+    fullName: String(data.fullName ?? ''),
+    phone: normalizePhone(typeof data.phone === 'string' ? data.phone : ''),
+    school: String(data.school ?? 'Trung tâm HKICO Arena'),
+    allowedSubjects:
+      allowedSubjects.length > 0 ? allowedSubjects : ['scratch', 'blockly', 'python'],
+    canCreateClasses: data.canCreateClasses !== false,
+    canManageStudents: data.canManageStudents !== false,
+    status: data.status === 'suspended' ? 'suspended' : 'active',
+    notes: String(data.notes ?? ''),
+    claimedUid: typeof data.claimedUid === 'string' ? data.claimedUid : null,
+    createdByUid: String(data.createdByUid ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
 function mapClassGroup(id: string, data: Record<string, unknown>): ClassGroup {
   const classCode = normalizeClassCode(String(data.classCode ?? id)) || id;
   return {
@@ -84,11 +126,19 @@ function mapClassGroup(id: string, data: Record<string, unknown>): ClassGroup {
     classCode,
     className: String(data.className ?? ''),
     subject: normalizeSubject(data.subject),
+    teacherId: typeof data.teacherId === 'string' ? data.teacherId : '',
+    teacherUid: typeof data.teacherUid === 'string' ? data.teacherUid : '',
     teacherName: String(data.teacherName ?? ''),
-    teacherEmail: String(data.teacherEmail ?? ''),
+    teacherEmail: normalizeEmail(String(data.teacherEmail ?? '')),
     schedule: String(data.schedule ?? ''),
     description: String(data.description ?? ''),
-    status: data.status === 'archived' ? 'archived' : 'active',
+    status: normalizeClassApprovalStatus(data.status),
+    chatEnabled: data.chatEnabled !== false,
+    approvedByUid:
+      typeof data.approvedByUid === 'string' ? data.approvedByUid : '',
+    approvedAt: data.approvedAt ? timestampToIso(data.approvedAt) : null,
+    rejectionReason:
+      typeof data.rejectionReason === 'string' ? data.rejectionReason : '',
     createdByUid: String(data.createdByUid ?? ''),
     createdAt: timestampToIso(data.createdAt),
     updatedAt: timestampToIso(data.updatedAt),
@@ -140,6 +190,7 @@ function mapStudentAccount(
     notes: String(data.notes ?? ''),
     classId: rawClassId,
     classCode: rawClassCode,
+    teacherId: typeof data.teacherId === 'string' ? data.teacherId : '',
     preferredSubject: data.preferredSubject
       ? normalizeSubject(data.preferredSubject)
       : getSubjectByGrade(grade),
@@ -157,6 +208,12 @@ function mapStudentAccount(
   };
 }
 
+function normalizeUserRole(raw: unknown): UserRole {
+  if (raw === 'superadmin' || raw === 'admin') return 'superadmin';
+  if (raw === 'teacher') return 'teacher';
+  return 'student';
+}
+
 function mapUserProfile(profileId: string, data: Record<string, unknown>): UserAccountDoc {
   const rawRs = (data.reminderSettings ?? {}) as Partial<ReminderSettings>;
   const reminderSettings = sanitizeReminderSettings({
@@ -168,6 +225,9 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
   const rawClassId = typeof data.classId === 'string' ? normalizeClassCode(data.classId) : '';
   const rawClassCode =
     typeof data.classCode === 'string' ? normalizeClassCode(data.classCode) : rawClassId;
+  const rawAllowedSubjects = Array.isArray(data.allowedSubjects)
+    ? Array.from(new Set(data.allowedSubjects.map((s) => normalizeSubject(s))))
+    : undefined;
 
   return {
     uid: profileId,
@@ -184,13 +244,15 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
     accountId: String(data.accountId ?? ''),
     classId: rawClassId,
     classCode: rawClassCode,
+    teacherId: typeof data.teacherId === 'string' ? data.teacherId : '',
     preferredSubject: data.preferredSubject
       ? normalizeSubject(data.preferredSubject)
       : getSubjectByGrade(grade),
+    ...(rawAllowedSubjects ? { allowedSubjects: rawAllowedSubjects } : {}),
     avatarId: normalizeAvatarId(
       data.avatarId ?? pickDefaultAvatarId(studentCode || profileId)
     ),
-    role: data.role === 'admin' ? 'admin' : 'student',
+    role: normalizeUserRole(data.role),
     status: data.status === 'suspended' ? 'suspended' : 'active',
     reminderSettings,
   };
@@ -246,6 +308,7 @@ async function ensureStudentUserProfile(
       gradeBaseYear: acc.gradeBaseYear ?? mapped.gradeBaseYear ?? fallbackAnchorYear,
       classId: acc.classId ?? mapped.classId ?? '',
       classCode: acc.classCode ?? mapped.classCode ?? '',
+      teacherId: acc.teacherId ?? mapped.teacherId ?? '',
       preferredSubject:
         acc.preferredSubject ?? mapped.preferredSubject ?? getSubjectByGrade(acc.grade || mapped.grade),
     };
@@ -264,6 +327,7 @@ async function ensureStudentUserProfile(
     targetAward: acc.targetAward || 'Huy chương Vàng HKICO',
     studentCode: acc.studentCode,
     accountId: acc.id,
+    teacherId: acc.teacherId ?? '',
     classId: acc.classId ?? '',
     classCode: acc.classCode ?? '',
     preferredSubject: acc.preferredSubject ?? getSubjectByGrade(acc.grade),
@@ -336,7 +400,7 @@ export async function resolveAuthenticatedAccount(
       return {
         state: 'signed_out',
         reasonVi:
-          'Mật khẩu của bạn đã được Quản trị viên cập nhật. Vui lòng đăng nhập lại bằng mật khẩu mới.',
+          'Mật khẩu của bạn đã được Giáo viên cập nhật. Vui lòng đăng nhập lại bằng mật khẩu mới.',
       };
     }
 
@@ -351,66 +415,219 @@ export async function resolveAuthenticatedAccount(
     }
   }
 
-  // Verified Google Sign-In flow: strictly restricted to the single Admin email (nluan5517@gmail.com)
+  // Verified Google Sign-In flow:
+  // 1) nluan5517@gmail.com -> Superadmin
+  // 2) Provisioned Google email in /teacher_invites -> Teacher
   const email = normalizeEmail(firebaseUser.email);
-  if (!firebaseUser.emailVerified || !isBootstrappedAdminEmail(email)) {
+  if (!firebaseUser.emailVerified || !email) {
     return {
       state: 'signed_out',
-      reasonVi: email
-        ? `Tài khoản Google "${email}" không có quyền truy cập. Đăng nhập Google chỉ dành riêng cho Quản trị viên duy nhất (nluan5517@gmail.com); học sinh vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`
-        : 'Đăng nhập Google chỉ dành riêng cho Quản trị viên duy nhất (nluan5517@gmail.com).',
+      reasonVi:
+        'Đăng nhập Google chỉ dành cho Superadmin và Giáo viên đã được cấp tài khoản. Học sinh vui lòng đăng nhập bằng Mã học sinh và mật khẩu.',
     };
   }
 
-  // Admin profile lookup / creation under Google UID
-  let directUserSnap;
+  if (isBootstrappedAdminEmail(email)) {
+    let directUserSnap;
+    try {
+      directUserSnap = await getDoc(doc(db, 'users', uid));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}`);
+    }
+
+    if (directUserSnap.exists()) {
+      const userDoc = mapUserProfile(
+        uid,
+        directUserSnap.data() as Record<string, unknown>
+      );
+      return {
+        state: 'ready',
+        userDoc: {
+          ...userDoc,
+          role: 'superadmin',
+          status: 'active',
+          allowedSubjects: ['scratch', 'blockly', 'python'],
+        },
+      };
+    }
+
+    const superadminProfile: UserAccountDoc = {
+      uid,
+      email,
+      displayName:
+        (firebaseUser.displayName ?? 'Superadmin HKICO')
+          .trim()
+          .slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) || 'Superadmin HKICO',
+      school: 'Ban tổ chức HKICO Arena',
+      grade: 'Superadmin',
+      targetAward: 'Quản trị toàn hệ thống HKICO',
+      studentCode: 'SUPERADMIN',
+      accountId: 'SUPERADMIN',
+      classId: '',
+      classCode: '',
+      preferredSubject: 'blockly',
+      allowedSubjects: ['scratch', 'blockly', 'python'],
+      avatarId: 'trophy',
+      role: 'superadmin',
+      status: 'active',
+      reminderSettings: DEFAULT_REMINDER_SETTINGS,
+    };
+    try {
+      await setDoc(doc(db, 'users', uid), {
+        ...superadminProfile,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+    }
+    return { state: 'ready', userDoc: superadminProfile };
+  }
+
+  // Teacher Google Sign-In lookup via SHA-256(email) invite document
+  const emailHash = await computeEmailSha256Hex(email);
+  let inviteSnap;
   try {
-    directUserSnap = await getDoc(doc(db, 'users', uid));
+    inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
+  } catch {
+    return {
+      state: 'signed_out',
+      reasonVi: `Tài khoản Google "${email}" chưa được Superadmin cấp quyền Giáo viên. Vui lòng liên hệ Superadmin (${'nluan5517@gmail.com'}).`,
+    };
+  }
+
+  if (!inviteSnap.exists()) {
+    return {
+      state: 'signed_out',
+      reasonVi: `Tài khoản Google "${email}" chưa được cấp quyền Giáo viên. Nếu bạn là học sinh, vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`,
+    };
+  }
+
+  const inviteData = inviteSnap.data() as Record<string, unknown>;
+  const teacherId = String(inviteData.teacherId ?? '');
+  if (inviteData.status === 'suspended') {
+    return { state: 'suspended' };
+  }
+  if (!teacherId) {
+    return {
+      state: 'signed_out',
+      reasonVi: 'Hồ sơ lời mời Giáo viên chưa hợp lệ. Vui lòng liên hệ Superadmin.',
+    };
+  }
+
+  let teacherSnap;
+  try {
+    teacherSnap = await getDoc(doc(db, 'teacher_accounts', teacherId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `teacher_accounts/${teacherId}`);
+  }
+
+  if (!teacherSnap.exists()) {
+    return {
+      state: 'signed_out',
+      reasonVi: 'Không tìm thấy tài khoản Giáo viên. Vui lòng liên hệ Superadmin.',
+    };
+  }
+
+  const teacher = mapTeacherAccount(
+    teacherSnap.id,
+    teacherSnap.data() as Record<string, unknown>
+  );
+  if (teacher.status === 'suspended') {
+    return { state: 'suspended' };
+  }
+
+  // Claim UID on teacher_invites and teacher_accounts on first sign-in
+  if (teacher.claimedUid !== uid || inviteData.claimedUid !== uid) {
+    try {
+      const batch = writeBatch(db);
+      if (inviteData.claimedUid !== uid) {
+        batch.update(doc(db, 'teacher_invites', emailHash), {
+          claimedUid: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (teacher.claimedUid !== uid) {
+        batch.update(doc(db, 'teacher_accounts', teacher.id), {
+          claimedUid: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    } catch {
+      // Non-fatal if already claimed concurrently
+    }
+  }
+
+  let teacherUserSnap;
+  try {
+    teacherUserSnap = await getDoc(doc(db, 'users', uid));
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `users/${uid}`);
   }
 
-  if (directUserSnap.exists()) {
-    const userDoc = mapUserProfile(
+  if (teacherUserSnap.exists()) {
+    const mapped = mapUserProfile(
       uid,
-      directUserSnap.data() as Record<string, unknown>
+      teacherUserSnap.data() as Record<string, unknown>
     );
     return {
       state: 'ready',
-      userDoc: { ...userDoc, role: 'admin', status: 'active' },
+      userDoc: {
+        ...mapped,
+        displayName: teacher.fullName || mapped.displayName,
+        school: teacher.school || mapped.school,
+        phone: teacher.phone || mapped.phone || '',
+        studentCode: teacher.teacherCode,
+        accountId: teacher.id,
+        teacherId: teacher.id,
+        allowedSubjects: teacher.allowedSubjects,
+        preferredSubject:
+          mapped.preferredSubject &&
+          teacher.allowedSubjects.includes(mapped.preferredSubject)
+            ? mapped.preferredSubject
+            : teacher.allowedSubjects[0] ?? 'blockly',
+        role: 'teacher',
+        status: 'active',
+      },
     };
   }
 
-  const adminProfile: UserAccountDoc = {
+  const teacherProfile: UserAccountDoc = {
     uid,
     email,
+    phone: teacher.phone ?? '',
     displayName:
-      (firebaseUser.displayName ?? 'Quản trị viên HKICO')
+      teacher.fullName ||
+      (firebaseUser.displayName ?? 'Giáo viên HKICO')
         .trim()
-        .slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) || 'Quản trị viên HKICO',
-    school: 'Ban tổ chức HKICO Arena',
-    grade: 'Quản trị viên',
-    targetAward: 'Quản lý lớp học, thí sinh & Đề thi',
-    studentCode: 'ADMIN',
-    accountId: 'ADMIN',
+        .slice(0, BLUEPRINT_LIMITS.fullNameMaxLength),
+    school: teacher.school || 'Trung tâm HKICO Arena',
+    grade: 'Giáo viên',
+    targetAward: 'Giảng dạy & Theo dõi lớp học HKICO',
+    studentCode: teacher.teacherCode,
+    accountId: teacher.id,
+    teacherId: teacher.id,
     classId: '',
     classCode: '',
-    preferredSubject: 'blockly',
-    avatarId: 'trophy',
-    role: 'admin',
+    preferredSubject: teacher.allowedSubjects[0] ?? 'blockly',
+    allowedSubjects: teacher.allowedSubjects,
+    avatarId: 'owl',
+    role: 'teacher',
     status: 'active',
     reminderSettings: DEFAULT_REMINDER_SETTINGS,
   };
+
   try {
     await setDoc(doc(db, 'users', uid), {
-      ...adminProfile,
+      ...teacherProfile,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
   }
-  return { state: 'ready', userDoc: adminProfile };
+  return { state: 'ready', userDoc: teacherProfile };
 }
 
 export async function signInWithStudentCodeAndPassword(
@@ -790,7 +1007,191 @@ export function subscribeLeaderboardFromCloud(
   );
 }
 
-// --- Classroom Subscription & Admin Classroom Services ---
+// --- Superadmin Teacher Provisioning Services ---
+
+export function subscribeAllTeacherAccounts(
+  onData: (teachers: TeacherAccount[]) => void
+): () => void {
+  const path = 'teacher_accounts';
+  return onSnapshot(
+    collection(db, path),
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapTeacherAccount(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onData(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function superadminProvisionTeacherAccount(
+  superadminUid: string,
+  draft: TeacherAccountDraftInput
+): Promise<
+  | { ok: true; teacherId: string; teacherCode: string; email: string }
+  | { ok: false; errorVi: string }
+> {
+  const validation = validateTeacherAccountInput(draft);
+  if (!validation.valid || !validation.sanitized) {
+    return { ok: false, errorVi: validation.errorVi ?? 'Dữ liệu giáo viên chưa hợp lệ.' };
+  }
+  const clean = validation.sanitized;
+  const emailHash = await computeEmailSha256Hex(clean.email);
+
+  try {
+    const existingInvite = await getDoc(doc(db, 'teacher_invites', emailHash));
+    if (existingInvite.exists()) {
+      return {
+        ok: false,
+        errorVi: `Email Google "${clean.email}" đã được cấp tài khoản giáo viên trước đó.`,
+      };
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `teacher_invites/${emailHash}`);
+  }
+
+  const teacherId = `tch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const path = `teacher_accounts/${teacherId}`;
+  try {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'teacher_accounts', teacherId), {
+      id: teacherId,
+      teacherCode: clean.teacherCode,
+      email: clean.email,
+      emailHash,
+      fullName: clean.fullName,
+      phone: clean.phone,
+      school: clean.school,
+      allowedSubjects: clean.allowedSubjects,
+      canCreateClasses: clean.canCreateClasses,
+      canManageStudents: clean.canManageStudents,
+      status: 'active',
+      notes: clean.notes,
+      claimedUid: null,
+      createdByUid: superadminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(db, 'teacher_invites', emailHash), {
+      emailHash,
+      email: clean.email,
+      teacherId,
+      status: 'active',
+      allowedSubjects: clean.allowedSubjects,
+      claimedUid: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  return {
+    ok: true,
+    teacherId,
+    teacherCode: clean.teacherCode,
+    email: clean.email,
+  };
+}
+
+export async function superadminUpdateTeacherAccount(
+  teacher: TeacherAccount,
+  updates: {
+    fullName: string;
+    phone?: string;
+    school: string;
+    allowedSubjects: CourseSubject[];
+    canCreateClasses: boolean;
+    canManageStudents: boolean;
+    status: AccountStatus;
+    notes: string;
+  }
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const validation = validateTeacherAccountInput({
+    teacherCode: teacher.teacherCode,
+    email: teacher.email,
+    fullName: updates.fullName,
+    phone: updates.phone,
+    school: updates.school,
+    allowedSubjects: updates.allowedSubjects,
+    canCreateClasses: updates.canCreateClasses,
+    canManageStudents: updates.canManageStudents,
+    notes: updates.notes,
+  });
+  if (!validation.valid || !validation.sanitized) {
+    return { ok: false, errorVi: validation.errorVi ?? 'Dữ liệu cập nhật chưa hợp lệ.' };
+  }
+  const clean = validation.sanitized;
+  const emailHash = teacher.emailHash || (await computeEmailSha256Hex(teacher.email));
+
+  const path = `teacher_accounts/${teacher.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'teacher_accounts', teacher.id), {
+      fullName: clean.fullName,
+      phone: clean.phone,
+      school: clean.school,
+      allowedSubjects: clean.allowedSubjects,
+      canCreateClasses: clean.canCreateClasses,
+      canManageStudents: clean.canManageStudents,
+      status: updates.status,
+      notes: clean.notes,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'teacher_invites', emailHash), {
+      status: updates.status,
+      allowedSubjects: clean.allowedSubjects,
+      updatedAt: serverTimestamp(),
+    });
+    if (teacher.claimedUid) {
+      const userSnap = await getDoc(doc(db, 'users', teacher.claimedUid));
+      if (userSnap.exists()) {
+        batch.update(doc(db, 'users', teacher.claimedUid), {
+          displayName: clean.fullName,
+          phone: clean.phone,
+          school: clean.school,
+          allowedSubjects: clean.allowedSubjects,
+          status: updates.status,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+  return { ok: true };
+}
+
+export async function superadminDeleteTeacherAccount(
+  teacher: TeacherAccount
+): Promise<void> {
+  const emailHash = teacher.emailHash || (await computeEmailSha256Hex(teacher.email));
+  const path = `teacher_accounts/${teacher.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'teacher_accounts', teacher.id));
+    batch.delete(doc(db, 'teacher_invites', emailHash));
+    if (teacher.claimedUid) {
+      const userSnap = await getDoc(doc(db, 'users', teacher.claimedUid));
+      if (userSnap.exists()) {
+        batch.update(doc(db, 'users', teacher.claimedUid), {
+          status: 'suspended',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- Classroom Subscription & Admin/Teacher Classroom Services ---
 
 export function subscribeAllClasses(
   onData: (classes: ClassGroup[]) => void
@@ -810,6 +1211,64 @@ export function subscribeAllClasses(
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+}
+
+export function subscribeTeacherClasses(
+  teacherId: string,
+  teacherEmail: string,
+  onData: (classes: ClassGroup[]) => void
+): () => void {
+  const cleanEmail = normalizeEmail(teacherEmail);
+  const byIdMap = new Map<string, ClassGroup>();
+  const byEmailMap = new Map<string, ClassGroup>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, ClassGroup>();
+    for (const [k, v] of byEmailMap.entries()) merged.set(k, v);
+    for (const [k, v] of byIdMap.entries()) merged.set(k, v);
+    onData(
+      Array.from(merged.values()).sort((a, b) =>
+        a.classCode.localeCompare(b.classCode)
+      )
+    );
+  };
+
+  const unsubById = teacherId
+    ? onSnapshot(
+        query(collection(db, 'classes'), where('teacherId', '==', teacherId)),
+        (snap) => {
+          byIdMap.clear();
+          for (const d of snap.docs) {
+            byIdMap.set(d.id, mapClassGroup(d.id, d.data() as Record<string, unknown>));
+          }
+          emitMerged();
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'classes(teacherId)');
+        }
+      )
+    : () => {};
+
+  const unsubByEmail = cleanEmail
+    ? onSnapshot(
+        query(collection(db, 'classes'), where('teacherEmail', '==', cleanEmail)),
+        (snap) => {
+          byEmailMap.clear();
+          for (const d of snap.docs) {
+            byEmailMap.set(d.id, mapClassGroup(d.id, d.data() as Record<string, unknown>));
+          }
+          emitMerged();
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'classes(teacherEmail)');
+        }
+      )
+    : () => {};
+
+  return () => {
+    unsubById();
+    unsubByEmail();
+  };
 }
 
 export function subscribeClassMembers(
@@ -892,10 +1351,15 @@ export function subscribeMyClassDetails(
 }
 
 export async function adminSaveClassGroup(
-  adminUid: string,
+  actorUid: string,
   draft: ClassGroupDraftInput,
-  options?: { isEdit?: boolean; status?: 'active' | 'archived' }
-): Promise<{ ok: true; classId: string; classCode: string } | { ok: false; errorVi: string }> {
+  options?: {
+    isEdit?: boolean;
+    status?: ClassApprovalStatus;
+    isTeacherActor?: boolean;
+    resubmitIfRejected?: boolean;
+  }
+): Promise<{ ok: true; classId: string; classCode: string; status: ClassApprovalStatus } | { ok: false; errorVi: string }> {
   const validation = validateClassGroupInput(draft);
   if (!validation.valid || !validation.sanitized) {
     return { ok: false, errorVi: validation.errorVi ?? 'Dữ liệu lớp học không hợp lệ.' };
@@ -920,22 +1384,76 @@ export async function adminSaveClassGroup(
       };
     }
 
+    const existingClass = mapClassGroup(
+      existingSnap.id,
+      existingSnap.data() as Record<string, unknown>
+    );
+
+    if (options.isTeacherActor) {
+      const nextStatus: ClassApprovalStatus =
+        options.resubmitIfRejected && existingClass.status === 'rejected'
+          ? 'pending_approval'
+          : existingClass.status;
+      try {
+        await updateDoc(classRef, {
+          className: clean.className,
+          schedule: clean.schedule,
+          description: clean.description,
+          chatEnabled: clean.chatEnabled,
+          ...(clean.teacherUid ? { teacherUid: clean.teacherUid } : {}),
+          ...(nextStatus !== existingClass.status
+            ? { status: nextStatus, rejectionReason: '' }
+            : {}),
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ok: true,
+          classId: clean.classId,
+          classCode: clean.classCode,
+          status: nextStatus,
+        };
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
+    }
+
+    const targetStatus: ClassApprovalStatus =
+      options.status ?? existingClass.status ?? 'active';
     try {
       await updateDoc(classRef, {
         className: clean.className,
         subject: clean.subject,
+        teacherId: clean.teacherId,
+        teacherUid: clean.teacherUid,
         teacherName: clean.teacherName,
         teacherEmail: clean.teacherEmail,
         schedule: clean.schedule,
         description: clean.description,
-        status: options.status ?? 'active',
+        chatEnabled: clean.chatEnabled,
+        status: targetStatus,
+        ...(targetStatus === 'active'
+          ? {
+              approvedByUid: actorUid,
+              approvedAt: serverTimestamp(),
+              rejectionReason: '',
+            }
+          : {}),
         updatedAt: serverTimestamp(),
       });
-      return { ok: true, classId: clean.classId, classCode: clean.classCode };
+      return {
+        ok: true,
+        classId: clean.classId,
+        classCode: clean.classCode,
+        status: targetStatus,
+      };
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, path);
     }
   }
+
+  const createStatus: ClassApprovalStatus = options?.isTeacherActor
+    ? 'pending_approval'
+    : options?.status ?? 'active';
 
   try {
     await setDoc(classRef, {
@@ -943,18 +1461,89 @@ export async function adminSaveClassGroup(
       classCode: clean.classCode,
       className: clean.className,
       subject: clean.subject,
+      teacherId: clean.teacherId,
+      teacherUid: clean.teacherUid,
       teacherName: clean.teacherName,
       teacherEmail: clean.teacherEmail,
       schedule: clean.schedule,
       description: clean.description,
-      status: options?.status ?? 'active',
-      createdByUid: adminUid,
+      status: createStatus,
+      chatEnabled: clean.chatEnabled,
+      approvedByUid: createStatus === 'active' ? actorUid : '',
+      approvedAt: createStatus === 'active' ? serverTimestamp() : null,
+      rejectionReason: '',
+      createdByUid: actorUid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    return { ok: true, classId: clean.classId, classCode: clean.classCode };
+    return {
+      ok: true,
+      classId: clean.classId,
+      classCode: clean.classCode,
+      status: createStatus,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function superadminApproveClassGroup(
+  superadminUid: string,
+  classId: string
+): Promise<void> {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) return;
+  const path = `classes/${safeClassId}`;
+  try {
+    await updateDoc(doc(db, 'classes', safeClassId), {
+      status: 'active',
+      approvedByUid: superadminUid,
+      approvedAt: serverTimestamp(),
+      rejectionReason: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function superadminRejectClassGroup(
+  superadminUid: string,
+  classId: string,
+  rawReason: string
+): Promise<void> {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) return;
+  const path = `classes/${safeClassId}`;
+  try {
+    await updateDoc(doc(db, 'classes', safeClassId), {
+      status: 'rejected',
+      approvedByUid: superadminUid,
+      approvedAt: serverTimestamp(),
+      rejectionReason:
+        rawReason.trim().slice(0, 300) ||
+        'Lớp học chưa đạt yêu cầu phê duyệt. Vui lòng chỉnh sửa lại thông tin.',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function teacherSetClassChatEnabled(
+  classId: string,
+  enabled: boolean
+): Promise<void> {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) return;
+  const path = `classes/${safeClassId}`;
+  try {
+    await updateDoc(doc(db, 'classes', safeClassId), {
+      chatEnabled: enabled,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1056,6 +1645,7 @@ export async function adminAssignStudentsToClass(
         batch.update(doc(db, 'student_accounts', acc.id), {
           classId: safeClassId,
           classCode: classGroup.classCode,
+          teacherId: classGroup.teacherId ?? acc.teacherId ?? '',
           preferredSubject: classGroup.subject,
           updatedAt: serverTimestamp(),
         });
@@ -1064,6 +1654,7 @@ export async function adminAssignStudentsToClass(
           batch.update(doc(db, 'users', pid), {
             classId: safeClassId,
             classCode: classGroup.classCode,
+            teacherId: classGroup.teacherId ?? acc.teacherId ?? '',
             preferredSubject: classGroup.subject,
             updatedAt: serverTimestamp(),
           });
@@ -1179,9 +1770,59 @@ export function subscribeAllUserProfiles(
   );
 }
 
+export function subscribeTeacherStudentAccounts(
+  teacherId: string,
+  onData: (accounts: ProvisionedStudentAccount[]) => void
+): () => void {
+  if (!teacherId) {
+    onData([]);
+    return () => {};
+  }
+  const path = 'student_accounts';
+  const q = query(collection(db, path), where('teacherId', '==', teacherId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapStudentAccount(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onData(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeTeacherUserProfiles(
+  teacherId: string,
+  onData: (users: UserAccountDoc[]) => void
+): () => void {
+  if (!teacherId) {
+    onData([]);
+    return () => {};
+  }
+  const path = 'users';
+  const q = query(collection(db, path), where('teacherId', '==', teacherId));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) =>
+          mapUserProfile(d.id, d.data() as Record<string, unknown>)
+        )
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
 export async function adminProvisionStudentAccount(
-  adminUid: string,
-  draft: StudentAccountDraftInput
+  actorUid: string,
+  draft: StudentAccountDraftInput,
+  options?: { isTeacherActor?: boolean; teacherId?: string }
 ): Promise<
   | { ok: true; accountId: string; studentCode: string; password: string }
   | { ok: false; errorVi: string }
@@ -1201,6 +1842,13 @@ export async function adminProvisionStudentAccount(
 
   const clean = validation.sanitized;
   const finalPassword = clean.password ?? passwordInput;
+
+  if (options?.isTeacherActor && !clean.classId) {
+    return {
+      ok: false,
+      errorVi: 'Giáo viên vui lòng chọn một lớp học đang hoạt động của mình để thêm học sinh.',
+    };
+  }
 
   // Verify studentCode doesn't already exist
   let existingCodeSnap;
@@ -1231,13 +1879,19 @@ export async function adminProvisionStudentAccount(
         classSnap.id,
         classSnap.data() as Record<string, unknown>
       );
+      if (options?.isTeacherActor && targetClass.status !== 'active') {
+        return {
+          ok: false,
+          errorVi: `Lớp "${targetClass.classCode}" chưa được Superadmin duyệt hoạt động nên chưa thể thêm học sinh.`,
+        };
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, `classes/${clean.classId}`);
     }
   }
 
-  // Verify email isn't duplicated if provided
-  if (clean.email) {
+  // Verify email isn't duplicated (for Superadmin full list, or Teacher-scoped list)
+  if (clean.email && !options?.isTeacherActor) {
     try {
       const dupEmail = await getDocs(
         query(collection(db, 'student_accounts'), where('email', '==', clean.email))
@@ -1259,6 +1913,8 @@ export async function adminProvisionStudentAccount(
   const preferredSubject = targetClass
     ? targetClass.subject
     : clean.preferredSubject ?? getSubjectByGrade(clean.grade);
+  const resolvedTeacherId =
+    options?.teacherId || targetClass?.teacherId || '';
 
   const accountId = `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const gradeBaseYear = getSchoolYearStartYear();
@@ -1278,13 +1934,14 @@ export async function adminProvisionStudentAccount(
       notes: clean.notes,
       classId: clean.classId,
       classCode: clean.classCode,
+      teacherId: resolvedTeacherId,
       preferredSubject,
       avatarId: defaultAvatarId,
       status: 'active',
       credentialVersion: 1,
       hasPassword: true,
       claimedUid: null,
-      createdByUid: adminUid,
+      createdByUid: actorUid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1302,7 +1959,7 @@ export async function adminProvisionStudentAccount(
       accountId,
       verifierHash,
       credentialVersion: 1,
-      updatedByUid: adminUid,
+      updatedByUid: actorUid,
       updatedAt: serverTimestamp(),
     });
     if (clean.classId && targetClass) {
@@ -1333,7 +1990,7 @@ export async function adminProvisionStudentAccount(
 }
 
 export async function adminBatchProvisionStudentAccounts(
-  adminUid: string,
+  actorUid: string,
   items: Array<{
     studentCode: string;
     fullName: string;
@@ -1345,7 +2002,8 @@ export async function adminBatchProvisionStudentAccounts(
     classCode?: string;
     targetAward: string;
     notes: string;
-  }>
+  }>,
+  options?: { isTeacherActor?: boolean; teacherId?: string }
 ): Promise<{
   created: Array<{
     accountId: string;
@@ -1377,10 +2035,15 @@ export async function adminBatchProvisionStudentAccounts(
   }> = [];
   const skipped: Array<{ studentCode: string; fullName: string; reasonVi: string }> = [];
 
-  // Preload existing classrooms so Excel classCode assignment stays consistent with /classes/{classId}
+  // Preload existing classrooms scoped to caller role
   const classMap = new Map<string, ClassGroup>();
   try {
-    const classSnap = await getDocs(collection(db, 'classes'));
+    const classSnap =
+      options?.isTeacherActor && options.teacherId
+        ? await getDocs(
+            query(collection(db, 'classes'), where('teacherId', '==', options.teacherId))
+          )
+        : await getDocs(collection(db, 'classes'));
     for (const d of classSnap.docs) {
       const mapped = mapClassGroup(d.id, d.data() as Record<string, unknown>);
       classMap.set(mapped.id, mapped);
@@ -1423,7 +2086,17 @@ export async function adminBatchProvisionStudentAccounts(
         skipped.push({
           studentCode: clean.studentCode,
           fullName: clean.fullName,
-          reasonVi: `Mã lớp "${clean.classCode}" chưa được tạo. Vui lòng tạo lớp trước khi nhập.`,
+          reasonVi: `Mã lớp "${clean.classCode}" chưa tồn tại hoặc không thuộc quyền quản lý của bạn.`,
+        });
+        continue;
+      }
+      if (options?.isTeacherActor && (!targetClass || targetClass.status !== 'active')) {
+        skipped.push({
+          studentCode: clean.studentCode,
+          fullName: clean.fullName,
+          reasonVi: targetClass
+            ? `Lớp "${clean.classCode}" chưa được Superadmin duyệt.`
+            : 'Giáo viên cần chọn mã lớp đã duyệt để nhập học sinh.',
         });
         continue;
       }
@@ -1435,6 +2108,8 @@ export async function adminBatchProvisionStudentAccounts(
       const preferredSubject = targetClass
         ? targetClass.subject
         : getSubjectByGrade(clean.grade);
+      const resolvedTeacherId =
+        options?.teacherId || targetClass?.teacherId || '';
 
       const accountId = `acc_${Date.now()}_${start + idx}_${Math.random()
         .toString(36)
@@ -1454,13 +2129,14 @@ export async function adminBatchProvisionStudentAccounts(
         notes: clean.notes,
         classId: clean.classId,
         classCode: clean.classCode,
+        teacherId: resolvedTeacherId,
         preferredSubject,
         avatarId: defaultAvatarId,
         status: 'active',
         credentialVersion: 1,
         hasPassword: true,
         claimedUid: null,
-        createdByUid: adminUid,
+        createdByUid: actorUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1478,7 +2154,7 @@ export async function adminBatchProvisionStudentAccounts(
         accountId,
         verifierHash,
         credentialVersion: 1,
-        updatedByUid: adminUid,
+        updatedByUid: actorUid,
         updatedAt: serverTimestamp(),
       });
 
@@ -1534,7 +2210,6 @@ export async function adminSetOrResetStudentPassword(
   if (!pwCheck.valid) {
     return { ok: false, errorVi: pwCheck.errorVi ?? 'Mật khẩu không hợp lệ.' };
   }
-
   const nextVersion = (account.credentialVersion || 1) + 1;
   const proofKey = await computeStudentProofKey(account.studentCode, pwCheck.password);
   const verifierHash = await computeVerifierHashBase64(proofKey);
@@ -1620,6 +2295,9 @@ export async function adminUpdateStudentAccount(
   const preferredSubject = targetClass
     ? targetClass.subject
     : clean.preferredSubject ?? account.preferredSubject ?? getSubjectByGrade(clean.grade);
+  const nextTeacherId = targetClass
+    ? (targetClass.teacherId ?? account.teacherId ?? '')
+    : (account.teacherId ?? '');
   const gradeBaseYear = getSchoolYearStartYear();
 
   const path = `student_accounts/${account.id}`;
@@ -1636,6 +2314,7 @@ export async function adminUpdateStudentAccount(
       notes: clean.notes,
       classId: newClassId,
       classCode: targetClass ? targetClass.classCode : clean.classCode,
+      teacherId: nextTeacherId,
       preferredSubject,
       status: updates.status,
       credentialVersion: account.credentialVersion || 1,
@@ -1684,6 +2363,7 @@ export async function adminUpdateStudentAccount(
           targetAward: clean.targetAward,
           classId: newClassId,
           classCode: targetClass ? targetClass.classCode : clean.classCode,
+          teacherId: nextTeacherId,
           preferredSubject,
           status: updates.status,
           updatedAt: serverTimestamp(),
@@ -2123,4 +2803,24 @@ export async function adminReplySupportMessage(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function loadStudentsAttemptsBatch(
+  accounts: Array<Pick<ProvisionedStudentAccount, 'id' | 'claimedUid'>>
+): Promise<Record<string, ExamAttempt[]>> {
+  const result: Record<string, ExamAttempt[]> = {};
+  const CONCURRENCY = 8;
+  for (let i = 0; i < accounts.length; i += CONCURRENCY) {
+    const slice = accounts.slice(i, i + CONCURRENCY);
+    await Promise.all(
+      slice.map(async (acc) => {
+        try {
+          result[acc.id] = await adminLoadStudentAttempts(acc.id, acc.claimedUid);
+        } catch {
+          result[acc.id] = [];
+        }
+      })
+    );
+  }
+  return result;
 }

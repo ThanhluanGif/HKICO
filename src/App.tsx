@@ -3,7 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  User,
+} from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import { Bot, MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,6 +25,7 @@ import { DashboardView } from './components/DashboardView';
 import { ExamWorkspace } from './components/ExamWorkspace';
 import { HistoryView } from './components/HistoryView';
 import { LeaderboardView } from './components/LeaderboardView';
+import { MessagingHub, MessagingLaunchTarget } from './components/MessagingHub';
 import { ProfileView } from './components/ProfileView';
 import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
@@ -42,15 +50,24 @@ import {
   subscribeAllClasses,
   subscribeAllStudentAccounts,
   subscribeAllSupportMessages,
+  subscribeAllTeacherAccounts,
   subscribeAllUserProfiles,
   subscribeLeaderboardFromCloud,
   subscribeMyClassDetails,
   subscribeStudentSupportMessages,
+  subscribeTeacherClasses,
+  subscribeTeacherStudentAccounts,
+  subscribeTeacherUserProfiles,
   subscribeUserAttempts,
   updateUserPreferencesInCloud,
 } from './services/accountService';
 import {
+  isConversationUnread,
+  subscribeActorConversations,
+} from './services/messagingService';
+import {
   ActiveExamSession,
+  ChatConversation,
   ClassGroup,
   ClassMember,
   CourseSubject,
@@ -66,16 +83,20 @@ import {
   StudentProfile,
   SUBJECT_INFO,
   SupportMessage,
+  TeacherAccount,
   UserAccountDoc,
 } from './types/exam';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   getAllowedSubjectsForAccount,
   getSubjectByGrade,
+  isStaffRole,
   isSubjectAllowed,
+  isSuperadminRole,
   normalizePhone,
   normalizeSubject,
   resolveCurrentGrade,
+  SUPERADMIN_ACTOR_ID,
 } from './utils/accountValidation';
 import { evaluateStudentAchievements } from './utils/achievements';
 import { buildQuestionContextPayload } from './utils/chatGuardrails';
@@ -155,7 +176,8 @@ export default function App() {
   const [myClass, setMyClass] = useState<ClassGroup | null>(null);
   const [myClassmates, setMyClassmates] = useState<ClassMember[]>([]);
 
-  // Admin state
+  // Admin & Teacher state
+  const [adminTeachers, setAdminTeachers] = useState<TeacherAccount[]>([]);
   const [adminStudentAccounts, setAdminStudentAccounts] = useState<
     ProvisionedStudentAccount[]
   >([]);
@@ -166,6 +188,9 @@ export default function App() {
   const [adminSupportMessages, setAdminSupportMessages] = useState<SupportMessage[]>(
     []
   );
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [messagingLaunchTarget, setMessagingLaunchTarget] =
+    useState<MessagingLaunchTarget | null>(null);
 
   // Contact Chatbot modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
@@ -189,10 +214,12 @@ export default function App() {
         setAdminClasses([]);
         setMyClass(null);
         setMyClassmates([]);
+        setAdminTeachers([]);
         setAdminStudentAccounts([]);
         setAdminUserProfiles([]);
         setStudentSupportMessages([]);
         setAdminSupportMessages([]);
+        setConversations([]);
         setAuthPhase('signed_out');
         return;
       }
@@ -269,11 +296,19 @@ export default function App() {
     let unsubAdminUsers: (() => void) | undefined;
     let unsubAdminClasses: (() => void) | undefined;
     let unsubAdminMsgs: (() => void) | undefined;
-    if (accountDoc.role === 'admin') {
+    let unsubTeachers: (() => void) | undefined;
+    if (isSuperadminRole(accountDoc.role)) {
       unsubAdminAccounts = subscribeAllStudentAccounts(setAdminStudentAccounts);
       unsubAdminUsers = subscribeAllUserProfiles(setAdminUserProfiles);
       unsubAdminClasses = subscribeAllClasses(setAdminClasses);
       unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
+      unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
+    } else if (accountDoc.role === 'teacher') {
+      const tid = accountDoc.teacherId || accountDoc.accountId;
+      unsubAdminClasses = subscribeTeacherClasses(tid, accountDoc.email, setAdminClasses);
+      unsubAdminAccounts = subscribeTeacherStudentAccounts(tid, setAdminStudentAccounts);
+      unsubAdminUsers = subscribeTeacherUserProfiles(tid, setAdminUserProfiles);
+      unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
     }
 
     return () => {
@@ -286,8 +321,54 @@ export default function App() {
       unsubAdminUsers?.();
       unsubAdminClasses?.();
       unsubAdminMsgs?.();
+      unsubTeachers?.();
     };
   }, [authPhase, accountDoc]);
+
+  const isSuperadmin = authPhase === 'ready' && isSuperadminRole(accountDoc?.role);
+  const isTeacher = authPhase === 'ready' && accountDoc?.role === 'teacher';
+  const isAdmin = isSuperadmin || isTeacher;
+
+  const actorId = useMemo(() => {
+    if (!accountDoc) return '';
+    if (isSuperadminRole(accountDoc.role)) return SUPERADMIN_ACTOR_ID;
+    if (accountDoc.role === 'teacher') {
+      return accountDoc.teacherId || accountDoc.accountId || accountDoc.uid;
+    }
+    return accountDoc.accountId || accountDoc.uid;
+  }, [accountDoc]);
+
+  const teacherActiveClassIdsKey = useMemo(
+    () =>
+      adminClasses
+        .filter((c) => c.status === 'active')
+        .map((c) => c.id)
+        .sort()
+        .join(','),
+    [adminClasses]
+  );
+
+  useEffect(() => {
+    if (authPhase !== 'ready' || !accountDoc || !actorId) {
+      setConversations([]);
+      return;
+    }
+    const teacherClassIds = teacherActiveClassIdsKey
+      ? teacherActiveClassIdsKey.split(',').filter(Boolean)
+      : [];
+    return subscribeActorConversations({
+      actorId,
+      role: accountDoc.role,
+      studentClassId: accountDoc.classId,
+      teacherClassIds,
+      onData: setConversations,
+    });
+  }, [authPhase, accountDoc, actorId, teacherActiveClassIdsKey]);
+
+  const unreadMessagesCount = useMemo(
+    () => conversations.filter((c) => isConversationUnread(c, actorId)).length,
+    [conversations, actorId]
+  );
 
   // Periodically refresh current clock for reminder evaluation
   useEffect(() => {
@@ -297,12 +378,19 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, []);
 
-  const isAdmin = authPhase === 'ready' && accountDoc?.role === 'admin';
+  const handleOpenMessaging = useCallback((target?: MessagingLaunchTarget) => {
+    if (target) {
+      setMessagingLaunchTarget(target);
+    }
+    setView('messages');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const allowedSubjects = useMemo<CourseSubject[]>(() => {
     if (!accountDoc) return ['blockly'];
     return getAllowedSubjectsForAccount({
       role: accountDoc.role,
+      teacherAllowedSubjects: accountDoc.allowedSubjects ?? null,
       classSubject: myClass?.subject ?? null,
       preferredSubject: accountDoc.preferredSubject ?? null,
       grade: accountDoc.grade,
@@ -478,12 +566,50 @@ export default function App() {
     effectiveSubject,
   ]);
 
+  useEffect(() => {
+    void getRedirectResult(auth).catch((err: unknown) => {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Tên miền "${window.location.hostname}" chưa được bật trong Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      }
+    });
+  }, []);
+
   const handleGoogleSignIn = useCallback(async () => {
     setAuthError(null);
     skipNextAuthResolveRef.current = false;
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
+      const code = (error as { code?: string })?.code ?? '';
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectError) {
+          setAuthError(
+            redirectError instanceof Error
+              ? `Không thể chuyển hướng đăng nhập Google: ${redirectError.message}`
+              : 'Không thể đăng nhập Google trên trình duyệt này.'
+          );
+          return;
+        }
+      }
+      if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          `Tên miền "${window.location.hostname}" chưa nằm trong Authorized domains của Firebase Auth. Hãy truy cập bằng http://localhost:3000 hoặc thêm "${window.location.hostname}" vào Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+        return;
+      }
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.');
+        return;
+      }
       setAuthError(
         error instanceof Error
           ? `Đăng nhập Google không thành công: ${error.message}`
@@ -992,6 +1118,8 @@ export default function App() {
       ? 'history'
       : view === 'leaderboard'
       ? 'leaderboard'
+      : view === 'messages'
+      ? 'messages'
       : view === 'reminders'
       ? 'reminders'
       : view === 'profile'
@@ -1009,6 +1137,8 @@ export default function App() {
       ? 'history'
       : view === 'leaderboard'
       ? 'leaderboard'
+      : view === 'messages'
+      ? 'messages'
       : view === 'reminders'
       ? 'reminders'
       : view === 'profile'
@@ -1025,13 +1155,15 @@ export default function App() {
         hasActiveSession={Boolean(activeSession)}
         isInExam={view === 'exam'}
         isAdmin={isAdmin}
+        role={accountDoc?.role}
+        unreadMessagesCount={unreadMessagesCount}
         userLabel={profile.name}
         avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="flex-1">
+      <main className="flex-1 pb-14">
         <div key={resolvedViewKey} className="animate-view-fade-in">
         {view === 'exam' && activeSession && activeScoringConfig && (
           <ExamWorkspace
@@ -1136,13 +1268,45 @@ export default function App() {
           />
         )}
 
+        {view === 'messages' && accountDoc && (
+          <MessagingHub
+            actorId={actorId}
+            actorName={profile.name}
+            role={accountDoc.role}
+            conversations={conversations}
+            classes={adminClasses}
+            myClass={myClass}
+            teachers={adminTeachers}
+            students={adminStudentAccounts}
+            studentAttempts={attempts}
+            launchTarget={messagingLaunchTarget}
+            onClearLaunchTarget={() => setMessagingLaunchTarget(null)}
+          />
+        )}
+
         {view === 'admin' && isAdmin && accountDoc && (
           <AdminView
+            role={isSuperadmin ? 'superadmin' : 'teacher'}
             adminUid={accountDoc.uid}
+            teacherId={accountDoc.teacherId || accountDoc.accountId}
+            teacherProfile={
+              isTeacher
+                ? {
+                    fullName: accountDoc.displayName,
+                    email: accountDoc.email,
+                    teacherCode: accountDoc.studentCode,
+                    allowedSubjects,
+                  }
+                : undefined
+            }
+            teachers={adminTeachers}
             accounts={adminStudentAccounts}
             users={adminUserProfiles}
             classes={adminClasses}
+            exams={allowedExams}
             supportMessages={adminSupportMessages}
+            conversations={conversations}
+            onOpenMessaging={handleOpenMessaging}
           />
         )}
 

@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  BarChart3,
   BookOpen,
   Calendar,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -11,6 +14,7 @@ import {
   FileSpreadsheet,
   GraduationCap,
   KeyRound,
+  LayoutDashboard,
   Lock,
   Mail,
   MessageSquare,
@@ -29,15 +33,18 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ChatConversation,
   ClassGroup,
   ClassMember,
   CourseSubject,
   ExamAttempt,
+  ExamPaper,
   getTopicLabelForSubject,
   ProvisionedStudentAccount,
   SUBJECT_INFO,
   SUBJECT_ORDER,
   SupportMessage,
+  TeacherAccount,
   UserAccountDoc,
 } from '../types/exam';
 import {
@@ -53,16 +60,17 @@ import {
   adminSetOrResetStudentPassword,
   adminUpdateStudentAccount,
   subscribeClassMembers,
+  teacherSetClassChatEnabled,
 } from '../services/accountService';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   DEFAULT_STUDENT_PASSWORD,
+  formatSchoolYearLabel,
   generateStudentPassword,
   generateUniqueStudentCode,
   getSubjectByGrade,
   GRADE_OPTIONS,
   normalizeClassCode,
-  formatSchoolYearLabel,
   normalizeStudentCode,
   resolveCurrentGrade,
 } from '../utils/accountValidation';
@@ -78,23 +86,65 @@ import {
   filterAttemptsBySubject,
   formatDuration,
 } from '../utils/scoring';
+import { ClassApprovalPanel } from './ClassApprovalPanel';
+import { MessagingLaunchTarget } from './MessagingHub';
 import { StudentAvatar } from './StudentAvatar';
+import { StudentProgressMatrix } from './StudentProgressMatrix';
+import { TeacherManagementPanel } from './TeacherManagementPanel';
+
+type ConsoleSection =
+  | 'overview'
+  | 'teachers'
+  | 'classes'
+  | 'students'
+  | 'tracking'
+  | 'support';
 
 interface AdminViewProps {
+  role: 'superadmin' | 'teacher';
   adminUid: string;
+  teacherId?: string;
+  teacherProfile?: {
+    fullName: string;
+    email: string;
+    teacherCode: string;
+    allowedSubjects: CourseSubject[];
+  };
+  teachers?: TeacherAccount[];
   accounts: ProvisionedStudentAccount[];
   users: UserAccountDoc[];
   classes: ClassGroup[];
+  exams: ExamPaper[];
   supportMessages: SupportMessage[];
+  conversations?: ChatConversation[];
+  onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
+  role,
   adminUid,
+  teacherId = '',
+  teacherProfile,
+  teachers = [],
   accounts,
   users,
   classes,
+  exams,
   supportMessages,
+  conversations = [],
+  onOpenMessaging,
 }) => {
+  const isSuperadmin = role === 'superadmin';
+  const isTeacher = role === 'teacher';
+  const allowedTeacherSubjects = useMemo<CourseSubject[]>(() => {
+    if (isSuperadmin) return [...SUBJECT_ORDER];
+    if (teacherProfile?.allowedSubjects && teacherProfile.allowedSubjects.length > 0) {
+      return teacherProfile.allowedSubjects;
+    }
+    return [...SUBJECT_ORDER];
+  }, [isSuperadmin, teacherProfile]);
+
+  const [activeSection, setActiveSection] = useState<ConsoleSection>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'active' | 'suspended' | 'unclaimed'
@@ -123,15 +173,39 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editingClass, setEditingClass] = useState<ClassGroup | null>(null);
   const [clsCode, setClsCode] = useState('');
   const [clsName, setClsName] = useState('');
-  const [clsSubject, setClsSubject] = useState<CourseSubject>('blockly');
-  const [clsTeacherName, setClsTeacherName] = useState('');
-  const [clsTeacherEmail, setClsTeacherEmail] = useState('');
+  const [clsSubject, setClsSubject] = useState<CourseSubject>(
+    () => allowedTeacherSubjects[0] ?? 'blockly'
+  );
+  const [clsTeacherId, setClsTeacherId] = useState(() => (isTeacher ? teacherId : ''));
+  const [clsTeacherUid, setClsTeacherUid] = useState(() => (isTeacher ? adminUid : ''));
+  const [clsTeacherName, setClsTeacherName] = useState(() =>
+    isTeacher ? teacherProfile?.fullName ?? '' : ''
+  );
+  const [clsTeacherEmail, setClsTeacherEmail] = useState(() =>
+    isTeacher ? teacherProfile?.email ?? '' : ''
+  );
   const [clsSchedule, setClsSchedule] = useState('');
   const [clsDescription, setClsDescription] = useState('');
   const [clsSaving, setClsSaving] = useState(false);
   const [clsError, setClsError] = useState<string | null>(null);
   const [clsSuccess, setClsSuccess] = useState<string | null>(null);
   const [confirmDeleteClass, setConfirmDeleteClass] = useState<ClassGroup | null>(null);
+
+  const activeClasses = useMemo(
+    () => classes.filter((c) => c.status === 'active'),
+    [classes]
+  );
+  const pendingApprovalClasses = useMemo(
+    () => classes.filter((c) => c.status === 'pending_approval'),
+    [classes]
+  );
+  const pendingPermissionRequests = useMemo(
+    () =>
+      conversations.filter(
+        (c) => c.type === 'teacher_superadmin' && c.requestStatus === 'pending'
+      ),
+    [conversations]
+  );
 
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [selectedClassMembers, setSelectedClassMembers] = useState<ClassMember[]>([]);
@@ -210,9 +284,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditingClass(null);
     setClsCode('');
     setClsName('');
-    setClsSubject('blockly');
-    setClsTeacherName('');
-    setClsTeacherEmail('');
+    setClsSubject(allowedTeacherSubjects[0] ?? 'blockly');
+    setClsTeacherId(isTeacher ? teacherId : '');
+    setClsTeacherUid(isTeacher ? adminUid : '');
+    setClsTeacherName(isTeacher ? teacherProfile?.fullName ?? '' : '');
+    setClsTeacherEmail(isTeacher ? teacherProfile?.email ?? '' : '');
     setClsSchedule('');
     setClsDescription('');
     setClsError(null);
@@ -223,6 +299,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setClsCode(cls.classCode);
     setClsName(cls.className);
     setClsSubject(cls.subject);
+    setClsTeacherId(cls.teacherId ?? (isTeacher ? teacherId : ''));
+    setClsTeacherUid(cls.teacherUid ?? (isTeacher ? adminUid : ''));
     setClsTeacherName(cls.teacherName);
     setClsTeacherEmail(cls.teacherEmail);
     setClsSchedule(cls.schedule);
@@ -243,14 +321,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
           classCode: clsCode,
           className: clsName,
           subject: clsSubject,
-          teacherName: clsTeacherName,
-          teacherEmail: clsTeacherEmail,
+          teacherId: isTeacher ? teacherId : clsTeacherId,
+          teacherUid: isTeacher ? adminUid : clsTeacherUid,
+          teacherName: isTeacher
+            ? teacherProfile?.fullName || clsTeacherName
+            : clsTeacherName,
+          teacherEmail: isTeacher
+            ? teacherProfile?.email || clsTeacherEmail
+            : clsTeacherEmail,
           schedule: clsSchedule,
           description: clsDescription,
         },
         {
           isEdit: Boolean(editingClass),
-          status: editingClass?.status ?? 'active',
+          status: isTeacher
+            ? editingClass?.status ?? 'pending_approval'
+            : editingClass?.status ?? 'active',
+          isTeacherActor: isTeacher,
+          resubmitIfRejected: Boolean(editingClass && editingClass.status === 'rejected'),
         }
       );
       if (!res.ok) {
@@ -260,7 +348,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setSelectedClassId(res.classId);
       setClsSuccess(
         editingClass
-          ? `Đã cập nhật thông tin lớp ${res.classCode}.`
+          ? isTeacher && editingClass.status === 'rejected'
+            ? `Đã cập nhật và gửi lại lớp ${res.classCode} cho Superadmin duyệt.`
+            : `Đã cập nhật thông tin lớp ${res.classCode}.`
+          : isTeacher
+          ? `Đã tạo đề xuất lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}). Lớp sẽ hoạt động sau khi Superadmin duyệt.`
           : `Đã tạo lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}).`
       );
       handleResetClassForm();
@@ -499,19 +591,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const selectedSingleClass = classes.find(
         (c) => c.classCode === singleClassCode
       );
-      const res = await adminProvisionStudentAccount(adminUid, {
-        studentCode,
-        password: initialPassword,
-        email,
-        phone,
-        fullName,
-        school,
-        grade,
-        classCode: singleClassCode,
-        preferredSubject: selectedSingleClass ? selectedSingleClass.subject : singleSubject,
-        targetAward,
-        notes,
-      });
+      const res = await adminProvisionStudentAccount(
+        adminUid,
+        {
+          studentCode,
+          password: initialPassword,
+          email,
+          phone,
+          fullName,
+          school,
+          grade,
+          classCode: singleClassCode,
+          preferredSubject: selectedSingleClass ? selectedSingleClass.subject : singleSubject,
+          targetAward,
+          notes,
+        },
+        {
+          isTeacherActor: isTeacher,
+          teacherId,
+        }
+      );
       if (!res.ok) {
         setFormError(res.errorVi);
         return;
@@ -623,7 +722,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setExcelError(null);
     setExcelImporting(true);
     try {
-      const res = await adminBatchProvisionStudentAccounts(adminUid, validRows);
+      const res = await adminBatchProvisionStudentAccounts(adminUid, validRows, {
+        isTeacherActor: isTeacher,
+        teacherId,
+      });
       setBatchCreatedResult({
         created: res.created,
         skippedCount: res.skipped.length,
@@ -806,65 +908,413 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
+  const classApprovalBadge = (status: ClassGroup['status']) => {
+    if (status === 'pending_approval') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+          <Clock className="h-3 w-3" aria-hidden="true" /> Chờ duyệt
+        </span>
+      );
+    }
+    if (status === 'rejected') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+          <AlertCircle className="h-3 w-3" aria-hidden="true" /> Từ chối
+        </span>
+      );
+    }
+    if (status === 'archived') {
+      return (
+        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+          Lưu trữ
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+        <CheckCircle2 className="h-3 w-3" aria-hidden="true" /> Hoạt động
+      </span>
+    );
+  };
+
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
-      <header className="space-y-1">
-        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
-          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          Trang Quản trị viên (Admin)
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
+      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            {isSuperadmin
+              ? 'Bảng điều khiển Superadmin (nluan5517@gmail.com)'
+              : `Bảng điều khiển Giáo viên · ${teacherProfile?.teacherCode || 'GV'}`}
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+            {isSuperadmin
+              ? 'Quản trị Hệ sinh thái HKICO Arena'
+              : `Không gian Giảng dạy · ${teacherProfile?.fullName || 'Giáo viên'}`}
+          </h1>
+          <p className="text-sm text-slate-600">
+            {isSuperadmin
+              ? 'Cấp tài khoản giáo viên, phê duyệt lớp học mới, xử lý yêu cầu cấp quyền và giám sát toàn bộ tiến độ học sinh.'
+              : 'Đề xuất tạo lớp học (chờ Superadmin duyệt), quản lý tài khoản học sinh lớp mình dạy và theo dõi chi tiết kết quả làm bài.'}
+          </p>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-          Quản lý Lớp học, Tài khoản & Học sinh HKICO Arena
-        </h1>
-        <p className="text-sm text-slate-600">
-          Tổ chức lớp học theo Mã lớp (Scratch · Blockly · Python), phân công giáo viên phụ trách, thêm học sinh vào đúng lớp, cấp tài khoản đơn lẻ hoặc nhập Excel.
-        </p>
+
+        {onOpenMessaging && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isTeacher && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenMessaging({
+                    nonce: Date.now(),
+                    kind: 'teacher_superadmin',
+                    requestCategory: 'general',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-purple-800 cursor-pointer"
+              >
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                Nhắn xin cấp quyền Superadmin
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onOpenMessaging()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+            >
+              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+              Mở Trung tâm Tin nhắn
+            </button>
+          </div>
+        )}
       </header>
 
-      {/* Admin KPI Strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Tổng tài khoản đã cấp</span>
-            <Users className="h-4 w-4 text-slate-400" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {stats.total}
-          </p>
-        </div>
+      {/* Sub-navigation Tabs */}
+      <nav
+        aria-label="Phân khu quản trị"
+        className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs"
+      >
+        {(
+          [
+            { id: 'overview' as const, label: 'Tổng quan Dashboard', icon: LayoutDashboard },
+            ...(isSuperadmin
+              ? [{ id: 'teachers' as const, label: `Giáo viên (${teachers.length})`, icon: GraduationCap }]
+              : []),
+            {
+              id: 'classes' as const,
+              label:
+                isSuperadmin && pendingApprovalClasses.length > 0
+                  ? `Lớp học (${classes.length}) · ${pendingApprovalClasses.length} chờ duyệt`
+                  : `Lớp học (${classes.length})`,
+              icon: BookOpen,
+            },
+            { id: 'students' as const, label: `Học sinh (${accounts.length})`, icon: Users },
+            { id: 'tracking' as const, label: 'Theo dõi bài làm', icon: BarChart3 },
+            ...(isSuperadmin
+              ? [
+                  {
+                    id: 'support' as const,
+                    label:
+                      openSupportCount > 0
+                        ? `Hộp thư Chatbot (${openSupportCount})`
+                        : 'Hộp thư Chatbot',
+                    icon: Mail,
+                  },
+                ]
+              : []),
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeSection === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveSection(tab.id)}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                active
+                  ? 'bg-blue-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="h-4 w-4" aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Lớp học đang quản lý</span>
-            <GraduationCap className="h-4 w-4 text-blue-600" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-blue-700 tabular-nums">
-            {classes.length}
-          </p>
-        </div>
+      {/* OVERVIEW TAB */}
+      {activeSection === 'overview' && (
+        <div className="space-y-6">
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {isSuperadmin ? (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Giáo viên được cấp quyền</span>
+                    <GraduationCap className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                    {teachers.filter((t) => t.status === 'active').length}/{teachers.length}
+                  </p>
+                </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Đã đăng nhập làm bài</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
-            {stats.activated}
-          </p>
-        </div>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Lớp chờ Superadmin duyệt</span>
+                    <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+                    {pendingApprovalClasses.length}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Tổng {activeClasses.length} lớp đang hoạt động
+                  </p>
+                </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Đang tạm khóa</span>
-            <Lock className="h-4 w-4 text-red-600" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-red-700 tabular-nums">
-            {stats.suspended}
-          </p>
-        </div>
-      </section>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Tổng học sinh hệ thống</span>
+                    <Users className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                    {stats.total}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {stats.activated} tài khoản đã vào thi
+                  </p>
+                </div>
 
-      {/* Classroom Management by Class Code */}
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Yêu cầu cấp quyền từ GV</span>
+                    <ShieldCheck className="h-4 w-4 text-purple-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-purple-700 tabular-nums">
+                    {pendingPermissionRequests.length}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Đang chờ phản hồi trong Tin nhắn
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Lớp đang giảng dạy</span>
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                    {activeClasses.length}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Lớp chờ duyệt / Từ chối</span>
+                    <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+                    {classes.filter((c) => c.status === 'pending_approval' || c.status === 'rejected').length}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Học sinh lớp phụ trách</span>
+                    <Users className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                    {stats.total}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-white p-4">
+                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Đã kích hoạt làm bài</span>
+                    <BarChart3 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                  </div>
+                  <p className="mt-2 font-mono text-2xl font-bold text-indigo-700 tabular-nums">
+                    {stats.activated}
+                  </p>
+                </div>
+              </>
+            )}
+          </section>
+
+          {isTeacher && teacherProfile && (
+            <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-xs font-bold text-blue-900 uppercase tracking-wider">
+                  Phạm vi quyền hạn được Superadmin cấp
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
+                  <span>Email: <strong>{teacherProfile.email}</strong></span>
+                  <span>·</span>
+                  <span>
+                    Môn giảng dạy:{' '}
+                    <strong>
+                      {allowedTeacherSubjects.map((s) => SUBJECT_INFO[s].label).join(', ')}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+              {onOpenMessaging && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenMessaging({
+                      nonce: Date.now(),
+                      kind: 'teacher_superadmin',
+                      requestCategory: 'subject_access',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white border border-blue-300 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 shrink-0 cursor-pointer"
+                >
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  Xin mở thêm môn / Quyền hạn
+                </button>
+              )}
+            </div>
+          )}
+
+          {isSuperadmin && (
+            <ClassApprovalPanel superadminUid={adminUid} classes={classes} />
+          )}
+
+          {isSuperadmin && pendingPermissionRequests.length > 0 && (
+            <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-purple-950 flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-purple-700" aria-hidden="true" />
+                  Yêu cầu cấp quyền từ Giáo viên ({pendingPermissionRequests.length})
+                </h3>
+                {onOpenMessaging && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenMessaging()}
+                    className="text-xs font-semibold text-purple-800 hover:underline cursor-pointer"
+                  >
+                    Xử lý trong Tin nhắn →
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {pendingPermissionRequests.map((req) => (
+                  <div
+                    key={req.id}
+                    className="rounded-xl border border-purple-200 bg-white p-3.5 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">{req.title}</div>
+                      <div className="text-slate-600 truncate mt-0.5">
+                        {req.lastMessageText || 'Đang chờ xử lý'}
+                      </div>
+                    </div>
+                    {onOpenMessaging && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenMessaging({
+                            nonce: Date.now(),
+                            kind: 'teacher_superadmin',
+                            peerId: req.participantIds.find((p) => p !== 'SUPERADMIN'),
+                            peerLabel: req.lastSenderName || req.title,
+                          })
+                        }
+                        className="rounded-lg bg-purple-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-purple-800 shrink-0 cursor-pointer"
+                      >
+                        Xem & Duyệt
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Quick Subject Distribution & Shortcuts */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {SUBJECT_ORDER.map((subj) => {
+              const subjClasses = classes.filter((c) => c.subject === subj);
+              const subjStudents = accounts.filter(
+                (a) => (a.preferredSubject ?? getSubjectByGrade(a.grade)) === subj
+              );
+              return (
+                <div
+                  key={subj}
+                  className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-slate-900">
+                      {SUBJECT_INFO[subj].title}
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {SUBJECT_INFO[subj].gradeRange}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
+                    <span>Số lớp: <strong className="text-slate-900">{subjClasses.length}</strong></span>
+                    <span>Học sinh: <strong className="text-slate-900">{subjStudents.length}</strong></span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TEACHERS TAB (Superadmin only) */}
+      {activeSection === 'teachers' && isSuperadmin && (
+        <TeacherManagementPanel
+          superadminUid={adminUid}
+          teachers={teachers}
+          classes={classes}
+          onMessageTeacher={
+            onOpenMessaging
+              ? (t) =>
+                  onOpenMessaging({
+                    nonce: Date.now(),
+                    kind: 'teacher_superadmin',
+                    peerId: t.id,
+                    peerLabel: t.fullName,
+                  })
+              : undefined
+          }
+        />
+      )}
+
+      {/* TRACKING TAB */}
+      {activeSection === 'tracking' && (
+        <StudentProgressMatrix
+          classes={classes}
+          accounts={accounts}
+          exams={exams}
+          allowedSubjects={allowedTeacherSubjects}
+          onInspectStudent={(acc) => void handleInspectStudent(acc)}
+          onMessageStudent={
+            onOpenMessaging
+              ? (acc) =>
+                  onOpenMessaging({
+                    nonce: Date.now(),
+                    kind: 'student_teacher',
+                    peerId: acc.id,
+                    peerLabel: `${acc.fullName} (${acc.studentCode})`,
+                    classId: acc.classId ?? '',
+                  })
+              : undefined
+          }
+        />
+      )}
+
+      {/* CLASSES TAB */}
+      {activeSection === 'classes' && (
+      <div className="space-y-6">
+      {isSuperadmin && (
+        <ClassApprovalPanel superadminUid={adminUid} classes={classes} />
+      )}
       <section
         aria-labelledby="classroom-mgmt-heading"
         className="rounded-xl border border-slate-200 bg-white p-6 space-y-6"
@@ -877,7 +1327,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Quản lý Lớp học theo Mã lớp & Giáo viên phụ trách ({classes.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Mỗi Mã lớp gắn liền với 1 nhóm môn (Scratch / Blockly / Python), giáo viên giảng dạy và danh sách bạn cùng lớp hiển thị trong hồ sơ học sinh.
+                {isTeacher
+                  ? 'Lớp mới do Giáo viên tạo sẽ gửi Superadmin duyệt trước khi hoạt động và nhận học sinh.'
+                  : 'Mỗi Mã lớp gắn liền với 1 nhóm môn (Scratch / Blockly / Python), giáo viên giảng dạy và danh sách bạn cùng lớp hiển thị trong hồ sơ học sinh.'}
               </p>
             </div>
           </div>
@@ -947,10 +1399,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <select
                 id="cls-subject"
                 value={clsSubject}
+                disabled={Boolean(editingClass && isTeacher)}
                 onChange={(e) => setClsSubject(e.target.value as CourseSubject)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 focus:border-blue-600 focus:outline-none"
               >
-                {SUBJECT_ORDER.map((subj) => (
+                {allowedTeacherSubjects.map((subj) => (
                   <option key={subj} value={subj}>
                     {SUBJECT_INFO[subj].shortTitle}
                   </option>
@@ -958,34 +1411,84 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </select>
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="cls-teacher" className="text-xs font-semibold text-slate-700 block">
-                Giáo viên phụ trách *
-              </label>
-              <input
-                id="cls-teacher"
-                type="text"
-                required
-                value={clsTeacherName}
-                onChange={(e) => setClsTeacherName(e.target.value)}
-                placeholder="Ví dụ: Thầy Nguyễn Thành Luân"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </div>
+            {isSuperadmin && teachers.length > 0 ? (
+              <div className="space-y-1">
+                <label htmlFor="cls-teacher-select" className="text-xs font-semibold text-slate-700 block">
+                  Chọn nhanh Giáo viên (hoặc nhập tay)
+                </label>
+                <select
+                  id="cls-teacher-select"
+                  value={clsTeacherId}
+                  onChange={(e) => {
+                    const tid = e.target.value;
+                    setClsTeacherId(tid);
+                    const found = teachers.find((t) => t.id === tid);
+                    if (found) {
+                      setClsTeacherName(found.fullName);
+                      setClsTeacherEmail(found.email);
+                      setClsTeacherUid(found.claimedUid ?? '');
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">— Tự nhập thông tin giáo viên —</option>
+                  {teachers
+                    .filter((t) => t.status === 'active')
+                    .map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.fullName} ({t.teacherCode})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <label htmlFor="cls-teacher" className="text-xs font-semibold text-slate-700 block">
+                  Giáo viên phụ trách *
+                </label>
+                <input
+                  id="cls-teacher"
+                  type="text"
+                  required
+                  readOnly={isTeacher}
+                  value={clsTeacherName}
+                  onChange={(e) => setClsTeacherName(e.target.value)}
+                  placeholder="Ví dụ: Thầy Nguyễn Thành Luân"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 read-only:bg-slate-100 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            {isSuperadmin && teachers.length > 0 && (
+              <div className="space-y-1">
+                <label htmlFor="cls-teacher" className="text-xs font-semibold text-slate-700 block">
+                  Tên giáo viên hiển thị *
+                </label>
+                <input
+                  id="cls-teacher"
+                  type="text"
+                  required
+                  value={clsTeacherName}
+                  onChange={(e) => setClsTeacherName(e.target.value)}
+                  placeholder="Ví dụ: Thầy Nguyễn Thành Luân"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
+            )}
             <div className="space-y-1">
               <label htmlFor="cls-teacher-email" className="text-xs font-semibold text-slate-700 block">
-                Email giáo viên (tuỳ chọn)
+                Email giáo viên
               </label>
               <input
                 id="cls-teacher-email"
                 type="email"
+                readOnly={isTeacher}
                 value={clsTeacherEmail}
                 onChange={(e) => setClsTeacherEmail(e.target.value)}
                 placeholder="giaovien@example.com"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 read-only:bg-slate-100 focus:border-blue-600 focus:outline-none"
               />
             </div>
 
@@ -1037,7 +1540,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {clsSaving
                 ? 'Đang lưu...'
                 : editingClass
-                ? `Lưu cập nhật lớp ${editingClass.classCode}`
+                ? isTeacher && editingClass.status === 'rejected'
+                  ? `Cập nhật & Gửi duyệt lại ${editingClass.classCode}`
+                  : `Lưu cập nhật lớp ${editingClass.classCode}`
+                : isTeacher
+                ? 'Gửi đề xuất lớp (Chờ Superadmin duyệt)'
                 : 'Tạo lớp học mới'}
             </button>
           </div>
@@ -1077,7 +1584,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           }}
                           className="text-left flex-1 min-w-0 cursor-pointer"
                         >
-                          <div className="flex items-center gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
                             <span className="font-mono font-bold text-blue-700">
                               {cls.classCode}
                             </span>
@@ -1085,6 +1592,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             <span className="font-semibold text-slate-700">
                               {subjMeta.label}
                             </span>
+                            {classApprovalBadge(cls.status)}
                           </div>
                           <p className="font-bold text-sm text-slate-900 truncate mt-0.5">
                             {cls.className}
@@ -1157,10 +1665,61 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="text-right font-mono text-xs font-bold text-slate-700 tabular-nums">
-                      {selectedClassMembers.length} thành viên
+                    <div className="flex flex-col items-end gap-1.5">
+                      <div className="font-mono text-xs font-bold text-slate-700 tabular-nums">
+                        {selectedClassMembers.length} thành viên
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {classApprovalBadge(selectedClass.status)}
+                        {selectedClass.status === 'active' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void teacherSetClassChatEnabled(
+                                selectedClass.id,
+                                selectedClass.chatEnabled === false
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
+                              selectedClass.chatEnabled === false
+                                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            }`}
+                          >
+                            {selectedClass.chatEnabled === false
+                              ? 'Chat nhóm: Đang khóa'
+                              : 'Chat nhóm: Đang mở'}
+                          </button>
+                        )}
+                        {selectedClass.status === 'active' && onOpenMessaging && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenMessaging({
+                                nonce: Date.now(),
+                                kind: 'class_group',
+                                classId: selectedClass.id,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                          >
+                            <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                            Vào nhóm chat
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
+
+                  {selectedClass.status !== 'active' && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                      {selectedClass.status === 'pending_approval'
+                        ? 'Lớp học đang chờ Superadmin phê duyệt. Sau khi được duyệt, bạn mới có thể thêm học sinh và mở nhóm chat lớp.'
+                        : selectedClass.status === 'rejected'
+                        ? `Lớp học đã bị từ chối: "${selectedClass.rejectionReason || 'Chưa đạt yêu cầu'}". Hãy bấm Sửa để cập nhật và gửi duyệt lại.`
+                        : 'Lớp học hiện đang ở trạng thái lưu trữ.'}
+                    </div>
+                  )}
 
                   {/* Current Class Roster */}
                   <div className="space-y-2">
@@ -1218,7 +1777,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     )}
                   </div>
 
-                  {/* Assign Students to Selected Class */}
+                  {/* Assign Students to Selected Class (Only when active) */}
+                  {selectedClass.status === 'active' && (
                   <div className="space-y-3 pt-2 border-t border-slate-200">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Thêm học sinh vào lớp {selectedClass.classCode}
@@ -1337,13 +1897,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </button>
                     </div>
                   </div>
+                  )}
                 </div>
               )}
             </div>
           </div>
         )}
       </section>
+      </div>
+      )}
 
+      {/* STUDENTS TAB */}
+      {activeSection === 'students' && (
+      <div className="space-y-6">
       {/* Single Account Provisioning Form */}
       <section
         aria-labelledby="provision-heading"
@@ -1548,19 +2114,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </label>
               <select
                 id="admin-class-code"
+                required={isTeacher}
                 value={singleClassCode}
                 onChange={(e) => {
                   const nextCode = e.target.value;
                   setSingleClassCode(nextCode);
-                  const cls = classes.find((c) => c.classCode === nextCode);
+                  const cls = activeClasses.find((c) => c.classCode === nextCode);
                   if (cls) {
                     setSingleSubject(cls.subject);
                   }
                 }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
-                <option value="">Chưa xếp lớp (chọn khóa học riêng)</option>
-                {classes.map((cls) => (
+                <option value="">
+                  {isTeacher
+                    ? '— Chọn lớp học đã duyệt của bạn —'
+                    : 'Chưa xếp lớp (chọn khóa học riêng)'}
+                </option>
+                {activeClasses.map((cls) => (
                   <option key={cls.id} value={cls.classCode}>
                     {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label} · GV {cls.teacherName})
                   </option>
@@ -1767,8 +2338,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               onChange={(e) => setDefaultBatchClassCode(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             >
-              <option value="">Không gắn lớp mặc định</option>
-              {classes.map((cls) => (
+              <option value="">
+                {isTeacher ? 'Chọn lớp mặc định đã duyệt' : 'Không gắn lớp mặc định'}
+              </option>
+              {activeClasses.map((cls) => (
                 <option key={cls.id} value={cls.classCode}>
                   {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label})
                 </option>
@@ -2183,8 +2756,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         )}
       </section>
+      </div>
+      )}
 
-      {/* Support Chatbot Inbox linked with nluan5517@gmail.com */}
+      {/* SUPPORT INBOX TAB (Superadmin only) */}
+      {activeSection === 'support' && isSuperadmin && (
       <section
         aria-labelledby="support-inbox-heading"
         className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
@@ -2324,6 +2900,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* Edit / Reset Student Password Modal */}
       {passwordModalAccount && (

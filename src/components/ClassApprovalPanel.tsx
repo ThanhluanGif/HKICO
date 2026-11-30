@@ -1,0 +1,233 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  GraduationCap,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { ClassGroup, SUBJECT_INFO } from '../types/exam';
+import {
+  superadminApproveClassGroup,
+  superadminRejectClassGroup,
+} from '../services/accountService';
+
+interface ClassApprovalPanelProps {
+  superadminUid: string;
+  classes: ClassGroup[];
+}
+
+export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
+  superadminUid,
+  classes,
+}) => {
+  const pendingClasses = useMemo(
+    () => classes.filter((c) => c.status === 'pending_approval'),
+    [classes]
+  );
+  const rejectedClasses = useMemo(
+    () => classes.filter((c) => c.status === 'rejected'),
+    [classes]
+  );
+
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<ClassGroup | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+
+  if (pendingClasses.length === 0 && rejectedClasses.length === 0) {
+    return null;
+  }
+
+  const handleApprove = async (cls: ClassGroup) => {
+    setBusyId(cls.id);
+    try {
+      await superadminApproveClassGroup(superadminUid, cls.id);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmReject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectTarget) return;
+    setBusyId(rejectTarget.id);
+    try {
+      await superadminRejectClassGroup(superadminUid, rejectTarget.id, rejectReason);
+      setRejectTarget(null);
+      setRejectReason('');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {pendingClasses.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-amber-950 flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-700" aria-hidden="true" />
+              Hàng chờ Superadmin duyệt lớp học ({pendingClasses.length})
+            </h3>
+            <span className="text-xs text-amber-800">
+              Lớp mới do giáo viên đề xuất cần được duyệt trước khi thêm học sinh
+            </span>
+          </div>
+
+          <div className="space-y-2.5">
+            {pendingClasses.map((cls) => (
+              <div
+                key={cls.id}
+                className="rounded-xl border border-amber-200/80 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs font-bold rounded bg-amber-100 text-amber-900 px-2 py-0.5">
+                      {cls.classCode}
+                    </span>
+                    <span className="font-bold text-sm text-slate-900">
+                      {cls.className}
+                    </span>
+                    <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                      {SUBJECT_INFO[cls.subject].label}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                    <span className="inline-flex items-center gap-1">
+                      <GraduationCap className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                      {cls.teacherName} ({cls.teacherEmail})
+                    </span>
+                    {cls.schedule && (
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                        {cls.schedule}
+                      </span>
+                    )}
+                  </div>
+                  {cls.description && (
+                    <p className="text-xs text-slate-500">{cls.description}</p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={busyId === cls.id}
+                    onClick={() => void handleApprove(cls)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Duyệt hoạt động
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyId === cls.id}
+                    onClick={() => {
+                      setRejectTarget(cls);
+                      setRejectReason('');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                  >
+                    <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    Từ chối
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {rejectedClasses.length > 0 && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/50 p-4 space-y-2">
+          <div className="text-xs font-bold text-rose-900 flex items-center gap-1.5">
+            <AlertCircle className="h-4 w-4 text-rose-700" aria-hidden="true" />
+            Lớp đã từ chối gần đây ({rejectedClasses.length})
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {rejectedClasses.map((cls) => (
+              <div
+                key={cls.id}
+                className="rounded-lg border border-rose-200 bg-white p-3 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 truncate">
+                    {cls.classCode} — {cls.className}
+                  </div>
+                  <div className="text-rose-700 truncate">
+                    Lý do: {cls.rejectionReason || 'Chưa đạt yêu cầu'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={busyId === cls.id}
+                  onClick={() => void handleApprove(cls)}
+                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
+                >
+                  Duyệt lại
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {rejectTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <form
+            onSubmit={handleConfirmReject}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                Từ chối lớp {rejectTarget.classCode}?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700 block">
+                Lý do để giáo viên chỉnh sửa & gửi lại
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Ví dụ: Mã lớp chưa đúng quy chuẩn hoặc cần bổ sung lịch học..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === rejectTarget.id}
+                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 cursor-pointer"
+              >
+                Xác nhận từ chối
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

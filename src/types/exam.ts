@@ -383,9 +383,15 @@ export interface ReminderSettings {
   lastDismissedDate: string | null; // YYYY-MM-DD
 }
 
-export type UserRole = 'admin' | 'student';
+export type UserRole = 'superadmin' | 'teacher' | 'student';
 
 export type AccountStatus = 'active' | 'suspended';
+
+export type ClassApprovalStatus =
+  | 'pending_approval'
+  | 'active'
+  | 'rejected'
+  | 'archived';
 
 export type AvatarId =
   | 'owl'
@@ -397,16 +403,41 @@ export type AvatarId =
   | 'python'
   | 'trophy';
 
+export interface TeacherAccount {
+  id: string;
+  teacherCode: string;
+  email: string;
+  emailHash: string;
+  fullName: string;
+  phone?: string;
+  school: string;
+  allowedSubjects: CourseSubject[];
+  canCreateClasses: boolean;
+  canManageStudents: boolean;
+  status: AccountStatus;
+  notes: string;
+  claimedUid: string | null;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ClassGroup {
   id: string;
   classCode: string;
   className: string;
   subject: CourseSubject;
+  teacherId?: string;
+  teacherUid?: string;
   teacherName: string;
   teacherEmail: string;
   schedule: string;
   description: string;
-  status: 'active' | 'archived';
+  status: ClassApprovalStatus;
+  chatEnabled?: boolean;
+  approvedByUid?: string;
+  approvedAt?: string | null;
+  rejectionReason?: string;
   createdByUid: string;
   createdAt: string;
   updatedAt: string;
@@ -438,6 +469,7 @@ export interface StudentProfile {
   classId?: string;
   classCode?: string;
   preferredSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
   role?: UserRole;
   status?: AccountStatus;
 }
@@ -455,6 +487,7 @@ export interface ProvisionedStudentAccount {
   notes: string;
   classId?: string;
   classCode?: string;
+  teacherId?: string;
   preferredSubject?: CourseSubject;
   avatarId?: AvatarId;
   status: AccountStatus;
@@ -477,9 +510,11 @@ export interface UserAccountDoc {
   targetAward: string;
   studentCode: string;
   accountId: string;
+  teacherId?: string;
   classId?: string;
   classCode?: string;
   preferredSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
   avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
@@ -510,4 +545,58 @@ export interface SupportMessage {
   repliedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type ConversationType =
+  | 'student_teacher'
+  | 'class_group'
+  | 'teacher_superadmin'
+  | 'teacher_teacher'
+  | 'teacher_lounge';
+
+export type PermissionRequestCategory =
+  | ''
+  | 'subject_access'
+  | 'class_approval'
+  | 'student_quota'
+  | 'general';
+
+export type PermissionRequestStatus =
+  | ''
+  | 'pending'
+  | 'approved'
+  | 'resolved'
+  | 'rejected';
+
+export interface ChatConversation {
+  id: string;
+  type: ConversationType;
+  title: string;
+  classId: string;
+  subject: '' | CourseSubject;
+  participantIds: string[];
+  participantLabels: Record<string, string>;
+  lastMessageText: string;
+  lastMessageAt: string | null;
+  lastSenderId: string;
+  lastSenderName: string;
+  lastReadAtByParticipant: Record<string, string>;
+  requestCategory: PermissionRequestCategory;
+  requestStatus: PermissionRequestStatus;
+  createdByActorId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderRole: UserRole;
+  senderName: string;
+  text: string;
+  attachmentType: '' | 'question' | 'permission_request';
+  attachmentLabel: string;
+  attachmentQuestionId: string;
+  createdAt: string;
 }

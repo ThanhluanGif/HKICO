@@ -104,7 +104,8 @@ KIẾN THỨC CHUẨN VỀ NỀN TẢNG HKICO ARENA (CHỈ CHIA SẺ PHẦN NGƯ
 
 2. Các tính năng Reset & Làm mới trong ứng dụng:
    - Reset cuộc trò chuyện Chatbot: Bấm nút "Làm mới" ở góc trên bên phải cửa sổ Chatbot để xóa lịch sử chat hiện tại, gỡ câu hỏi đang đính kèm và bắt đầu hội thoại mới (không ảnh hưởng kết quả thi hay điểm số).
-   - Reset mật khẩu tài khoản: Học sinh không tự đặt lại mật khẩu; hãy chuyển sang tab "Nhắn trực tiếp Admin & Email" hoặc gửi email tới ${ADMIN_EMAIL} kèm Mã học sinh để Thầy/Cô reset mật khẩu về Teky@123.
+   - Reset mật khẩu tài khoản: Học sinh không tự đặt lại mật khẩu; hãy nhắn trực tiếp cho Giáo viên phụ trách trong mục "Tin nhắn" hoặc chuyển sang tab "Nhắn trực tiếp Admin & Email" (${ADMIN_EMAIL}) kèm Mã học sinh để Thầy/Cô reset mật khẩu về Teky@123.
+   - Hỏi đáp chuyên môn & Nhóm lớp: Học sinh có thể vào mục "Tin nhắn" trên thanh điều hướng để nhắn hỏi bài Giáo viên phụ trách lớp hoặc trao đổi cùng các bạn trong nhóm lớp.
    - Làm lại bài thi / Hủy bài đang làm dở: Sau khi nộp bài có thể bấm "Làm lại đề này" hoặc "Luyện lại câu chưa đúng"; nếu đang có bài thi dở dang tại Kho đề, có thể bấm "Hủy bài dở" để làm mới từ đầu. Trong mục "Lịch sử làm bài" cũng có nút xóa từng lượt làm bài cũ nếu muốn.
 
 3. Chế độ làm bài & Công thức tính điểm HKICO:

@@ -1,18 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeEmailSha256Hex,
   computeStudentProofKey,
   computeVerifierHashBase64,
   DEFAULT_STUDENT_PASSWORD,
   formatSchoolYearLabel,
   generateStudentCode,
   generateStudentPassword,
+  generateTeacherCode,
   generateUniqueStudentCode,
+  generateUniqueTeacherCode,
   getAllowedSubjectsForAccount,
   getSchoolYearStartYear,
   getSubjectByGrade,
   isBootstrappedAdminEmail,
+  isStaffRole,
   isSubjectAllowed,
+  isSuperadminRole,
   normalizeAvatarId,
   normalizeClassCode,
   normalizeEmail,
@@ -22,10 +27,12 @@ import {
   pickDefaultAvatarId,
   resolveCurrentGrade,
   sanitizeReminderSettings,
+  validateChatMessageInput,
   validateClassGroupInput,
   validatePhone,
   validateStudentAccountInput,
   validateStudentPassword,
+  validateTeacherAccountInput,
 } from './accountValidation';
 
 test('normalizeStudentCode strips invalid characters and uppercases', () => {
@@ -283,4 +290,72 @@ test('normalizePhone and validatePhone accept valid numbers and reject malformed
   assert.equal(validatePhone('0912345678').valid, true);
   assert.equal(validatePhone('+84 912 345 678').valid, true);
   assert.equal(validatePhone('12345').valid, false);
+});
+
+test('computeEmailSha256Hex normalizes email and returns 64-char lowercase hex', async () => {
+  const h1 = await computeEmailSha256Hex('  GiaoVien@Gmail.COM ');
+  const h2 = await computeEmailSha256Hex('giaovien@gmail.com');
+  assert.equal(h1, h2);
+  assert.match(h1, /^[a-f0-9]{64}$/);
+});
+
+test('teacher RBAC helpers, code generation, and validation enforce invariants', () => {
+  assert.equal(isSuperadminRole('superadmin'), true);
+  assert.equal(isSuperadminRole('teacher'), false);
+  assert.equal(isStaffRole('teacher'), true);
+  assert.equal(isStaffRole('student'), false);
+
+  assert.deepEqual(
+    getAllowedSubjectsForAccount({ role: 'superadmin' }),
+    ['scratch', 'blockly', 'python']
+  );
+  assert.deepEqual(
+    getAllowedSubjectsForAccount({
+      role: 'teacher',
+      teacherAllowedSubjects: ['python', 'scratch'],
+    }),
+    ['python', 'scratch']
+  );
+
+  const used = new Set(['GV-0001']);
+  assert.equal(generateTeacherCode(2), 'GV-0002');
+  assert.equal(generateUniqueTeacherCode(used, 1), 'GV-0002');
+
+  const rejectSuperadminEmail = validateTeacherAccountInput({
+    teacherCode: 'GV-0003',
+    email: 'nluan5517@gmail.com',
+    fullName: 'Test',
+    school: 'HKICO',
+    allowedSubjects: ['python'],
+  });
+  assert.equal(rejectSuperadminEmail.valid, false);
+
+  const rejectNoSubjects = validateTeacherAccountInput({
+    teacherCode: 'GV-0003',
+    email: 'gv@gmail.com',
+    fullName: 'Cô Hà',
+    school: 'HKICO',
+    allowedSubjects: [],
+  });
+  assert.equal(rejectNoSubjects.valid, false);
+
+  const validTeacher = validateTeacherAccountInput({
+    teacherCode: 'gv-0005',
+    email: '  CoHa@Gmail.COM ',
+    fullName: '  Cô Thu Hà ',
+    phone: '0912345678',
+    school: ' Cơ sở Cầu Giấy ',
+    allowedSubjects: ['scratch', 'blockly'],
+  });
+  assert.equal(validTeacher.valid, true);
+  assert.equal(validTeacher.sanitized?.teacherCode, 'GV-0005');
+  assert.equal(validTeacher.sanitized?.email, 'coha@gmail.com');
+  assert.deepEqual(validTeacher.sanitized?.allowedSubjects, ['scratch', 'blockly']);
+});
+
+test('validateChatMessageInput rejects whitespace and trims long input', () => {
+  assert.equal(validateChatMessageInput('   ').valid, false);
+  const ok = validateChatMessageInput('  Thầy ơi giải thích giúp em câu 3 ạ  ');
+  assert.equal(ok.valid, true);
+  assert.equal(ok.text, 'Thầy ơi giải thích giúp em câu 3 ạ');
 });

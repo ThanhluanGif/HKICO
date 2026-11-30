@@ -69,7 +69,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-auth-canvas flex flex-col">
+    <div className="min-h-screen bg-auth-canvas flex flex-col pb-16">
       {/* Unified Top Brand Menubar */}
       <header className="sticky top-0 z-20 w-full border-b border-slate-200/80 bg-white/95 backdrop-blur-md shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 h-[68px] flex items-center justify-between gap-4">
@@ -431,7 +431,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.26 6.64l3.99 3.09C6.2 6.88 8.86 4.76 12 4.76z"
                       />
                     </svg>
-                    <span>Đăng nhập bằng tài khoản Google</span>
+                    <span>Đăng nhập Google (Superadmin & Giáo viên)</span>
                   </button>
                 </>
               )}
