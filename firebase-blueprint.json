@@ -11,6 +11,66 @@
       },
       "required": ["uid", "email", "createdAt"]
     },
+    "ClassGroup": {
+      "title": "ClassGroup",
+      "description": "Classroom group keyed by normalized classCode with assigned subject and teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "classCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "className": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
+        "teacherName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "teacherEmail": { "type": "string", "maxLength": 200 },
+        "schedule": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "classCode",
+        "className",
+        "subject",
+        "teacherName",
+        "teacherEmail",
+        "schedule",
+        "description",
+        "status",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassMember": {
+      "title": "ClassMember",
+      "description": "Non-PII class roster membership linking an active student account to a classroom",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "school": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gradeBaseYear": { "type": "number" },
+        "avatarId": { "type": "string", "maxLength": 32 },
+        "classId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "classCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "accountId",
+        "studentCode",
+        "fullName",
+        "school",
+        "grade",
+        "classId",
+        "classCode",
+        "joinedAt"
+      ]
+    },
     "StudentAccount": {
       "title": "StudentAccount",
       "description": "Admin-provisioned student account allocation",
@@ -19,11 +79,16 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "studentCode": { "type": "string", "minLength": 4, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 20 },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "school": { "type": "string", "minLength": 1, "maxLength": 160 },
         "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gradeBaseYear": { "type": "number" },
         "targetAward": { "type": "string", "maxLength": 120 },
         "notes": { "type": "string", "maxLength": 300 },
+        "classId": { "type": "string", "maxLength": 32 },
+        "classCode": { "type": "string", "maxLength": 32 },
+        "preferredSubject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
         "avatarId": { "type": "string", "maxLength": 32 },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "credentialVersion": { "type": "number" },
@@ -97,17 +162,22 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Personalized user profile, role, and study reminder configuration",
+      "description": "Personalized user profile, classroom membership, role, and study reminder configuration",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 20 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "school": { "type": "string", "minLength": 1, "maxLength": 160 },
         "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "gradeBaseYear": { "type": "number" },
         "targetAward": { "type": "string", "maxLength": 120 },
         "studentCode": { "type": "string", "maxLength": 32 },
         "accountId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 32 },
+        "classCode": { "type": "string", "maxLength": 32 },
+        "preferredSubject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
         "avatarId": { "type": "string", "maxLength": 32 },
         "role": { "type": "string", "enum": ["admin", "student"] },
         "status": { "type": "string", "enum": ["active", "suspended"] },
@@ -201,7 +271,7 @@
     },
     "LeaderboardScoreEntry": {
       "title": "LeaderboardScoreEntry",
-      "description": "Shared leaderboard entry without PII",
+      "description": "Shared leaderboard entry without PII across Scratch, Blockly, and Python",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -209,6 +279,7 @@
         "studentName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "school": { "type": "string", "minLength": 1, "maxLength": 160 },
         "avatarId": { "type": "string", "maxLength": 32 },
+        "subject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
         "examId": { "type": "number" },
         "examTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
         "mode": { "type": "string", "enum": ["practice", "mock", "weak_drill"] },
@@ -278,9 +349,17 @@
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Delegated admin users"
     },
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/ClassGroup" },
+      "description": "Classroom groups keyed by normalized classCode with assigned subject and teacher"
+    },
+    "/classes/{classId}/members/{accountId}": {
+      "schema": { "$ref": "#/entities/ClassMember" },
+      "description": "Non-PII class roster members readable by peers within the same classroom"
+    },
     "/student_accounts/{accountId}": {
       "schema": { "$ref": "#/entities/StudentAccount" },
-      "description": "Admin-issued student account allocations and activation statuses"
+      "description": "Admin-issued student account allocations, classroom assignment, and activation statuses"
     },
     "/account_codes/{code}": {
       "schema": { "$ref": "#/entities/AccountCodeLookup" },
@@ -296,7 +375,7 @@
     },
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Per-user personalized profile, RBAC role, and study reminder configuration"
+      "description": "Per-user personalized profile, RBAC role, classroom link, and study reminder configuration"
     },
     "/users/{uid}/attempts/{attemptId}": {
       "schema": { "$ref": "#/entities/ExamAttemptRecord" },

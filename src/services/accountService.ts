@@ -21,6 +21,9 @@ import {
   AccountStatus,
   ActiveExamSession,
   AvatarId,
+  ClassGroup,
+  ClassMember,
+  CourseSubject,
   ExamAttempt,
   LeaderboardEntry,
   ProvisionedStudentAccount,
@@ -33,20 +36,28 @@ import {
   BLUEPRINT_LIMITS,
   buildFirestoreAttemptFields,
   buildFirestoreSessionFields,
+  ClassGroupDraftInput,
   computeStudentProofKey,
   computeVerifierHashBase64,
   DEFAULT_STUDENT_PASSWORD,
+  getSchoolYearStartYear,
+  getSubjectByGrade,
   isBootstrappedAdminEmail,
   normalizeAvatarId,
+  normalizeClassCode,
   normalizeEmail,
+  normalizePhone,
   normalizeStudentCode,
+  normalizeSubject,
   pickDefaultAvatarId,
   sanitizeId,
   sanitizeReminderSettings,
   StudentAccountDraftInput,
+  validateClassGroupInput,
   validateStudentAccountInput,
   validateStudentPassword,
 } from '../utils/accountValidation';
+import { getSubjectByExamId } from '../utils/scoring';
 import {
   SUPPORT_LIMITS,
   validateSupportMessageInput,
@@ -65,20 +76,72 @@ function timestampToIso(value: unknown): string {
   return new Date().toISOString();
 }
 
+function mapClassGroup(id: string, data: Record<string, unknown>): ClassGroup {
+  const classCode = normalizeClassCode(String(data.classCode ?? id)) || id;
+  return {
+    id,
+    classCode,
+    className: String(data.className ?? ''),
+    subject: normalizeSubject(data.subject),
+    teacherName: String(data.teacherName ?? ''),
+    teacherEmail: String(data.teacherEmail ?? ''),
+    schedule: String(data.schedule ?? ''),
+    description: String(data.description ?? ''),
+    status: data.status === 'archived' ? 'archived' : 'active',
+    createdByUid: String(data.createdByUid ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+function mapClassMember(id: string, data: Record<string, unknown>): ClassMember {
+  const studentCode = String(data.studentCode ?? '');
+  return {
+    accountId: String(data.accountId ?? id),
+    studentCode,
+    fullName: String(data.fullName ?? ''),
+    school: String(data.school ?? ''),
+    grade: String(data.grade ?? ''),
+    ...(typeof data.gradeBaseYear === 'number'
+      ? { gradeBaseYear: data.gradeBaseYear }
+      : {}),
+    avatarId: normalizeAvatarId(
+      data.avatarId ?? pickDefaultAvatarId(studentCode || id)
+    ),
+    classId: String(data.classId ?? ''),
+    classCode: String(data.classCode ?? ''),
+    joinedAt: timestampToIso(data.joinedAt),
+  };
+}
+
 function mapStudentAccount(
   id: string,
   data: Record<string, unknown>
 ): ProvisionedStudentAccount {
   const studentCode = String(data.studentCode ?? '');
+  const grade = String(data.grade ?? '');
+  const rawClassId = typeof data.classId === 'string' ? normalizeClassCode(data.classId) : '';
+  const rawClassCode =
+    typeof data.classCode === 'string' ? normalizeClassCode(data.classCode) : rawClassId;
+
   return {
     id,
     studentCode,
     email: String(data.email ?? ''),
+    phone: normalizePhone(typeof data.phone === 'string' ? data.phone : ''),
     fullName: String(data.fullName ?? ''),
     school: String(data.school ?? ''),
-    grade: String(data.grade ?? ''),
+    grade,
+    ...(typeof data.gradeBaseYear === 'number'
+      ? { gradeBaseYear: data.gradeBaseYear }
+      : {}),
     targetAward: String(data.targetAward ?? ''),
     notes: String(data.notes ?? ''),
+    classId: rawClassId,
+    classCode: rawClassCode,
+    preferredSubject: data.preferredSubject
+      ? normalizeSubject(data.preferredSubject)
+      : getSubjectByGrade(grade),
     avatarId: normalizeAvatarId(
       data.avatarId ?? pickDefaultAvatarId(studentCode || id)
     ),
@@ -100,16 +163,29 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
     ...rawRs,
   });
   const studentCode = String(data.studentCode ?? '');
+  const grade = String(data.grade ?? 'Lớp 6');
+  const rawClassId = typeof data.classId === 'string' ? normalizeClassCode(data.classId) : '';
+  const rawClassCode =
+    typeof data.classCode === 'string' ? normalizeClassCode(data.classCode) : rawClassId;
 
   return {
     uid: profileId,
     email: String(data.email ?? ''),
+    phone: normalizePhone(typeof data.phone === 'string' ? data.phone : ''),
     displayName: String(data.displayName ?? 'Thí sinh HKICO'),
     school: String(data.school ?? 'Chưa cập nhật trường'),
-    grade: String(data.grade ?? 'Lớp 6'),
+    grade,
+    ...(typeof data.gradeBaseYear === 'number'
+      ? { gradeBaseYear: data.gradeBaseYear }
+      : {}),
     targetAward: String(data.targetAward ?? 'Huy chương Vàng HKICO'),
     studentCode,
     accountId: String(data.accountId ?? ''),
+    classId: rawClassId,
+    classCode: rawClassCode,
+    preferredSubject: data.preferredSubject
+      ? normalizeSubject(data.preferredSubject)
+      : getSubjectByGrade(grade),
     avatarId: normalizeAvatarId(
       data.avatarId ?? pickDefaultAvatarId(studentCode || profileId)
     ),
@@ -152,22 +228,44 @@ async function ensureStudentUserProfile(
   emailFallback: string
 ): Promise<UserAccountDoc> {
   const existingSnap = await getDoc(doc(db, 'users', profileId));
+  const fallbackAnchorYear =
+    typeof acc.gradeBaseYear === 'number'
+      ? acc.gradeBaseYear
+      : getSchoolYearStartYear(new Date(acc.createdAt || Date.now()));
+
   if (existingSnap.exists()) {
-    return mapUserProfile(
+    const mapped = mapUserProfile(
       profileId,
       existingSnap.data() as Record<string, unknown>
     );
+    return {
+      ...mapped,
+      phone: mapped.phone || acc.phone || '',
+      grade: acc.grade || mapped.grade,
+      gradeBaseYear: acc.gradeBaseYear ?? mapped.gradeBaseYear ?? fallbackAnchorYear,
+      classId: acc.classId ?? mapped.classId ?? '',
+      classCode: acc.classCode ?? mapped.classCode ?? '',
+      preferredSubject:
+        acc.preferredSubject ?? mapped.preferredSubject ?? getSubjectByGrade(acc.grade || mapped.grade),
+    };
   }
 
   const newUserDoc: UserAccountDoc = {
     uid: profileId,
     email: normalizeEmail(emailFallback || acc.email),
+    phone: normalizePhone(acc.phone),
     displayName: acc.fullName,
     school: acc.school,
     grade: acc.grade,
+    ...(typeof acc.gradeBaseYear === 'number'
+      ? { gradeBaseYear: acc.gradeBaseYear }
+      : {}),
     targetAward: acc.targetAward || 'Huy chương Vàng HKICO',
     studentCode: acc.studentCode,
     accountId: acc.id,
+    classId: acc.classId ?? '',
+    classCode: acc.classCode ?? '',
+    preferredSubject: acc.preferredSubject ?? getSubjectByGrade(acc.grade),
     avatarId: normalizeAvatarId(acc.avatarId ?? pickDefaultAvatarId(acc.studentCode)),
     role: 'student',
     status: 'active',
@@ -180,7 +278,10 @@ async function ensureStudentUserProfile(
     updatedAt: serverTimestamp(),
   });
 
-  return newUserDoc;
+  return {
+    ...newUserDoc,
+    gradeBaseYear: acc.gradeBaseYear ?? fallbackAnchorYear,
+  };
 }
 
 export async function resolveAuthenticatedAccount(
@@ -286,11 +387,14 @@ export async function resolveAuthenticatedAccount(
       (firebaseUser.displayName ?? 'Quản trị viên HKICO')
         .trim()
         .slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) || 'Quản trị viên HKICO',
-    school: 'Ban tổ chức HKICO Blockly',
+    school: 'Ban tổ chức HKICO Arena',
     grade: 'Quản trị viên',
-    targetAward: 'Quản lý thí sinh & Đề thi',
+    targetAward: 'Quản lý lớp học, thí sinh & Đề thi',
     studentCode: 'ADMIN',
     accountId: 'ADMIN',
+    classId: '',
+    classCode: '',
+    preferredSubject: 'blockly',
     avatarId: 'trophy',
     role: 'admin',
     status: 'active',
@@ -388,8 +492,17 @@ export async function signInWithStudentCodeAndPassword(
 
   const proofKey = await computeStudentProofKey(code, pwCheck.password);
 
+  const sessionRef = doc(db, 'student_sessions', currentUser.uid);
+  // Clear any stale session doc (e.g. after Admin password reset or switching student code)
+  // so setDoc always executes as a clean create with fresh serverTimestamp().
   try {
-    await setDoc(doc(db, 'student_sessions', currentUser.uid), {
+    await deleteDoc(sessionRef);
+  } catch {
+    // Ignore if document does not exist
+  }
+
+  try {
+    await setDoc(sessionRef, {
       authUid: currentUser.uid,
       studentCode: code,
       accountId,
@@ -546,6 +659,7 @@ export async function saveCompletedAttemptToCloud(
         avatarId: normalizeAvatarId(
           avatarId ?? pickDefaultAvatarId(attemptFields.studentName)
         ),
+        subject: getSubjectByExamId(attempt.examId),
         examId: attempt.examId,
         examTitle: attemptFields.examTitle,
         mode: attempt.mode,
@@ -588,10 +702,12 @@ export async function updateUserPreferencesInCloud(
   profileId: string,
   patch: {
     displayName: string;
+    phone?: string;
     school: string;
-    grade: string;
+    grade?: string;
     targetAward: string;
     avatarId?: AvatarId;
+    preferredSubject?: CourseSubject;
     reminderSettings: ReminderSettings;
   }
 ): Promise<void> {
@@ -601,16 +717,24 @@ export async function updateUserPreferencesInCloud(
       displayName:
         patch.displayName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
         'Thí sinh HKICO',
+      ...(patch.phone !== undefined ? { phone: normalizePhone(patch.phone) } : {}),
       school:
         patch.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) ||
         'Trường học',
-      grade:
-        patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
+      ...(patch.grade !== undefined
+        ? {
+            grade:
+              patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
+          }
+        : {}),
       targetAward:
         patch.targetAward.trim().slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength) ||
         'Huy chương Vàng HKICO',
       ...(patch.avatarId !== undefined
         ? { avatarId: normalizeAvatarId(patch.avatarId) }
+        : {}),
+      ...(patch.preferredSubject !== undefined
+        ? { preferredSubject: normalizeSubject(patch.preferredSubject) }
         : {}),
       reminderSettings: sanitizeReminderSettings(patch.reminderSettings),
       updatedAt: serverTimestamp(),
@@ -631,6 +755,7 @@ export function subscribeLeaderboardFromCloud(
       const items: LeaderboardEntry[] = snap.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
         const studentName = String(data.studentName ?? '');
+        const examId = Number(data.examId ?? 1);
         return {
           id: String(data.id ?? d.id),
           studentName,
@@ -638,7 +763,10 @@ export function subscribeLeaderboardFromCloud(
           avatarId: normalizeAvatarId(
             data.avatarId ?? pickDefaultAvatarId(studentName || d.id)
           ),
-          examId: Number(data.examId ?? 1),
+          subject: data.subject
+            ? normalizeSubject(data.subject)
+            : getSubjectByExamId(examId),
+          examId,
           examTitle: String(data.examTitle ?? ''),
           mode:
             data.mode === 'mock' || data.mode === 'weak_drill'
@@ -661,7 +789,355 @@ export function subscribeLeaderboardFromCloud(
   );
 }
 
-// --- Admin Services ---
+// --- Classroom Subscription & Admin Classroom Services ---
+
+export function subscribeAllClasses(
+  onData: (classes: ClassGroup[]) => void
+): () => void {
+  const path = 'classes';
+  const q = query(collection(db, path), orderBy('classCode', 'asc'));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) =>
+          mapClassGroup(d.id, d.data() as Record<string, unknown>)
+        )
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeClassMembers(
+  classId: string,
+  onData: (members: ClassMember[]) => void
+): () => void {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) {
+    onData([]);
+    return () => {};
+  }
+  const path = `classes/${safeClassId}/members`;
+  const q = query(
+    collection(db, path),
+    where('classId', '==', safeClassId)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapClassMember(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+      onData(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeMyClassDetails(
+  classId: string | undefined,
+  onClass: (cls: ClassGroup | null) => void,
+  onMembers: (members: ClassMember[]) => void
+): () => void {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) {
+    onClass(null);
+    onMembers([]);
+    return () => {};
+  }
+
+  const classPath = `classes/${safeClassId}`;
+  const unsubClass = onSnapshot(
+    doc(db, 'classes', safeClassId),
+    (snap) => {
+      if (!snap.exists()) {
+        onClass(null);
+        return;
+      }
+      onClass(mapClassGroup(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, classPath);
+    }
+  );
+
+  const membersPath = `classes/${safeClassId}/members`;
+  const membersQ = query(
+    collection(db, membersPath),
+    where('classId', '==', safeClassId)
+  );
+  const unsubMembers = onSnapshot(
+    membersQ,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapClassMember(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName, 'vi'));
+      onMembers(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, membersPath);
+    }
+  );
+
+  return () => {
+    unsubClass();
+    unsubMembers();
+  };
+}
+
+export async function adminSaveClassGroup(
+  adminUid: string,
+  draft: ClassGroupDraftInput,
+  options?: { isEdit?: boolean; status?: 'active' | 'archived' }
+): Promise<{ ok: true; classId: string; classCode: string } | { ok: false; errorVi: string }> {
+  const validation = validateClassGroupInput(draft);
+  if (!validation.valid || !validation.sanitized) {
+    return { ok: false, errorVi: validation.errorVi ?? 'Dữ liệu lớp học không hợp lệ.' };
+  }
+
+  const clean = validation.sanitized;
+  const classRef = doc(db, 'classes', clean.classId);
+  const path = `classes/${clean.classId}`;
+
+  let existingSnap;
+  try {
+    existingSnap = await getDoc(classRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (existingSnap.exists()) {
+    if (!options?.isEdit) {
+      return {
+        ok: false,
+        errorVi: `Mã lớp "${clean.classCode}" đã tồn tại. Vui lòng chọn mã lớp khác hoặc bấm Chỉnh sửa lớp này.`,
+      };
+    }
+
+    try {
+      await updateDoc(classRef, {
+        className: clean.className,
+        subject: clean.subject,
+        teacherName: clean.teacherName,
+        teacherEmail: clean.teacherEmail,
+        schedule: clean.schedule,
+        description: clean.description,
+        status: options.status ?? 'active',
+        updatedAt: serverTimestamp(),
+      });
+      return { ok: true, classId: clean.classId, classCode: clean.classCode };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  try {
+    await setDoc(classRef, {
+      id: clean.classId,
+      classCode: clean.classCode,
+      className: clean.className,
+      subject: clean.subject,
+      teacherName: clean.teacherName,
+      teacherEmail: clean.teacherEmail,
+      schedule: clean.schedule,
+      description: clean.description,
+      status: options?.status ?? 'active',
+      createdByUid: adminUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true, classId: clean.classId, classCode: clean.classCode };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function adminDeleteClassGroup(classId: string): Promise<void> {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) return;
+
+  const path = `classes/${safeClassId}`;
+  try {
+    const membersSnap = await getDocs(
+      query(
+        collection(db, 'classes', safeClassId, 'members'),
+        where('classId', '==', safeClassId)
+      )
+    );
+    const accSnap = await getDocs(
+      query(collection(db, 'student_accounts'), where('classId', '==', safeClassId))
+    );
+
+    const accById = new Map<string, ProvisionedStudentAccount>();
+    for (const d of accSnap.docs) {
+      accById.set(d.id, mapStudentAccount(d.id, d.data() as Record<string, unknown>));
+    }
+
+    const existingUserProfileIds = new Set<string>();
+    for (const acc of accById.values()) {
+      const candidateIds = Array.from(
+        new Set([acc.id, acc.claimedUid].filter((v): v is string => Boolean(v)))
+      );
+      for (const pid of candidateIds) {
+        const uSnap = await getDoc(doc(db, 'users', pid));
+        if (uSnap.exists()) {
+          existingUserProfileIds.add(pid);
+        }
+      }
+    }
+
+    const batch = writeBatch(db);
+    for (const mDoc of membersSnap.docs) {
+      batch.delete(mDoc.ref);
+    }
+    for (const acc of accById.values()) {
+      batch.update(doc(db, 'student_accounts', acc.id), {
+        classId: '',
+        classCode: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    for (const pid of existingUserProfileIds) {
+      batch.update(doc(db, 'users', pid), {
+        classId: '',
+        classCode: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.delete(doc(db, 'classes', safeClassId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function adminAssignStudentsToClass(
+  classGroup: ClassGroup,
+  accountsToAssign: ProvisionedStudentAccount[]
+): Promise<{ assignedCount: number }> {
+  if (accountsToAssign.length === 0) {
+    return { assignedCount: 0 };
+  }
+
+  const safeClassId = normalizeClassCode(classGroup.classCode || classGroup.id);
+  const path = `classes/${safeClassId}/members`;
+  const CHUNK_SIZE = 80;
+  let assignedCount = 0;
+
+  try {
+    for (let start = 0; start < accountsToAssign.length; start += CHUNK_SIZE) {
+      const chunk = accountsToAssign.slice(start, start + CHUNK_SIZE);
+      const existingProfileIdsMap = new Map<string, string[]>();
+
+      for (const acc of chunk) {
+        const pids = Array.from(
+          new Set([acc.id, acc.claimedUid].filter((v): v is string => Boolean(v)))
+        );
+        const found: string[] = [];
+        for (const pid of pids) {
+          const snap = await getDoc(doc(db, 'users', pid));
+          if (snap.exists()) found.push(pid);
+        }
+        existingProfileIdsMap.set(acc.id, found);
+      }
+
+      const batch = writeBatch(db);
+      for (const acc of chunk) {
+        if (acc.classId && acc.classId !== safeClassId) {
+          batch.delete(doc(db, 'classes', acc.classId, 'members', acc.id));
+        }
+
+        batch.update(doc(db, 'student_accounts', acc.id), {
+          classId: safeClassId,
+          classCode: classGroup.classCode,
+          preferredSubject: classGroup.subject,
+          updatedAt: serverTimestamp(),
+        });
+
+        for (const pid of existingProfileIdsMap.get(acc.id) ?? []) {
+          batch.update(doc(db, 'users', pid), {
+            classId: safeClassId,
+            classCode: classGroup.classCode,
+            preferredSubject: classGroup.subject,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        batch.set(doc(db, 'classes', safeClassId, 'members', acc.id), {
+          accountId: acc.id,
+          studentCode: acc.studentCode,
+          fullName: acc.fullName,
+          school: acc.school,
+          grade: acc.grade,
+          gradeBaseYear:
+            acc.gradeBaseYear ??
+            getSchoolYearStartYear(new Date(acc.createdAt || Date.now())),
+          avatarId: normalizeAvatarId(
+            acc.avatarId ?? pickDefaultAvatarId(acc.studentCode)
+          ),
+          classId: safeClassId,
+          classCode: classGroup.classCode,
+          joinedAt: serverTimestamp(),
+        });
+        assignedCount += 1;
+      }
+
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+
+  return { assignedCount };
+}
+
+export async function adminRemoveStudentFromClass(
+  classId: string,
+  account: Pick<
+    ProvisionedStudentAccount,
+    'id' | 'claimedUid' | 'classId'
+  >
+): Promise<void> {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) return;
+  const path = `classes/${safeClassId}/members/${account.id}`;
+
+  try {
+    const pids = Array.from(
+      new Set([account.id, account.claimedUid].filter((v): v is string => Boolean(v)))
+    );
+    const existingPids: string[] = [];
+    for (const pid of pids) {
+      const snap = await getDoc(doc(db, 'users', pid));
+      if (snap.exists()) existingPids.push(pid);
+    }
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'classes', safeClassId, 'members', account.id));
+    batch.update(doc(db, 'student_accounts', account.id), {
+      classId: '',
+      classCode: '',
+      updatedAt: serverTimestamp(),
+    });
+    for (const pid of existingPids) {
+      batch.update(doc(db, 'users', pid), {
+        classId: '',
+        classCode: '',
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// --- Admin Student Account Services ---
 
 export function subscribeAllStudentAccounts(
   onData: (accounts: ProvisionedStudentAccount[]) => void
@@ -739,6 +1215,26 @@ export async function adminProvisionStudentAccount(
     };
   }
 
+  // Verify target class exists if classId is specified
+  let targetClass: ClassGroup | null = null;
+  if (clean.classId) {
+    try {
+      const classSnap = await getDoc(doc(db, 'classes', clean.classId));
+      if (!classSnap.exists()) {
+        return {
+          ok: false,
+          errorVi: `Không tìm thấy lớp học có mã "${clean.classCode}". Vui lòng tạo lớp trước khi gán học sinh.`,
+        };
+      }
+      targetClass = mapClassGroup(
+        classSnap.id,
+        classSnap.data() as Record<string, unknown>
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `classes/${clean.classId}`);
+    }
+  }
+
   // Verify email isn't duplicated if provided
   if (clean.email) {
     try {
@@ -759,8 +1255,12 @@ export async function adminProvisionStudentAccount(
   const proofKey = await computeStudentProofKey(clean.studentCode, finalPassword);
   const verifierHash = await computeVerifierHashBase64(proofKey);
   const defaultAvatarId = pickDefaultAvatarId(clean.studentCode);
+  const preferredSubject = targetClass
+    ? targetClass.subject
+    : clean.preferredSubject ?? getSubjectByGrade(clean.grade);
 
   const accountId = `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const gradeBaseYear = getSchoolYearStartYear();
   const path = `student_accounts/${accountId}`;
   try {
     const batch = writeBatch(db);
@@ -768,11 +1268,16 @@ export async function adminProvisionStudentAccount(
       id: accountId,
       studentCode: clean.studentCode,
       email: clean.email,
+      phone: clean.phone,
       fullName: clean.fullName,
       school: clean.school,
       grade: clean.grade,
+      gradeBaseYear,
       targetAward: clean.targetAward,
       notes: clean.notes,
+      classId: clean.classId,
+      classCode: clean.classCode,
+      preferredSubject,
       avatarId: defaultAvatarId,
       status: 'active',
       credentialVersion: 1,
@@ -799,6 +1304,20 @@ export async function adminProvisionStudentAccount(
       updatedByUid: adminUid,
       updatedAt: serverTimestamp(),
     });
+    if (clean.classId && targetClass) {
+      batch.set(doc(db, 'classes', clean.classId, 'members', accountId), {
+        accountId,
+        studentCode: clean.studentCode,
+        fullName: clean.fullName,
+        school: clean.school,
+        grade: clean.grade,
+        gradeBaseYear,
+        avatarId: defaultAvatarId,
+        classId: clean.classId,
+        classCode: targetClass.classCode,
+        joinedAt: serverTimestamp(),
+      });
+    }
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -819,8 +1338,10 @@ export async function adminBatchProvisionStudentAccounts(
     fullName: string;
     password: string;
     email: string;
+    phone?: string;
     school: string;
     grade: string;
+    classCode?: string;
     targetAward: string;
     notes: string;
   }>
@@ -832,7 +1353,9 @@ export async function adminBatchProvisionStudentAccounts(
     password: string;
     school: string;
     grade: string;
+    classCode: string;
     email: string;
+    phone?: string;
     targetAward: string;
     notes: string;
   }>;
@@ -845,14 +1368,28 @@ export async function adminBatchProvisionStudentAccounts(
     password: string;
     school: string;
     grade: string;
+    classCode: string;
     email: string;
+    phone?: string;
     targetAward: string;
     notes: string;
   }> = [];
   const skipped: Array<{ studentCode: string; fullName: string; reasonVi: string }> = [];
 
-  // Process in chunks of 100 students (300 writes per Firestore batch, well under 500 limit)
-  const CHUNK_SIZE = 100;
+  // Preload existing classrooms so Excel classCode assignment stays consistent with /classes/{classId}
+  const classMap = new Map<string, ClassGroup>();
+  try {
+    const classSnap = await getDocs(collection(db, 'classes'));
+    for (const d of classSnap.docs) {
+      const mapped = mapClassGroup(d.id, d.data() as Record<string, unknown>);
+      classMap.set(mapped.id, mapped);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'classes');
+  }
+
+  // Process in chunks of 80 students (up to 320 writes per batch, under Firestore's 500 write limit)
+  const CHUNK_SIZE = 80;
   for (let start = 0; start < items.length; start += CHUNK_SIZE) {
     const chunk = items.slice(start, start + CHUNK_SIZE);
     const batch = writeBatch(db);
@@ -880,24 +1417,43 @@ export async function adminBatchProvisionStudentAccounts(
       }
 
       const clean = validation.sanitized;
+      const targetClass = clean.classId ? classMap.get(clean.classId) : undefined;
+      if (clean.classId && !targetClass) {
+        skipped.push({
+          studentCode: clean.studentCode,
+          fullName: clean.fullName,
+          reasonVi: `Mã lớp "${clean.classCode}" chưa được tạo. Vui lòng tạo lớp trước khi nhập.`,
+        });
+        continue;
+      }
+
       const password = clean.password!;
       const proofKey = await computeStudentProofKey(clean.studentCode, password);
       const verifierHash = await computeVerifierHashBase64(proofKey);
       const defaultAvatarId = pickDefaultAvatarId(clean.studentCode);
+      const preferredSubject = targetClass
+        ? targetClass.subject
+        : getSubjectByGrade(clean.grade);
 
       const accountId = `acc_${Date.now()}_${start + idx}_${Math.random()
         .toString(36)
         .slice(2, 5)}`;
+      const gradeBaseYear = getSchoolYearStartYear();
 
       batch.set(doc(db, 'student_accounts', accountId), {
         id: accountId,
         studentCode: clean.studentCode,
         email: clean.email,
+        phone: clean.phone,
         fullName: clean.fullName,
         school: clean.school,
         grade: clean.grade,
+        gradeBaseYear,
         targetAward: clean.targetAward,
         notes: clean.notes,
+        classId: clean.classId,
+        classCode: clean.classCode,
+        preferredSubject,
         avatarId: defaultAvatarId,
         status: 'active',
         credentialVersion: 1,
@@ -925,6 +1481,21 @@ export async function adminBatchProvisionStudentAccounts(
         updatedAt: serverTimestamp(),
       });
 
+      if (clean.classId && targetClass) {
+        batch.set(doc(db, 'classes', clean.classId, 'members', accountId), {
+          accountId,
+          studentCode: clean.studentCode,
+          fullName: clean.fullName,
+          school: clean.school,
+          grade: clean.grade,
+          gradeBaseYear,
+          avatarId: defaultAvatarId,
+          classId: clean.classId,
+          classCode: targetClass.classCode,
+          joinedAt: serverTimestamp(),
+        });
+      }
+
       created.push({
         accountId,
         studentCode: clean.studentCode,
@@ -932,7 +1503,9 @@ export async function adminBatchProvisionStudentAccounts(
         password,
         school: clean.school,
         grade: clean.grade,
+        classCode: clean.classCode,
         email: clean.email,
+        phone: clean.phone,
         targetAward: clean.targetAward,
         notes: clean.notes,
       });
@@ -998,32 +1571,71 @@ export async function adminUpdateStudentAccount(
   updates: {
     fullName: string;
     email: string;
+    phone?: string;
     school: string;
     grade: string;
     targetAward: string;
     notes: string;
+    classCode?: string;
+    preferredSubject?: CourseSubject;
     status: AccountStatus;
   }
 ): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const effectiveClassCode =
+    updates.classCode !== undefined ? updates.classCode : (account.classCode ?? '');
+
   const validation = validateStudentAccountInput({
     studentCode: account.studentCode,
     ...updates,
+    classCode: effectiveClassCode,
   });
   if (!validation.valid || !validation.sanitized) {
     return { ok: false, errorVi: validation.errorVi ?? 'Dữ liệu không hợp lệ.' };
   }
 
   const clean = validation.sanitized;
+  const oldClassId = normalizeClassCode(account.classId ?? '');
+  const newClassId = clean.classId;
+  let targetClass: ClassGroup | null = null;
+
+  if (newClassId) {
+    try {
+      const classSnap = await getDoc(doc(db, 'classes', newClassId));
+      if (!classSnap.exists()) {
+        return {
+          ok: false,
+          errorVi: `Không tìm thấy lớp học có mã "${clean.classCode}". Vui lòng kiểm tra lại.`,
+        };
+      }
+      targetClass = mapClassGroup(
+        classSnap.id,
+        classSnap.data() as Record<string, unknown>
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `classes/${newClassId}`);
+    }
+  }
+
+  const preferredSubject = targetClass
+    ? targetClass.subject
+    : clean.preferredSubject ?? account.preferredSubject ?? getSubjectByGrade(clean.grade);
+  const gradeBaseYear = getSchoolYearStartYear();
+
   const path = `student_accounts/${account.id}`;
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'student_accounts', account.id), {
       email: clean.email,
+      phone: clean.phone,
       fullName: clean.fullName,
       school: clean.school,
       grade: clean.grade,
+      gradeBaseYear,
       targetAward: clean.targetAward,
       notes: clean.notes,
+      classId: newClassId,
+      classCode: targetClass ? targetClass.classCode : clean.classCode,
+      preferredSubject,
       status: updates.status,
       credentialVersion: account.credentialVersion || 1,
       hasPassword: Boolean(account.hasPassword),
@@ -1035,6 +1647,27 @@ export async function adminUpdateStudentAccount(
       updatedAt: serverTimestamp(),
     });
 
+    if (oldClassId && oldClassId !== newClassId) {
+      batch.delete(doc(db, 'classes', oldClassId, 'members', account.id));
+    }
+
+    if (newClassId && targetClass) {
+      batch.set(doc(db, 'classes', newClassId, 'members', account.id), {
+        accountId: account.id,
+        studentCode: account.studentCode,
+        fullName: clean.fullName,
+        school: clean.school,
+        grade: clean.grade,
+        gradeBaseYear,
+        avatarId: normalizeAvatarId(
+          account.avatarId ?? pickDefaultAvatarId(account.studentCode)
+        ),
+        classId: newClassId,
+        classCode: targetClass.classCode,
+        joinedAt: serverTimestamp(),
+      });
+    }
+
     const profileIdsToCheck = Array.from(
       new Set([account.id, account.claimedUid].filter((v): v is string => Boolean(v)))
     );
@@ -1043,9 +1676,14 @@ export async function adminUpdateStudentAccount(
       if (snap.exists()) {
         batch.update(doc(db, 'users', pid), {
           displayName: clean.fullName,
+          phone: clean.phone,
           school: clean.school,
           grade: clean.grade,
+          gradeBaseYear,
           targetAward: clean.targetAward,
+          classId: newClassId,
+          classCode: targetClass ? targetClass.classCode : clean.classCode,
+          preferredSubject,
           status: updates.status,
           updatedAt: serverTimestamp(),
         });
@@ -1068,6 +1706,11 @@ export async function adminDeleteStudentAccount(
     batch.delete(doc(db, 'student_accounts', account.id));
     batch.delete(doc(db, 'account_codes', account.studentCode));
     batch.delete(doc(db, 'student_credentials', account.studentCode));
+
+    const oldClassId = normalizeClassCode(account.classId ?? '');
+    if (oldClassId) {
+      batch.delete(doc(db, 'classes', oldClassId, 'members', account.id));
+    }
 
     const profileIds = Array.from(
       new Set([account.id, account.claimedUid].filter((v): v is string => Boolean(v)))
@@ -1145,21 +1788,53 @@ function mapSupportMessageDoc(
   };
 }
 
+export interface ChatbotQuestionContext {
+  examTitle?: string;
+  subject?: CourseSubject;
+  questionNumber?: number;
+  topicLabel?: string;
+  prompt?: string;
+  visualSummary?: string;
+  optionsSummary?: string[];
+  selectedOption?: string | null;
+  correctOption?: string;
+  explanationVi?: string;
+  commonMistakeVi?: string;
+}
+
+export interface ChatbotStudentContext {
+  name?: string;
+  studentCode?: string;
+  school?: string;
+  grade?: string;
+  classCode?: string;
+  className?: string;
+  teacherName?: string;
+  classSchedule?: string;
+  activeSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
+  isAdmin?: boolean;
+  totalAttempts?: number;
+  weakTopics?: string[];
+  recentExamSummary?: string;
+  questionContext?: ChatbotQuestionContext | null;
+  isSignedIn?: boolean;
+}
+
 export async function askSupportChatbot(params: {
   messages: Array<Pick<SupportChatTurn, 'role' | 'text'>>;
-  studentContext?: {
-    name?: string;
-    studentCode?: string;
-    school?: string;
-    grade?: string;
-    isSignedIn?: boolean;
-  };
+  studentContext?: ChatbotStudentContext;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; reply: string } | { ok: false; errorVi: string }> {
   try {
     const res = await fetch('/api/support-chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
+      signal: params.signal,
+      body: JSON.stringify({
+        messages: params.messages,
+        studentContext: params.studentContext,
+      }),
     });
     const data = (await res.json()) as { reply?: string; error?: string };
     if (!res.ok || !data.reply) {
@@ -1167,11 +1842,120 @@ export async function askSupportChatbot(params: {
         ok: false,
         errorVi:
           data.error ??
-          'Không thể nhận phản hồi từ Trợ lý AI. Bạn hãy nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
+          'Không thể nhận phản hồi từ Trợ lý Học tập. Bạn hãy nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
       };
     }
     return { ok: true, reply: data.reply };
-  } catch {
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      return { ok: false, errorVi: 'Đã dừng câu trả lời.' };
+    }
+    return {
+      ok: false,
+      errorVi:
+        'Kết nối tới Trợ lý Học tập tạm gián đoạn. Bạn vui lòng nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
+    };
+  }
+}
+
+export async function streamSupportChatbot(params: {
+  messages: Array<Pick<SupportChatTurn, 'role' | 'text'>>;
+  studentContext?: ChatbotStudentContext;
+  onChunk: (accumulatedText: string) => void;
+  signal?: AbortSignal;
+}): Promise<{ ok: true; reply: string } | { ok: false; errorVi: string }> {
+  try {
+    const res = await fetch('/api/support-chat/stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: params.signal,
+      body: JSON.stringify({
+        messages: params.messages,
+        studentContext: params.studentContext,
+      }),
+    });
+
+    if (!res.ok) {
+      const fallback = await askSupportChatbot({
+        messages: params.messages,
+        studentContext: params.studentContext,
+        signal: params.signal,
+      });
+      if (fallback.ok) params.onChunk(fallback.reply);
+      return fallback;
+    }
+
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      const data = (await res.json()) as { reply?: string; error?: string };
+      if (data.reply) {
+        params.onChunk(data.reply);
+        return { ok: true, reply: data.reply };
+      }
+      return {
+        ok: false,
+        errorVi:
+          data.error ??
+          'Không thể nhận phản hồi từ Trợ lý Học tập. Bạn hãy nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
+      };
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let accumulated = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const events = buffer.split('\n\n');
+      buffer = events.pop() ?? '';
+
+      for (const rawEvent of events) {
+        const lines = rawEvent.split('\n');
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const payloadStr = line.slice(5).trim();
+          if (!payloadStr) continue;
+          try {
+            const parsed = JSON.parse(payloadStr) as {
+              chunk?: string;
+              replace?: string;
+              done?: boolean;
+              error?: string;
+            };
+            if (parsed.error) {
+              return { ok: false, errorVi: parsed.error };
+            }
+            if (typeof parsed.replace === 'string') {
+              accumulated = parsed.replace;
+              params.onChunk(accumulated);
+            } else if (parsed.chunk) {
+              accumulated += parsed.chunk;
+              params.onChunk(accumulated);
+            }
+          } catch {
+            // Ignore malformed chunk framing
+          }
+        }
+      }
+    }
+
+    const finalText = accumulated.trim();
+    if (!finalText) {
+      return {
+        ok: false,
+        errorVi:
+          'Trợ lý chưa tạo được phản hồi. Bạn hãy thử hỏi lại hoặc chuyển sang nhắn trực tiếp Admin.',
+      };
+    }
+    return { ok: true, reply: finalText };
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') {
+      return { ok: false, errorVi: 'Đã dừng câu trả lời.' };
+    }
     return {
       ok: false,
       errorVi:
@@ -1289,5 +2073,3 @@ export async function adminReplySupportMessage(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
-
-

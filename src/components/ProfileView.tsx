@@ -3,27 +3,42 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  Calendar,
   CheckCircle2,
   Code2,
-  Copy,
   Flame,
   GraduationCap,
   Layers,
+  Lock,
   Mail,
   MessageSquare,
+  Phone,
   Save,
   Sparkles,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import {
   AvatarId,
+  ClassGroup,
+  ClassMember,
+  CourseSubject,
   ExamAttempt,
   ExamPaper,
   StudentProfile,
+  SUBJECT_INFO,
+  SUBJECT_ORDER,
   TopicPerformance,
 } from '../types/exam';
-import { BOOTSTRAPPED_ADMIN_EMAIL, normalizeAvatarId } from '../utils/accountValidation';
-import { calculateStudyStreak } from '../utils/scoring';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  formatSchoolYearLabel,
+  GRADE_OPTIONS,
+  normalizeAvatarId,
+  resolveCurrentGrade,
+  validatePhone,
+} from '../utils/accountValidation';
+import { calculateStudyStreak, filterAttemptsBySubject } from '../utils/scoring';
 import { AVATAR_CATALOG, StudentAvatar } from './StudentAvatar';
 
 interface ProfileViewProps {
@@ -31,7 +46,12 @@ interface ProfileViewProps {
   attempts: ExamAttempt[];
   exams: ExamPaper[];
   topicPerformance: TopicPerformance[];
+  selectedSubject: CourseSubject;
+  allowedSubjects: CourseSubject[];
+  myClass: ClassGroup | null;
+  myClassmates: ClassMember[];
   onUpdateProfile: (next: StudentProfile) => void;
+  onSelectSubjectAndGo: (subject: CourseSubject) => void;
   onGoToExams: () => void;
   onOpenHistory: () => void;
   onOpenChatbot: (initialTab?: 'chat' | 'message') => void;
@@ -42,19 +62,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   attempts,
   exams,
   topicPerformance,
+  selectedSubject,
+  allowedSubjects,
+  myClass,
+  myClassmates,
   onUpdateProfile,
+  onSelectSubjectAndGo,
   onGoToExams,
   onOpenHistory,
   onOpenChatbot,
 }) => {
+  const isAdmin = profile.role === 'admin';
   const currentAvatar = normalizeAvatarId(profile.avatarId);
   const [name, setName] = useState(profile.name);
+  const [phone, setPhone] = useState(profile.phone ?? '');
   const [school, setSchool] = useState(profile.school);
   const [grade, setGrade] = useState(profile.grade);
   const [targetAward, setTargetAward] = useState(profile.targetAward);
   const [savedNotice, setSavedNotice] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [copiedContact, setCopiedContact] = useState(false);
+  const currentSchoolYearLabel = formatSchoolYearLabel();
 
   const streak = calculateStudyStreak(attempts);
   const uniqueExamsCompleted = new Set(
@@ -100,27 +127,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setFormError('Vui lòng nhập đầy đủ Họ và tên và Trường học.');
       return;
     }
+    const phoneCheck = validatePhone(phone);
+    if (!phoneCheck.valid) {
+      setFormError(phoneCheck.errorVi ?? 'Số điện thoại không hợp lệ.');
+      return;
+    }
     setFormError(null);
     onUpdateProfile({
       ...profile,
       name: name.trim(),
+      phone: phoneCheck.phone,
       school: school.trim(),
-      grade: grade.trim() || 'Lớp 6',
+      grade: isAdmin ? grade.trim() || profile.grade : profile.grade,
       targetAward: targetAward.trim() || 'Huy chương Vàng HKICO',
       avatarId: currentAvatar,
     });
+    setPhone(phoneCheck.phone);
     setSavedNotice(true);
     window.setTimeout(() => setSavedNotice(false), 2500);
   };
 
-  const handleCopyAdminEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(BOOTSTRAPPED_ADMIN_EMAIL);
-      setCopiedContact(true);
-      window.setTimeout(() => setCopiedContact(false), 2000);
-    } catch {
-      // Ignore clipboard failures
+  const renderCourseIcon = (subject: CourseSubject) => {
+    if (subject === 'scratch') {
+      return <Sparkles className="h-4 w-4 text-orange-600" aria-hidden="true" />;
     }
+    if (subject === 'python') {
+      return <Code2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />;
+    }
+    return <Layers className="h-4 w-4 text-blue-700" aria-hidden="true" />;
   };
 
   return (
@@ -134,10 +168,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span className="font-mono font-bold text-blue-700">
                 {profile.studentCode || 'TE-HOCSINH'}
               </span>
+              {myClass && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono font-semibold text-slate-700">
+                    Lớp {myClass.classCode}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>{profile.grade}</span>
               <span aria-hidden="true">·</span>
               <span>{profile.school}</span>
+              {profile.phone && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-slate-600">{profile.phone}</span>
+                </>
+              )}
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
               Hồ sơ số: {profile.name}
@@ -154,7 +202,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             onClick={onGoToExams}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
           >
-            Vào luyện đề Blockly
+            Vào luyện đề {SUBJECT_INFO[selectedSubject].label}
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
@@ -224,6 +272,112 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </section>
 
+      {/* My Classroom & Classmates Section */}
+      <section aria-labelledby="profile-classroom-heading" className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700">
+              <Users className="h-4 w-4" aria-hidden="true" />
+              Lớp học của tôi
+            </div>
+            <h2 id="profile-classroom-heading" className="text-lg font-bold text-slate-900">
+              {myClass
+                ? `${myClass.className} (${myClass.classCode})`
+                : 'Chưa được gán vào lớp học'}
+            </h2>
+            {myClass ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600">
+                <span>
+                  Môn học: <strong className="text-slate-900">{SUBJECT_INFO[myClass.subject].shortTitle}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Giáo viên: <strong className="text-slate-900">{myClass.teacherName}</strong>
+                </span>
+                {myClass.schedule && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                      {myClass.schedule}
+                    </span>
+                  </>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs sm:text-sm text-slate-500">
+                Giáo viên hoặc Quản trị viên sẽ thêm mã học sinh của bạn vào đúng lớp học để bạn xem danh sách bạn cùng lớp và lịch học tại đây.
+              </p>
+            )}
+            {myClass?.description && (
+              <p className="text-xs text-slate-500 pt-0.5">{myClass.description}</p>
+            )}
+          </div>
+
+          {myClass && (
+            <button
+              type="button"
+              onClick={() => onSelectSubjectAndGo(myClass.subject)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Vào đề {SUBJECT_INFO[myClass.subject].label} của lớp
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {myClass && (
+          myClassmates.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Chưa có học sinh nào trong lớp {myClass.classCode}.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Danh sách học sinh trong lớp ({myClassmates.length} bạn)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {myClassmates.map((member) => {
+                  const isSelf =
+                    Boolean(profile.studentCode) &&
+                    member.studentCode === profile.studentCode;
+                  return (
+                    <div
+                      key={member.accountId}
+                      className={`flex items-center gap-3 rounded-xl border p-3 text-xs ${
+                        isSelf
+                          ? 'border-blue-300 bg-blue-50/70'
+                          : 'border-slate-200 bg-slate-50/50'
+                      }`}
+                    >
+                      <StudentAvatar avatarId={member.avatarId} size="sm" />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-semibold text-slate-900 truncate">
+                          {member.fullName}
+                          {isSelf && (
+                            <span className="ml-1.5 font-bold text-blue-700">(Bạn)</span>
+                          )}
+                        </div>
+                        <div className="text-slate-500 truncate">
+                          <span className="font-mono font-medium text-slate-700">
+                            {member.studentCode}
+                          </span>
+                          {' · '}
+                          {resolveCurrentGrade(member.grade, member.gradeBaseYear, member.joinedAt)}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {member.school}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        )}
+      </section>
+
       {/* Avatar Picker & Editable Profile Details */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Avatar Selector */}
@@ -234,7 +388,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Chọn Avatar cá nhân hóa
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Avatar sẽ hiển thị trên Hồ sơ số và Bảng xếp hạng cùng các bạn.
+                Avatar sẽ hiển thị trên Hồ sơ số, Danh sách lớp học và Bảng xếp hạng.
               </p>
             </div>
             {savedNotice && (
@@ -281,7 +435,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               Thông tin học sinh & Phụ huynh theo dõi
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Cập nhật họ tên, trường hoặc mục tiêu giải thưởng hiển thị trong hồ sơ.
+              Học sinh có thể cập nhật Họ và tên, Số điện thoại và Trường học. Khối lớp tự động tăng theo từng năm học mới và gắn với môn học nên không tự chỉnh sửa.
             </p>
           </div>
 
@@ -306,16 +460,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="digital-profile-code" className="text-xs font-semibold text-slate-700 block">
-                Mã học sinh (cấp bởi Admin)
+              <label htmlFor="digital-profile-phone" className="text-xs font-semibold text-slate-700 block">
+                Số điện thoại liên hệ
               </label>
-              <input
-                id="digital-profile-code"
-                type="text"
-                readOnly
-                value={profile.studentCode || 'ADMIN'}
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm font-semibold text-slate-600"
-              />
+              <div className="relative">
+                <Phone
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  id="digital-profile-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="Ví dụ: 0912 345 678"
+                  className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -332,34 +493,73 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="space-y-1">
-              <label htmlFor="digital-profile-grade" className="text-xs font-semibold text-slate-700 block">
-                Khối lớp
+              <label htmlFor="digital-profile-code" className="text-xs font-semibold text-slate-700 block">
+                Mã học sinh & Mã lớp (cấp bởi Admin)
               </label>
-              <select
-                id="digital-profile-grade"
-                value={grade}
-                onChange={(e) => setGrade(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                <option value="Lớp 5">Lớp 5</option>
-                <option value="Lớp 6">Lớp 6</option>
-                <option value="Lớp 7">Lớp 7</option>
-                <option value="Quản trị viên">Quản trị viên</option>
-              </select>
+              <input
+                id="digital-profile-code"
+                type="text"
+                readOnly
+                value={
+                  myClass
+                    ? `${profile.studentCode || 'ADMIN'} · Lớp ${myClass.classCode}`
+                    : profile.studentCode || 'ADMIN'
+                }
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm font-semibold text-slate-600"
+              />
             </div>
           </div>
 
-          <div className="space-y-1">
-            <label htmlFor="digital-profile-target" className="text-xs font-semibold text-slate-700 block">
-              Mục tiêu giải thưởng HKICO
-            </label>
-            <input
-              id="digital-profile-target"
-              type="text"
-              value={targetAward}
-              onChange={(e) => setTargetAward(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1">
+              <label htmlFor="digital-profile-grade" className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <span>Khối lớp (Năm học {currentSchoolYearLabel})</span>
+                {!isAdmin && (
+                  <Lock className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                )}
+              </label>
+              {isAdmin ? (
+                <select
+                  id="digital-profile-grade"
+                  value={grade}
+                  onChange={(e) => setGrade(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  {GRADE_OPTIONS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                  <option value="Quản trị viên">Quản trị viên</option>
+                </select>
+              ) : (
+                <>
+                  <input
+                    id="digital-profile-grade"
+                    type="text"
+                    readOnly
+                    value={profile.grade}
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 cursor-not-allowed"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Tự động lên lớp mỗi năm học mới (tháng 8). Liên hệ giáo viên nếu cần điều chỉnh.
+                  </p>
+                </>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="digital-profile-target" className="text-xs font-semibold text-slate-700 block">
+                Mục tiêu giải thưởng HKICO
+              </label>
+              <input
+                id="digital-profile-target"
+                type="text"
+                value={targetAward}
+                onChange={(e) => setTargetAward(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
           </div>
 
           <div className="flex justify-end pt-1">
@@ -374,129 +574,135 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </form>
       </section>
 
-      {/* Multi-Course History & Roadmap: Blockly, Scratch, Python */}
+      {/* Course Access & Roadmap: Scratch, Blockly, Python */}
       <section aria-labelledby="course-roadmap-heading" className="space-y-4">
         <div>
           <h2 id="course-roadmap-heading" className="text-xl font-bold text-slate-900">
-            Lịch sử & Lộ trình khóa học lập trình HKICO
+            {allowedSubjects.length === 1
+              ? `Khóa học HKICO được cấp quyền (${SUBJECT_INFO[allowedSubjects[0]].label})`
+              : 'Tiến độ 3 nhóm môn học lập trình HKICO'}
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            Theo dõi tiến trình học tập hiện tại với Blockly và các lộ trình Scratch, Python đang được thầy cô chuẩn bị tài liệu bổ sung dần.
+            {allowedSubjects.length === 1
+              ? 'Tài khoản học sinh chỉ mở đúng khóa học đã được giáo viên gán. Các khóa khác sẽ được mở khi đăng ký lớp tương ứng.'
+              : 'Theo dõi số đề đã thử và lượt làm bài trên cả 3 môn Scratch (Lớp 2–4), Blockly (Lớp 5–7) và Python (Lớp 8–12).'}
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {/* Course 1: Blockly (Active) */}
-          <article className="rounded-2xl border border-blue-200 bg-white p-6 flex flex-col justify-between space-y-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700">
-                  <Layers className="h-4 w-4" aria-hidden="true" />
-                  Đang học · Học kỳ hiện tại
-                </span>
-                <span className="font-mono font-semibold text-emerald-700">Đang mở</span>
-              </div>
+          {SUBJECT_ORDER.map((subj) => {
+            const info = SUBJECT_INFO[subj];
+            const isAllowed = allowedSubjects.includes(subj);
+            const subjExams = exams.filter((e) => e.subject === subj);
+            const subjAttempts = filterAttemptsBySubject(attempts, subj);
+            const subjUniqueDone = new Set(
+              subjAttempts
+                .map((a) => a.examId)
+                .filter((id): id is number => typeof id === 'number')
+            ).size;
+            const isCurrent = selectedSubject === subj;
 
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Blockly — Tư duy & Luyện thi HKICO
-                </h3>
-                <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                  Trọn bộ {exams.length} đề thi chuẩn (176 câu hỏi), luyện phần yếu theo 9 chuyên đề và thi thử tính giờ thực.
-                </p>
-              </div>
+            if (!isAllowed) {
+              return (
+                <article
+                  key={subj}
+                  className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 flex flex-col justify-between space-y-5"
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-500">
+                        {renderCourseIcon(subj)}
+                        {info.shortTitle}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-slate-500">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        Chưa mở khóa
+                      </span>
+                    </div>
 
-              <div className="border-t border-slate-100 pt-3 grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <span className="text-slate-500 block">Tiến độ đề thi</span>
-                  <span className="font-mono font-bold text-slate-900 tabular-nums">
-                    {uniqueExamsCompleted}/{exams.length} đề đã thử
-                  </span>
+                    <div>
+                      <h3 className="text-lg font-bold text-slate-700">{info.title}</h3>
+                      <p className="text-sm text-slate-500 mt-1 leading-relaxed">
+                        Khóa học này chưa được gán cho tài khoản của bạn. Vui lòng liên hệ giáo viên nếu cần mở thêm khóa học.
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-400 cursor-not-allowed"
+                  >
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    Chưa được cấp quyền
+                  </button>
+                </article>
+              );
+            }
+
+            return (
+              <article
+                key={subj}
+                className={`rounded-2xl border bg-white p-6 flex flex-col justify-between space-y-5 ${
+                  isCurrent ? 'border-blue-300 ring-1 ring-blue-100' : 'border-slate-200'
+                }`}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                      {renderCourseIcon(subj)}
+                      {info.shortTitle}
+                    </span>
+                    <span className="font-mono font-semibold text-emerald-700">
+                      Đang mở · {info.examCount} đề
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      {info.title} ({info.questionCount} câu)
+                    </h3>
+                    <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                      {info.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="border-t border-slate-100 pt-3 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-500 block">Tiến độ đề thi</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        {subjUniqueDone}/{subjExams.length || info.examCount} đề đã thử
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Tổng lượt làm</span>
+                      <span className="font-mono font-bold text-slate-900 tabular-nums">
+                        {subjAttempts.length} lượt nộp
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <span className="text-slate-500 block">Tổng lượt làm</span>
-                  <span className="font-mono font-bold text-slate-900 tabular-nums">
-                    {attempts.length} lượt nộp
-                  </span>
-                </div>
-              </div>
-            </div>
 
-            <button
-              type="button"
-              onClick={onGoToExams}
-              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
-            >
-              Tiếp tục học Blockly
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </article>
-
-          {/* Course 2: Scratch (Upcoming) */}
-          <article className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 flex flex-col justify-between space-y-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700">
-                  <Sparkles className="h-4 w-4" aria-hidden="true" />
-                  Lộ trình tiếp theo
-                </span>
-                <span className="font-medium text-slate-500">Sắp ra mắt</span>
-              </div>
-
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Scratch — Lập trình Khối Sáng tạo
-                </h3>
-                <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                  Luyện tập nhân vật, sự kiện, biến số, nhân bản (Clone) và bộ đề thi thử HKICO bảng Scratch.
-                </p>
-              </div>
-
-              <div className="border-t border-slate-200/80 pt-3 text-xs text-slate-500 space-y-1">
-                <p className="font-medium text-slate-700">Trạng thái: Đang cập nhật tài liệu</p>
-                <p>Học liệu và ngân hàng đề Scratch sẽ tự động mở trên hồ sơ này khi thầy cô bổ sung xong.</p>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-center text-xs font-medium text-slate-500">
-              Chưa có tài liệu · Đang chuẩn bị
-            </div>
-          </article>
-
-          {/* Course 3: Python (Upcoming) */}
-          <article className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 flex flex-col justify-between space-y-5">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-teal-700">
-                  <Code2 className="h-4 w-4" aria-hidden="true" />
-                  Lộ trình nâng cao
-                </span>
-                <span className="font-medium text-slate-500">Sắp ra mắt</span>
-              </div>
-
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Python — Thuật toán & Olympic
-                </h3>
-                <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                  Rèn kỹ năng đọc vết mã nguồn (Code Tracing), danh sách, đệ quy và các bài thi HKICO bảng Python.
-                </p>
-              </div>
-
-              <div className="border-t border-slate-200/80 pt-3 text-xs text-slate-500 space-y-1">
-                <p className="font-medium text-slate-700">Trạng thái: Đang cập nhật tài liệu</p>
-                <p>Lộ trình Python sẽ lưu nối tiếp lịch sử học tập sau khi hoàn thành Blockly và Scratch.</p>
-              </div>
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-center text-xs font-medium text-slate-500">
-              Chưa có tài liệu · Đang chuẩn bị
-            </div>
-          </article>
+                <button
+                  type="button"
+                  onClick={() => onSelectSubjectAndGo(subj)}
+                  className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer ${
+                    isCurrent
+                      ? 'bg-blue-700 text-white hover:bg-blue-800'
+                      : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                  }`}
+                >
+                  Vào luyện {info.label}
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </article>
+            );
+          })}
         </div>
       </section>
 
-      {/* Admin Contact Card */}
+      {/* Admin Contact Card (No email copy button) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shrink-0">
@@ -507,7 +713,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               Liên hệ Giáo viên / Quản trị viên hỗ trợ
             </h2>
             <p className="text-sm text-slate-600 mt-0.5">
-              Phụ huynh và học sinh cần hỗ trợ về tài khoản, mật khẩu hoặc lộ trình ôn thi vui lòng liên hệ qua email:{' '}
+              Phụ huynh và học sinh cần hỗ trợ về tài khoản, mật khẩu, xếp lớp hoặc lộ trình ôn thi vui lòng liên hệ qua email:{' '}
               <a
                 href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
                 className="font-semibold text-blue-700 hover:underline"
@@ -534,14 +740,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <Mail className="h-3.5 w-3.5" aria-hidden="true" />
             Gửi email
           </a>
-          <button
-            type="button"
-            onClick={() => void handleCopyAdminEmail()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-          >
-            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            {copiedContact ? 'Đã sao chép' : 'Sao chép email'}
-          </button>
         </div>
       </section>
     </div>

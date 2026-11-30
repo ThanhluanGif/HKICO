@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  Bot,
   CheckCircle2,
   Clock,
   Eraser,
@@ -12,11 +13,15 @@ import {
 } from 'lucide-react';
 import {
   ActiveExamSession,
+  getTopicLabelForSubject,
   OptionLetter,
   Question,
-  TOPIC_LABELS,
 } from '../types/exam';
-import { calculateHkicoScore, formatDuration } from '../utils/scoring';
+import {
+  calculateHkicoScore,
+  formatDuration,
+  getSubjectByExamId,
+} from '../utils/scoring';
 import { BlockNodeView, QuestionVisualRenderer } from './BlockVisual';
 
 interface ExamWorkspaceProps {
@@ -32,6 +37,11 @@ interface ExamWorkspaceProps {
   onUpdateSession: (updated: ActiveExamSession) => void;
   onSubmitExam: (finalSession: ActiveExamSession, timedOut: boolean) => void;
   onExitToDashboard: () => void;
+  onAskChatbotAboutQuestion?: (payload: {
+    question: Question;
+    selectedOption: OptionLetter | null;
+    askMode?: 'why_wrong' | 'step_by_step' | 'similar_example' | 'explain_more';
+  }) => void;
 }
 
 export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
@@ -41,6 +51,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   onUpdateSession,
   onSubmitExam,
   onExitToDashboard,
+  onAskChatbotAboutQuestion,
 }) => {
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const sessionRef = useRef(session);
@@ -288,7 +299,12 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                   Câu {session.currentIndex + 1} / {total}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{TOPIC_LABELS[currentQuestion.topic]}</span>
+                <span>
+                  {getTopicLabelForSubject(
+                    currentQuestion.topic,
+                    getSubjectByExamId(currentQuestion.examId)
+                  )}
+                </span>
                 <span aria-hidden="true">·</span>
                 <span>
                   {currentQuestion.difficulty === 'basic'
@@ -366,9 +382,14 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
 
                     <div className="flex-1 min-w-0 space-y-2">
                       {opt.text && (
-                        <span className="block text-sm sm:text-base leading-snug pt-0.5">
+                        <span className="block text-sm sm:text-base leading-snug pt-0.5 whitespace-pre-line">
                           {opt.text}
                         </span>
+                      )}
+                      {opt.code && (
+                        <pre className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
+                          <code>{opt.code}</code>
+                        </pre>
                       )}
                       {opt.blocks && (
                         <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
@@ -424,6 +445,56 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 <p className="text-xs text-slate-600 leading-relaxed">
                   <strong>Lỗi thường gặp:</strong> {currentQuestion.commonMistakeVi}
                 </p>
+                {onAskChatbotAboutQuestion && (
+                  <div className="pt-2 flex flex-wrap items-center gap-2 border-t border-slate-200/70">
+                    {selectedOption !== currentQuestion.correctAnswer ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskChatbotAboutQuestion({
+                              question: currentQuestion,
+                              selectedOption,
+                              askMode: 'why_wrong',
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                          Hỏi Chatbot: Vì sao em sai?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskChatbotAboutQuestion({
+                              question: currentQuestion,
+                              selectedOption,
+                              askMode: 'step_by_step',
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Giảng từng bước
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAskChatbotAboutQuestion({
+                            question: currentQuestion,
+                            selectedOption,
+                            askMode: 'explain_more',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                        Hỏi Chatbot giảng thêm / Cho ví dụ tương tự
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -43,7 +42,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [loginError, setLoginError] = useState<string | null>(null);
   const [providerDisabled, setProviderDisabled] = useState(false);
   const [loggingInByCode, setLoggingInByCode] = useState(false);
-  const [copiedEmail, setCopiedEmail] = useState(false);
 
   const handleCodeLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,54 +67,68 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     }
   };
 
-  const handleCopyContact = async () => {
-    try {
-      await navigator.clipboard.writeText(BOOTSTRAPPED_ADMIN_EMAIL);
-      setCopiedEmail(true);
-      window.setTimeout(() => setCopiedEmail(false), 2000);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center px-4 py-10">
       <div className="mx-auto max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-        {/* Left: Student & Parent Friendly Platform Overview */}
+        {/* Left: Professional HKICO Multi-Subject Platform Overview */}
         <div className="lg:col-span-6 space-y-6">
-          <div className="space-y-2.5">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-blue-700">
-              HKICO Arena · Luyện thi thực chiến
-            </span>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 text-balance">
-              Ôn tập & Thi thử HKICO Blockly rõ ràng cho học sinh và phụ huynh
+          <div className="space-y-3">
+            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-blue-700">
+              HKICO Arena · Scratch · Blockly · Python
+            </p>
+            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 text-balance leading-tight">
+              Nền tảng Ôn tập & Thi thử Olympic Tin học Quốc tế HKICO
             </h1>
             <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-              Đăng nhập bằng Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả thi thật,
-              lịch sử làm bài, phân tích lỗi sai và lộ trình rèn luyện mỗi ngày.
+              Đăng nhập bằng Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả thi thật, lịch sử làm bài, phân tích lỗi sai và lộ trình rèn luyện mỗi ngày.
             </p>
           </div>
 
           <ul className="space-y-3 text-sm text-slate-700">
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>9 đề thi HKICO Blockly (176 câu hỏi) kèm thi thử áp lực thời gian thực.</span>
+              <span>27 đề thi chuẩn HKICO cho Scratch, Blockly và Python (528 câu hỏi) kèm thi thử áp lực thời gian thực.</span>
             </li>
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Phân tích năng lực theo 9 chuyên đề và tự động gợi ý bài tập phần còn yếu.</span>
+              <span>Phân tích năng lực theo từng chuyên đề trọng tâm và tự động gợi ý bài tập khắc phục điểm yếu.</span>
             </li>
             <li className="flex items-start gap-2.5">
               <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>Hồ sơ số cá nhân hóa với avatar riêng, lịch sử khóa học Blockly và lộ trình Scratch, Python sắp tới.</span>
+              <span>Hồ sơ số cá nhân hóa với avatar riêng, kết nối lớp học theo mã lớp cùng giáo viên phụ trách và lộ trình rèn luyện mỗi ngày.</span>
             </li>
           </ul>
 
-          {/* Clean Contact Card for Students & Parents with Chatbot + Email linkage */}
-          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          {/* 3-Subject Academic Matrix */}
+          <div className="rounded-xl border border-slate-200 bg-white divide-y sm:divide-y-0 sm:divide-x divide-slate-200 grid grid-cols-1 sm:grid-cols-3">
+            <div className="p-3.5 space-y-0.5">
+              <p className="text-xs font-bold text-orange-700">Scratch · Lớp 2–4</p>
+              <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                9 đề · 176 câu
+              </p>
+              <p className="text-[11px] text-slate-500">Sân khấu, Pen & Clone</p>
+            </div>
+            <div className="p-3.5 space-y-0.5">
+              <p className="text-xs font-bold text-blue-700">Blockly · Lớp 5–7</p>
+              <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                9 đề · 176 câu
+              </p>
+              <p className="text-[11px] text-slate-500">Khối lệnh, Hàm & XML</p>
+            </div>
+            <div className="p-3.5 space-y-0.5">
+              <p className="text-xs font-bold text-emerald-700">Python · Lớp 8–12</p>
+              <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                9 đề · 176 câu
+              </p>
+              <p className="text-[11px] text-slate-500">Thuật toán & Cấu trúc dữ liệu</p>
+            </div>
+          </div>
+
+          {/* Support Contact Card (No email copy button) */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <p className="text-xs font-semibold text-slate-900">
-                Liên hệ Quản trị viên & Chatbot hỗ trợ
+                Hỗ trợ học sinh, phụ huynh & Giáo viên phụ trách lớp
               </p>
               <a
                 href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
@@ -126,24 +138,14 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 {BOOTSTRAPPED_ADMIN_EMAIL}
               </a>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onOpenChatbot('chat')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
-              >
-                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                Nhắn qua Chatbot
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopyContact()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
-              >
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                {copiedEmail ? 'Đã sao chép email' : 'Sao chép email'}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => onOpenChatbot('chat')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              Nhắn qua Chatbot
+            </button>
           </div>
         </div>
 
@@ -154,7 +156,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <div className="py-10 text-center space-y-3">
                 <div className="h-8 w-8 rounded-full border-2 border-blue-700 border-t-transparent animate-spin mx-auto" />
                 <p className="text-sm font-medium text-slate-600">
-                  Đang xác thực và tải hồ sơ học tập của bạn...
+                  Đang xác thực và tải hồ sơ học tập cùng lớp học của bạn...
                 </p>
               </div>
             )}
@@ -163,10 +165,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <>
                 <div className="space-y-1">
                   <h2 className="text-xl font-bold text-slate-900">
-                    Đăng nhập vào phòng ôn thi
+                    Đăng nhập phòng ôn thi HKICO
                   </h2>
                   <p className="text-sm text-slate-600">
-                    Nhập Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để bắt đầu làm bài.
+                    Nhập Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để vào lớp học và bắt đầu làm bài.
                   </p>
                 </div>
 

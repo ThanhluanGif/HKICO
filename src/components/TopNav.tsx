@@ -53,7 +53,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           onClick={() => onSelectTab('dashboard')}
           className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded"
         >
-          HKICO Blockly
+          HKICO Arena
         </button>
 
         <nav

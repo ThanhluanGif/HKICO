@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildSupportMailtoHref,
   formatChatTranscript,
+  getChatbotQuickPrompts,
   validateSupportMessageInput,
 } from './supportChat.ts';
 
@@ -52,3 +53,35 @@ test('formatChatTranscript keeps recent turns formatted cleanly', () => {
   ]);
   assert.equal(transcript, 'Học sinh/PH: Xin chào\nChatbot: Chào em!');
 });
+
+test('getChatbotQuickPrompts adapts to signed-in subject, class, weak topics, single-course lock, and active question', () => {
+  const guestPrompts = getChatbotQuickPrompts({ isSignedIn: false });
+  assert.ok(guestPrompts.some((p) => p.id === 'forgot_pw'));
+  assert.ok(guestPrompts.some((p) => p.id === 'reset_features'));
+
+  const pythonPrompts = getChatbotQuickPrompts({
+    isSignedIn: true,
+    activeSubject: 'python',
+    allowedSubjects: ['python'],
+    hasWeakTopics: false,
+    hasClass: true,
+  });
+  assert.ok(pythonPrompts.some((p) => p.label.includes('Python')));
+  assert.ok(!pythonPrompts.some((p) => p.id === 'subjects'));
+  assert.ok(pythonPrompts.some((p) => p.id === 'reset_features'));
+
+  const questionPrompts = getChatbotQuickPrompts({
+    isSignedIn: true,
+    activeSubject: 'blockly',
+    allowedSubjects: ['blockly'],
+    activeQuestion: {
+      questionNumber: 7,
+      selectedOption: 'A',
+      correctOption: 'C',
+    },
+  });
+  assert.ok(questionPrompts.some((p) => p.id === 'q_why_wrong'));
+  assert.ok(questionPrompts[0].label.includes('A'));
+  assert.ok(questionPrompts.some((p) => p.id === 'q_similar_practice'));
+});
+

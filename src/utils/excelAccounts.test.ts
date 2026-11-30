@@ -90,3 +90,22 @@ test('buildSampleExcelRows produces valid unique non-colliding TE-XXXXXX sample 
   }
   assert.equal(new Set(samples.map((s) => s.studentCode)).size, 4);
 });
+
+test('normalizeExcelImportRows maps Mã lớp header and falls back to defaultClassCode', () => {
+  const rawRows = [
+    ['Mã học sinh', 'Họ và tên', 'Khối lớp', 'Mã lớp'],
+    ['', 'Nguyễn Văn A', '3', 'sc-01'],
+    ['', 'Trần Thị B', '10', ''],
+  ];
+  const parsed = normalizeExcelImportRows(
+    rawRows,
+    new Set(),
+    new Set(),
+    'THCS A',
+    'PY-DEFAULT'
+  );
+  assert.equal(parsed[0].grade, 'Lớp 3');
+  assert.equal(parsed[0].classCode, 'SC-01');
+  assert.equal(parsed[1].grade, 'Lớp 10');
+  assert.equal(parsed[1].classCode, 'PY-DEFAULT');
+});

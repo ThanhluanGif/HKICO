@@ -3,6 +3,7 @@ import { ExamPaper } from '../types/exam';
 export const EXAMS_PART_2: ExamPaper[] = [
   {
     id: 4,
+    subject: 'blockly',
     title: 'Đề số 4',
     subtitle: 'Bộ đề luyện tập chuẩn HKICO Blockly',
     roundType: 'national_final',
@@ -1054,6 +1055,7 @@ export const EXAMS_PART_2: ExamPaper[] = [
   },
   {
     id: 5,
+    subject: 'blockly',
     title: 'Đề số 5 (Vòng loại QG 2021–2022)',
     subtitle: 'Đề thi chính thức Vòng loại quốc gia 2021–2022',
     roundType: 'preliminary',
@@ -1784,6 +1786,7 @@ export const EXAMS_PART_2: ExamPaper[] = [
   },
   {
     id: 6,
+    subject: 'blockly',
     title: 'Đề số 6 (Chung kết QG 2021–2022)',
     subtitle: 'Đề thi chính thức Vòng chung kết quốc gia 2021–2022',
     roundType: 'national_final',

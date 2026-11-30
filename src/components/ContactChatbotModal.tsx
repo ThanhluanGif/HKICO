@@ -1,41 +1,207 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  Check,
   CheckCircle2,
   Copy,
   ExternalLink,
   Mail,
   MessageSquare,
+  RefreshCw,
+  RotateCcw,
   Send,
+  ShieldCheck,
+  Square,
   User,
   X,
 } from 'lucide-react';
 import {
-  askSupportChatbot,
+  ChatbotQuestionContext,
   sendSupportMessageToCloud,
+  streamSupportChatbot,
 } from '../services/accountService';
-import { SupportChatTurn, SupportMessage } from '../types/exam';
+import {
+  ClassGroup,
+  CourseSubject,
+  SUBJECT_INFO,
+  SupportChatTurn,
+  SupportMessage,
+} from '../types/exam';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import {
   buildSupportMailtoHref,
-  CHATBOT_QUICK_PROMPTS,
   formatChatTranscript,
+  getChatbotQuickPrompts,
 } from '../utils/supportChat';
 
 export type ChatbotInitialTab = 'chat' | 'message';
+
+export interface PendingChatbotQuestionSeed {
+  id: string;
+  userPrompt: string;
+  questionContext?: ChatbotQuestionContext | null;
+}
 
 interface ContactChatbotModalProps {
   isOpen: boolean;
   initialTab?: ChatbotInitialTab;
   onClose: () => void;
   isSignedIn: boolean;
+  isAdmin?: boolean;
   profileId?: string;
   studentName?: string;
   studentCode?: string;
   studentSchool?: string;
   studentGrade?: string;
+  studentClassCode?: string;
   studentEmail?: string;
+  activeSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
+  myClass?: ClassGroup | null;
+  studyStats?: {
+    totalAttempts: number;
+    weakTopics: string[];
+    recentExamSummary?: string;
+  };
+  pendingQuestionSeed?: PendingChatbotQuestionSeed | null;
+  onClearPendingQuestionSeed?: () => void;
   studentMessages?: SupportMessage[];
+}
+
+const MAX_CHAT_INPUT_LENGTH = 1200;
+
+function buildWelcomeTurn(params: {
+  isSignedIn: boolean;
+  studentName: string;
+  activeSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
+  myClass?: ClassGroup | null;
+}): SupportChatTurn {
+  const subjLabel = SUBJECT_INFO[params.activeSubject ?? 'blockly'].label;
+  const isSingleCourse =
+    params.isSignedIn &&
+    Array.isArray(params.allowedSubjects) &&
+    params.allowedSubjects.length === 1;
+
+  const text = params.isSignedIn
+    ? `Xin chào${params.studentName ? ` ${params.studentName}` : ''}! Mình là Trợ lý Học tập HKICO Arena (${subjLabel}${
+        params.myClass ? ` · Lớp ${params.myClass.classCode}` : ''
+      }). Em có thể hỏi mình vì sao một câu bài tập bị sai, nhờ giảng từng bước kiến thức ${
+        isSingleCourse ? `môn ${subjLabel}` : 'Scratch / Blockly / Python'
+      }, hỏi cách làm mới/reset, hoặc nhắn trực tiếp cho Thầy/Cô nhé!`
+    : `Xin chào! Mình là Trợ lý Học tập HKICO Arena, kết nối trực tiếp với Giáo viên Quản trị (${BOOTSTRAPPED_ADMIN_EMAIL}). Em hoặc phụ huynh cần hỏi về mã học sinh, reset mật khẩu, cách tính điểm hay muốn gửi tin nhắn trực tiếp cho Thầy/Cô?`;
+
+  return {
+    id: 'welcome_bot',
+    role: 'assistant',
+    text,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function getStorageKey(isSignedIn: boolean, studentCode: string): string {
+  const safe = isSignedIn && studentCode ? studentCode.trim().toUpperCase() : 'guest';
+  return `hkico_chat_history_v1_${safe}`;
+}
+
+function loadStoredTurns(key: string): SupportChatTurn[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (t): t is SupportChatTurn =>
+          Boolean(t) &&
+          typeof t.id === 'string' &&
+          t.id !== 'welcome_bot' &&
+          (t.role === 'user' || t.role === 'assistant') &&
+          typeof t.text === 'string' &&
+          t.text.trim().length > 0
+      )
+      .slice(-20);
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredTurns(key: string, turns: SupportChatTurn[]): void {
+  try {
+    const clean = turns
+      .filter((t) => t.id !== 'welcome_bot' && t.text.trim().length > 0)
+      .slice(-20);
+    if (clean.length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(clean));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function renderInlineFormatting(line: string): React.ReactNode[] {
+  const normalized = line.replace(/^\s*[-*]\s+/, '• ');
+  const tokens = normalized.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-900">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[12px] text-slate-900"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{token}</React.Fragment>;
+  });
+}
+
+function renderAssistantMarkdown(text: string): React.ReactNode {
+  const segments = text.split(/(```[\s\S]*?```)/g);
+  return segments.map((segment, segIdx) => {
+    if (segment.startsWith('```') && segment.endsWith('```')) {
+      const inner = segment.slice(3, -3);
+      const firstNewline = inner.indexOf('\n');
+      const codeBody =
+        firstNewline >= 0 && firstNewline < 20
+          ? inner.slice(firstNewline + 1).trimEnd()
+          : inner.trim();
+      return (
+        <pre
+          key={segIdx}
+          className="my-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2.5 font-mono text-xs text-slate-100 overflow-x-auto"
+        >
+          <code>{codeBody}</code>
+        </pre>
+      );
+    }
+
+    const lines = segment.split('\n');
+    return (
+      <div key={segIdx} className="space-y-1">
+        {lines.map((line, lineIdx) => {
+          if (!line.trim()) {
+            return <div key={lineIdx} className="h-1" />;
+          }
+          return (
+            <div key={lineIdx} className="leading-relaxed">
+              {renderInlineFormatting(line)}
+            </div>
+          );
+        })}
+      </div>
+    );
+  });
 }
 
 export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
@@ -43,48 +209,94 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   initialTab = 'chat',
   onClose,
   isSignedIn,
+  isAdmin = false,
   profileId,
   studentName = '',
   studentCode = '',
   studentSchool = '',
   studentGrade = '',
+  studentClassCode = '',
   studentEmail = '',
+  activeSubject = 'blockly',
+  allowedSubjects,
+  myClass = null,
+  studyStats,
+  pendingQuestionSeed = null,
+  onClearPendingQuestionSeed,
   studentMessages = [],
 }) => {
+  const storageKey = getStorageKey(isSignedIn, studentCode);
+
   const [activeTab, setActiveTab] = useState<ChatbotInitialTab>(initialTab);
-  const [chatTurns, setChatTurns] = useState<SupportChatTurn[]>([
-    {
-      id: 'welcome_bot',
-      role: 'assistant',
-      text: `Xin chào! Mình là Trợ lý Chatbot của HKICO Blockly Arena, kết nối trực tiếp với Admin (${BOOTSTRAPPED_ADMIN_EMAIL}). Em hoặc phụ huynh cần hỏi về mã học sinh, mật khẩu, cách làm bài hay muốn gửi tin nhắn cho thầy/cô?`,
-      createdAt: new Date().toISOString(),
-    },
-  ]);
+  const [chatTurns, setChatTurns] = useState<SupportChatTurn[]>(() => {
+    const welcome = buildWelcomeTurn({
+      isSignedIn,
+      studentName,
+      activeSubject,
+      allowedSubjects,
+      myClass,
+    });
+    return [welcome, ...loadStoredTurns(storageKey)];
+  });
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState(false);
+  const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [activeQuestionContext, setActiveQuestionContext] =
+    useState<ChatbotQuestionContext | null>(null);
 
   // Direct message / email compose state
   const [senderName, setSenderName] = useState(studentName);
   const [senderCode, setSenderCode] = useState(studentCode);
   const [contactEmail, setContactEmail] = useState(studentEmail);
-  const [subject, setSubject] = useState('Hỗ trợ tài khoản & Ôn thi HKICO Blockly');
+  const [subject, setSubject] = useState('Hỗ trợ tài khoản & Ôn thi HKICO Arena');
   const [directMessage, setDirectMessage] = useState('');
   const [includeTranscript, setIncludeTranscript] = useState(true);
   const [sendingDirect, setSendingDirect] = useState(false);
   const [directError, setDirectError] = useState<string | null>(null);
   const [directSentNotice, setDirectSentNotice] = useState(false);
-  const [copiedEmail, setCopiedEmail] = useState(false);
-  const [copiedDraft, setCopiedDraft] = useState(false);
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const handledSeedIdRef = useRef<string | null>(null);
+
+  // Reload chat bucket whenever account identity switches
+  useEffect(() => {
+    const welcome = buildWelcomeTurn({
+      isSignedIn,
+      studentName,
+      activeSubject,
+      allowedSubjects,
+      myClass,
+    });
+    const stored = loadStoredTurns(storageKey);
+    setChatTurns([welcome, ...stored]);
+    setSenderName(studentName);
+    setSenderCode(studentCode);
+    setContactEmail(studentEmail);
+    setChatError(null);
+    setResetNotice(false);
+    setActiveQuestionContext(null);
+  }, [storageKey, isSignedIn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Save chat history whenever completed turns update
+  useEffect(() => {
+    if (!chatLoading) {
+      saveStoredTurns(storageKey, chatTurns);
+    }
+  }, [chatTurns, chatLoading, storageKey]);
 
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
-      setSenderName((prev) => studentName || prev);
-      setSenderCode((prev) => studentCode || prev);
-      setContactEmail((prev) => studentEmail || prev);
+      if (studentName) setSenderName(studentName);
+      if (studentCode) setSenderCode(studentCode);
+      if (studentEmail) setContactEmail(studentEmail);
+    } else if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+      setChatLoading(false);
     }
   }, [isOpen, initialTab, studentName, studentCode, studentEmail]);
 
@@ -92,7 +304,173 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     if (chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [chatTurns, chatLoading, activeTab]);
+  }, [chatTurns, chatLoading, activeTab, isOpen]);
+
+  const sendChatPrompt = useCallback(
+    async (promptText: string, explicitQuestionContext?: ChatbotQuestionContext | null) => {
+      const trimmed = promptText.trim().slice(0, MAX_CHAT_INPUT_LENGTH);
+      if (!trimmed || chatLoading) return;
+
+      const effectiveQuestionCtx =
+        explicitQuestionContext !== undefined
+          ? explicitQuestionContext
+          : activeQuestionContext;
+
+      const userTurn: SupportChatTurn = {
+        id: `u_${Date.now()}`,
+        role: 'user',
+        text: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+      const streamingAssistantId = `a_${Date.now() + 1}`;
+      const historyForApi = [...chatTurns, userTurn]
+        .filter((t) => t.id !== 'welcome_bot')
+        .map((t) => ({ role: t.role, text: t.text }));
+
+      setChatTurns((prev) => [
+        ...prev,
+        userTurn,
+        {
+          id: streamingAssistantId,
+          role: 'assistant',
+          text: '',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setChatInput('');
+      setChatError(null);
+      setResetNotice(false);
+      setChatLoading(true);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        const res = await streamSupportChatbot({
+          messages: historyForApi,
+          signal: controller.signal,
+          studentContext: {
+            name: studentName || senderName,
+            studentCode: studentCode || senderCode,
+            school: studentSchool,
+            grade: studentGrade,
+            classCode: myClass?.classCode ?? studentClassCode,
+            className: myClass?.className,
+            teacherName: myClass?.teacherName,
+            classSchedule: myClass?.schedule,
+            activeSubject,
+            allowedSubjects,
+            isAdmin,
+            totalAttempts: studyStats?.totalAttempts,
+            weakTopics: studyStats?.weakTopics,
+            recentExamSummary: studyStats?.recentExamSummary,
+            questionContext: effectiveQuestionCtx,
+            isSignedIn,
+          },
+          onChunk: (accumulatedText) => {
+            setChatTurns((prev) =>
+              prev.map((turn) =>
+                turn.id === streamingAssistantId
+                  ? { ...turn, text: accumulatedText }
+                  : turn
+              )
+            );
+          },
+        });
+
+        if (!res.ok) {
+          setChatTurns((prev) =>
+            prev.filter(
+              (t) => t.id !== streamingAssistantId || t.text.trim().length > 0
+            )
+          );
+          if (res.errorVi !== 'Đã dừng câu trả lời.') {
+            setChatError(res.errorVi);
+          }
+          return;
+        }
+
+        setChatTurns((prev) =>
+          prev.map((turn) =>
+            turn.id === streamingAssistantId
+              ? { ...turn, text: res.reply }
+              : turn
+          )
+        );
+      } finally {
+        abortControllerRef.current = null;
+        setChatLoading(false);
+      }
+    },
+    [
+      chatLoading,
+      activeQuestionContext,
+      chatTurns,
+      studentName,
+      senderName,
+      studentCode,
+      senderCode,
+      studentSchool,
+      studentGrade,
+      myClass,
+      studentClassCode,
+      activeSubject,
+      allowedSubjects,
+      isAdmin,
+      studyStats,
+      isSignedIn,
+    ]
+  );
+
+  // Consume pending question seed triggered from ExamWorkspace / ResultAnalysisView / HistoryView
+  useEffect(() => {
+    if (
+      isOpen &&
+      pendingQuestionSeed &&
+      handledSeedIdRef.current !== pendingQuestionSeed.id &&
+      !chatLoading
+    ) {
+      handledSeedIdRef.current = pendingQuestionSeed.id;
+      setActiveTab('chat');
+      const nextCtx = pendingQuestionSeed.questionContext ?? null;
+      setActiveQuestionContext(nextCtx);
+      void sendChatPrompt(pendingQuestionSeed.userPrompt, nextCtx);
+      onClearPendingQuestionSeed?.();
+    }
+  }, [
+    isOpen,
+    pendingQuestionSeed,
+    chatLoading,
+    sendChatPrompt,
+    onClearPendingQuestionSeed,
+  ]);
+
+  const quickPrompts = useMemo(
+    () =>
+      getChatbotQuickPrompts({
+        isSignedIn,
+        activeSubject,
+        allowedSubjects,
+        hasWeakTopics: Boolean(studyStats?.weakTopics && studyStats.weakTopics.length > 0),
+        hasClass: Boolean(myClass || studentClassCode),
+        activeQuestion: activeQuestionContext?.prompt
+          ? {
+              questionNumber: activeQuestionContext.questionNumber,
+              selectedOption: activeQuestionContext.selectedOption,
+              correctOption: activeQuestionContext.correctOption,
+            }
+          : null,
+      }),
+    [
+      isSignedIn,
+      activeSubject,
+      allowedSubjects,
+      studyStats,
+      myClass,
+      studentClassCode,
+      activeQuestionContext,
+    ]
+  );
 
   if (!isOpen) return null;
 
@@ -112,55 +490,52 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
         .filter((t) => t.role === 'user')
         .map((t) => t.text)
         .join('\n') ||
-      'Kính nhờ Thầy/Cô hỗ trợ giúp em về tài khoản và luyện thi HKICO Blockly.',
+      'Kính nhờ Thầy/Cô hỗ trợ giúp em về tài khoản và luyện thi HKICO.',
     chatTranscript: transcriptText,
   });
 
-  const handleSendChatPrompt = async (promptText: string) => {
-    const trimmed = promptText.trim();
-    if (!trimmed || chatLoading) return;
-
-    const userTurn: SupportChatTurn = {
-      id: `u_${Date.now()}`,
-      role: 'user',
-      text: trimmed,
-      createdAt: new Date().toISOString(),
-    };
-    const nextTurns = [...chatTurns, userTurn];
-    setChatTurns(nextTurns);
-    setChatInput('');
-    setChatError(null);
-    setChatLoading(true);
-
-    try {
-      const res = await askSupportChatbot({
-        messages: nextTurns
-          .filter((t) => t.id !== 'welcome_bot')
-          .map((t) => ({ role: t.role, text: t.text })),
-        studentContext: {
-          name: studentName || senderName,
-          studentCode: studentCode || senderCode,
-          school: studentSchool,
-          grade: studentGrade,
-          isSignedIn,
-        },
-      });
-      if (!res.ok) {
-        setChatError(res.errorVi);
-        return;
-      }
-      setChatTurns((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          text: res.reply,
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-    } finally {
-      setChatLoading(false);
+  const handleResetConversation = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
+    setChatLoading(false);
+    setChatError(null);
+    setActiveQuestionContext(null);
+    setCopiedTurnId(null);
+    const welcome = buildWelcomeTurn({
+      isSignedIn,
+      studentName,
+      activeSubject,
+      allowedSubjects,
+      myClass,
+    });
+    setChatTurns([welcome]);
+    saveStoredTurns(storageKey, []);
+    setResetNotice(true);
+  };
+
+  const handleStopGenerating = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const handleCopyAssistantTurn = async (turn: SupportChatTurn) => {
+    try {
+      await navigator.clipboard.writeText(turn.text);
+      setCopiedTurnId(turn.id);
+      window.setTimeout(() => {
+        setCopiedTurnId((curr) => (curr === turn.id ? null : curr));
+      }, 1800);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
+  };
+
+  const handleAskSimplerExplanation = () => {
+    if (chatLoading) return;
+    void sendChatPrompt(
+      'Em vẫn còn hơi băn khoăn, trợ lý giải thích lại câu trả lời vừa rồi theo cách ngắn gọn và dễ hiểu hơn bằng ví dụ cụ thể giúp em nhé!'
+    );
   };
 
   const handleSwitchToDirectWithDraft = () => {
@@ -201,36 +576,11 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     }
   };
 
-  const handleCopyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(BOOTSTRAPPED_ADMIN_EMAIL);
-      setCopiedEmail(true);
-      window.setTimeout(() => setCopiedEmail(false), 2000);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
-
-  const handleCopyEmailDraft = async () => {
-    const lines = [
-      `Người nhận: ${BOOTSTRAPPED_ADMIN_EMAIL}`,
-      `Tiêu đề: ${subject}`,
-      senderName ? `Học sinh / Phụ huynh: ${senderName}` : '',
-      senderCode ? `Mã học sinh: ${senderCode}` : '',
-      contactEmail ? `Email liên hệ lại: ${contactEmail}` : '',
-      '',
-      `Nội dung: ${directMessage.trim() || '(Chưa nhập nội dung)'}`,
-      transcriptText ? `\n--- Trích đoạn Chatbot ---\n${transcriptText}` : '',
-    ].filter(Boolean);
-
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopiedDraft(true);
-      window.setTimeout(() => setCopiedDraft(false), 2200);
-    } catch {
-      // Ignore clipboard failures
-    }
-  };
+  const repliedCount = studentMessages.filter((m) => m.status === 'replied').length;
+  const lastAssistantId = [...chatTurns]
+    .reverse()
+    .find((t) => t.role === 'assistant' && t.id !== 'welcome_bot')?.id;
+  const canResetChat = chatTurns.length > 1 || Boolean(activeQuestionContext);
 
   return (
     <div
@@ -243,43 +593,46 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
         {/* Header */}
         <header className="border-b border-slate-200 bg-slate-50 px-5 py-4 space-y-3">
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-700 text-white shrink-0">
                 <Bot className="h-5 w-5" aria-hidden="true" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2
                   id="contact-chatbot-title"
-                  className="text-base sm:text-lg font-bold text-slate-900"
+                  className="text-base sm:text-lg font-bold text-slate-900 truncate"
                 >
-                  Chatbot Liên hệ & Hỗ trợ HKICO
+                  Chatbot Gia sư & Hỗ trợ HKICO
                 </h2>
-                <p className="text-xs text-slate-600">
-                  Kết nối trực tiếp tới Admin qua{' '}
-                  <a
-                    href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
-                    className="font-semibold text-blue-700 hover:underline"
-                  >
-                    {BOOTSTRAPPED_ADMIN_EMAIL}
-                  </a>
+                <p className="text-xs text-slate-600 truncate">
+                  {isSignedIn
+                    ? `${SUBJECT_INFO[activeSubject].shortTitle}${
+                        myClass ? ` · Lớp ${myClass.classCode} (GV ${myClass.teacherName})` : ''
+                      }`
+                    : `Kết nối trực tiếp tới Admin (${BOOTSTRAPPED_ADMIN_EMAIL})`}
                 </p>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleCopyEmail()}
-                className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                {copiedEmail ? 'Đã sao chép mail' : 'Sao chép mail'}
-              </button>
+              {activeTab === 'chat' && (
+                <button
+                  type="button"
+                  onClick={handleResetConversation}
+                  disabled={!canResetChat && !resetNotice}
+                  title="Đặt lại lịch sử trò chuyện và bắt đầu hội thoại mới"
+                  aria-label="Làm mới cuộc trò chuyện"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Làm mới</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Đóng cửa sổ chatbot liên hệ"
-                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer"
+                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -291,44 +644,113 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('chat')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'chat'
                   ? 'bg-blue-700 text-white'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
               }`}
             >
               <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-              Hỏi đáp Chatbot
+              Hỏi đáp & Sửa lỗi sai
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('message')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === 'message'
                   ? 'bg-blue-700 text-white'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
               }`}
             >
               <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-              Nhắn trực tiếp Admin & Gửi Email
-              {studentMessages.some((m) => m.status === 'replied') && (
-                <span className="ml-1 font-mono text-[11px] opacity-90">
-                  ({studentMessages.filter((m) => m.status === 'replied').length})
+              Nhắn trực tiếp Admin & Email
+              {repliedCount > 0 && (
+                <span className="ml-1 font-mono text-[11px] font-bold tabular-nums opacity-95">
+                  ({repliedCount} phản hồi)
                 </span>
               )}
             </button>
           </div>
         </header>
 
-        {/* Tab 1: Interactive AI Chatbot */}
+        {/* Tab 1: Interactive Tutor & Error-Review Chatbot */}
         {activeTab === 'chat' && (
           <div className="flex-1 flex flex-col min-h-0">
+            {activeQuestionContext?.prompt && (
+              <div className="border-b border-blue-200 bg-blue-50/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold">
+                      Đang chữa Câu {activeQuestionContext.questionNumber ?? '?'}
+                    </span>
+                    <span className="text-blue-800 truncate">
+                      ({activeQuestionContext.examTitle ?? 'Bài thi HKICO'})
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-blue-900">
+                    <span>
+                      Em chọn:{' '}
+                      <strong className="font-mono">
+                        {activeQuestionContext.selectedOption ?? 'Bỏ trống'}
+                      </strong>
+                    </span>
+                    {activeQuestionContext.correctOption && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Đáp án đúng:{' '}
+                          <strong className="font-mono text-emerald-800">
+                            {activeQuestionContext.correctOption}
+                          </strong>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveQuestionContext(null)}
+                  aria-label="Gỡ câu hỏi đang đính kèm"
+                  className="rounded-md border border-blue-200 bg-white px-2.5 py-1 text-blue-700 hover:bg-blue-100 font-semibold shrink-0 cursor-pointer"
+                >
+                  Gỡ câu hỏi
+                </button>
+              </div>
+            )}
+
+            {resetNotice && (
+              <div
+                role="status"
+                className="border-b border-emerald-200 bg-emerald-50 px-4 py-2 text-xs text-emerald-900 flex items-center justify-between gap-2"
+              >
+                <span className="inline-flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                  Đã làm mới hội thoại Chatbot (kết quả thi và điểm số của em vẫn được giữ nguyên).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setResetNotice(false)}
+                  aria-label="Ẩn thông báo làm mới"
+                  className="text-emerald-800 hover:underline font-semibold shrink-0 cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            )}
+
             <div
               ref={chatScrollRef}
               className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-slate-50/70 min-h-[260px] max-h-[420px]"
             >
               {chatTurns.map((turn) => {
                 const isUser = turn.role === 'user';
+                const isStreamingEmpty = !isUser && chatLoading && turn.text === '';
+                const isCompleteAssistant =
+                  !isUser &&
+                  turn.id !== 'welcome_bot' &&
+                  turn.text.trim().length > 0 &&
+                  !(chatLoading && turn.id === lastAssistantId);
+
                 return (
                   <div
                     key={turn.id}
@@ -349,47 +771,62 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                         <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </div>
-                    <div
-                      className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
-                        isUser
-                          ? 'bg-blue-700 text-white'
-                          : 'border border-slate-200 bg-white text-slate-800'
-                      }`}
-                    >
-                      {isUser
-                        ? turn.text
-                        : turn.text.split('\n').map((line, lineIdx) => {
-                            const normalizedLine = line.replace(/^\s*[-*]\s+/, '• ');
-                            const parts = normalizedLine.split(/(\*\*[^*]+\*\*)/g);
-                            return (
-                              <div key={lineIdx} className={lineIdx > 0 ? 'mt-1' : undefined}>
-                                {parts.map((part, pIdx) =>
-                                  part.startsWith('**') && part.endsWith('**') ? (
-                                    <strong key={pIdx} className="font-semibold text-slate-900">
-                                      {part.slice(2, -2)}
-                                    </strong>
-                                  ) : (
-                                    <React.Fragment key={pIdx}>{part}</React.Fragment>
-                                  )
-                                )}
-                              </div>
-                            );
-                          })}
+                    <div className="max-w-[84%] space-y-1.5">
+                      <div
+                        className={`rounded-2xl px-4 py-2.5 text-sm ${
+                          isUser
+                            ? 'bg-blue-700 text-white whitespace-pre-wrap leading-relaxed'
+                            : 'border border-slate-200 bg-white text-slate-800'
+                        }`}
+                      >
+                        {isUser ? (
+                          turn.text
+                        ) : isStreamingEmpty ? (
+                          <span className="text-xs text-slate-500">
+                            Trợ lý đang phân tích và soạn lời giải từng bước...
+                          </span>
+                        ) : (
+                          renderAssistantMarkdown(turn.text)
+                        )}
+                      </div>
+
+                      {isCompleteAssistant && (
+                        <div className="flex flex-wrap items-center gap-2 pl-1 text-[11px] text-slate-500">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyAssistantTurn(turn)}
+                            className="inline-flex items-center gap-1 hover:text-slate-800 cursor-pointer"
+                          >
+                            {copiedTurnId === turn.id ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                                <span className="text-emerald-700 font-medium">Đã sao chép</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" aria-hidden="true" />
+                                <span>Sao chép</span>
+                              </>
+                            )}
+                          </button>
+
+                          {turn.id === lastAssistantId && (
+                            <button
+                              type="button"
+                              disabled={chatLoading}
+                              onClick={handleAskSimplerExplanation}
+                              className="inline-flex items-center gap-1 hover:text-blue-700 disabled:opacity-40 cursor-pointer"
+                            >
+                              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                              <span>Giảng lại dễ hiểu hơn</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
               })}
-
-              {chatLoading && (
-                <div className="flex items-start gap-2.5">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0">
-                    <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                  </div>
-                  <div className="rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-500">
-                    Trợ lý đang soạn câu trả lời...
-                  </div>
-                </div>
-              )}
 
               {chatError && (
                 <div
@@ -401,14 +838,14 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                     <button
                       type="button"
                       onClick={handleSwitchToDirectWithDraft}
-                      className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                       Nhắn Admin / Gửi Email ngay
                     </button>
                     <a
                       href={mailtoHref}
-                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
                     >
                       <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                       Mở Email ({BOOTSTRAPPED_ADMIN_EMAIL})
@@ -421,12 +858,12 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             {/* Quick question buttons & chat form */}
             <div className="border-t border-slate-200 bg-white p-4 space-y-3">
               <div className="flex flex-wrap gap-1.5">
-                {CHATBOT_QUICK_PROMPTS.map((q) => (
+                {quickPrompts.map((q) => (
                   <button
                     key={q.id}
                     type="button"
                     disabled={chatLoading}
-                    onClick={() => void handleSendChatPrompt(q.prompt)}
+                    onClick={() => void sendChatPrompt(q.prompt)}
                     className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 disabled:opacity-50 cursor-pointer"
                   >
                     {q.label}
@@ -437,40 +874,74 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void handleSendChatPrompt(chatInput);
+                  void sendChatPrompt(chatInput);
                 }}
-                className="flex gap-2"
+                className="flex items-end gap-2"
               >
                 <label htmlFor="chatbot-message-input" className="sr-only">
                   Nhập câu hỏi cho trợ lý chatbot
                 </label>
-                <input
-                  id="chatbot-message-input"
-                  type="text"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="Nhập câu hỏi cho Chatbot (VD: Cách lấy lại mật khẩu Teky@123)..."
-                  className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={chatLoading || !chatInput.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                >
-                  <Send className="h-4 w-4" aria-hidden="true" />
-                  Hỏi
-                </button>
+                <div className="flex-1 relative">
+                  <textarea
+                    id="chatbot-message-input"
+                    rows={2}
+                    maxLength={MAX_CHAT_INPUT_LENGTH}
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendChatPrompt(chatInput);
+                      }
+                    }}
+                    placeholder={
+                      activeQuestionContext?.prompt
+                        ? `Hỏi tiếp về Câu ${activeQuestionContext.questionNumber ?? ''} (Enter để gửi, Shift+Enter xuống dòng)...`
+                        : isSignedIn
+                        ? `Hỏi vì sao sai, cách giải bài ${SUBJECT_INFO[activeSubject].label} hoặc cách reset...`
+                        : 'Hỏi về mã học sinh, cách reset mật khẩu, cách tính điểm HKICO...'
+                    }
+                    className="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none leading-snug"
+                  />
+                  {chatInput.length > 800 && (
+                    <span className="absolute bottom-1.5 right-2.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                      {chatInput.length}/{MAX_CHAT_INPUT_LENGTH}
+                    </span>
+                  )}
+                </div>
+                {chatLoading ? (
+                  <button
+                    type="button"
+                    onClick={handleStopGenerating}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-200 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                    Dừng
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!chatInput.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Send className="h-4 w-4" aria-hidden="true" />
+                    Gửi
+                  </button>
+                )}
               </form>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-500">
-                <span>Cần thầy/cô xử lý tài khoản hoặc trao đổi phụ huynh?</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <ShieldCheck className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                  Chỉ hỗ trợ bài học, sửa lỗi sai và tài khoản; không cung cấp thông số kỹ thuật hay tệp tài liệu gốc.
+                </span>
                 <button
                   type="button"
                   onClick={handleSwitchToDirectWithDraft}
-                  className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline cursor-pointer whitespace-nowrap"
                 >
                   <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                  Chuyển sang nhắn Admin / gửi Email
+                  Nhắn Admin / Gửi Email
                 </button>
               </div>
             </div>
@@ -483,12 +954,12 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             <form onSubmit={handleSubmitDirectMessage} className="space-y-4">
               <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-xs text-blue-950 space-y-1">
                 <p className="font-semibold">
-                  Gửi tin nhắn trực tiếp hoặc liên kết qua Email tới {BOOTSTRAPPED_ADMIN_EMAIL}
+                  Gửi tin nhắn trực tiếp hoặc mở Email tới {BOOTSTRAPPED_ADMIN_EMAIL}
                 </p>
                 <p className="text-blue-900/80">
                   {isSignedIn
                     ? 'Tin nhắn gửi tại đây được chuyển thẳng vào Hộp thư Quản trị viên để thầy/cô phản hồi ngay trên Chatbot, hoặc bạn có thể mở ứng dụng Email có sẵn nội dung.'
-                    : 'Trên màn hình đăng nhập, bạn có thể gửi ngay nội dung này qua ứng dụng Email tới nluan5517@gmail.com (hoặc sao chép để gửi nhanh).'}
+                    : `Trên màn hình đăng nhập, bạn có thể gửi ngay nội dung này qua ứng dụng Email tới ${BOOTSTRAPPED_ADMIN_EMAIL}.`}
                 </p>
               </div>
 
@@ -576,7 +1047,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   rows={3}
                   value={directMessage}
                   onChange={(e) => setDirectMessage(e.target.value)}
-                  placeholder="Ví dụ: Em quên mật khẩu tài khoản TE-013575, nhờ thầy reset giúp về Teky@123 ạ..."
+                  placeholder="Ví dụ: Em quên mật khẩu tài khoản TE-013575, hoặc nhờ thầy thêm em vào lớp Python..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
@@ -598,7 +1069,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   <button
                     type="submit"
                     disabled={sendingDirect}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Send className="h-4 w-4" aria-hidden="true" />
                     {sendingDirect ? 'Đang gửi tới Admin...' : 'Gửi tin nhắn tới Admin'}
@@ -607,7 +1078,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
 
                 <a
                   href={mailtoHref}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 ${
                     isSignedIn
                       ? 'border border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                       : 'bg-blue-700 text-white hover:bg-blue-800'
@@ -617,15 +1088,6 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   Gửi qua Email ({BOOTSTRAPPED_ADMIN_EMAIL})
                   <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
-
-                <button
-                  type="button"
-                  onClick={() => void handleCopyEmailDraft()}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                  {copiedDraft ? 'Đã sao chép nội dung' : 'Sao chép nội dung'}
-                </button>
               </div>
             </form>
 

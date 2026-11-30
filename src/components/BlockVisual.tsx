@@ -4,6 +4,7 @@ import {
   BlockInlinePart,
   BlockVisualNode,
   QuestionVisual,
+  ScratchSceneType,
 } from '../types/exam';
 
 const BLOCK_BG: Record<BlockColor, { bg: string; border: string; inner: string }> = {
@@ -17,9 +18,25 @@ const BLOCK_BG: Record<BlockColor, { bg: string; border: string; inner: string }
   functions: { bg: '#995BA5', border: '#7A4587', inner: '#AE75B8' },
   turtle: { bg: '#00979D', border: '#00757A', inner: '#1BB0B6' },
   neutral: { bg: '#64748B', border: '#475569', inner: '#94A3B8' },
+  // Scratch 3.0 palette tuned for white-text legibility
+  scratch_motion: { bg: '#3B82F6', border: '#2563EB', inner: '#60A5FA' },
+  scratch_looks: { bg: '#7C3AED', border: '#6D28D9', inner: '#8B5CF6' },
+  scratch_sound: { bg: '#B833B8', border: '#932693', inner: '#CF5CCF' },
+  scratch_events: { bg: '#C98A00', border: '#A16D00', inner: '#DDA21A' },
+  scratch_control: { bg: '#D97706', border: '#B45309', inner: '#EA9123' },
+  scratch_sensing: { bg: '#1E88B5', border: '#166B90', inner: '#3CA3CE' },
+  scratch_operators: { bg: '#389938', border: '#2A7A2A', inner: '#52B352' },
+  scratch_variables: { bg: '#D96B14', border: '#B45309', inner: '#E98533' },
+  scratch_list: { bg: '#C8441B', border: '#9E3312', inner: '#DC5E36' },
+  scratch_pen: { bg: '#0D8B68', border: '#086C50', inner: '#19A780' },
+  scratch_myblocks: { bg: '#DB445E', border: '#B32F46', inner: '#E9647B' },
 };
 
-function renderPart(part: BlockInlinePart, index: number, blockColor: BlockColor): React.ReactNode {
+function renderPart(
+  part: BlockInlinePart,
+  index: number,
+  blockColor: BlockColor
+): React.ReactNode {
   const palette = BLOCK_BG[blockColor];
   switch (part.type) {
     case 'label':
@@ -33,7 +50,9 @@ function renderPart(part: BlockInlinePart, index: number, blockColor: BlockColor
         <span
           key={index}
           className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold text-white shadow-inner border border-white/25"
-          style={{ backgroundColor: '#9E3E6E' }}
+          style={{
+            backgroundColor: blockColor.startsWith('scratch_') ? '#D96B14' : '#9E3E6E',
+          }}
         >
           {part.text}
           <span className="text-[10px] opacity-80">▾</span>
@@ -43,7 +62,7 @@ function renderPart(part: BlockInlinePart, index: number, blockColor: BlockColor
       return (
         <span
           key={index}
-          className="inline-flex items-center rounded bg-white px-2 py-0.5 font-mono text-xs font-bold text-slate-900 shadow-sm tabular-nums"
+          className="inline-flex items-center rounded-full bg-white px-2 py-0.5 font-mono text-xs font-bold text-slate-900 shadow-sm tabular-nums"
         >
           {part.text}
         </span>
@@ -52,7 +71,7 @@ function renderPart(part: BlockInlinePart, index: number, blockColor: BlockColor
       return (
         <span
           key={index}
-          className="inline-flex items-center rounded bg-white px-2 py-0.5 font-mono text-xs font-semibold text-emerald-900 shadow-sm"
+          className="inline-flex items-center rounded-full bg-white px-2 py-0.5 font-mono text-xs font-semibold text-emerald-900 shadow-sm"
         >
           “{part.text}”
         </span>
@@ -87,6 +106,15 @@ function renderPart(part: BlockInlinePart, index: number, blockColor: BlockColor
           }`}
         />
       );
+    case 'color_swatch':
+      return (
+        <span
+          key={index}
+          aria-label={part.text ?? 'Màu sắc'}
+          className="inline-block h-4 w-6 rounded-sm border-2 border-white/80 shadow-xs align-middle"
+          style={{ backgroundColor: part.color ?? '#ef4444' }}
+        />
+      );
     case 'block':
       if (!part.block) return null;
       return (
@@ -103,17 +131,28 @@ export const BlockNodeView: React.FC<{ node: BlockVisualNode; isNested?: boolean
   node,
   isNested = false,
 }) => {
-  const palette = BLOCK_BG[node.color];
+  const palette = BLOCK_BG[node.color] ?? BLOCK_BG.neutral;
   const hasCShape =
     node.children !== undefined ||
     node.elseChildren !== undefined ||
     (node.elseIfBranches && node.elseIfBranches.length > 0);
 
+  const shapeRadiusClass =
+    node.shape === 'hat'
+      ? 'rounded-t-2xl rounded-b-md pt-2'
+      : node.shape === 'reporter'
+      ? 'rounded-full px-3'
+      : node.shape === 'boolean'
+      ? 'rounded-xl px-3 border-2'
+      : node.shape === 'cap'
+      ? 'rounded-t-md rounded-b-xs'
+      : 'rounded-md';
+
   if (!hasCShape) {
     return (
       <div
-        className={`inline-flex flex-wrap items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs shadow-sm ${
-          isNested ? 'border border-white/25' : 'border'
+        className={`inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 text-xs shadow-sm ${shapeRadiusClass} ${
+          isNested ? 'border border-white/30' : 'border'
         }`}
         style={{
           backgroundColor: palette.bg,
@@ -141,7 +180,7 @@ export const BlockNodeView: React.FC<{ node: BlockVisualNode; isNested?: boolean
       {/* Main C-body */}
       <div className="flex items-stretch">
         <div className="w-5 shrink-0 flex items-center justify-center text-[11px] font-semibold text-white/95 py-2">
-          do
+          {node.color.startsWith('scratch_') ? '' : 'do'}
         </div>
         <div className="relative flex-1 bg-slate-50/95 rounded-tl-md rounded-bl-md p-2 min-h-[34px] flex flex-col gap-1 items-start border-l border-t border-b border-black/10">
           {node.children && node.children.length > 0 ? (
@@ -168,7 +207,7 @@ export const BlockNodeView: React.FC<{ node: BlockVisualNode; isNested?: boolean
           </div>
           <div className="flex items-stretch">
             <div className="w-5 shrink-0 flex items-center justify-center text-[11px] font-semibold text-white/95 py-2">
-              do
+              {node.color.startsWith('scratch_') ? '' : 'do'}
             </div>
             <div className="flex-1 bg-slate-50/95 rounded-tl-md rounded-bl-md p-2 min-h-[30px] flex flex-col gap-1 items-start border-l border-t border-b border-black/10">
               {branch.children.map((child, idx) => (
@@ -219,6 +258,41 @@ export const BlockStackList: React.FC<{ stacks: BlockVisualNode[][] }> = ({ stac
   </div>
 );
 
+const CodeBlockView: React.FC<{
+  language: 'javascript' | 'xml' | 'python';
+  code: string;
+  showLineNumbers?: boolean;
+}> = ({ language, code, showLineNumbers = false }) => {
+  const lines = code.split('\n');
+  const langLabel =
+    language === 'python' ? 'Python 3' : language === 'xml' ? 'XML' : 'JavaScript';
+
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-950 overflow-hidden">
+      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-3.5 py-1.5 text-[11px] font-mono text-slate-400">
+        <span>{langLabel}</span>
+        <span className="tabular-nums">{lines.length} dòng</span>
+      </div>
+      {showLineNumbers ? (
+        <div className="overflow-x-auto p-3.5 font-mono text-xs sm:text-[13px] text-slate-100 leading-relaxed">
+          {lines.map((line, i) => (
+            <div key={i} className="flex gap-4">
+              <span className="w-5 shrink-0 select-none text-right text-slate-500 tabular-nums">
+                {i + 1}
+              </span>
+              <span className="whitespace-pre">{line || ' '}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <pre className="p-4 font-mono text-xs sm:text-[13px] text-slate-100 overflow-x-auto leading-relaxed">
+          <code>{code}</code>
+        </pre>
+      )}
+    </div>
+  );
+};
+
 const MazeVisual: React.FC<{ stacks: BlockVisualNode[][] }> = ({ stacks }) => (
   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center rounded-lg border border-slate-200 bg-slate-50 p-4">
     <div className="flex flex-col items-center">
@@ -227,9 +301,7 @@ const MazeVisual: React.FC<{ stacks: BlockVisualNode[][] }> = ({ stacks }) => (
         className="w-full max-w-[260px] rounded border border-slate-200 bg-[#efe8d8]"
         aria-label="Mê cung Blockly Games Level 2"
       >
-        {/* Background tiles */}
         <rect x="0" y="0" width="240" height="180" fill="#efe8d8" />
-        {/* Path: start bottom-left (40, 140), go right to (100,140), go up to (100,80), go right to (160,80) */}
         <path
           d="M 40 135 L 105 135 L 105 85 L 165 85"
           fill="none"
@@ -246,10 +318,8 @@ const MazeVisual: React.FC<{ stacks: BlockVisualNode[][] }> = ({ stacks }) => (
           strokeLinecap="square"
           strokeLinejoin="miter"
         />
-        {/* Character facing right */}
         <circle cx="42" cy="135" r="10" fill="#16a34a" stroke="#14532d" strokeWidth="2" />
         <polygon points="52,135 44,130 44,140" fill="#ffffff" />
-        {/* Goal pin */}
         <circle cx="165" cy="85" r="7" fill="#dc2626" />
         <circle cx="165" cy="85" r="3" fill="#ffffff" />
         <text x="14" y="168" fontSize="10" fill="#475569" fontFamily="sans-serif">
@@ -264,12 +334,6 @@ const MazeVisual: React.FC<{ stacks: BlockVisualNode[][] }> = ({ stacks }) => (
 const StarTurtleVisual: React.FC = () => (
   <div className="flex justify-center rounded-lg border border-slate-200 bg-slate-950 p-5">
     <svg viewBox="0 0 180 180" className="h-44 w-44" aria-label="Hình vẽ ngôi sao 5 cánh màu đỏ">
-      <polygon
-        points="90,22 110,82 172,82 122,118 141,175 90,140 39,175 58,118 8,82 70,82"
-        fill="none"
-        stroke="none"
-      />
-      {/* 5-pointed star drawn with continuous stroke */}
       <path
         d="M 90 20 L 128 145 L 25 68 L 155 68 L 52 145 Z"
         fill="none"
@@ -285,17 +349,10 @@ const StarTurtleVisual: React.FC = () => (
 const ParabolaGraphVisual: React.FC<{ stacks: BlockVisualNode[][] }> = ({ stacks }) => (
   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center rounded-lg border border-slate-200 bg-white p-4">
     <svg viewBox="0 0 240 200" className="w-full max-w-[260px] mx-auto" aria-label="Đồ thị parabol y = x^2">
-      {/* Grid */}
       <rect x="35" y="15" width="185" height="155" fill="#f8fafc" stroke="#cbd5e1" />
       <line x1="127" y1="15" x2="127" y2="170" stroke="#94a3b8" strokeWidth="1" />
       <line x1="35" y1="170" x2="220" y2="170" stroke="#475569" strokeWidth="1.2" />
-      {/* Parabola y = x^2 from -10 to 10 -> x maps 35..220 (center 127.5, step 9.25), y maps 170..20 (100 -> 150px) */}
-      <path
-        d="M 35 20 Q 127.5 320 220 20"
-        fill="none"
-        stroke="#2563eb"
-        strokeWidth="2.5"
-      />
+      <path d="M 35 20 Q 127.5 320 220 20" fill="none" stroke="#2563eb" strokeWidth="2.5" />
       <text x="8" y="24" fontSize="9" fill="#475569">100</text>
       <text x="14" y="95" fontSize="9" fill="#475569">50</text>
       <text x="18" y="172" fontSize="9" fill="#475569">0</text>
@@ -343,6 +400,265 @@ const MutatorDiagramVisual: React.FC<{ mode: 'explain' | 'count_elseif' }> = ({ 
   </div>
 );
 
+function renderScratchStageSvg(sceneType: ScratchSceneType): React.ReactNode {
+  switch (sceneType) {
+    case 'xy_grid':
+      return (
+        <svg viewBox="0 0 240 180" className="w-full max-w-[260px] rounded border border-slate-300 bg-white">
+          <rect x="0" y="0" width="240" height="180" fill="#ffffff" />
+          {/* Light grid */}
+          {[40, 80, 120, 160, 200].map((x) => (
+            <line key={x} x1={x} y1="0" x2={x} y2="180" stroke="#e2e8f0" strokeWidth="1" />
+          ))}
+          {[30, 60, 90, 120, 150].map((y) => (
+            <line key={y} x1="0" y1={y} x2="240" y2={y} stroke="#e2e8f0" strokeWidth="1" />
+          ))}
+          <line x1="120" y1="8" x2="120" y2="172" stroke="#0284c7" strokeWidth="1.8" />
+          <line x1="8" y1="90" x2="232" y2="90" stroke="#ea580c" strokeWidth="1.8" />
+          <circle cx="120" cy="90" r="4" fill="#0f172a" />
+          <text x="124" y="16" fontSize="9" fontWeight="bold" fill="#0284c7">y: 180</text>
+          <text x="124" y="172" fontSize="9" fontWeight="bold" fill="#0284c7">y: -180</text>
+          <text x="10" y="84" fontSize="9" fontWeight="bold" fill="#ea580c">x: -240</text>
+          <text x="198" y="84" fontSize="9" fontWeight="bold" fill="#ea580c">x: 240</text>
+          <text x="125" y="102" fontSize="9" fill="#334155">(0, 0)</text>
+        </svg>
+      );
+    case 'pen_square':
+      return (
+        <svg viewBox="0 0 200 160" className="w-full max-w-[220px] rounded border border-slate-300 bg-white">
+          <rect x="45" y="25" width="110" height="110" fill="none" stroke="#1d4ed8" strokeWidth="3" />
+          <text x="100" y="150" textAnchor="middle" fontSize="10" fill="#475569">
+            Hình vuông 4 cạnh đều
+          </text>
+        </svg>
+      );
+    case 'pen_hexagon':
+      return (
+        <svg viewBox="0 0 200 160" className="w-full max-w-[220px] rounded border border-slate-300 bg-white">
+          <polygon
+            points="100,20 152,50 152,110 100,140 48,110 48,50"
+            fill="none"
+            stroke="#1d4ed8"
+            strokeWidth="3"
+          />
+          <text x="100" y="154" textAnchor="middle" fontSize="10" fill="#475569">
+            Hình lục giác đều (6 cạnh)
+          </text>
+        </svg>
+      );
+    case 'pen_rosette_12':
+      return (
+        <svg viewBox="0 0 200 180" className="w-full max-w-[220px] rounded border border-slate-300 bg-white">
+          <g transform="translate(100,90)">
+            {Array.from({ length: 12 }).map((_, i) => (
+              <rect
+                key={i}
+                x="-32"
+                y="-32"
+                width="64"
+                height="64"
+                fill="none"
+                stroke="#2563eb"
+                strokeWidth="1.5"
+                transform={`rotate(${i * 30})`}
+              />
+            ))}
+          </g>
+          <text x="100" y="172" textAnchor="middle" fontSize="9.5" fill="#475569">
+            Hoa văn 12 hình vuông xoay đều (xoay 30°)
+          </text>
+        </svg>
+      );
+    case 'pen_rosette_15':
+      return (
+        <svg viewBox="0 0 200 180" className="w-full max-w-[220px] rounded border border-slate-300 bg-white">
+          <g transform="translate(100,90)">
+            {Array.from({ length: 15 }).map((_, i) => (
+              <rect
+                key={i}
+                x="-34"
+                y="-34"
+                width="68"
+                height="68"
+                fill="none"
+                stroke="#7c3aed"
+                strokeWidth="1.4"
+                transform={`rotate(${i * 24})`}
+              />
+            ))}
+          </g>
+          <text x="100" y="172" textAnchor="middle" fontSize="9.5" fill="#475569">
+            Hoa văn 15 hình vuông xoay đều (360° / 15 = 24°)
+          </text>
+        </svg>
+      );
+    case 'pen_spiral_36':
+      return (
+        <svg viewBox="0 0 200 180" className="w-full max-w-[220px] rounded border border-slate-300 bg-white">
+          <g transform="translate(100,90)">
+            {Array.from({ length: 18 }).map((_, i) => {
+              const size = 14 + i * 4.5;
+              const colors = ['#2563eb', '#059669', '#d97706', '#dc2626', '#7c3aed'];
+              return (
+                <rect
+                  key={i}
+                  x={-size / 2}
+                  y={-size / 2}
+                  width={size}
+                  height={size}
+                  fill="none"
+                  stroke={colors[i % colors.length]}
+                  strokeWidth="1.4"
+                  transform={`rotate(${i * 10})`}
+                />
+              );
+            })}
+          </g>
+          <text x="100" y="172" textAnchor="middle" fontSize="9.5" fill="#475569">
+            Xoắn ốc đa sắc (36 bước đổi màu &amp; cỡ bút)
+          </text>
+        </svg>
+      );
+    case 'stage_cat_basketball':
+      return (
+        <svg viewBox="0 0 240 170" className="w-full max-w-[250px] rounded border border-slate-300 bg-sky-50">
+          <rect x="0" y="128" width="240" height="42" fill="#fde68a" />
+          {/* Cat sprite */}
+          <circle cx="72" cy="108" r="18" fill="#f97316" stroke="#c2410c" strokeWidth="2" />
+          <polygon points="58,96 54,80 68,90" fill="#f97316" />
+          <polygon points="86,96 90,80 76,90" fill="#f97316" />
+          <text x="72" y="113" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff">Mèo</text>
+          {/* Basketball */}
+          <circle cx="168" cy="110" r="15" fill="#ea580c" stroke="#7c2d12" strokeWidth="2" />
+          <line x1="153" y1="110" x2="183" y2="110" stroke="#7c2d12" strokeWidth="1.2" />
+          <line x1="168" y1="95" x2="168" y2="125" stroke="#7c2d12" strokeWidth="1.2" />
+          <text x="168" y="148" textAnchor="middle" fontSize="10" fill="#334155">Bóng rổ</text>
+        </svg>
+      );
+    case 'stage_cat_soccer':
+      return (
+        <svg viewBox="0 0 240 170" className="w-full max-w-[250px] rounded border border-slate-300 bg-emerald-50">
+          <rect x="0" y="122" width="240" height="48" fill="#22c55e" />
+          <circle cx="70" cy="104" r="18" fill="#f97316" stroke="#c2410c" strokeWidth="2" />
+          <text x="70" y="108" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff">Mèo</text>
+          <circle cx="172" cy="108" r="14" fill="#ffffff" stroke="#0f172a" strokeWidth="2" />
+          <polygon points="172,100 178,105 175,113 169,113 166,105" fill="#0f172a" />
+          <text x="172" y="145" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#ffffff">Bóng đá</text>
+        </svg>
+      );
+    case 'stage_bat':
+      return (
+        <svg viewBox="0 0 240 160" className="w-full max-w-[240px] rounded border border-slate-300 bg-indigo-950">
+          <path d="M 65 82 Q 95 45 120 82 Q 145 45 175 82 Q 145 96 120 88 Q 95 96 65 82 Z" fill="#a855f7" stroke="#f3e8ff" strokeWidth="1.5" />
+          <circle cx="115" cy="76" r="2" fill="#fff" />
+          <circle cx="125" cy="76" r="2" fill="#fff" />
+          <text x="120" y="132" textAnchor="middle" fontSize="10.5" fill="#e2e8f0">
+            Nhân vật Dơi (Bat) bay ngang
+          </text>
+        </svg>
+      );
+    case 'stage_pong_tunnel':
+      return (
+        <svg viewBox="0 0 240 160" className="w-full max-w-[240px] rounded border border-slate-300 bg-slate-900">
+          <rect x="20" y="20" width="200" height="120" fill="#0f172a" stroke="#64748b" />
+          {/* Red paddle/wall */}
+          <rect x="20" y="128" width="200" height="12" fill="#ef4444" />
+          {/* Blue paddle */}
+          <rect x="85" y="114" width="70" height="8" rx="3" fill="#38bdf8" />
+          <circle cx="120" cy="65" r="9" fill="#fde047" />
+          <line x1="120" y1="65" x2="145" y2="95" stroke="#94a3b8" strokeDasharray="3 3" />
+          <text x="120" y="38" textAnchor="middle" fontSize="9.5" fill="#cbd5e1">
+            Bóng nảy khi chạm thanh xanh / đáy đỏ
+          </text>
+        </svg>
+      );
+    case 'stage_shark_fish':
+      return (
+        <svg viewBox="0 0 240 160" className="w-full max-w-[240px] rounded border border-slate-300 bg-cyan-900">
+          {/* Shark */}
+          <ellipse cx="75" cy="80" rx="34" ry="18" fill="#64748b" stroke="#e2e8f0" strokeWidth="1.5" />
+          <polygon points="41,80 24,66 24,94" fill="#64748b" />
+          <text x="75" y="84" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff">Shark</text>
+          {/* Fish1 */}
+          <ellipse cx="176" cy="80" rx="18" ry="11" fill="#fb923c" stroke="#fff" strokeWidth="1.5" />
+          <polygon points="194,80 206,71 206,89" fill="#fb923c" />
+          <text x="176" y="114" textAnchor="middle" fontSize="10" fill="#fef3c7">Fish1</text>
+        </svg>
+      );
+    case 'stage_three_cats':
+      return (
+        <svg viewBox="0 0 240 160" className="w-full max-w-[240px] rounded border border-slate-300 bg-white">
+          {[56, 120, 184].map((cx, i) => (
+            <g key={i}>
+              <circle cx={cx} cy="80" r="18" fill="#f97316" stroke="#c2410c" strokeWidth="2" />
+              <text x={cx} y="84" textAnchor="middle" fontSize="10" fontWeight="bold" fill="#fff">
+                #{i + 1}
+              </text>
+            </g>
+          ))}
+          <text x="120" y="135" textAnchor="middle" fontSize="10" fill="#475569">
+            3 bản sao Mèo xếp hàng ngang
+          </text>
+        </svg>
+      );
+    case 'stage_clone_trail':
+      return (
+        <svg viewBox="0 0 240 160" className="w-full max-w-[240px] rounded border border-slate-300 bg-white">
+          {[42, 72, 102, 132, 162, 192].map((cx, i) => (
+            <circle
+              key={i}
+              cx={cx}
+              cy={115 - i * 14}
+              r="11"
+              fill={i === 5 ? '#f97316' : '#fdba74'}
+              stroke="#c2410c"
+              strokeWidth="1.5"
+            />
+          ))}
+          <text x="120" y="148" textAnchor="middle" fontSize="9.5" fill="#475569">
+            Vệt bản sao đi chéo trên sân khấu
+          </text>
+        </svg>
+      );
+    case 'stage_cat_clones':
+      return (
+        <svg viewBox="0 0 240 160" className="w-full max-w-[240px] rounded border border-slate-300 bg-slate-50">
+          {[65, 115, 165].map((cx, i) => (
+            <g key={i}>
+              <circle cx={cx} cy="56" r="14" fill="#f97316" stroke="#c2410c" strokeWidth="1.5" />
+              <circle cx={cx} cy="108" r="14" fill="#f97316" stroke="#c2410c" strokeWidth="1.5" />
+            </g>
+          ))}
+          <text x="120" y="146" textAnchor="middle" fontSize="9.5" fill="#475569">
+            Các bản sao nhân vật trên sân khấu
+          </text>
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
+const ScratchSceneVisual: React.FC<{
+  sceneType: ScratchSceneType;
+  stacks?: BlockVisualNode[][];
+}> = ({ sceneType, stacks }) => {
+  const stageNode = renderScratchStageSvg(sceneType);
+  if (stacks && stacks.length > 0) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <div className="flex justify-center">{stageNode}</div>
+        <BlockStackList stacks={stacks} />
+      </div>
+    );
+  }
+  return (
+    <div className="flex justify-center rounded-lg border border-slate-200 bg-slate-50 p-4">
+      {stageNode}
+    </div>
+  );
+};
+
 export const QuestionVisualRenderer: React.FC<{ visual: QuestionVisual }> = ({ visual }) => {
   return (
     <div className="my-3 space-y-2">
@@ -351,22 +667,25 @@ export const QuestionVisualRenderer: React.FC<{ visual: QuestionVisual }> = ({ v
       )}
       {visual.kind === 'blocks' && <BlockStackList stacks={visual.stacks} />}
       {visual.kind === 'code' && (
-        <pre className="rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
-          <code>{visual.code}</code>
-        </pre>
+        <CodeBlockView
+          language={visual.language}
+          code={visual.code}
+          showLineNumbers={visual.showLineNumbers}
+        />
       )}
       {visual.kind === 'blocks_and_code' && (
         <div className="space-y-3">
           <BlockStackList stacks={visual.stacks} />
-          <pre className="rounded-lg border border-slate-800 bg-slate-900 p-4 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
-            <code>{visual.code}</code>
-          </pre>
+          <CodeBlockView language={visual.language} code={visual.code} />
         </div>
       )}
       {visual.kind === 'maze' && <MazeVisual stacks={visual.stacks} />}
       {visual.kind === 'star_turtle' && <StarTurtleVisual />}
       {visual.kind === 'parabola_graph' && <ParabolaGraphVisual stacks={visual.stacks} />}
       {visual.kind === 'mutator_diagram' && <MutatorDiagramVisual mode={visual.mode} />}
+      {visual.kind === 'scratch_scene' && (
+        <ScratchSceneVisual sceneType={visual.sceneType} stacks={visual.stacks} />
+      )}
     </div>
   );
 };

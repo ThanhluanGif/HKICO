@@ -5,12 +5,14 @@
 
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
+import { Bot, MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AuthGateView } from './components/AuthGateView';
 import {
   ChatbotInitialTab,
   ContactChatbotModal,
+  PendingChatbotQuestionSeed,
 } from './components/ContactChatbotModal';
 import { DashboardView } from './components/DashboardView';
 import { ExamWorkspace } from './components/ExamWorkspace';
@@ -20,7 +22,6 @@ import { ProfileView } from './components/ProfileView';
 import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { AppTab, TopNav } from './components/TopNav';
-import { MessageSquare } from 'lucide-react';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
 import {
   DEFAULT_PROFILE,
@@ -36,39 +37,64 @@ import {
   saveCompletedAttemptToCloud,
   signInWithStudentCodeAndPassword,
   subscribeActiveSession,
+  subscribeAllClasses,
   subscribeAllStudentAccounts,
   subscribeAllSupportMessages,
   subscribeAllUserProfiles,
   subscribeLeaderboardFromCloud,
+  subscribeMyClassDetails,
   subscribeStudentSupportMessages,
   subscribeUserAttempts,
   updateUserPreferencesInCloud,
 } from './services/accountService';
 import {
   ActiveExamSession,
+  ClassGroup,
+  ClassMember,
+  CourseSubject,
   ExamAttempt,
   ExamMode,
+  getTopicLabelForSubject,
   LeaderboardEntry,
+  OptionLetter,
   ProvisionedStudentAccount,
   Question,
   ReminderSettings,
   SmartRecommendation,
   StudentProfile,
+  SUBJECT_INFO,
   SupportMessage,
   UserAccountDoc,
 } from './types/exam';
-import { BOOTSTRAPPED_ADMIN_EMAIL } from './utils/accountValidation';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  getAllowedSubjectsForAccount,
+  getSubjectByGrade,
+  isSubjectAllowed,
+  normalizePhone,
+  normalizeSubject,
+  resolveCurrentGrade,
+} from './utils/accountValidation';
+import { buildQuestionContextPayload } from './utils/chatGuardrails';
 import {
   analyzeTopicPerformance,
   buildAnswerRecords,
   calculateHkicoScore,
+  filterAttemptsBySubject,
   generateSmartRecommendations,
+  getSubjectByExamId,
   getTodayDateKey,
   isReminderDueNow,
 } from './utils/scoring';
 
 type AppView = AppTab | 'exam' | 'result';
 type AuthPhase = 'loading' | 'signed_out' | 'suspended' | 'ready';
+
+const FEATURED_MOCK_EXAM_ID: Record<CourseSubject, number> = {
+  scratch: 106,
+  blockly: 6,
+  python: 206,
+};
 
 function readNotifStorage(key: string): string | null {
   try {
@@ -112,11 +138,19 @@ export default function App() {
   const [accountDoc, setAccountDoc] = useState<UserAccountDoc | null>(null);
   const skipNextAuthResolveRef = useRef(false);
 
+  // Active course subject ('scratch' | 'blockly' | 'python')
+  const [selectedSubject, setSelectedSubject] = useState<CourseSubject>('blockly');
+
   // Authenticated Cloud state
   const [cloudAttempts, setCloudAttempts] = useState<ExamAttempt[]>([]);
   const [cloudActiveSession, setCloudActiveSession] =
     useState<ActiveExamSession | null>(null);
   const [cloudLeaderboard, setCloudLeaderboard] = useState<LeaderboardEntry[]>([]);
+
+  // Classroom state
+  const [adminClasses, setAdminClasses] = useState<ClassGroup[]>([]);
+  const [myClass, setMyClass] = useState<ClassGroup | null>(null);
+  const [myClassmates, setMyClassmates] = useState<ClassMember[]>([]);
 
   // Admin state
   const [adminStudentAccounts, setAdminStudentAccounts] = useState<
@@ -133,6 +167,8 @@ export default function App() {
   // Contact Chatbot modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [chatbotTab, setChatbotTab] = useState<ChatbotInitialTab>('chat');
+  const [pendingQuestionSeed, setPendingQuestionSeed] =
+    useState<PendingChatbotQuestionSeed | null>(null);
 
   const [view, setView] = useState<AppView>('dashboard');
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
@@ -147,6 +183,9 @@ export default function App() {
         setCloudAttempts([]);
         setCloudActiveSession(null);
         setCloudLeaderboard([]);
+        setAdminClasses([]);
+        setMyClass(null);
+        setMyClassmates([]);
         setAdminStudentAccounts([]);
         setAdminUserProfiles([]);
         setStudentSupportMessages([]);
@@ -166,6 +205,11 @@ export default function App() {
         const res = await resolveAuthenticatedAccount(user);
         if (res.state === 'ready') {
           setAccountDoc(res.userDoc);
+          setSelectedSubject(
+            res.userDoc.preferredSubject
+              ? normalizeSubject(res.userDoc.preferredSubject)
+              : getSubjectByGrade(res.userDoc.grade)
+          );
           setAuthPhase('ready');
         } else if (res.state === 'suspended') {
           setAccountDoc(null);
@@ -206,12 +250,26 @@ export default function App() {
       setStudentSupportMessages
     );
 
+    let unsubMyClass: (() => void) | undefined;
+    if (accountDoc.classId) {
+      unsubMyClass = subscribeMyClassDetails(
+        accountDoc.classId,
+        setMyClass,
+        setMyClassmates
+      );
+    } else {
+      setMyClass(null);
+      setMyClassmates([]);
+    }
+
     let unsubAdminAccounts: (() => void) | undefined;
     let unsubAdminUsers: (() => void) | undefined;
+    let unsubAdminClasses: (() => void) | undefined;
     let unsubAdminMsgs: (() => void) | undefined;
     if (accountDoc.role === 'admin') {
       unsubAdminAccounts = subscribeAllStudentAccounts(setAdminStudentAccounts);
       unsubAdminUsers = subscribeAllUserProfiles(setAdminUserProfiles);
+      unsubAdminClasses = subscribeAllClasses(setAdminClasses);
       unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
     }
 
@@ -220,8 +278,10 @@ export default function App() {
       unsubSession();
       unsubLeaderboard();
       unsubStudentMsgs();
+      unsubMyClass?.();
       unsubAdminAccounts?.();
       unsubAdminUsers?.();
+      unsubAdminClasses?.();
       unsubAdminMsgs?.();
     };
   }, [authPhase, accountDoc]);
@@ -235,23 +295,89 @@ export default function App() {
   }, []);
 
   const isAdmin = authPhase === 'ready' && accountDoc?.role === 'admin';
-  const attempts = cloudAttempts;
-  const activeSession = cloudActiveSession;
+
+  const allowedSubjects = useMemo<CourseSubject[]>(() => {
+    if (!accountDoc) return ['blockly'];
+    return getAllowedSubjectsForAccount({
+      role: accountDoc.role,
+      classSubject: myClass?.subject ?? null,
+      preferredSubject: accountDoc.preferredSubject ?? null,
+      grade: accountDoc.grade,
+    });
+  }, [accountDoc, myClass]);
+
+  const effectiveSubject: CourseSubject = isSubjectAllowed(
+    selectedSubject,
+    allowedSubjects
+  )
+    ? selectedSubject
+    : allowedSubjects[0];
+
+  useEffect(() => {
+    if (!isSubjectAllowed(selectedSubject, allowedSubjects)) {
+      setSelectedSubject(allowedSubjects[0]);
+    }
+  }, [selectedSubject, allowedSubjects]);
+
+  const allowedExams = useMemo(
+    () => ALL_EXAMS.filter((e) => isSubjectAllowed(e.subject, allowedSubjects)),
+    [allowedSubjects]
+  );
+
+  const attempts = useMemo(() => {
+    if (isAdmin) return cloudAttempts;
+    return cloudAttempts.filter((att) => {
+      if (typeof att.examId === 'number') {
+        return isSubjectAllowed(getSubjectByExamId(att.examId), allowedSubjects);
+      }
+      if (att.answers.length > 0) {
+        const firstQ = ALL_QUESTIONS_MAP.get(att.answers[0].questionId);
+        if (firstQ) {
+          return isSubjectAllowed(getSubjectByExamId(firstQ.examId), allowedSubjects);
+        }
+      }
+      return true;
+    });
+  }, [cloudAttempts, isAdmin, allowedSubjects]);
+
+  const activeSession = useMemo(() => {
+    if (!cloudActiveSession) return null;
+    if (isAdmin) return cloudActiveSession;
+    if (typeof cloudActiveSession.examId === 'number') {
+      const subj = getSubjectByExamId(cloudActiveSession.examId);
+      if (!isSubjectAllowed(subj, allowedSubjects)) return null;
+    } else if (cloudActiveSession.questionIds.length > 0) {
+      const firstQ = ALL_QUESTIONS_MAP.get(cloudActiveSession.questionIds[0]);
+      if (firstQ && !isSubjectAllowed(getSubjectByExamId(firstQ.examId), allowedSubjects)) {
+        return null;
+      }
+    }
+    return cloudActiveSession;
+  }, [cloudActiveSession, isAdmin, allowedSubjects]);
 
   const profile: StudentProfile = useMemo(() => {
     if (!accountDoc) return DEFAULT_PROFILE;
+    const effectiveGrade = resolveCurrentGrade(
+      accountDoc.grade,
+      accountDoc.gradeBaseYear
+    );
     return {
       name: accountDoc.displayName,
+      phone: accountDoc.phone ?? '',
       school: accountDoc.school,
-      grade: accountDoc.grade,
+      grade: effectiveGrade,
+      gradeBaseYear: accountDoc.gradeBaseYear,
       targetAward: accountDoc.targetAward,
       avatarId: accountDoc.avatarId,
       email: accountDoc.email,
       studentCode: accountDoc.studentCode,
+      classId: accountDoc.classId,
+      classCode: accountDoc.classCode,
+      preferredSubject: effectiveSubject,
       role: accountDoc.role,
       status: accountDoc.status,
     };
-  }, [accountDoc]);
+  }, [accountDoc, effectiveSubject]);
 
   const reminderSettings: ReminderSettings = useMemo(() => {
     if (!accountDoc) return DEFAULT_REMINDER_SETTINGS;
@@ -263,14 +389,32 @@ export default function App() {
     [cloudLeaderboard]
   );
 
+  const subjectExams = useMemo(
+    () => allowedExams.filter((e) => e.subject === effectiveSubject),
+    [allowedExams, effectiveSubject]
+  );
+
+  const subjectAttempts = useMemo(
+    () => filterAttemptsBySubject(attempts, effectiveSubject),
+    [attempts, effectiveSubject]
+  );
+
   const topicPerformance = useMemo(
-    () => analyzeTopicPerformance(attempts),
-    [attempts]
+    () =>
+      analyzeTopicPerformance(subjectAttempts).map((tp) => ({
+        ...tp,
+        label: getTopicLabelForSubject(tp.topic, effectiveSubject),
+      })),
+    [subjectAttempts, effectiveSubject]
   );
 
   const recommendations = useMemo(
-    () => generateSmartRecommendations(attempts, ALL_EXAMS, 3),
-    [attempts]
+    () =>
+      generateSmartRecommendations(subjectAttempts, subjectExams, 3).map((rec) => ({
+        ...rec,
+        label: getTopicLabelForSubject(rec.topic, effectiveSubject),
+      })),
+    [subjectAttempts, subjectExams, effectiveSubject]
   );
 
   const isReminderDue = useMemo(
@@ -297,18 +441,27 @@ export default function App() {
     const lastSent = readNotifStorage(notifKey);
     if (lastSent === todayKey) return;
 
+    const subjTitle = SUBJECT_INFO[effectiveSubject].title;
     const weakest = topicPerformance.find((t) => t.totalAttempted > 0);
     const body = weakest
-      ? `Đã đến giờ ôn HKICO Blockly (${reminderSettings.timeOfDay}). Gợi ý ưu tiên: ${weakest.label}.`
-      : `Đã đến giờ ôn luyện HKICO Blockly (${reminderSettings.timeOfDay})!`;
+      ? `Đã đến giờ ôn ${subjTitle} (${reminderSettings.timeOfDay}). Gợi ý ưu tiên: ${weakest.label}.`
+      : `Đã đến giờ ôn luyện ${subjTitle} (${reminderSettings.timeOfDay})!`;
 
     try {
-      new Notification('Nhắc nhở ôn thi HKICO Blockly', { body });
+      new Notification(`Nhắc nhở ôn thi ${subjTitle}`, { body });
       writeNotifStorage(notifKey, todayKey);
     } catch {
       // Ignore restricted notification environments
     }
-  }, [authPhase, isReminderDue, reminderSettings, nowTick, topicPerformance, accountDoc]);
+  }, [
+    authPhase,
+    isReminderDue,
+    reminderSettings,
+    nowTick,
+    topicPerformance,
+    accountDoc,
+    effectiveSubject,
+  ]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setAuthError(null);
@@ -332,6 +485,11 @@ export default function App() {
         const res = await signInWithStudentCodeAndPassword(studentCode, password);
         if (res.ok) {
           setAccountDoc(res.userDoc);
+          setSelectedSubject(
+            res.userDoc.preferredSubject
+              ? normalizeSubject(res.userDoc.preferredSubject)
+              : getSubjectByGrade(res.userDoc.grade)
+          );
           setAuthPhase('ready');
           setView('dashboard');
           return { ok: true };
@@ -366,9 +524,33 @@ export default function App() {
       await signOut(auth);
     }
     setAccountDoc(null);
+    setAdminClasses([]);
+    setMyClass(null);
+    setMyClassmates([]);
     setAuthPhase('signed_out');
     setView('dashboard');
   }, []);
+
+  const handleSelectSubject = useCallback(
+    (subject: CourseSubject) => {
+      if (!isSubjectAllowed(subject, allowedSubjects)) return;
+      setSelectedSubject(subject);
+      if (!accountDoc || !isAdmin) return;
+      setAccountDoc((prev) =>
+        prev ? { ...prev, preferredSubject: subject } : prev
+      );
+      void updateUserPreferencesInCloud(accountDoc.uid, {
+        displayName: accountDoc.displayName,
+        school: accountDoc.school,
+        grade: accountDoc.grade,
+        targetAward: accountDoc.targetAward,
+        avatarId: accountDoc.avatarId,
+        preferredSubject: subject,
+        reminderSettings: accountDoc.reminderSettings,
+      });
+    },
+    [accountDoc, allowedSubjects, isAdmin]
+  );
 
   const updateActiveSession = useCallback(
     (next: ActiveExamSession | null) => {
@@ -386,25 +568,33 @@ export default function App() {
   const handleUpdateProfile = useCallback(
     (nextProfile: StudentProfile) => {
       if (!accountDoc) return;
+      const cleanPhone = normalizePhone(nextProfile.phone ?? accountDoc.phone ?? '');
       const updatedDoc: UserAccountDoc = {
         ...accountDoc,
         displayName: nextProfile.name,
+        phone: cleanPhone,
         school: nextProfile.school,
-        grade: nextProfile.grade,
+        // Students cannot modify their grade (auto-advances each academic year & tied to course)
+        grade: isAdmin ? nextProfile.grade : accountDoc.grade,
         targetAward: nextProfile.targetAward,
         avatarId: nextProfile.avatarId ?? accountDoc.avatarId,
+        ...(isAdmin
+          ? { preferredSubject: nextProfile.preferredSubject ?? effectiveSubject }
+          : {}),
       };
       setAccountDoc(updatedDoc);
       void updateUserPreferencesInCloud(accountDoc.uid, {
         displayName: nextProfile.name,
+        phone: cleanPhone,
         school: nextProfile.school,
-        grade: nextProfile.grade,
+        ...(isAdmin ? { grade: nextProfile.grade } : {}),
         targetAward: nextProfile.targetAward,
         avatarId: nextProfile.avatarId ?? accountDoc.avatarId,
+        ...(isAdmin ? { preferredSubject: updatedDoc.preferredSubject } : {}),
         reminderSettings: accountDoc.reminderSettings,
       });
     },
-    [accountDoc]
+    [accountDoc, effectiveSubject, isAdmin]
   );
 
   const handleSaveReminderSettings = useCallback(
@@ -417,14 +607,16 @@ export default function App() {
       setAccountDoc(updatedDoc);
       void updateUserPreferencesInCloud(accountDoc.uid, {
         displayName: accountDoc.displayName,
+        phone: accountDoc.phone ?? '',
         school: accountDoc.school,
-        grade: accountDoc.grade,
+        ...(isAdmin ? { grade: accountDoc.grade } : {}),
         targetAward: accountDoc.targetAward,
         avatarId: accountDoc.avatarId,
+        ...(isAdmin ? { preferredSubject: effectiveSubject } : {}),
         reminderSettings: nextSettings,
       });
     },
-    [accountDoc]
+    [accountDoc, effectiveSubject, isAdmin]
   );
 
   const handleSelectTab = useCallback((tab: AppTab) => {
@@ -434,6 +626,10 @@ export default function App() {
 
   const handleStartExam = useCallback(
     (examId: number, mode: ExamMode) => {
+      const targetExam = getExamById(examId);
+      if (!targetExam || !isSubjectAllowed(targetExam.subject, allowedSubjects)) {
+        return;
+      }
       if (activeSession && activeSession.examId === examId && activeSession.mode === mode) {
         setView('exam');
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -445,12 +641,16 @@ export default function App() {
       setView('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [activeSession, updateActiveSession]
+    [activeSession, allowedSubjects, updateActiveSession]
   );
 
   const handleStartDrillByIds = useCallback(
     (questionIds: string[], label: string) => {
-      const validIds = questionIds.filter((id) => ALL_QUESTIONS_MAP.has(id));
+      const validIds = questionIds.filter((id) => {
+        const q = ALL_QUESTIONS_MAP.get(id);
+        if (!q) return false;
+        return isSubjectAllowed(getSubjectByExamId(q.examId), allowedSubjects);
+      });
       if (validIds.length === 0) return;
       const nextSession: ActiveExamSession = {
         examId: 'weak_drill',
@@ -469,17 +669,17 @@ export default function App() {
       setView('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [updateActiveSession]
+    [allowedSubjects, updateActiveSession]
   );
 
   const handleStartWeakDrill = useCallback(
     (rec: SmartRecommendation) => {
       handleStartDrillByIds(
         rec.suggestedQuestionIds,
-        `Luyện điểm yếu: ${rec.label}`
+        `Luyện điểm yếu (${SUBJECT_INFO[effectiveSubject].label}): ${rec.label}`
       );
     },
-    [handleStartDrillByIds]
+    [handleStartDrillByIds, effectiveSubject]
   );
 
   const handleTopNavPrimaryAction = useCallback(() => {
@@ -487,9 +687,9 @@ export default function App() {
       setView('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else {
-      handleStartExam(6, 'mock');
+      handleStartExam(FEATURED_MOCK_EXAM_ID[effectiveSubject], 'mock');
     }
-  }, [activeSession, handleStartExam]);
+  }, [activeSession, handleStartExam, effectiveSubject]);
 
   const getScoringConfigForSession = useCallback((session: ActiveExamSession) => {
     if (typeof session.examId === 'number') {
@@ -599,10 +799,104 @@ export default function App() {
     return attempts.find((a) => a.id === selectedAttemptId) ?? attempts[0] ?? null;
   }, [attempts, selectedAttemptId]);
 
+  const chatbotStudyStats = useMemo(() => {
+    const weakTopics = topicPerformance
+      .filter((t) => t.totalAttempted > 0 && t.accuracyPercent < 80)
+      .slice(0, 3)
+      .map((t) => `${t.label} (${t.accuracyPercent}%)`);
+    const latest = subjectAttempts[0];
+    const recentExamSummary = latest
+      ? `${latest.examTitle}: ${latest.score.finalScore}/${latest.score.maxScore} điểm (${latest.score.accuracyPercent}%)`
+      : undefined;
+    return {
+      totalAttempts: attempts.length,
+      weakTopics,
+      recentExamSummary,
+    };
+  }, [topicPerformance, subjectAttempts, attempts.length]);
+
+  const repliedSupportCount = useMemo(
+    () => studentSupportMessages.filter((m) => m.status === 'replied').length,
+    [studentSupportMessages]
+  );
+
   const handleOpenChatbot = useCallback((initialTab: ChatbotInitialTab = 'chat') => {
     setChatbotTab(initialTab);
     setChatbotOpen(true);
   }, []);
+
+  const handleAskChatbotAboutQuestion = useCallback(
+    ({
+      question,
+      selectedOption,
+      askMode = 'why_wrong',
+    }: {
+      question: Question;
+      selectedOption: OptionLetter | null;
+      askMode?: 'why_wrong' | 'step_by_step' | 'similar_example' | 'explain_more';
+    }) => {
+      const exam = getExamById(question.examId);
+      const qSubject = exam?.subject ?? effectiveSubject;
+      const examTitle = exam?.title ?? inspectedAttempt?.examTitle ?? 'Đề luyện HKICO';
+      const topicLabel = getTopicLabelForSubject(question.topic, qSubject);
+
+      let userPrompt: string;
+      if (askMode === 'similar_example') {
+        userPrompt = `Thầy/trợ lý giải thích ngắn gọn Câu ${question.number} (${examTitle}) và tạo giúp em 1 ví dụ tương tự để em tự thử suy luận lại ạ!`;
+      } else if (askMode === 'step_by_step') {
+        userPrompt = `Thầy/trợ lý hướng dẫn từng bước thật chi tiết cách giải Câu ${question.number} (${examTitle}) giúp em nhé.`;
+      } else if (askMode === 'explain_more') {
+        userPrompt = `Em làm đúng Câu ${question.number} (${examTitle}) rồi nhưng muốn hiểu bản chất sâu hơn và thử 1 câu tương tự ạ.`;
+      } else if (selectedOption && selectedOption !== question.correctAnswer) {
+        userPrompt = `Thầy/trợ lý giải thích giúp em vì sao ở Câu ${question.number} (${examTitle}), em chọn ${selectedOption} lại sai còn đáp án ${question.correctAnswer} mới đúng ạ?`;
+      } else {
+        userPrompt = `Thầy/trợ lý giảng kỹ giúp em cách suy luận Câu ${question.number} (${examTitle}) và những bẫy dễ nhầm ạ.`;
+      }
+
+      setPendingQuestionSeed({
+        id: `q_${question.id}_${askMode}_${Date.now()}`,
+        userPrompt,
+        questionContext: buildQuestionContextPayload({
+          question,
+          examTitle,
+          topicLabel,
+          subject: qSubject,
+          selectedOption,
+        }),
+      });
+      setChatbotTab('chat');
+      setChatbotOpen(true);
+    },
+    [inspectedAttempt, effectiveSubject]
+  );
+
+  const handleAskChatbotAboutExamMistakes = useCallback(
+    (attempt: ExamAttempt) => {
+      const wrongItems = attempt.answers.filter((a) => !a.isCorrect);
+      if (wrongItems.length === 0) return;
+
+      const summaryLines = wrongItems.slice(0, 6).map((ans) => {
+        const q = ALL_QUESTIONS_MAP.get(ans.questionId);
+        const topicLabel = getTopicLabelForSubject(
+          ans.topic,
+          q ? getSubjectByExamId(q.examId) : effectiveSubject
+        );
+        const choiceInfo = ans.isSkipped
+          ? 'Bỏ trống'
+          : `chọn ${ans.selectedOption} (đúng: ${ans.correctOption})`;
+        return `Câu ${ans.questionNumber} [${topicLabel}]: ${choiceInfo}`;
+      });
+
+      setPendingQuestionSeed({
+        id: `exam_summary_${attempt.id}_${Date.now()}`,
+        userPrompt: `Em vừa hoàn thành "${attempt.examTitle}" đạt ${attempt.score.finalScore}/${attempt.score.maxScore} điểm (${attempt.score.correctCount} đúng, ${attempt.score.wrongCount} sai, ${attempt.score.skippedCount} bỏ trống). Các câu chưa đúng gồm:\n${summaryLines.join('\n')}\nNhờ trợ lý tổng kết xem em đang yếu ở mảng nào và nên ôn theo thứ tự nào để tránh lặp lại lỗi sai ạ?`,
+        questionContext: null,
+      });
+      setChatbotTab('chat');
+      setChatbotOpen(true);
+    },
+    [effectiveSubject]
+  );
 
   if (
     authPhase === 'loading' ||
@@ -620,6 +914,17 @@ export default function App() {
           onSignOut={handleSignOut}
           onOpenChatbot={handleOpenChatbot}
         />
+        {!chatbotOpen && (
+          <button
+            type="button"
+            onClick={() => handleOpenChatbot('chat')}
+            aria-label="Mở Trợ lý Chatbot HKICO"
+            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Bot className="h-4 w-4" aria-hidden="true" />
+            <span>Hỏi Chatbot hỗ trợ</span>
+          </button>
+        )}
         <ContactChatbotModal
           isOpen={chatbotOpen}
           initialTab={chatbotTab}
@@ -667,6 +972,9 @@ export default function App() {
             onUpdateSession={updateActiveSession}
             onSubmitExam={handleSubmitExam}
             onExitToDashboard={() => setView('dashboard')}
+            onAskChatbotAboutQuestion={
+              activeSession.mode !== 'mock' ? handleAskChatbotAboutQuestion : undefined
+            }
           />
         )}
 
@@ -690,15 +998,18 @@ export default function App() {
             }}
             onDrillMistakes={handleStartDrillByIds}
             onOpenLeaderboard={() => setView('leaderboard')}
+            onAskChatbotAboutQuestion={handleAskChatbotAboutQuestion}
+            onAskChatbotAboutExamMistakes={handleAskChatbotAboutExamMistakes}
           />
         )}
 
         {view === 'history' && (
           <HistoryView
             attempts={attempts}
-            exams={ALL_EXAMS}
+            exams={allowedExams}
             questionsMap={ALL_QUESTIONS_MAP}
-            topicPerformance={topicPerformance}
+            allowedSubjects={allowedSubjects}
+            initialSubject={effectiveSubject}
             onInspectAttempt={(att) => {
               setSelectedAttemptId(att.id);
               setView('result');
@@ -707,16 +1018,18 @@ export default function App() {
             onDeleteAttempt={handleDeleteAttempt}
             onDrillMistakes={handleStartDrillByIds}
             onGoToExams={() => setView('dashboard')}
+            onAskChatbotAboutQuestion={handleAskChatbotAboutQuestion}
           />
         )}
 
         {view === 'leaderboard' && (
           <LeaderboardView
-            exams={ALL_EXAMS}
+            exams={allowedExams}
             seedEntries={leaderboardSeedEntries}
             userAttempts={[]}
             profile={profile}
-            onUpdateProfile={handleUpdateProfile}
+            allowedSubjects={allowedSubjects}
+            onOpenProfile={() => handleSelectTab('profile')}
           />
         )}
 
@@ -734,9 +1047,18 @@ export default function App() {
           <ProfileView
             profile={profile}
             attempts={attempts}
-            exams={ALL_EXAMS}
+            exams={allowedExams}
             topicPerformance={topicPerformance}
+            selectedSubject={effectiveSubject}
+            allowedSubjects={allowedSubjects}
+            myClass={myClass}
+            myClassmates={myClassmates}
             onUpdateProfile={handleUpdateProfile}
+            onSelectSubjectAndGo={(subj) => {
+              if (!isSubjectAllowed(subj, allowedSubjects)) return;
+              handleSelectSubject(subj);
+              handleSelectTab('dashboard');
+            }}
             onGoToExams={() => handleSelectTab('dashboard')}
             onOpenHistory={() => handleSelectTab('history')}
             onOpenChatbot={handleOpenChatbot}
@@ -748,6 +1070,7 @@ export default function App() {
             adminUid={accountDoc.uid}
             accounts={adminStudentAccounts}
             users={adminUserProfiles}
+            classes={adminClasses}
             supportMessages={adminSupportMessages}
           />
         )}
@@ -757,12 +1080,15 @@ export default function App() {
           (view === 'result' && !inspectedAttempt) ||
           (view === 'admin' && !isAdmin)) && (
           <DashboardView
-            exams={ALL_EXAMS}
+            exams={allowedExams}
             attempts={attempts}
             activeSession={activeSession}
             profile={profile}
-            topicPerformance={topicPerformance}
-            recommendations={recommendations}
+            selectedSubject={effectiveSubject}
+            allowedSubjects={allowedSubjects}
+            onSelectSubject={handleSelectSubject}
+            myClass={myClass}
+            myClassmates={myClassmates}
             reminderSettings={reminderSettings}
             isReminderDue={isReminderDue}
             onDismissReminder={handleDismissReminder}
@@ -780,7 +1106,11 @@ export default function App() {
       {view !== 'exam' && (
         <footer className="border-t border-slate-200 bg-white py-5 mt-12">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-            <span>HKICO Arena · Luyện thi Blockly (Scratch & Python sắp ra mắt)</span>
+            <span>
+              {allowedSubjects.length === 1
+                ? `HKICO Arena · Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
+                : 'HKICO Arena · Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'}
+            </span>
             <div className="flex flex-wrap items-center gap-3">
               <span>
                 Liên hệ Quản trị viên:{' '}
@@ -794,7 +1124,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleOpenChatbot('chat')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                 Nhắn qua Chatbot
@@ -804,17 +1134,42 @@ export default function App() {
         </footer>
       )}
 
+      {!chatbotOpen && !(view === 'exam' && activeSession?.mode === 'mock') && (
+        <button
+          type="button"
+          onClick={() => handleOpenChatbot('chat')}
+          aria-label="Mở Trợ lý Chatbot HKICO"
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Bot className="h-4 w-4" aria-hidden="true" />
+          <span>Trợ lý Chatbot</span>
+          {repliedSupportCount > 0 && (
+            <span className="ml-0.5 rounded bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+              {repliedSupportCount}
+            </span>
+          )}
+        </button>
+      )}
+
       <ContactChatbotModal
         isOpen={chatbotOpen}
         initialTab={chatbotTab}
         onClose={() => setChatbotOpen(false)}
         isSignedIn={authPhase === 'ready' && Boolean(accountDoc)}
+        isAdmin={isAdmin}
         profileId={accountDoc?.uid}
         studentName={profile.name}
         studentCode={profile.studentCode}
         studentSchool={profile.school}
         studentGrade={profile.grade}
+        studentClassCode={profile.classCode}
         studentEmail={profile.email}
+        activeSubject={effectiveSubject}
+        allowedSubjects={allowedSubjects}
+        myClass={myClass}
+        studyStats={chatbotStudyStats}
+        pendingQuestionSeed={pendingQuestionSeed}
+        onClearPendingQuestionSeed={() => setPendingQuestionSeed(null)}
         studentMessages={studentSupportMessages}
       />
     </div>

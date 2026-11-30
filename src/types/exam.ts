@@ -1,5 +1,72 @@
 export type OptionLetter = 'A' | 'B' | 'C' | 'D' | 'E';
 
+export type CourseSubject = 'scratch' | 'blockly' | 'python';
+
+export const SUBJECT_ORDER: CourseSubject[] = ['scratch', 'blockly', 'python'];
+
+export interface SubjectCatalogMeta {
+  id: CourseSubject;
+  label: string;
+  shortTitle: string;
+  title: string;
+  gradeRange: string;
+  subtitle: string;
+  description: string;
+  pdfUrl: string;
+  pdfLabel: string;
+  examCount: number;
+  questionCount: number;
+  accentHex: string;
+}
+
+export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
+  scratch: {
+    id: 'scratch',
+    label: 'Scratch',
+    shortTitle: 'Scratch · Lớp 2–4',
+    title: 'HKICO Scratch',
+    gradeRange: 'Lớp 2 – 4',
+    subtitle: 'Tư duy khối lệnh trực quan, tọa độ sân khấu, nhân vật & clone',
+    description:
+      'Bộ 9 đề thi HKICO môn Scratch (176 câu hỏi) dành cho học sinh Tiểu học khối 2, 3, 4 với sơ đồ sân khấu, bút vẽ Pen và khối lệnh Scratch 3.0 trực quan.',
+    pdfUrl: '/assets/aistudio/Tai-lieu-on-tap-Scratch__1__4_d88484fa.pdf',
+    pdfLabel: 'Tài liệu ôn tập HKICO Scratch (PDF)',
+    examCount: 9,
+    questionCount: 176,
+    accentHex: '#EA580C',
+  },
+  blockly: {
+    id: 'blockly',
+    label: 'Blockly',
+    shortTitle: 'Blockly · Lớp 5–7',
+    title: 'HKICO Blockly',
+    gradeRange: 'Lớp 5 – 7',
+    subtitle: 'Khối lệnh tư duy thuật toán, biến, danh sách, hàm & XML',
+    description:
+      'Bộ 9 đề thi HKICO môn Blockly (176 câu hỏi) dành cho học sinh khối 5, 6, 7 bám sát cấu trúc Vòng loại và Vòng Chung kết Quốc gia.',
+    pdfUrl: '/assets/aistudio/Tai-lieu-on-tap-Blockly_5_027fa98a.pdf',
+    pdfLabel: 'Tài liệu ôn tập HKICO Blockly (PDF)',
+    examCount: 9,
+    questionCount: 176,
+    accentHex: '#2563EB',
+  },
+  python: {
+    id: 'python',
+    label: 'Python',
+    shortTitle: 'Python · Lớp 8–12',
+    title: 'HKICO Python',
+    gradeRange: 'Lớp 8 – 12',
+    subtitle: 'Ngôn ngữ Python, cấu trúc dữ liệu, hàm, đệ quy & lập trình OOP',
+    description:
+      'Bộ 9 đề thi HKICO môn Python (176 câu hỏi) dành cho học sinh THCS & THPT khối 8–12, phân tích code từng dòng và bẫy lỗi thường gặp.',
+    pdfUrl: '/assets/aistudio/Tai-lieu-on-tap-Python__1__6_554bda3e.pdf',
+    pdfLabel: 'Tài liệu ôn tập HKICO Python (PDF)',
+    examCount: 9,
+    questionCount: 176,
+    accentHex: '#059669',
+  },
+};
+
 export type ExamRoundType = 'preliminary' | 'national_final';
 
 export type ExamMode = 'practice' | 'mock' | 'weak_drill';
@@ -27,6 +94,31 @@ export const TOPIC_LABELS: Record<TopicCategory, string> = {
   blockly_core: 'Kiến trúc Blockly & XML',
 };
 
+export function getTopicLabelForSubject(
+  topic: TopicCategory,
+  subject?: CourseSubject
+): string {
+  if (subject === 'scratch') {
+    const scratchOverrides: Partial<Record<TopicCategory, string>> = {
+      lists: 'Danh sách & Mảng (Lists)',
+      colour_turtle: 'Chuyển động, Ngoại hình & Pen',
+      functions: 'Khối của tôi & Broadcast',
+      blockly_core: 'Sân khấu, Sự kiện & Clone',
+    };
+    return scratchOverrides[topic] ?? TOPIC_LABELS[topic];
+  }
+  if (subject === 'python') {
+    const pythonOverrides: Partial<Record<TopicCategory, string>> = {
+      lists: 'List, Tuple, Set & Dictionary',
+      text: 'Chuỗi & Định dạng (Strings)',
+      colour_turtle: 'Turtle, Vẽ hình & Hàm dựng sẵn',
+      blockly_core: 'Cú pháp, Scope, File & OOP',
+    };
+    return pythonOverrides[topic] ?? TOPIC_LABELS[topic];
+  }
+  return TOPIC_LABELS[topic];
+}
+
 export type BlockColor =
   | 'variables'
   | 'loops'
@@ -37,17 +129,39 @@ export type BlockColor =
   | 'colour'
   | 'functions'
   | 'turtle'
-  | 'neutral';
+  | 'neutral'
+  | 'scratch_motion'
+  | 'scratch_looks'
+  | 'scratch_sound'
+  | 'scratch_events'
+  | 'scratch_control'
+  | 'scratch_sensing'
+  | 'scratch_operators'
+  | 'scratch_variables'
+  | 'scratch_list'
+  | 'scratch_pen'
+  | 'scratch_myblocks';
 
 export interface BlockInlinePart {
-  type: 'label' | 'var' | 'num' | 'str' | 'dropdown' | 'gear' | 'hole' | 'block';
+  type:
+    | 'label'
+    | 'var'
+    | 'num'
+    | 'str'
+    | 'dropdown'
+    | 'gear'
+    | 'hole'
+    | 'block'
+    | 'color_swatch';
   text?: string;
+  color?: string;
   block?: BlockVisualNode;
   highlightRedCircle?: boolean;
 }
 
 export interface BlockVisualNode {
   color: BlockColor;
+  shape?: 'stack' | 'hat' | 'reporter' | 'boolean' | 'cap';
   parts: BlockInlinePart[];
   children?: BlockVisualNode[];
   elseLabel?: string;
@@ -60,6 +174,22 @@ export interface BlockVisualNode {
   isStatement?: boolean;
 }
 
+export type ScratchSceneType =
+  | 'xy_grid'
+  | 'pen_square'
+  | 'pen_hexagon'
+  | 'pen_spiral_36'
+  | 'pen_rosette_12'
+  | 'pen_rosette_15'
+  | 'stage_cat_basketball'
+  | 'stage_cat_soccer'
+  | 'stage_bat'
+  | 'stage_pong_tunnel'
+  | 'stage_shark_fish'
+  | 'stage_three_cats'
+  | 'stage_clone_trail'
+  | 'stage_cat_clones';
+
 export type QuestionVisual =
   | {
       kind: 'blocks';
@@ -68,15 +198,16 @@ export type QuestionVisual =
     }
   | {
       kind: 'code';
-      language: 'javascript' | 'xml';
+      language: 'javascript' | 'xml' | 'python';
       caption?: string;
       code: string;
+      showLineNumbers?: boolean;
     }
   | {
       kind: 'blocks_and_code';
       caption?: string;
       stacks: BlockVisualNode[][];
-      language: 'javascript' | 'xml';
+      language: 'javascript' | 'xml' | 'python';
       code: string;
     }
   | {
@@ -97,11 +228,19 @@ export type QuestionVisual =
       kind: 'mutator_diagram';
       caption?: string;
       mode: 'explain' | 'count_elseif';
+    }
+  | {
+      kind: 'scratch_scene';
+      caption?: string;
+      sceneType: ScratchSceneType;
+      stacks?: BlockVisualNode[][];
     };
 
 export interface ExamOption {
   letter: OptionLetter;
   text?: string;
+  code?: string;
+  codeLanguage?: 'python' | 'javascript' | 'xml';
   blocks?: BlockVisualNode[];
 }
 
@@ -121,6 +260,7 @@ export interface Question {
 
 export interface ExamPaper {
   id: number;
+  subject: CourseSubject;
   title: string;
   subtitle: string;
   roundType: ExamRoundType;
@@ -219,6 +359,7 @@ export interface LeaderboardEntry {
   studentName: string;
   school: string;
   avatarId?: string;
+  subject?: CourseSubject;
   examId: number;
   examTitle: string;
   mode: ExamMode;
@@ -256,14 +397,47 @@ export type AvatarId =
   | 'python'
   | 'trophy';
 
-export interface StudentProfile {
-  name: string;
+export interface ClassGroup {
+  id: string;
+  classCode: string;
+  className: string;
+  subject: CourseSubject;
+  teacherName: string;
+  teacherEmail: string;
+  schedule: string;
+  description: string;
+  status: 'active' | 'archived';
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClassMember {
+  accountId: string;
+  studentCode: string;
+  fullName: string;
   school: string;
   grade: string;
+  gradeBaseYear?: number;
+  avatarId?: AvatarId;
+  classId: string;
+  classCode: string;
+  joinedAt: string;
+}
+
+export interface StudentProfile {
+  name: string;
+  phone?: string;
+  school: string;
+  grade: string;
+  gradeBaseYear?: number;
   targetAward: string;
   avatarId?: AvatarId;
   email?: string;
   studentCode?: string;
+  classId?: string;
+  classCode?: string;
+  preferredSubject?: CourseSubject;
   role?: UserRole;
   status?: AccountStatus;
 }
@@ -272,11 +446,16 @@ export interface ProvisionedStudentAccount {
   id: string;
   studentCode: string;
   email: string;
+  phone?: string;
   fullName: string;
   school: string;
   grade: string;
+  gradeBaseYear?: number;
   targetAward: string;
   notes: string;
+  classId?: string;
+  classCode?: string;
+  preferredSubject?: CourseSubject;
   avatarId?: AvatarId;
   status: AccountStatus;
   credentialVersion: number;
@@ -290,12 +469,17 @@ export interface ProvisionedStudentAccount {
 export interface UserAccountDoc {
   uid: string;
   email: string;
+  phone?: string;
   displayName: string;
   school: string;
   grade: string;
+  gradeBaseYear?: number;
   targetAward: string;
   studentCode: string;
   accountId: string;
+  classId?: string;
+  classCode?: string;
+  preferredSubject?: CourseSubject;
   avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
@@ -327,4 +511,3 @@ export interface SupportMessage {
   createdAt: string;
   updatedAt: string;
 }
-

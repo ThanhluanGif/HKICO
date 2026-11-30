@@ -1,30 +1,43 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Bell,
   BookOpen,
+  Calendar,
   Clock,
   FileText,
   Flame,
+  GraduationCap,
+  Lock,
   Play,
   Target,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import {
   ActiveExamSession,
+  ClassGroup,
+  ClassMember,
+  CourseSubject,
   ExamAttempt,
   ExamMode,
   ExamPaper,
   ReminderSettings,
   SmartRecommendation,
   StudentProfile,
-  TopicPerformance,
+  SUBJECT_INFO,
+  SUBJECT_ORDER,
+  getTopicLabelForSubject,
 } from '../types/exam';
+import { resolveCurrentGrade } from '../utils/accountValidation';
 import {
+  analyzeTopicPerformance,
   calculateStudyStreak,
   countQuestionsDoneToday,
+  filterAttemptsBySubject,
   formatDuration,
+  generateSmartRecommendations,
 } from '../utils/scoring';
 import { StudentAvatar } from './StudentAvatar';
 
@@ -33,8 +46,11 @@ interface DashboardViewProps {
   attempts: ExamAttempt[];
   activeSession: ActiveExamSession | null;
   profile: StudentProfile;
-  topicPerformance: TopicPerformance[];
-  recommendations: SmartRecommendation[];
+  selectedSubject: CourseSubject;
+  allowedSubjects: CourseSubject[];
+  onSelectSubject: (subject: CourseSubject) => void;
+  myClass: ClassGroup | null;
+  myClassmates: ClassMember[];
   reminderSettings: ReminderSettings;
   isReminderDue: boolean;
   onDismissReminder: () => void;
@@ -47,13 +63,22 @@ interface DashboardViewProps {
   onOpenProfile: () => void;
 }
 
+const FEATURED_MOCK_ID: Record<CourseSubject, number> = {
+  scratch: 106,
+  blockly: 6,
+  python: 206,
+};
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   exams,
   attempts,
   activeSession,
   profile,
-  topicPerformance,
-  recommendations,
+  selectedSubject,
+  allowedSubjects,
+  onSelectSubject,
+  myClass,
+  myClassmates,
   reminderSettings,
   isReminderDue,
   onDismissReminder,
@@ -67,29 +92,65 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
 
+  const subjectMeta = SUBJECT_INFO[selectedSubject];
+  const subjectExams = useMemo(
+    () => exams.filter((e) => e.subject === selectedSubject),
+    [exams, selectedSubject]
+  );
+  const subjectAttempts = useMemo(
+    () => filterAttemptsBySubject(attempts, selectedSubject),
+    [attempts, selectedSubject]
+  );
+
+  const subjectTopicPerformance = useMemo(
+    () =>
+      analyzeTopicPerformance(subjectAttempts).map((tp) => ({
+        ...tp,
+        label: getTopicLabelForSubject(tp.topic, selectedSubject),
+      })),
+    [subjectAttempts, selectedSubject]
+  );
+
+  const subjectRecommendations = useMemo(
+    () =>
+      generateSmartRecommendations(subjectAttempts, subjectExams, 3).map((rec) => ({
+        ...rec,
+        label: getTopicLabelForSubject(rec.topic, selectedSubject),
+      })),
+    [subjectAttempts, subjectExams, selectedSubject]
+  );
+
   const doneToday = countQuestionsDoneToday(attempts);
   const streak = calculateStudyStreak(attempts);
-  const latestAttempt = attempts[0] ?? null;
+  const latestSubjectAttempt = subjectAttempts[0] ?? null;
 
   const avgAccuracy =
-    attempts.length > 0
+    subjectAttempts.length > 0
       ? Math.round(
-          attempts.reduce((sum, a) => sum + a.score.accuracyPercent, 0) / attempts.length
+          subjectAttempts.reduce((sum, a) => sum + a.score.accuracyPercent, 0) /
+            subjectAttempts.length
         )
       : 0;
 
   const bestScoreForExam = (examId: number): ExamAttempt | undefined => {
-    const matching = attempts.filter((a) => a.examId === examId);
+    const matching = subjectAttempts.filter((a) => a.examId === examId);
     if (matching.length === 0) return undefined;
     return [...matching].sort((a, b) => b.score.finalScore - a.score.finalScore)[0];
   };
 
-  const filteredExams = exams.filter((e) =>
+  const filteredExams = subjectExams.filter((e) =>
     roundFilter === 'all' ? true : e.roundType === roundFilter
   );
 
-  const weakestTopic = topicPerformance.find((t) => t.totalAttempted > 0 && t.status === 'weak') ??
-    topicPerformance.find((t) => t.totalAttempted > 0);
+  const weakestTopic =
+    subjectTopicPerformance.find((t) => t.totalAttempted > 0 && t.status === 'weak') ??
+    subjectTopicPerformance.find((t) => t.totalAttempted > 0);
+
+  const featuredMockId =
+    subjectExams.find((e) => e.id === FEATURED_MOCK_ID[selectedSubject])?.id ??
+    subjectExams.find((e) => e.roundType === 'national_final')?.id ??
+    subjectExams[0]?.id ??
+    6;
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-10">
@@ -103,7 +164,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Bell className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <h2 className="text-sm font-semibold text-amber-950">
-                Đã đến giờ ôn tập HKICO Blockly ({reminderSettings.timeOfDay})
+                Đã đến giờ ôn tập {subjectMeta.title} ({reminderSettings.timeOfDay})
               </h2>
               <p className="text-sm text-amber-900 mt-0.5">
                 Hôm nay bạn đã hoàn thành{' '}
@@ -118,10 +179,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {recommendations[0] && (
+            {subjectRecommendations[0] && (
               <button
                 type="button"
-                onClick={() => onStartWeakDrill(recommendations[0])}
+                onClick={() => onStartWeakDrill(subjectRecommendations[0])}
                 className="rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 whitespace-nowrap cursor-pointer"
               >
                 Ôn phần yếu ngay
@@ -197,8 +258,98 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
-      {/* Hero Summary + 4 KPI Strip */}
-      <section className="space-y-6">
+      {/* Subject Group Switcher (Multi-course for Admin, Locked single-course for Students) */}
+      <section aria-label="Nhóm môn học HKICO" className="space-y-6">
+        {allowedSubjects.length > 1 ? (
+          <div className="rounded-xl border border-slate-200 bg-white p-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {SUBJECT_ORDER.filter((subj) => allowedSubjects.includes(subj)).map((subj) => {
+              const info = SUBJECT_INFO[subj];
+              const isSelected = selectedSubject === subj;
+              const subjDoneCount = new Set(
+                filterAttemptsBySubject(attempts, subj)
+                  .map((a) => a.examId)
+                  .filter((id): id is number => typeof id === 'number')
+              ).size;
+              return (
+                <button
+                  key={subj}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => onSelectSubject(subj)}
+                  className={`flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-left transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-50/70 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-sm font-bold whitespace-nowrap">
+                      <span>{info.label}</span>
+                      <span
+                        className={`font-mono text-xs font-medium ${
+                          isSelected ? 'text-slate-300' : 'text-slate-500'
+                        }`}
+                      >
+                        · {info.gradeRange}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs truncate mt-0.5 ${
+                        isSelected ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {info.examCount} đề · {info.questionCount} câu chuẩn
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                      isSelected ? 'text-blue-300' : 'text-slate-600'
+                    }`}
+                  >
+                    {subjDoneCount}/{info.examCount} đề
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-200 bg-white px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white text-xs font-bold shrink-0">
+                {subjectMeta.label.slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-slate-900">
+                  <span>Khóa học của bạn: {subjectMeta.label}</span>
+                  <span className="font-mono text-xs font-medium text-slate-500">
+                    · {subjectMeta.gradeRange}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {subjectMeta.examCount} đề · {subjectMeta.questionCount} câu chuẩn · Các khóa khác chỉ mở khi giáo viên gán lớp
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600">
+                <Lock className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                Chỉ mở khóa {subjectMeta.label}
+              </span>
+              <span className="font-mono text-xs font-semibold tabular-nums text-blue-700 whitespace-nowrap">
+                {
+                  new Set(
+                    subjectAttempts
+                      .map((a) => a.examId)
+                      .filter((id): id is number => typeof id === 'number')
+                  ).size
+                }
+                /{subjectMeta.examCount} đề
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Hero Summary */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
           <div className="space-y-3 max-w-2xl">
             <div className="flex flex-wrap items-center gap-3">
@@ -206,9 +357,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="text-xs text-slate-600 space-y-0.5">
                 <div className="font-semibold text-slate-900">
                   {profile.name} · {profile.grade} · {profile.school}
+                  {myClass && (
+                    <span className="font-mono font-bold text-blue-700">
+                      {' '}
+                      · Lớp {myClass.classCode}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span>Khóa học: Blockly (Đang học) · Scratch & Python (Sắp tới)</span>
+                  <span>
+                    Nhóm môn đang ôn: <strong className="text-slate-900">{subjectMeta.shortTitle}</strong>
+                  </span>
                   <span aria-hidden="true">·</span>
                   <button
                     type="button"
@@ -222,32 +381,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 text-balance">
-              Luyện thi Olympic Tin học Quốc tế HKICO — Ngôn ngữ Blockly
+              Luyện thi Olympic Tin học Quốc tế — {subjectMeta.title}
             </h1>
             <p className="text-base text-slate-600 leading-relaxed">
-              Thực hành trọn bộ 9 đề thi chuẩn FERMAT Education với công thức chấm điểm chính thức
-              (+4 / 0 / -1), chế độ thi thử áp lực thời gian thực, phân tích lỗi sai và lộ trình
-              khắc phục điểm yếu thông minh.
+              {subjectMeta.description} Công thức chấm điểm chính thức (+4 / 0 / -1), thi thử áp lực thời gian thực và gợi ý ôn phần yếu theo 9 chuyên đề.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <a
-              href="/assets/aistudio/Tai-lieu-on-tap-Blockly_5_027fa98a.pdf"
+              href={subjectMeta.pdfUrl}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
               <FileText className="h-4 w-4 text-slate-500" aria-hidden="true" />
-              Xem tài liệu PDF gốc
+              {subjectMeta.pdfLabel}
             </a>
             <button
               type="button"
-              onClick={() => onStartExam(6, 'mock')}
+              onClick={() => onStartExam(featuredMockId, 'mock')}
               className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
             >
               <Clock className="h-4 w-4" aria-hidden="true" />
-              Thi thử Đề Chung kết QG
+              Thi thử Đề Chung kết {subjectMeta.label}
             </button>
           </div>
         </div>
@@ -256,22 +413,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Bài đã hoàn thành</span>
+              <span>Bài đã hoàn thành ({subjectMeta.label})</span>
               <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
             </div>
             <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-              {attempts.length} bài
+              {subjectAttempts.length} bài
             </p>
             <p className="mt-1 text-xs text-slate-500 truncate">
-              {latestAttempt
-                ? `Gần nhất: ${latestAttempt.examTitle} (${latestAttempt.score.finalScore}/${latestAttempt.score.maxScore})`
-                : 'Chưa có bài làm'}
+              {latestSubjectAttempt
+                ? `Gần nhất: ${latestSubjectAttempt.examTitle} (${latestSubjectAttempt.score.finalScore}/${latestSubjectAttempt.score.maxScore})`
+                : `Chưa có bài làm môn ${subjectMeta.label}`}
             </p>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Độ chính xác trung bình</span>
+              <span>Độ chính xác ({subjectMeta.label})</span>
               <TrendingUp className="h-4 w-4 text-slate-400" aria-hidden="true" />
             </div>
             <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
@@ -318,15 +475,127 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
+      {/* My Classroom Summary Card (Class Code, Teacher, Classmates) */}
+      <section aria-labelledby="my-class-dashboard-heading" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shrink-0">
+              <GraduationCap className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 id="my-class-dashboard-heading" className="text-base sm:text-lg font-bold text-slate-900">
+                {myClass
+                  ? `Lớp học của tôi: ${myClass.className}`
+                  : 'Lớp học của tôi'}
+              </h2>
+              {myClass ? (
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                  Mã lớp <span className="font-mono font-bold text-blue-700">{myClass.classCode}</span>
+                  {' · '}Môn {SUBJECT_INFO[myClass.subject].label}
+                  {' · '}Giáo viên phụ trách:{' '}
+                  <strong className="text-slate-900">{myClass.teacherName}</strong>
+                  {myClass.schedule && (
+                    <>
+                      {' · '}
+                      <span className="inline-flex items-center gap-1">
+                        <Calendar className="h-3.5 w-3.5 text-slate-400 inline" aria-hidden="true" />
+                        {myClass.schedule}
+                      </span>
+                    </>
+                  )}
+                </p>
+              ) : (
+                <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                  Tài khoản của bạn hiện chưa được xếp vào mã lớp cố định. Bạn vẫn có thể luyện toàn bộ đề thi của cả 3 môn bình thường.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {myClass && (
+            <div className="flex items-center gap-2 shrink-0 text-xs">
+              <span className="font-mono font-semibold text-slate-600 tabular-nums">
+                {myClassmates.length} học sinh trong lớp
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="font-semibold text-blue-700 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Chi tiết lớp học →
+              </button>
+            </div>
+          )}
+        </div>
+
+        {myClass && (
+          myClassmates.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              Danh sách thành viên lớp {myClass.classCode} đang được giáo viên cập nhật.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {myClassmates.slice(0, 6).map((member) => {
+                const isSelf =
+                  Boolean(profile.studentCode) &&
+                  member.studentCode === profile.studentCode;
+                return (
+                  <div
+                    key={member.accountId}
+                    className={`flex items-center gap-3 rounded-lg border px-3 py-2.5 text-xs ${
+                      isSelf
+                        ? 'border-blue-200 bg-blue-50/60'
+                        : 'border-slate-200 bg-slate-50/50'
+                    }`}
+                  >
+                    <StudentAvatar avatarId={member.avatarId} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-slate-900 truncate">
+                        {member.fullName}
+                        {isSelf && (
+                          <span className="ml-1.5 text-blue-700 font-bold">(Bạn)</span>
+                        )}
+                      </div>
+                      <div className="text-slate-500 truncate">
+                        <span className="font-mono font-medium">{member.studentCode}</span>
+                        {' · '}
+                        {resolveCurrentGrade(member.grade, member.gradeBaseYear, member.joinedAt)}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {myClass && myClassmates.length > 6 && (
+          <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              Đang hiển thị 6/{myClassmates.length} học sinh cùng lớp {myClass.classCode}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="font-semibold text-blue-700 hover:underline cursor-pointer"
+            >
+              Xem toàn bộ danh sách lớp
+            </button>
+          </div>
+        )}
+      </section>
+
       {/* Smart Weak-Topic Recommendations */}
       <section aria-labelledby="smart-rec-heading" className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
             <h2 id="smart-rec-heading" className="text-xl font-bold text-slate-900">
-              Gợi ý bài tập khắc phục điểm yếu thông minh
+              Gợi ý bài tập khắc phục điểm yếu — {subjectMeta.label}
             </h2>
             <p className="text-sm text-slate-600">
-              Hệ thống phân tích tỷ lệ đúng từ lịch sử làm bài để tự động chọn ra các chủ đề cần củng cố nhất.
+              Hệ thống phân tích tỷ lệ đúng từ lịch sử làm bài môn {subjectMeta.label} để tự động chọn ra các chuyên đề cần củng cố nhất.
             </p>
           </div>
           <button
@@ -339,7 +608,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {recommendations.map((rec) => (
+          {subjectRecommendations.map((rec) => (
             <article
               key={rec.topic}
               className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 space-y-4"
@@ -382,10 +651,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 id="exam-list-heading" className="text-xl font-bold text-slate-900">
-              Bộ 9 Đề thi HKICO Blockly (176 câu hỏi chuẩn)
+              Bộ {subjectExams.length} Đề thi {subjectMeta.title} ({subjectMeta.questionCount} câu hỏi chuẩn)
             </h2>
             <p className="text-sm text-slate-600">
-              Chọn <strong>Thi thử</strong> để làm bài áp lực thời gian thực, hoặc <strong>Ôn tập</strong> để xem đáp án và giải thích từng câu.
+              Chọn <strong>Thi thử áp lực</strong> để làm bài tính giờ thực, hoặc <strong>Ôn tập từng câu</strong> để xem đáp án và giải thích chi tiết.
             </p>
           </div>
 
@@ -403,7 +672,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Tất cả (9 đề)
+              Tất cả ({subjectExams.length} đề)
             </button>
             <button
               type="button"

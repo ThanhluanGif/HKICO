@@ -3,6 +3,7 @@ import { ExamPaper } from '../types/exam';
 export const EXAMS_PART_3: ExamPaper[] = [
   {
     id: 7,
+    subject: 'blockly',
     title: 'Đề số 7 (Vòng loại QG 2020–2021)',
     subtitle: 'Đề thi chính thức Vòng loại quốc gia 2020–2021',
     roundType: 'preliminary',
@@ -1311,6 +1312,7 @@ export const EXAMS_PART_3: ExamPaper[] = [
   },
   {
     id: 8,
+    subject: 'blockly',
     title: 'Đề số 8 (Chung kết QG 2020–2021)',
     subtitle: 'Đề thi chính thức Vòng chung kết quốc gia 2020–2021',
     roundType: 'national_final',
@@ -2007,6 +2009,7 @@ export const EXAMS_PART_3: ExamPaper[] = [
   },
   {
     id: 9,
+    subject: 'blockly',
     title: 'Đề số 9 (Chung kết QG 2019–2020)',
     subtitle: 'Đề thi chính thức Vòng chung kết quốc gia 2019–2020',
     roundType: 'national_final',

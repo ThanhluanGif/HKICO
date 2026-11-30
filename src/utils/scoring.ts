@@ -1,5 +1,6 @@
 import {
   AnswerRecord,
+  CourseSubject,
   ExamAttempt,
   ExamPaper,
   LeaderboardEntry,
@@ -11,6 +12,34 @@ import {
   TopicCategory,
   TopicPerformance,
 } from '../types/exam';
+
+export function getSubjectByExamId(examId: number): CourseSubject {
+  if (examId >= 101 && examId <= 199) return 'scratch';
+  if (examId >= 201 && examId <= 299) return 'python';
+  return 'blockly';
+}
+
+export function getAttemptSubject(attempt: ExamAttempt): CourseSubject {
+  if (typeof attempt.examId === 'number') {
+    return getSubjectByExamId(attempt.examId);
+  }
+  const firstAnsExamId = attempt.answers[0]?.examId;
+  if (typeof firstAnsExamId === 'number') {
+    return getSubjectByExamId(firstAnsExamId);
+  }
+  const titleLower = attempt.examTitle.toLowerCase();
+  if (titleLower.includes('scratch')) return 'scratch';
+  if (titleLower.includes('python')) return 'python';
+  return 'blockly';
+}
+
+export function filterAttemptsBySubject(
+  attempts: ExamAttempt[],
+  subject: CourseSubject | 'all'
+): ExamAttempt[] {
+  if (subject === 'all') return attempts;
+  return attempts.filter((a) => getAttemptSubject(a) === subject);
+}
 
 export function predictHkicoAward(
   finalScore: number,
@@ -234,7 +263,7 @@ export function mergeAndRankLeaderboard(
   seedEntries: LeaderboardEntry[],
   userAttempts: ExamAttempt[],
   filterExamId: number | 'all',
-  options?: { onlyAppParticipants?: boolean }
+  options?: { onlyAppParticipants?: boolean; filterSubject?: CourseSubject | 'all' }
 ): Array<LeaderboardEntry & { rank: number }> {
   const userEntries: LeaderboardEntry[] = userAttempts
     .filter((a): a is ExamAttempt & { examId: number } => typeof a.examId === 'number')
@@ -242,6 +271,7 @@ export function mergeAndRankLeaderboard(
       id: a.id,
       studentName: a.studentName,
       school: a.studentSchool,
+      subject: getSubjectByExamId(a.examId),
       examId: a.examId,
       examTitle: a.examTitle,
       mode: a.mode,
@@ -255,9 +285,15 @@ export function mergeAndRankLeaderboard(
     }));
 
   const onlyApp = Boolean(options?.onlyAppParticipants);
+  const filterSubject = options?.filterSubject ?? 'all';
 
   const combined = [...seedEntries, ...userEntries]
     .filter((entry) => (onlyApp ? Boolean(entry.isAppParticipant) : true))
+    .filter((entry) =>
+      filterSubject === 'all'
+        ? true
+        : (entry.subject ?? getSubjectByExamId(entry.examId)) === filterSubject
+    )
     .filter((entry) =>
       filterExamId === 'all' ? true : entry.examId === filterExamId
     );
@@ -378,4 +414,3 @@ export function getWeeklyStudyStatus(
     };
   });
 }
-

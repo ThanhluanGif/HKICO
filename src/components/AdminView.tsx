@@ -1,5 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
+  Calendar,
   CheckCircle2,
   Copy,
   Download,
@@ -7,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  GraduationCap,
   KeyRound,
   Lock,
   Mail,
@@ -20,32 +23,48 @@ import {
   Trash2,
   Unlock,
   Upload,
+  UserMinus,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import {
+  ClassGroup,
+  ClassMember,
+  CourseSubject,
   ExamAttempt,
+  getTopicLabelForSubject,
   ProvisionedStudentAccount,
+  SUBJECT_INFO,
+  SUBJECT_ORDER,
   SupportMessage,
-  TOPIC_LABELS,
   UserAccountDoc,
 } from '../types/exam';
 import {
+  adminAssignStudentsToClass,
   adminBatchProvisionStudentAccounts,
+  adminDeleteClassGroup,
   adminDeleteStudentAccount,
   adminLoadStudentAttempts,
   adminProvisionStudentAccount,
+  adminRemoveStudentFromClass,
   adminReplySupportMessage,
+  adminSaveClassGroup,
   adminSetOrResetStudentPassword,
   adminUpdateStudentAccount,
+  subscribeClassMembers,
 } from '../services/accountService';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   DEFAULT_STUDENT_PASSWORD,
   generateStudentPassword,
   generateUniqueStudentCode,
+  getSubjectByGrade,
+  GRADE_OPTIONS,
+  normalizeClassCode,
+  formatSchoolYearLabel,
   normalizeStudentCode,
+  resolveCurrentGrade,
 } from '../utils/accountValidation';
 import {
   buildSampleExcelRows,
@@ -54,13 +73,18 @@ import {
   normalizeExcelImportRows,
   parseSpreadsheetFile,
 } from '../utils/excelAccounts';
-import { analyzeTopicPerformance, formatDuration } from '../utils/scoring';
+import {
+  analyzeTopicPerformance,
+  filterAttemptsBySubject,
+  formatDuration,
+} from '../utils/scoring';
 import { StudentAvatar } from './StudentAvatar';
 
 interface AdminViewProps {
   adminUid: string;
   accounts: ProvisionedStudentAccount[];
   users: UserAccountDoc[];
+  classes: ClassGroup[];
   supportMessages: SupportMessage[];
 }
 
@@ -68,12 +92,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
   adminUid,
   accounts,
   users,
+  classes,
   supportMessages,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'active' | 'suspended' | 'unclaimed'
   >('all');
+  const [classFilter, setClassFilter] = useState<string>('all');
+
+  const classesById = useMemo(() => {
+    const map = new Map<string, ClassGroup>();
+    for (const c of classes) {
+      map.set(c.id, c);
+      map.set(c.classCode, c);
+    }
+    return map;
+  }, [classes]);
 
   const existingCodesSet = useMemo(
     () => new Set(accounts.map((a) => normalizeStudentCode(a.studentCode))),
@@ -84,6 +119,214 @@ export const AdminView: React.FC<AdminViewProps> = ({
     [accounts]
   );
 
+  // --- Classroom Management State ---
+  const [editingClass, setEditingClass] = useState<ClassGroup | null>(null);
+  const [clsCode, setClsCode] = useState('');
+  const [clsName, setClsName] = useState('');
+  const [clsSubject, setClsSubject] = useState<CourseSubject>('blockly');
+  const [clsTeacherName, setClsTeacherName] = useState('');
+  const [clsTeacherEmail, setClsTeacherEmail] = useState('');
+  const [clsSchedule, setClsSchedule] = useState('');
+  const [clsDescription, setClsDescription] = useState('');
+  const [clsSaving, setClsSaving] = useState(false);
+  const [clsError, setClsError] = useState<string | null>(null);
+  const [clsSuccess, setClsSuccess] = useState<string | null>(null);
+  const [confirmDeleteClass, setConfirmDeleteClass] = useState<ClassGroup | null>(null);
+
+  const [selectedClassId, setSelectedClassId] = useState<string>('');
+  const [selectedClassMembers, setSelectedClassMembers] = useState<ClassMember[]>([]);
+  const [assignSearch, setAssignSearch] = useState('');
+  const [selectedAssignIds, setSelectedAssignIds] = useState<string[]>([]);
+  const [pasteCodesText, setPasteCodesText] = useState('');
+  const [assignBusy, setAssignBusy] = useState(false);
+  const [assignNotice, setAssignNotice] = useState<string | null>(null);
+
+  // Auto-select first class when classes list loads
+  useEffect(() => {
+    if (classes.length === 0) {
+      setSelectedClassId('');
+      setSelectedClassMembers([]);
+      return;
+    }
+    if (!selectedClassId || !classes.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId(classes[0].id);
+    }
+  }, [classes, selectedClassId]);
+
+  const selectedClass = useMemo(
+    () => classes.find((c) => c.id === selectedClassId) ?? null,
+    [classes, selectedClassId]
+  );
+
+  useEffect(() => {
+    if (!selectedClassId) {
+      setSelectedClassMembers([]);
+      return;
+    }
+    const unsub = subscribeClassMembers(selectedClassId, setSelectedClassMembers);
+    return () => unsub();
+  }, [selectedClassId]);
+
+  const accountsById = useMemo(() => {
+    const map = new Map<string, ProvisionedStudentAccount>();
+    for (const a of accounts) map.set(a.id, a);
+    return map;
+  }, [accounts]);
+
+  const accountsByCode = useMemo(() => {
+    const map = new Map<string, ProvisionedStudentAccount>();
+    for (const a of accounts) map.set(normalizeStudentCode(a.studentCode), a);
+    return map;
+  }, [accounts]);
+
+  const memberCountByClassId = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of accounts) {
+      if (a.classId) {
+        map.set(a.classId, (map.get(a.classId) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [accounts]);
+
+  // Candidates available to add to selectedClass (not already in selectedClass)
+  const assignCandidates = useMemo(() => {
+    if (!selectedClass) return [];
+    const q = assignSearch.trim().toLowerCase();
+    return accounts
+      .filter((a) => a.classId !== selectedClass.id)
+      .filter((a) => {
+        if (!q) return true;
+        return (
+          a.fullName.toLowerCase().includes(q) ||
+          a.studentCode.toLowerCase().includes(q) ||
+          a.school.toLowerCase().includes(q) ||
+          (a.classCode ?? '').toLowerCase().includes(q)
+        );
+      });
+  }, [accounts, selectedClass, assignSearch]);
+
+  const handleResetClassForm = () => {
+    setEditingClass(null);
+    setClsCode('');
+    setClsName('');
+    setClsSubject('blockly');
+    setClsTeacherName('');
+    setClsTeacherEmail('');
+    setClsSchedule('');
+    setClsDescription('');
+    setClsError(null);
+  };
+
+  const handleStartEditClass = (cls: ClassGroup) => {
+    setEditingClass(cls);
+    setClsCode(cls.classCode);
+    setClsName(cls.className);
+    setClsSubject(cls.subject);
+    setClsTeacherName(cls.teacherName);
+    setClsTeacherEmail(cls.teacherEmail);
+    setClsSchedule(cls.schedule);
+    setClsDescription(cls.description);
+    setClsError(null);
+    setClsSuccess(null);
+  };
+
+  const handleSaveClassGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setClsError(null);
+    setClsSuccess(null);
+    setClsSaving(true);
+    try {
+      const res = await adminSaveClassGroup(
+        adminUid,
+        {
+          classCode: clsCode,
+          className: clsName,
+          subject: clsSubject,
+          teacherName: clsTeacherName,
+          teacherEmail: clsTeacherEmail,
+          schedule: clsSchedule,
+          description: clsDescription,
+        },
+        {
+          isEdit: Boolean(editingClass),
+          status: editingClass?.status ?? 'active',
+        }
+      );
+      if (!res.ok) {
+        setClsError(res.errorVi);
+        return;
+      }
+      setSelectedClassId(res.classId);
+      setClsSuccess(
+        editingClass
+          ? `Đã cập nhật thông tin lớp ${res.classCode}.`
+          : `Đã tạo lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}).`
+      );
+      handleResetClassForm();
+    } finally {
+      setClsSaving(false);
+    }
+  };
+
+  const handleAssignCheckedToClass = async () => {
+    if (!selectedClass || selectedAssignIds.length === 0) return;
+    setAssignBusy(true);
+    setAssignNotice(null);
+    try {
+      const targets = selectedAssignIds
+        .map((id) => accountsById.get(id))
+        .filter((a): a is ProvisionedStudentAccount => Boolean(a));
+      const res = await adminAssignStudentsToClass(selectedClass, targets);
+      setSelectedAssignIds([]);
+      setAssignNotice(
+        `Đã thêm ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} (${selectedClass.className}).`
+      );
+    } finally {
+      setAssignBusy(false);
+    }
+  };
+
+  const handleAssignByPastedCodes = async () => {
+    if (!selectedClass) return;
+    const rawTokens = pasteCodesText
+      .split(/[\s,;]+/)
+      .map((t) => normalizeStudentCode(t))
+      .filter(Boolean);
+    const uniqueTokens = Array.from(new Set(rawTokens));
+    if (uniqueTokens.length === 0) {
+      setAssignNotice('Vui lòng nhập hoặc dán ít nhất 1 mã học sinh (ví dụ: TE-013575).');
+      return;
+    }
+
+    const matched: ProvisionedStudentAccount[] = [];
+    const notFound: string[] = [];
+    for (const code of uniqueTokens) {
+      const acc = accountsByCode.get(code);
+      if (acc) matched.push(acc);
+      else notFound.push(code);
+    }
+
+    if (matched.length === 0) {
+      setAssignNotice(`Không tìm thấy tài khoản nào khớp mã: ${notFound.join(', ')}.`);
+      return;
+    }
+
+    setAssignBusy(true);
+    setAssignNotice(null);
+    try {
+      const res = await adminAssignStudentsToClass(selectedClass, matched);
+      setPasteCodesText('');
+      setAssignNotice(
+        notFound.length > 0
+          ? `Đã xếp ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode}. Mã chưa tồn tại: ${notFound.join(', ')}.`
+          : `Đã xếp ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} thành công.`
+      );
+    } finally {
+      setAssignBusy(false);
+    }
+  };
+
   // Single create form state
   const [studentCode, setStudentCode] = useState(() =>
     generateUniqueStudentCode(new Set(accounts.map((a) => a.studentCode)))
@@ -91,9 +334,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [initialPassword, setInitialPassword] = useState(DEFAULT_STUDENT_PASSWORD);
   const [showInitialPassword, setShowInitialPassword] = useState(true);
   const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [school, setSchool] = useState('');
   const [grade, setGrade] = useState('Lớp 6');
+  const [singleClassCode, setSingleClassCode] = useState('');
+  const [singleSubject, setSingleSubject] = useState<CourseSubject>('blockly');
   const [targetAward, setTargetAward] = useState('Huy chương Vàng Vòng Chung kết QG');
   const [notes, setNotes] = useState('');
   const [creating, setCreating] = useState(false);
@@ -103,12 +349,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     password: string;
     fullName: string;
     email: string;
+    classCode: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Excel batch import state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [defaultBatchSchool, setDefaultBatchSchool] = useState('THCS FPT Cầu Giấy');
+  const [defaultBatchClassCode, setDefaultBatchClassCode] = useState('');
   const [excelRows, setExcelRows] = useState<ExcelImportRow[]>([]);
   const [excelError, setExcelError] = useState<string | null>(null);
   const [excelImporting, setExcelImporting] = useState(false);
@@ -120,7 +368,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
       password: string;
       school: string;
       grade: string;
+      classCode: string;
       email: string;
+      phone?: string;
       targetAward: string;
       notes: string;
     }>;
@@ -140,15 +390,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editingAccount, setEditingAccount] =
     useState<ProvisionedStudentAccount | null>(null);
   const [editFullName, setEditFullName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
   const [editSchool, setEditSchool] = useState('');
   const [editGrade, setEditGrade] = useState('Lớp 6');
+  const [editClassCode, setEditClassCode] = useState('');
+  const [editSubject, setEditSubject] = useState<CourseSubject>('blockly');
   const [editTarget, setEditTarget] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
 
-  // Confirm delete state
+  // Confirm delete student state
   const [confirmDeleteAccount, setConfirmDeleteAccount] =
     useState<ProvisionedStudentAccount | null>(null);
 
@@ -187,28 +440,42 @@ export const AdminView: React.FC<AdminViewProps> = ({
       if (statusFilter === 'active' && acc.status !== 'active') return false;
       if (statusFilter === 'suspended' && acc.status !== 'suspended') return false;
       if (statusFilter === 'unclaimed' && hasLoggedIn) return false;
+
+      if (classFilter === 'unassigned' && acc.classId) return false;
+      if (
+        classFilter !== 'all' &&
+        classFilter !== 'unassigned' &&
+        acc.classId !== classFilter
+      ) {
+        return false;
+      }
+
       if (!q) return true;
       return (
         acc.fullName.toLowerCase().includes(q) ||
         acc.studentCode.toLowerCase().includes(q) ||
         acc.email.toLowerCase().includes(q) ||
-        acc.school.toLowerCase().includes(q)
+        acc.school.toLowerCase().includes(q) ||
+        (acc.classCode ?? '').toLowerCase().includes(q)
       );
     });
-  }, [accounts, searchQuery, statusFilter, usersByProfileId]);
+  }, [accounts, searchQuery, statusFilter, classFilter, usersByProfileId]);
 
   const handleCopyCredentials = async (payload: {
     studentCode: string;
     fullName: string;
     password?: string;
-    email?: string;
+    classCode?: string;
   }) => {
     const appUrl = window.location.origin;
     const lines = [
-      `Tài khoản luyện thi HKICO Blockly Arena`,
+      `Tài khoản luyện thi HKICO Arena`,
       `Học sinh: ${payload.fullName}`,
       `Mã học sinh: ${payload.studentCode}`,
     ];
+    if (payload.classCode) {
+      lines.push(`Mã lớp: ${payload.classCode}`);
+    }
     if (payload.password) {
       lines.push(`Mật khẩu đăng nhập: ${payload.password}`);
     }
@@ -229,13 +496,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setCreatedNotice(null);
     setCreating(true);
     try {
+      const selectedSingleClass = classes.find(
+        (c) => c.classCode === singleClassCode
+      );
       const res = await adminProvisionStudentAccount(adminUid, {
         studentCode,
         password: initialPassword,
         email,
+        phone,
         fullName,
         school,
         grade,
+        classCode: singleClassCode,
+        preferredSubject: selectedSingleClass ? selectedSingleClass.subject : singleSubject,
         targetAward,
         notes,
       });
@@ -248,8 +521,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
         password: res.password,
         fullName: fullName.trim(),
         email: email.trim().toLowerCase(),
+        classCode: singleClassCode,
       });
       setFullName('');
+      setPhone('');
       setEmail('');
       setNotes('');
       const nextUsed = new Set(existingCodesSet);
@@ -263,7 +538,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // --- Excel Import Handlers ---
   const handleDownloadSampleExcel = async () => {
-    const sampleRows = buildSampleExcelRows(existingCodesSet, defaultBatchSchool, 5);
+    const sampleRows = buildSampleExcelRows(
+      existingCodesSet,
+      defaultBatchSchool,
+      5,
+      defaultBatchClassCode
+    );
     await downloadAccountsExcel(
       sampleRows,
       `mau-danh-sach-hoc-sinh-hkico-${new Date().toISOString().slice(0, 10)}.xlsx`
@@ -286,7 +566,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         rawRows,
         existingCodesSet,
         existingEmailsSet,
-        defaultBatchSchool
+        defaultBatchSchool,
+        defaultBatchClassCode
       );
       if (normalized.length === 0) {
         setExcelError('Không tìm thấy dòng học sinh nào trong tệp.');
@@ -305,7 +586,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleGenerateSamplePreviewRows = () => {
     setExcelError(null);
     setBatchCreatedResult(null);
-    const sample = buildSampleExcelRows(existingCodesSet, defaultBatchSchool, 5);
+    const sample = buildSampleExcelRows(
+      existingCodesSet,
+      defaultBatchSchool,
+      5,
+      defaultBatchClassCode
+    );
     setExcelRows(sample);
   };
 
@@ -343,6 +629,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
         skippedCount: res.skipped.length,
       });
       setExcelRows([]);
+      if (res.skipped.length > 0) {
+        setExcelError(
+          res.skipped
+            .slice(0, 3)
+            .map((s) => `${s.fullName || s.studentCode}: ${s.reasonVi}`)
+            .join(' · ')
+        );
+      }
     } catch (error) {
       setExcelError(
         error instanceof Error
@@ -386,11 +680,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   // --- Edit Info Modal Handlers ---
   const openEditModal = (acc: ProvisionedStudentAccount) => {
+    const linkedUser =
+      usersByProfileId.get(acc.id) ??
+      (acc.claimedUid ? usersByProfileId.get(acc.claimedUid) : undefined);
+    const currentGrade = resolveCurrentGrade(
+      acc.grade,
+      acc.gradeBaseYear,
+      acc.createdAt
+    );
     setEditingAccount(acc);
-    setEditFullName(acc.fullName);
+    setEditFullName(linkedUser?.displayName || acc.fullName);
+    setEditPhone(linkedUser?.phone || acc.phone || '');
     setEditEmail(acc.email);
-    setEditSchool(acc.school);
-    setEditGrade(acc.grade);
+    setEditSchool(linkedUser?.school || acc.school);
+    setEditGrade(currentGrade);
+    setEditClassCode(acc.classCode ?? '');
+    const assignedCls = classes.find((c) => c.classCode === (acc.classCode ?? ''));
+    setEditSubject(
+      assignedCls?.subject ?? acc.preferredSubject ?? getSubjectByGrade(currentGrade)
+    );
     setEditTarget(acc.targetAward);
     setEditNotes(acc.notes);
     setEditError(null);
@@ -402,11 +710,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setSavingEdit(true);
     setEditError(null);
     try {
+      const selectedEditClass = classes.find((c) => c.classCode === editClassCode);
       const res = await adminUpdateStudentAccount(editingAccount, {
         fullName: editFullName,
+        phone: editPhone,
         email: editEmail,
         school: editSchool,
         grade: editGrade,
+        classCode: editClassCode,
+        preferredSubject: selectedEditClass ? selectedEditClass.subject : editSubject,
         targetAward: editTarget,
         notes: editNotes,
         status: editingAccount.status,
@@ -425,9 +737,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
     const nextStatus = acc.status === 'active' ? 'suspended' : 'active';
     await adminUpdateStudentAccount(acc, {
       fullName: acc.fullName,
+      phone: acc.phone ?? '',
       email: acc.email,
       school: acc.school,
-      grade: acc.grade,
+      grade: resolveCurrentGrade(acc.grade, acc.gradeBaseYear, acc.createdAt),
+      classCode: acc.classCode ?? '',
       targetAward: acc.targetAward,
       notes: acc.notes,
       status: nextStatus,
@@ -439,6 +753,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
     const list = await adminLoadStudentAttempts(acc.id, acc.claimedUid);
     setInspectedStudent({ account: acc, attempts: list, loading: false });
   };
+
+  const inspectedSubject = useMemo<CourseSubject>(() => {
+    if (!inspectedStudent) return 'blockly';
+    const cls = inspectedStudent.account.classId
+      ? classesById.get(inspectedStudent.account.classId)
+      : undefined;
+    if (cls) return cls.subject;
+    return (
+      inspectedStudent.account.preferredSubject ??
+      getSubjectByGrade(inspectedStudent.account.grade)
+    );
+  }, [inspectedStudent, classesById]);
 
   const inspectedWeakTopics = useMemo(() => {
     if (!inspectedStudent || inspectedStudent.attempts.length === 0) return [];
@@ -488,10 +814,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
           Trang Quản trị viên (Admin)
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-          Cấp tài khoản, mật khẩu & Quản lý học sinh HKICO Blockly
+          Quản lý Lớp học, Tài khoản & Học sinh HKICO Arena
         </h1>
         <p className="text-sm text-slate-600">
-          Tạo từng tài khoản hoặc nhập nhanh danh sách bằng Excel với mã tự động sinh, đổi/reset mật khẩu và theo dõi tiến độ từng bạn.
+          Tổ chức lớp học theo Mã lớp (Scratch · Blockly · Python), phân công giáo viên phụ trách, thêm học sinh vào đúng lớp, cấp tài khoản đơn lẻ hoặc nhập Excel.
         </p>
       </header>
 
@@ -509,21 +835,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Đã đăng nhập làm bài</span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+            <span>Lớp học đang quản lý</span>
+            <GraduationCap className="h-4 w-4 text-blue-600" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
-            {stats.activated}
+          <p className="mt-2 font-mono text-2xl font-bold text-blue-700 tabular-nums">
+            {classes.length}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Đang hoạt động</span>
-            <Unlock className="h-4 w-4 text-blue-600" aria-hidden="true" />
+            <span>Đã đăng nhập làm bài</span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-blue-700 tabular-nums">
-            {stats.active}
+          <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+            {stats.activated}
           </p>
         </div>
 
@@ -538,6 +864,486 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </section>
 
+      {/* Classroom Management by Class Code */}
+      <section
+        aria-labelledby="classroom-mgmt-heading"
+        className="rounded-xl border border-slate-200 bg-white p-6 space-y-6"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-2.5">
+            <BookOpen className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <div>
+              <h2 id="classroom-mgmt-heading" className="text-base font-bold text-slate-900">
+                Quản lý Lớp học theo Mã lớp & Giáo viên phụ trách ({classes.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Mỗi Mã lớp gắn liền với 1 nhóm môn (Scratch / Blockly / Python), giáo viên giảng dạy và danh sách bạn cùng lớp hiển thị trong hồ sơ học sinh.
+              </p>
+            </div>
+          </div>
+          {editingClass && (
+            <button
+              type="button"
+              onClick={handleResetClassForm}
+              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              + Chuyển sang tạo lớp mới
+            </button>
+          )}
+        </div>
+
+        {/* Create / Edit Class Form */}
+        <form onSubmit={handleSaveClassGroup} className="space-y-4">
+          {clsError && (
+            <p
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800"
+            >
+              {clsError}
+            </p>
+          )}
+          {clsSuccess && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+              {clsSuccess}
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="space-y-1">
+              <label htmlFor="cls-code" className="text-xs font-semibold text-slate-700 block">
+                Mã lớp *
+              </label>
+              <input
+                id="cls-code"
+                type="text"
+                required
+                disabled={Boolean(editingClass)}
+                value={clsCode}
+                onChange={(e) => setClsCode(normalizeClassCode(e.target.value))}
+                placeholder="Ví dụ: BLOCKLY-6A"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm uppercase text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="cls-name" className="text-xs font-semibold text-slate-700 block">
+                Tên lớp học *
+              </label>
+              <input
+                id="cls-name"
+                type="text"
+                required
+                value={clsName}
+                onChange={(e) => setClsName(e.target.value)}
+                placeholder="Ví dụ: Đội tuyển Blockly Khối 6A"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="cls-subject" className="text-xs font-semibold text-slate-700 block">
+                Nhóm môn học *
+              </label>
+              <select
+                id="cls-subject"
+                value={clsSubject}
+                onChange={(e) => setClsSubject(e.target.value as CourseSubject)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                {SUBJECT_ORDER.map((subj) => (
+                  <option key={subj} value={subj}>
+                    {SUBJECT_INFO[subj].shortTitle}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="cls-teacher" className="text-xs font-semibold text-slate-700 block">
+                Giáo viên phụ trách *
+              </label>
+              <input
+                id="cls-teacher"
+                type="text"
+                required
+                value={clsTeacherName}
+                onChange={(e) => setClsTeacherName(e.target.value)}
+                placeholder="Ví dụ: Thầy Nguyễn Thành Luân"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="space-y-1">
+              <label htmlFor="cls-teacher-email" className="text-xs font-semibold text-slate-700 block">
+                Email giáo viên (tuỳ chọn)
+              </label>
+              <input
+                id="cls-teacher-email"
+                type="email"
+                value={clsTeacherEmail}
+                onChange={(e) => setClsTeacherEmail(e.target.value)}
+                placeholder="giaovien@example.com"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="cls-schedule" className="text-xs font-semibold text-slate-700 block">
+                Lịch học
+              </label>
+              <input
+                id="cls-schedule"
+                type="text"
+                value={clsSchedule}
+                onChange={(e) => setClsSchedule(e.target.value)}
+                placeholder="Ví dụ: Thứ 4 & Thứ 6 · 19:00–20:30"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="cls-desc" className="text-xs font-semibold text-slate-700 block">
+                Mô tả lớp học
+              </label>
+              <input
+                id="cls-desc"
+                type="text"
+                value={clsDescription}
+                onChange={(e) => setClsDescription(e.target.value)}
+                placeholder="Mục tiêu giải thưởng, ghi chú..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2">
+            {editingClass && (
+              <button
+                type="button"
+                onClick={handleResetClassForm}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Hủy chỉnh sửa
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={clsSaving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              {clsSaving
+                ? 'Đang lưu...'
+                : editingClass
+                ? `Lưu cập nhật lớp ${editingClass.classCode}`
+                : 'Tạo lớp học mới'}
+            </button>
+          </div>
+        </form>
+
+        {/* Class Directory + Selected Roster Split View */}
+        {classes.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-600">
+            Chưa có lớp học nào. Hãy tạo lớp học đầu tiên ở biểu mẫu phía trên (ví dụ <span className="font-mono font-semibold text-slate-800">SCRATCH-L3</span>, <span className="font-mono font-semibold text-slate-800">BLOCKLY-6A</span>, <span className="font-mono font-semibold text-slate-800">PYTHON-9A</span>).
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-slate-100">
+            {/* Left: Class List */}
+            <div className="lg:col-span-5 space-y-2.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                Danh sách lớp học ({classes.length})
+              </h3>
+              <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 overflow-hidden bg-white">
+                {classes.map((cls) => {
+                  const isSelected = cls.id === selectedClassId;
+                  const count = memberCountByClassId.get(cls.id) ?? 0;
+                  const subjMeta = SUBJECT_INFO[cls.subject];
+                  return (
+                    <div
+                      key={cls.id}
+                      className={`p-3.5 transition-colors ${
+                        isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedClassId(cls.id);
+                            setAssignNotice(null);
+                            setSelectedAssignIds([]);
+                          }}
+                          className="text-left flex-1 min-w-0 cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 text-xs">
+                            <span className="font-mono font-bold text-blue-700">
+                              {cls.classCode}
+                            </span>
+                            <span className="text-slate-400">·</span>
+                            <span className="font-semibold text-slate-700">
+                              {subjMeta.label}
+                            </span>
+                          </div>
+                          <p className="font-bold text-sm text-slate-900 truncate mt-0.5">
+                            {cls.className}
+                          </p>
+                          <p className="text-xs text-slate-600 mt-0.5">
+                            GV: <span className="font-medium text-slate-800">{cls.teacherName}</span>
+                            {cls.schedule ? ` · ${cls.schedule}` : ''}
+                          </p>
+                          <p className="text-xs font-mono text-slate-500 mt-1 tabular-nums">
+                            {count} học sinh
+                          </p>
+                        </button>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditClass(cls)}
+                            aria-label={`Sửa lớp ${cls.classCode}`}
+                            className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteClass(cls)}
+                            aria-label={`Xóa lớp ${cls.classCode}`}
+                            className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right: Selected Class Roster + Assign Students */}
+            <div className="lg:col-span-7 space-y-4">
+              {selectedClass && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono font-bold text-blue-700">
+                          {selectedClass.classCode}
+                        </span>
+                        <span className="text-slate-400">·</span>
+                        <span className="font-semibold text-slate-700">
+                          {SUBJECT_INFO[selectedClass.subject].shortTitle}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                        {selectedClass.className}
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 mt-1">
+                        <span>
+                          Giáo viên: <strong className="text-slate-900">{selectedClass.teacherName}</strong>
+                        </span>
+                        {selectedClass.teacherEmail && (
+                          <span>{selectedClass.teacherEmail}</span>
+                        )}
+                        {selectedClass.schedule && (
+                          <span className="inline-flex items-center gap-1">
+                            <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                            {selectedClass.schedule}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-right font-mono text-xs font-bold text-slate-700 tabular-nums">
+                      {selectedClassMembers.length} thành viên
+                    </div>
+                  </div>
+
+                  {/* Current Class Roster */}
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Học sinh đang học trong lớp {selectedClass.classCode}
+                    </h4>
+                    {selectedClassMembers.length === 0 ? (
+                      <p className="text-xs text-slate-500 bg-white rounded-lg border border-slate-200 p-3">
+                        Chưa có học sinh nào trong lớp này. Hãy chọn học sinh ở khung bên dưới để xếp vào lớp.
+                      </p>
+                    ) : (
+                      <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
+                        {selectedClassMembers.map((member) => {
+                          const acc = accountsById.get(member.accountId);
+                          return (
+                            <div
+                              key={member.accountId}
+                              className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <StudentAvatar avatarId={member.avatarId} size="sm" />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-mono font-bold text-blue-700">
+                                      {member.studentCode}
+                                    </span>
+                                    <span className="font-semibold text-slate-900 truncate">
+                                      {member.fullName}
+                                    </span>
+                                  </div>
+                                  <div className="text-slate-500 truncate">
+                                    {resolveCurrentGrade(member.grade, member.gradeBaseYear, member.joinedAt)} · {member.school}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void adminRemoveStudentFromClass(selectedClass.id, {
+                                    id: member.accountId,
+                                    claimedUid: acc?.claimedUid ?? null,
+                                    classId: selectedClass.id,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-red-700 hover:border-red-200 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
+                                Rời lớp
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Assign Students to Selected Class */}
+                  <div className="space-y-3 pt-2 border-t border-slate-200">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Thêm học sinh vào lớp {selectedClass.classCode}
+                    </h4>
+
+                    {assignNotice && (
+                      <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900">
+                        {assignNotice}
+                      </p>
+                    )}
+
+                    {/* Option A: Multi-select existing accounts */}
+                    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="relative flex-1">
+                          <Search
+                            className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="search"
+                            value={assignSearch}
+                            onChange={(e) => setAssignSearch(e.target.value)}
+                            placeholder="Tìm học sinh để xếp lớp (tên, mã HS, trường)..."
+                            className="w-full rounded-md border border-slate-200 pl-8 pr-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const unassignedIds = assignCandidates
+                              .filter((c) => !c.classId)
+                              .map((c) => c.id);
+                            setSelectedAssignIds(unassignedIds);
+                          }}
+                          className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Chọn nhanh HS chưa xếp lớp
+                        </button>
+                      </div>
+
+                      {assignCandidates.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-2">
+                          Tất cả học sinh phù hợp đều đã ở trong lớp này.
+                        </p>
+                      ) : (
+                        <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                          {assignCandidates.map((cand) => {
+                            const checked = selectedAssignIds.includes(cand.id);
+                            return (
+                              <label
+                                key={cand.id}
+                                className="flex items-center justify-between gap-2 py-2 px-1 text-xs cursor-pointer hover:bg-slate-50"
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setSelectedAssignIds((prev) =>
+                                        e.target.checked
+                                          ? [...prev, cand.id]
+                                          : prev.filter((id) => id !== cand.id)
+                                      );
+                                    }}
+                                    className="rounded border-slate-300 text-blue-700"
+                                  />
+                                  <span className="font-mono font-bold text-blue-700">
+                                    {cand.studentCode}
+                                  </span>
+                                  <span className="font-semibold text-slate-900 truncate">
+                                    {cand.fullName}
+                                  </span>
+                                  <span className="text-slate-500 truncate">
+                                    ({resolveCurrentGrade(cand.grade, cand.gradeBaseYear, cand.createdAt)})
+                                  </span>
+                                </span>
+                                <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                                  {cand.classCode ? `Đang ở ${cand.classCode}` : 'Chưa xếp lớp'}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          disabled={assignBusy || selectedAssignIds.length === 0}
+                          onClick={() => void handleAssignCheckedToClass()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                          Thêm {selectedAssignIds.length} học sinh đã chọn vào lớp
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Option B: Paste student codes */}
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={pasteCodesText}
+                        onChange={(e) => setPasteCodesText(e.target.value)}
+                        placeholder="Hoặc dán nhanh nhiều Mã HS (ví dụ: TE-013575, TE-024680)..."
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={assignBusy || !pasteCodesText.trim()}
+                        onClick={() => void handleAssignByPastedCodes()}
+                        className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Xếp theo mã HS
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Single Account Provisioning Form */}
       <section
         aria-labelledby="provision-heading"
@@ -550,7 +1356,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               Cấp tài khoản học sinh mới
             </h2>
             <p className="text-xs text-slate-500">
-              Hệ thống tự động sinh Mã học sinh (dạng TE-013575) & Mật khẩu để học sinh đăng nhập ngay.
+              Hệ thống tự động sinh Mã học sinh (dạng TE-013575) & Mật khẩu, đồng thời xếp đúng vào Mã lớp đã chọn.
             </p>
           </div>
         </div>
@@ -573,13 +1379,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <p>
                 Mã học sinh: <strong className="font-mono">{createdNotice.studentCode}</strong> · Mật khẩu:{' '}
                 <strong className="font-mono">{createdNotice.password}</strong>
+                {createdNotice.classCode ? ` · Lớp: ${createdNotice.classCode}` : ''}
                 {createdNotice.email ? ` · Email: ${createdNotice.email}` : ''}
               </p>
             </div>
             <button
               type="button"
               onClick={() => void handleCopyCredentials(createdNotice)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               {copiedKey === createdNotice.studentCode
@@ -630,7 +1437,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   onClick={() =>
                     setStudentCode(generateUniqueStudentCode(new Set(existingCodesSet)))
                   }
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Tạo mã
                 </button>
@@ -670,14 +1477,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setInitialPassword(DEFAULT_STUDENT_PASSWORD)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Teky@123
                 </button>
                 <button
                   type="button"
                   onClick={() => setInitialPassword(generateStudentPassword(8))}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Ngẫu nhiên
                 </button>
@@ -712,13 +1519,100 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <select
                 id="admin-grade"
                 value={grade}
-                onChange={(e) => setGrade(e.target.value)}
+                onChange={(e) => {
+                  const nextGrade = e.target.value;
+                  setGrade(nextGrade);
+                  if (!singleClassCode) {
+                    setSingleSubject(getSubjectByGrade(nextGrade));
+                  }
+                }}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
-                <option value="Lớp 5">Lớp 5 (Blockly)</option>
-                <option value="Lớp 6">Lớp 6 (Blockly)</option>
-                <option value="Lớp 7">Lớp 7 (Blockly)</option>
+                {GRADE_OPTIONS.map((g) => {
+                  const subj = SUBJECT_INFO[getSubjectByGrade(g)].label;
+                  return (
+                    <option key={g} value={g}>
+                      {g} ({subj})
+                    </option>
+                  );
+                })}
               </select>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="admin-class-code"
+                className="text-xs font-semibold text-slate-700 block"
+              >
+                Xếp vào Lớp học (Mã lớp)
+              </label>
+              <select
+                id="admin-class-code"
+                value={singleClassCode}
+                onChange={(e) => {
+                  const nextCode = e.target.value;
+                  setSingleClassCode(nextCode);
+                  const cls = classes.find((c) => c.classCode === nextCode);
+                  if (cls) {
+                    setSingleSubject(cls.subject);
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Chưa xếp lớp (chọn khóa học riêng)</option>
+                {classes.map((cls) => (
+                  <option key={cls.id} value={cls.classCode}>
+                    {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label} · GV {cls.teacherName})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label
+                htmlFor="admin-course-subject"
+                className="text-xs font-semibold text-slate-700 block"
+              >
+                Khóa học được mở *
+              </label>
+              <select
+                id="admin-course-subject"
+                value={
+                  classes.find((c) => c.classCode === singleClassCode)?.subject ??
+                  singleSubject
+                }
+                disabled={Boolean(singleClassCode)}
+                onChange={(e) => setSingleSubject(e.target.value as CourseSubject)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600 focus:border-blue-600 focus:outline-none"
+              >
+                {SUBJECT_ORDER.map((subj) => (
+                  <option key={subj} value={subj}>
+                    {SUBJECT_INFO[subj].label} ({SUBJECT_INFO[subj].gradeRange})
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-slate-500">
+                Học sinh chỉ mở được đúng khóa này, các khóa khác sẽ bị khóa.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="space-y-1">
+              <label
+                htmlFor="admin-phone"
+                className="text-xs font-semibold text-slate-700 block"
+              >
+                Số điện thoại (không bắt buộc)
+              </label>
+              <input
+                id="admin-phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Ví dụ: 0912 345 678"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
             </div>
 
             <div className="space-y-1">
@@ -737,9 +1631,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1">
               <label
                 htmlFor="admin-target"
@@ -761,14 +1653,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 htmlFor="admin-notes"
                 className="text-xs font-semibold text-slate-700 block"
               >
-                Ghi chú lớp học
+                Ghi chú riêng
               </label>
               <input
                 id="admin-notes"
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Ví dụ: Đội tuyển Blockly HKICO 2026 - Ca tối T4"
+                placeholder="Ví dụ: Đội tuyển HKICO 2026"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -778,7 +1670,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="submit"
               disabled={creating}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
               {creating ? 'Đang cấp tài khoản...' : 'Cấp tài khoản ngay'}
@@ -803,7 +1695,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Thêm danh sách nhanh bằng Excel (.xlsx / .csv)
               </h2>
               <p className="text-xs text-slate-500">
-                Tải file Excel mẫu có sẵn các trường & mã tự động, hoặc tải lên danh sách chỉ cần có cột Họ và tên — hệ thống tự sinh Mã HS, Mật khẩu và Trường mặc định để nhập không bị lỗi.
+                Hỗ trợ đầy đủ cột <span className="font-mono text-slate-700">Mã lớp</span> để tự động thêm học sinh vào đúng lớp học và nhóm môn ngay khi nhập file.
               </p>
             </div>
           </div>
@@ -812,7 +1704,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => void handleDownloadSampleExcel()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
               Tải file Excel mẫu (.xlsx)
@@ -821,7 +1713,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={handleGenerateSamplePreviewRows}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Sparkles className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
               Tạo 5 dòng mẫu nhanh
@@ -837,7 +1729,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               Tải file Excel lên
@@ -851,7 +1743,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               htmlFor="batch-default-school"
               className="text-xs font-semibold text-slate-700 block"
             >
-              Trường mặc định (tự điền nếu cột Trường trong Excel bị trống)
+              Trường mặc định (nếu cột Trường trống)
             </label>
             <input
               id="batch-default-school"
@@ -861,16 +1753,40 @@ export const AdminView: React.FC<AdminViewProps> = ({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
           </div>
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Các cột hỗ trợ: <span className="font-mono text-slate-700">Mã học sinh</span> (tự sinh dạng TE-013575 nếu trống/trùng),{' '}
-            <span className="font-mono text-slate-700">Họ và tên</span>,{' '}
-            <span className="font-mono text-slate-700">Mật khẩu</span> (tự sinh nếu trống),{' '}
-            <span className="font-mono text-slate-700">Trường học</span>,{' '}
-            <span className="font-mono text-slate-700">Khối lớp</span>,{' '}
-            <span className="font-mono text-slate-700">Email liên hệ</span>,{' '}
-            <span className="font-mono text-slate-700">Ghi chú</span>.
-          </p>
+
+          <div className="space-y-1">
+            <label
+              htmlFor="batch-default-class"
+              className="text-xs font-semibold text-slate-700 block"
+            >
+              Mã lớp mặc định (nếu cột Mã lớp trong Excel trống)
+            </label>
+            <select
+              id="batch-default-class"
+              value={defaultBatchClassCode}
+              onChange={(e) => setDefaultBatchClassCode(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">Không gắn lớp mặc định</option>
+              {classes.map((cls) => (
+                <option key={cls.id} value={cls.classCode}>
+                  {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label})
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
+
+        <p className="text-xs text-slate-500 leading-relaxed">
+          Các cột hỗ trợ: <span className="font-mono text-slate-700">Mã học sinh</span> (tự sinh nếu trống),{' '}
+          <span className="font-mono text-slate-700">Họ và tên</span>,{' '}
+          <span className="font-mono text-slate-700">Mật khẩu</span> (mặc định {DEFAULT_STUDENT_PASSWORD}),{' '}
+          <span className="font-mono text-slate-700">Trường học</span>,{' '}
+          <span className="font-mono text-slate-700">Khối lớp</span>,{' '}
+          <span className="font-mono text-slate-700">Email liên hệ</span>,{' '}
+          <span className="font-mono text-slate-700">Ghi chú</span>,{' '}
+          <span className="font-mono text-slate-700">Mã lớp</span>.
+        </p>
 
         {excelError && (
           <p
@@ -888,7 +1804,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 Đã cấp thành công {batchCreatedResult.created.length} tài khoản học sinh từ danh sách!
               </p>
               {batchCreatedResult.skippedCount > 0 && (
-                <p>Đã bỏ qua {batchCreatedResult.skippedCount} dòng không hợp lệ.</p>
+                <p>Đã bỏ qua {batchCreatedResult.skippedCount} dòng không hợp lệ hoặc sai mã lớp.</p>
               )}
             </div>
             <button
@@ -899,7 +1815,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   `tai-khoan-hkico-da-cap-${new Date().toISOString().slice(0, 10)}.xlsx`
                 )
               }
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
               Xuất Excel mã & mật khẩu vừa cấp
@@ -917,7 +1833,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <button
                   type="button"
                   onClick={handleRegenerateCodesAndPasswords}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Tự sinh lại mã không trùng
@@ -925,7 +1841,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setExcelRows([])}
-                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Hủy danh sách
                 </button>
@@ -933,7 +1849,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   disabled={excelImporting || validExcelCount === 0}
                   onClick={() => void handleConfirmBatchImport()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   {excelImporting
@@ -950,7 +1866,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <th className="px-3 py-2.5">Mã HS</th>
                     <th className="px-3 py-2.5">Họ và tên</th>
                     <th className="px-3 py-2.5">Mật khẩu</th>
-                    <th className="px-3 py-2.5">Trường & Lớp</th>
+                    <th className="px-3 py-2.5">Mã lớp</th>
+                    <th className="px-3 py-2.5">Trường & Khối</th>
                     <th className="px-3 py-2.5">Trạng thái</th>
                     <th className="px-3 py-2.5 text-right">Xóa</th>
                   </tr>
@@ -977,6 +1894,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </td>
                       <td className="px-3 py-2.5 font-mono text-slate-800 whitespace-nowrap">
                         {row.password}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-slate-800 whitespace-nowrap">
+                        {row.classCode || <span className="text-slate-400">—</span>}
                       </td>
                       <td className="px-3 py-2.5 text-slate-600">
                         {row.grade} · {row.school}
@@ -1013,12 +1933,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Provisioned Student Accounts Table */}
       <section aria-labelledby="accounts-table-heading" className="space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <h2 id="accounts-table-heading" className="text-lg font-bold text-slate-900">
             Danh sách tài khoản học sinh ({filteredAccounts.length})
           </h2>
 
           <div className="flex flex-wrap items-center gap-3">
+            <select
+              aria-label="Lọc theo mã lớp"
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+            >
+              <option value="all">Tất cả lớp học</option>
+              <option value="unassigned">Chưa xếp lớp</option>
+              {classes.map((cls) => (
+                <option key={cls.id} value={cls.id}>
+                  {cls.classCode} · {cls.className}
+                </option>
+              ))}
+            </select>
+
             <div className="relative">
               <Search
                 className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
@@ -1026,10 +1961,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
               />
               <input
                 type="search"
-                aria-label="Tìm học sinh theo tên, mã hoặc email"
+                aria-label="Tìm học sinh theo tên, mã HS hoặc mã lớp"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm tên, mã HS, email..."
+                placeholder="Tìm tên, mã HS, mã lớp..."
                 className="rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
@@ -1047,7 +1982,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   key={k}
                   type="button"
                   onClick={() => setStatusFilter(k)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                     statusFilter === k
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1076,7 +2011,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="px-4 py-3">Mã HS</th>
-                  <th className="px-4 py-3">Học sinh & Trường</th>
+                  <th className="px-4 py-3">Học sinh & Lớp học</th>
                   <th className="px-4 py-3">Mật khẩu & Trạng thái</th>
                   <th className="px-4 py-3">Quyền làm bài</th>
                   <th className="px-4 py-3 text-right">Thao tác</th>
@@ -1088,6 +2023,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     usersByProfileId.get(acc.id) ??
                     (acc.claimedUid ? usersByProfileId.get(acc.claimedUid) : undefined);
                   const hasLoggedIn = Boolean(linkedUser) || Boolean(acc.claimedUid);
+                  const assignedClass = acc.classId
+                    ? classesById.get(acc.classId)
+                    : undefined;
+                  const currentGrade = resolveCurrentGrade(
+                    acc.grade,
+                    acc.gradeBaseYear,
+                    acc.createdAt
+                  );
+                  const displayName = linkedUser?.displayName || acc.fullName;
+                  const displaySchool = linkedUser?.school || acc.school;
+                  const displayPhone = linkedUser?.phone || acc.phone || '';
+                  const unlockedSubject =
+                    assignedClass?.subject ??
+                    acc.preferredSubject ??
+                    getSubjectByGrade(currentGrade);
                   return (
                     <tr key={acc.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3.5 font-mono text-xs font-bold text-blue-700 whitespace-nowrap">
@@ -1101,11 +2051,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           />
                           <div>
                             <div className="font-semibold text-slate-900">
-                              {acc.fullName}
+                              {displayName}
                             </div>
                             <div className="text-xs text-slate-500">
-                              {acc.grade} · {acc.school}
+                              {currentGrade} · {displaySchool}
+                              {displayPhone && (
+                                <span className="font-mono text-slate-600"> · {displayPhone}</span>
+                              )}
                             </div>
+                            {assignedClass ? (
+                              <div className="text-xs text-blue-700 font-medium mt-0.5">
+                                Lớp <span className="font-mono font-bold">{assignedClass.classCode}</span> · {SUBJECT_INFO[assignedClass.subject].label} · GV {assignedClass.teacherName}
+                              </div>
+                            ) : acc.classCode ? (
+                              <div className="text-xs text-slate-600 mt-0.5 font-mono">
+                                Lớp {acc.classCode}
+                              </div>
+                            ) : null}
                             {acc.notes && (
                               <div className="text-[11px] text-slate-400 mt-0.5">{acc.notes}</div>
                             )}
@@ -1138,11 +2100,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs whitespace-nowrap">
-                        {acc.status === 'active' ? (
-                          <span className="font-semibold text-emerald-700">Đang mở</span>
-                        ) : (
-                          <span className="font-semibold text-red-700">Đã khóa</span>
-                        )}
+                        <div className="space-y-0.5">
+                          <div>
+                            {acc.status === 'active' ? (
+                              <span className="font-semibold text-emerald-700">Đang mở</span>
+                            ) : (
+                              <span className="font-semibold text-red-700">Đã khóa</span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            Chỉ mở: <span className="font-semibold text-slate-800">{SUBJECT_INFO[unlockedSubject].label}</span>
+                          </div>
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -1150,7 +2119,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             type="button"
                             onClick={() => openPasswordModal(acc)}
                             aria-label={`Đổi hoặc reset mật khẩu ${acc.fullName}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <KeyRound className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
                             Mật khẩu
@@ -1160,7 +2129,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             type="button"
                             onClick={() => void handleInspectStudent(acc)}
                             aria-label={`Xem kết quả của ${acc.fullName}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                             Tiến độ
@@ -1232,7 +2201,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
             </div>
           </div>
-          <span className="font-mono text-xs font-semibold text-amber-700 whitespace-nowrap">
+          <span className="font-mono text-xs font-semibold text-amber-700 whitespace-nowrap tabular-nums">
             {openSupportCount} tin chưa trả lời
           </span>
         </div>
@@ -1247,7 +2216,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               const draft = replyDrafts[msg.id] ?? '';
               const replyErr = replyErrorById[msg.id];
               const emailReplyHref = msg.contactEmail
-                ? `mailto:${encodeURIComponent(msg.contactEmail)}?subject=${encodeURIComponent(`Re: ${msg.subject}`)}&body=${encodeURIComponent(`Chào ${msg.studentName},\n\nPhản hồi từ Quản trị viên HKICO Blockly Arena (${BOOTSTRAPPED_ADMIN_EMAIL}):\n\n`)}`
+                ? `mailto:${encodeURIComponent(msg.contactEmail)}?subject=${encodeURIComponent(`Re: ${msg.subject}`)}&body=${encodeURIComponent(`Chào ${msg.studentName},\n\nPhản hồi từ Quản trị viên HKICO Arena (${BOOTSTRAPPED_ADMIN_EMAIL}):\n\n`)}`
                 : null;
               return (
                 <article
@@ -1283,7 +2252,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       {emailReplyHref && (
                         <a
                           href={emailReplyHref}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
                         >
                           <Mail className="h-3 w-3" aria-hidden="true" />
                           Trả lời Email
@@ -1342,7 +2311,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         type="button"
                         disabled={replySendingId === msg.id}
                         onClick={() => void handleSendAdminSupportReply(msg)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
                         {replySendingId === msg.id ? 'Đang gửi...' : 'Gửi phản hồi Chatbot'}
@@ -1406,10 +2375,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         studentCode: passwordModalAccount.studentCode,
                         fullName: passwordModalAccount.fullName,
                         password: passwordSavedValue,
-                        email: passwordModalAccount.email,
+                        classCode: passwordModalAccount.classCode,
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Copy className="h-3 w-3" aria-hidden="true" />
                     {copiedKey === passwordModalAccount.studentCode
@@ -1452,7 +2421,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setNextPasswordInput(generateStudentPassword(8))}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Sinh mã mới
                 </button>
@@ -1466,7 +2435,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 onClick={() => {
                   void handleSavePassword(DEFAULT_STUDENT_PASSWORD);
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 Reset về {DEFAULT_STUDENT_PASSWORD}
@@ -1476,7 +2445,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setPasswordModalAccount(null)}
-                  className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Đóng
                 </button>
@@ -1484,7 +2453,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   type="button"
                   disabled={passwordSaving}
                   onClick={() => void handleSavePassword(nextPasswordInput)}
-                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {passwordSaving ? 'Đang lưu...' : 'Lưu mật khẩu mới'}
                 </button>
@@ -1515,12 +2484,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 <div>
                   <p className="font-mono text-xs font-semibold text-blue-700">
                     {inspectedStudent.account.studentCode}
+                    {inspectedStudent.account.classCode
+                      ? ` · Lớp ${inspectedStudent.account.classCode}`
+                      : ''}
                   </p>
                   <h2 id="inspect-student-title" className="text-lg font-bold text-slate-900">
                     Hồ sơ số & Tiến độ: {inspectedStudent.account.fullName}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {inspectedStudent.account.grade} · {inspectedStudent.account.school}
+                    {resolveCurrentGrade(
+                      inspectedStudent.account.grade,
+                      inspectedStudent.account.gradeBaseYear,
+                      inspectedStudent.account.createdAt
+                    )}{' '}
+                    · {inspectedStudent.account.school}
+                    {inspectedStudent.account.phone
+                      ? ` · ${inspectedStudent.account.phone}`
+                      : ''}
                   </p>
                 </div>
               </div>
@@ -1535,20 +2515,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 text-xs">
-              <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3">
-                <div className="font-bold text-blue-900">Blockly</div>
-                <div className="text-slate-600 mt-0.5">
-                  Đang học · {inspectedStudent.attempts.length} lượt làm
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <div className="font-bold text-slate-800">Scratch</div>
-                <div className="text-slate-500 mt-0.5">Sắp ra mắt</div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-                <div className="font-bold text-slate-800">Python</div>
-                <div className="text-slate-500 mt-0.5">Sắp ra mắt</div>
-              </div>
+              {SUBJECT_ORDER.map((subj) => {
+                const count = filterAttemptsBySubject(
+                  inspectedStudent.attempts,
+                  subj
+                ).length;
+                const isMain = subj === inspectedSubject;
+                return (
+                  <div
+                    key={subj}
+                    className={`rounded-lg border p-3 ${
+                      isMain
+                        ? 'border-blue-300 bg-blue-50/70'
+                        : 'border-slate-200 bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-bold text-slate-900">
+                      {SUBJECT_INFO[subj].label}
+                    </div>
+                    <div className="text-slate-600 mt-0.5 font-mono tabular-nums">
+                      {count} lượt làm · {SUBJECT_INFO[subj].gradeRange}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             {inspectedStudent.loading ? (
@@ -1567,7 +2557,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           className="rounded-lg border border-slate-200 p-3 flex items-center justify-between text-xs"
                         >
                           <span className="font-medium text-slate-800">
-                            {TOPIC_LABELS[t.topic]}
+                            {getTopicLabelForSubject(t.topic, inspectedSubject)}
                           </span>
                           <span
                             className={`font-mono font-bold tabular-nums ${
@@ -1674,14 +2664,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 />
               </div>
               <div className="space-y-1">
-                <label htmlFor="edit-email" className="text-xs font-semibold text-slate-700 block">
-                  Email liên hệ
+                <label htmlFor="edit-phone" className="text-xs font-semibold text-slate-700 block">
+                  Số điện thoại
                 </label>
                 <input
-                  id="edit-email"
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
+                  id="edit-phone"
+                  type="tel"
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  placeholder="Ví dụ: 0912 345 678"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 />
               </div>
@@ -1700,7 +2691,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </div>
               <div className="space-y-1">
                 <label htmlFor="edit-grade" className="text-xs font-semibold text-slate-700 block">
-                  Khối lớp
+                  Khối lớp (Năm học {formatSchoolYearLabel()})
                 </label>
                 <select
                   id="edit-grade"
@@ -1708,9 +2699,79 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   onChange={(e) => setEditGrade(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 >
-                  <option value="Lớp 5">Lớp 5</option>
-                  <option value="Lớp 6">Lớp 6</option>
-                  <option value="Lớp 7">Lớp 7</option>
+                  {GRADE_OPTIONS.map((g) => {
+                    const subj = SUBJECT_INFO[getSubjectByGrade(g)].label;
+                    return (
+                      <option key={g} value={g}>
+                        {g} ({subj})
+                      </option>
+                    );
+                  })}
+                </select>
+                <p className="text-[11px] text-slate-500">
+                  Khối lớp tự động tăng +1 mỗi năm học mới (tháng 8). Học sinh không tự sửa.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="edit-email" className="text-xs font-semibold text-slate-700 block">
+                Email liên hệ
+              </label>
+              <input
+                id="edit-email"
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label htmlFor="edit-class-code" className="text-xs font-semibold text-slate-700 block">
+                  Lớp học (Mã lớp)
+                </label>
+                <select
+                  id="edit-class-code"
+                  value={editClassCode}
+                  onChange={(e) => {
+                    const nextCode = e.target.value;
+                    setEditClassCode(nextCode);
+                    const cls = classes.find((c) => c.classCode === nextCode);
+                    if (cls) {
+                      setEditSubject(cls.subject);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                >
+                  <option value="">Chưa xếp lớp</option>
+                  {classes.map((cls) => (
+                    <option key={cls.id} value={cls.classCode}>
+                      {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label} · GV {cls.teacherName})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="edit-course-subject" className="text-xs font-semibold text-slate-700 block">
+                  Khóa học được mở *
+                </label>
+                <select
+                  id="edit-course-subject"
+                  value={
+                    classes.find((c) => c.classCode === editClassCode)?.subject ??
+                    editSubject
+                  }
+                  disabled={Boolean(editClassCode)}
+                  onChange={(e) => setEditSubject(e.target.value as CourseSubject)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-600"
+                >
+                  {SUBJECT_ORDER.map((subj) => (
+                    <option key={subj} value={subj}>
+                      {SUBJECT_INFO[subj].label} ({SUBJECT_INFO[subj].gradeRange})
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -1745,14 +2806,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={() => setEditingAccount(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Hủy
               </button>
               <button
                 type="submit"
                 disabled={savingEdit}
-                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {savingEdit ? 'Đang lưu...' : 'Lưu thay đổi'}
               </button>
@@ -1761,7 +2822,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
+      {/* Delete Student Confirmation Modal */}
       {confirmDeleteAccount && (
         <div
           role="dialog"
@@ -1781,7 +2842,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmDeleteAccount(null)}
-                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Giữ lại
               </button>
@@ -1792,9 +2853,49 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setConfirmDeleteAccount(null);
                   void adminDeleteStudentAccount(target);
                 }}
-                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 cursor-pointer"
+                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Xóa tài khoản
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Class Confirmation Modal */}
+      {confirmDeleteClass && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-class-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xl">
+            <h2 id="delete-class-title" className="text-lg font-bold text-slate-900">
+              Xóa lớp {confirmDeleteClass.classCode}?
+            </h2>
+            <p className="text-sm text-slate-600">
+              Lớp <strong>{confirmDeleteClass.className}</strong> (GV {confirmDeleteClass.teacherName}) sẽ bị xóa. Tài khoản các học sinh vẫn được giữ nguyên ở trạng thái chưa xếp lớp.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteClass(null)}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Giữ lại
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = confirmDeleteClass;
+                  setConfirmDeleteClass(null);
+                  if (editingClass?.id === target.id) handleResetClassForm();
+                  void adminDeleteClassGroup(target.id);
+                }}
+                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Xóa lớp học
               </button>
             </div>
           </div>

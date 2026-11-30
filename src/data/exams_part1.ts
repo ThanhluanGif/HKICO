@@ -3,6 +3,7 @@ import { ExamPaper } from '../types/exam';
 export const EXAMS_PART_1: ExamPaper[] = [
   {
     id: 1,
+    subject: 'blockly',
     title: 'Đề số 1',
     subtitle: 'Bộ đề luyện tập chuẩn HKICO Blockly',
     roundType: 'national_final',
@@ -1275,6 +1276,7 @@ export const EXAMS_PART_1: ExamPaper[] = [
   },
   {
     id: 2,
+    subject: 'blockly',
     title: 'Đề số 2',
     subtitle: 'Bộ đề luyện tập chuẩn HKICO Blockly',
     roundType: 'national_final',
@@ -2521,6 +2523,7 @@ export const EXAMS_PART_1: ExamPaper[] = [
   },
   {
     id: 3,
+    subject: 'blockly',
     title: 'Đề số 3',
     subtitle: 'Bộ đề luyện tập chuẩn HKICO Blockly',
     roundType: 'national_final',

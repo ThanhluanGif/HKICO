@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Bot,
   CheckCircle2,
   Clock,
   Eye,
@@ -8,50 +9,102 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  CourseSubject,
   ExamAttempt,
   ExamPaper,
+  getTopicLabelForSubject,
+  OptionLetter,
   Question,
-  TOPIC_LABELS,
-  TopicPerformance,
+  SUBJECT_INFO,
+  SUBJECT_ORDER,
 } from '../types/exam';
-import { formatDuration } from '../utils/scoring';
+import {
+  analyzeTopicPerformance,
+  filterAttemptsBySubject,
+  formatDuration,
+  getAttemptSubject,
+  getSubjectByExamId,
+} from '../utils/scoring';
 
 interface HistoryViewProps {
   attempts: ExamAttempt[];
   exams: ExamPaper[];
   questionsMap: Map<string, Question>;
-  topicPerformance: TopicPerformance[];
+  allowedSubjects: CourseSubject[];
+  initialSubject?: CourseSubject;
   onInspectAttempt: (attempt: ExamAttempt) => void;
   onDeleteAttempt: (attemptId: string) => void;
   onDrillMistakes: (questionIds: string[], label: string) => void;
   onGoToExams: () => void;
+  onAskChatbotAboutQuestion?: (payload: {
+    question: Question;
+    selectedOption: OptionLetter | null;
+    askMode?: 'why_wrong' | 'step_by_step' | 'similar_example' | 'explain_more';
+  }) => void;
 }
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   attempts,
   exams,
   questionsMap,
-  topicPerformance,
+  allowedSubjects,
   onInspectAttempt,
   onDeleteAttempt,
   onDrillMistakes,
   onGoToExams,
+  onAskChatbotAboutQuestion,
 }) => {
+  const isSingleCourseLocked = allowedSubjects.length === 1;
+  const lockedSubject = allowedSubjects[0];
+  const [subjectFilter, setSubjectFilter] = useState<'all' | CourseSubject>(
+    isSingleCourseLocked ? lockedSubject : 'all'
+  );
   const [modeFilter, setModeFilter] = useState<'all' | 'mock' | 'practice' | 'weak_drill'>('all');
   const [examFilter, setExamFilter] = useState<string>('all');
 
-  const filteredAttempts = attempts.filter((a) => {
+  const effectiveSubjectFilter: 'all' | CourseSubject = isSingleCourseLocked
+    ? lockedSubject
+    : subjectFilter;
+
+  const subjectFilteredAttempts = useMemo(
+    () => filterAttemptsBySubject(attempts, effectiveSubjectFilter),
+    [attempts, effectiveSubjectFilter]
+  );
+
+  const topicPerformance = useMemo(() => {
+    const perf = analyzeTopicPerformance(subjectFilteredAttempts);
+    if (effectiveSubjectFilter === 'all') return perf;
+    return perf.map((tp) => ({
+      ...tp,
+      label: getTopicLabelForSubject(tp.topic, effectiveSubjectFilter),
+    }));
+  }, [subjectFilteredAttempts, effectiveSubjectFilter]);
+
+  const filteredExamsForSelect = useMemo(
+    () =>
+      effectiveSubjectFilter === 'all'
+        ? exams
+        : exams.filter((e) => e.subject === effectiveSubjectFilter),
+    [exams, effectiveSubjectFilter]
+  );
+
+  const filteredAttempts = subjectFilteredAttempts.filter((a) => {
     if (modeFilter !== 'all' && a.mode !== modeFilter) return false;
     if (examFilter !== 'all' && String(a.examId) !== examFilter) return false;
     return true;
   });
 
-  // Aggregate unique wrong questions across all attempts
+  // Aggregate unique wrong questions within current subject filter
   const mistakeMap = new Map<
     string,
-    { question: Question; wrongCount: number; lastSeen: string }
+    {
+      question: Question;
+      wrongCount: number;
+      lastSeen: string;
+      lastSelectedOption: OptionLetter | null;
+    }
   >();
-  for (const att of attempts) {
+  for (const att of subjectFilteredAttempts) {
     for (const ans of att.answers) {
       if (!ans.isCorrect) {
         const q = questionsMap.get(ans.questionId);
@@ -64,6 +117,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             question: q,
             wrongCount: 1,
             lastSeen: att.completedAt,
+            lastSelectedOption: ans.selectedOption,
           });
         }
       }
@@ -73,6 +127,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
     (a, b) => b.wrongCount - a.wrongCount
   );
 
+  const handleChangeSubject = (nextSubj: 'all' | CourseSubject) => {
+    setSubjectFilter(nextSubj);
+    setExamFilter('all');
+  };
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-10">
       <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -81,7 +140,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             Lịch sử làm bài & Ngân hàng lỗi sai
           </h1>
           <p className="text-sm text-slate-600">
-            Theo dõi toàn bộ quá trình ôn luyện, mở lại chi tiết từng bài thi và luyện lại các câu từng làm sai.
+            {isSingleCourseLocked
+              ? `Theo dõi toàn bộ quá trình ôn luyện môn ${SUBJECT_INFO[lockedSubject].label}, mở lại chi tiết từng bài thi và luyện lại câu làm sai.`
+              : 'Theo dõi toàn bộ quá trình ôn luyện theo môn Scratch, Blockly, Python, mở lại chi tiết từng bài thi và luyện lại câu làm sai.'}
           </p>
         </div>
 
@@ -102,10 +163,52 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         )}
       </header>
 
+      {/* Subject Filter Bar (Multi-course for Admin only) */}
+      {!isSingleCourseLocked && (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="group"
+          aria-label="Lọc lịch sử theo môn học"
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1"
+        >
+          <button
+            type="button"
+            onClick={() => handleChangeSubject('all')}
+            className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+              effectiveSubjectFilter === 'all'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Tất cả (3 môn)
+          </button>
+          {SUBJECT_ORDER.filter((subj) => allowedSubjects.includes(subj)).map((subj) => (
+            <button
+              key={subj}
+              type="button"
+              onClick={() => handleChangeSubject(subj)}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                effectiveSubjectFilter === subj
+                  ? 'bg-white text-blue-700 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {SUBJECT_INFO[subj].label}
+            </button>
+          ))}
+        </div>
+
+        <span className="font-mono text-xs text-slate-500 tabular-nums">
+          {subjectFilteredAttempts.length} lượt bài trong bộ lọc môn
+        </span>
+      </div>
+      )}
+
       {/* Topic Mastery Grid */}
       <section aria-labelledby="mastery-heading" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
         <h2 id="mastery-heading" className="text-lg font-bold text-slate-900">
-          Bản đồ năng lực theo 9 chuyên đề Blockly
+          Bản đồ năng lực theo 9 chuyên đề{' '}
+          {effectiveSubjectFilter === 'all' ? 'HKICO' : SUBJECT_INFO[effectiveSubjectFilter].label}
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {topicPerformance.map((tp) => {
@@ -173,9 +276,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
             >
               <option value="all">Tất cả đề thi</option>
-              {exams.map((ex) => (
+              {filteredExamsForSelect.map((ex) => (
                 <option key={ex.id} value={String(ex.id)}>
-                  {ex.title}
+                  {SUBJECT_INFO[ex.subject].label} · {ex.title}
                 </option>
               ))}
               <option value="weak_drill">Bài luyện phần yếu</option>
@@ -229,7 +332,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                 <tr>
-                  <th className="px-4 py-3">Đề thi & Chế độ</th>
+                  <th className="px-4 py-3">Đề thi & Môn học</th>
                   <th className="px-4 py-3">Ngày hoàn thành</th>
                   <th className="px-4 py-3 text-right">Đúng / Sai / Bỏ</th>
                   <th className="px-4 py-3 text-right">Thời gian</th>
@@ -239,6 +342,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredAttempts.map((att) => {
+                  const attSubj = getAttemptSubject(att);
                   const dateLabel = new Date(att.completedAt).toLocaleString('vi-VN', {
                     day: '2-digit',
                     month: '2-digit',
@@ -250,7 +354,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   return (
                     <tr key={att.id} className="hover:bg-slate-50/80">
                       <td className="px-4 py-3.5">
-                        <div className="font-semibold text-slate-900">{att.examTitle}</div>
+                        <div className="font-semibold text-slate-900">
+                          {SUBJECT_INFO[attSubj].label} · {att.examTitle}
+                        </div>
                         <div className="text-xs text-slate-500">
                           {att.mode === 'mock'
                             ? 'Thi thử thời gian thực'
@@ -323,30 +429,59 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {mistakeList.slice(0, 8).map(({ question, wrongCount }) => (
-              <div
-                key={question.id}
-                className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"
-              >
-                <div className="flex items-center justify-between text-xs text-slate-500">
-                  <span>
-                    Đề số {question.examId} · Câu {question.number} ·{' '}
-                    {TOPIC_LABELS[question.topic]}
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-red-700">
-                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    Sai {wrongCount} lần
-                  </span>
+            {mistakeList.slice(0, 8).map(({ question, wrongCount, lastSelectedOption }) => {
+              const qSubj = getSubjectByExamId(question.examId);
+              const qDisplayNum =
+                question.examId >= 200
+                  ? question.examId - 200
+                  : question.examId >= 100
+                  ? question.examId - 100
+                  : question.examId;
+              return (
+                <div
+                  key={question.id}
+                  className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 flex flex-col justify-between"
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>
+                        {SUBJECT_INFO[qSubj].label} · Đề {qDisplayNum} · Câu {question.number} ·{' '}
+                        {getTopicLabelForSubject(question.topic, qSubj)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-red-700 shrink-0">
+                        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Sai {wrongCount} lần
+                      </span>
+                    </div>
+                    <p className="text-sm font-medium text-slate-900 line-clamp-2">
+                      {question.prompt}
+                    </p>
+                    <p className="text-xs text-slate-600 line-clamp-2">
+                      <strong>Đáp án đúng ({question.correctAnswer}):</strong>{' '}
+                      {question.explanationVi}
+                    </p>
+                  </div>
+                  {onAskChatbotAboutQuestion && (
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAskChatbotAboutQuestion({
+                            question,
+                            selectedOption: lastSelectedOption,
+                            askMode: 'why_wrong',
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                        Hỏi Chatbot vì sao hay sai
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <p className="text-sm font-medium text-slate-900 line-clamp-2">
-                  {question.prompt}
-                </p>
-                <p className="text-xs text-slate-600 line-clamp-2">
-                  <strong>Đáp án đúng ({question.correctAnswer}):</strong>{' '}
-                  {question.explanationVi}
-                </p>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

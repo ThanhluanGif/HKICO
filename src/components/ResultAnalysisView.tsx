@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Award,
+  Bot,
   CheckCircle2,
   MinusCircle,
   RotateCcw,
@@ -11,12 +12,17 @@ import {
 } from 'lucide-react';
 import {
   ExamAttempt,
+  getTopicLabelForSubject,
+  OptionLetter,
   Question,
-  TOPIC_LABELS,
   TopicCategory,
 } from '../types/exam';
-import { formatDuration } from '../utils/scoring';
-import { QuestionVisualRenderer } from './BlockVisual';
+import {
+  formatDuration,
+  getAttemptSubject,
+  getSubjectByExamId,
+} from '../utils/scoring';
+import { BlockNodeView, QuestionVisualRenderer } from './BlockVisual';
 
 interface ResultAnalysisViewProps {
   attempt: ExamAttempt;
@@ -25,6 +31,12 @@ interface ResultAnalysisViewProps {
   onRetryExam: () => void;
   onDrillMistakes: (questionIds: string[], label: string) => void;
   onOpenLeaderboard: () => void;
+  onAskChatbotAboutQuestion?: (payload: {
+    question: Question;
+    selectedOption: OptionLetter | null;
+    askMode?: 'why_wrong' | 'step_by_step' | 'similar_example' | 'explain_more';
+  }) => void;
+  onAskChatbotAboutExamMistakes?: (attempt: ExamAttempt) => void;
 }
 
 export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
@@ -34,6 +46,8 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
   onRetryExam,
   onDrillMistakes,
   onOpenLeaderboard,
+  onAskChatbotAboutQuestion,
+  onAskChatbotAboutExamMistakes,
 }) => {
   const [filter, setFilter] = useState<'wrong_only' | 'skipped_only' | 'all'>(
     attempt.score.wrongCount > 0 ? 'wrong_only' : 'all'
@@ -88,6 +102,16 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-3">
+          {wrongOrSkippedIds.length > 0 && onAskChatbotAboutExamMistakes && (
+            <button
+              type="button"
+              onClick={() => onAskChatbotAboutExamMistakes(attempt)}
+              className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+            >
+              <Bot className="h-4 w-4" aria-hidden="true" />
+              Hỏi Chatbot tổng kết lỗi sai
+            </button>
+          )}
           {wrongOrSkippedIds.length > 0 && (
             <button
               type="button"
@@ -198,7 +222,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-slate-800 truncate">
-                      {TOPIC_LABELS[topic]}
+                      {getTopicLabelForSubject(topic, getAttemptSubject(attempt))}
                     </span>
                     <span
                       className={`font-mono font-bold tabular-nums ${
@@ -314,7 +338,9 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                         Câu {ans.questionNumber}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{TOPIC_LABELS[q.topic]}</span>
+                      <span>
+                        {getTopicLabelForSubject(q.topic, getSubjectByExamId(q.examId))}
+                      </span>
                     </div>
 
                     {ans.isCorrect ? (
@@ -343,7 +369,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
                     <div
-                      className={`rounded-lg border p-3 ${
+                      className={`rounded-lg border p-3 space-y-2 ${
                         ans.isCorrect
                           ? 'border-emerald-200 bg-emerald-50/70'
                           : ans.isSkipped
@@ -354,20 +380,47 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                       <span className="text-xs font-semibold text-slate-500 block">
                         Lựa chọn của bạn
                       </span>
-                      <span className="font-semibold text-slate-900 mt-0.5 block">
+                      <span className="font-semibold text-slate-900 mt-0.5 block whitespace-pre-line">
                         {ans.selectedOption
-                          ? `${ans.selectedOption}. ${selectedObj?.text ?? '(Khối lệnh)'}`
+                          ? `${ans.selectedOption}. ${
+                              selectedObj?.text ?? (selectedObj?.code ? 'Đoạn mã:' : '(Khối lệnh)')
+                            }`
                           : 'Chưa chọn (Bỏ qua)'}
                       </span>
+                      {selectedObj?.code && (
+                        <pre className="rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                          <code>{selectedObj.code}</code>
+                        </pre>
+                      )}
+                      {selectedObj?.blocks && (
+                        <div className="flex flex-col items-start gap-1 overflow-x-auto">
+                          {selectedObj.blocks.map((b, bIdx) => (
+                            <BlockNodeView key={bIdx} node={b} />
+                          ))}
+                        </div>
+                      )}
                     </div>
 
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 space-y-2">
                       <span className="text-xs font-semibold text-emerald-700 block">
                         Đáp án chuẩn HKICO
                       </span>
-                      <span className="font-semibold text-emerald-950 mt-0.5 block">
-                        {ans.correctOption}. {correctObj?.text ?? '(Khối lệnh)'}
+                      <span className="font-semibold text-emerald-950 mt-0.5 block whitespace-pre-line">
+                        {ans.correctOption}.{' '}
+                        {correctObj?.text ?? (correctObj?.code ? 'Đoạn mã:' : '(Khối lệnh)')}
                       </span>
+                      {correctObj?.code && (
+                        <pre className="rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                          <code>{correctObj.code}</code>
+                        </pre>
+                      )}
+                      {correctObj?.blocks && (
+                        <div className="flex flex-col items-start gap-1 overflow-x-auto">
+                          {correctObj.blocks.map((b, bIdx) => (
+                            <BlockNodeView key={bIdx} node={b} />
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -382,6 +435,71 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                           <strong>Bẫy lỗi sai thường gặp:</strong> {q.commonMistakeVi}
                         </span>
                       </p>
+                    )}
+                    {onAskChatbotAboutQuestion && (
+                      <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
+                        {!ans.isCorrect && !ans.isSkipped ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskChatbotAboutQuestion({
+                                  question: q,
+                                  selectedOption: ans.selectedOption,
+                                  askMode: 'similar_example',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Cho ví dụ tương tự
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskChatbotAboutQuestion({
+                                  question: q,
+                                  selectedOption: ans.selectedOption,
+                                  askMode: 'why_wrong',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                              Hỏi Chatbot: Vì sao em sai?
+                            </button>
+                          </>
+                        ) : ans.isSkipped ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAskChatbotAboutQuestion({
+                                question: q,
+                                selectedOption: null,
+                                askMode: 'step_by_step',
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                            Hỏi Chatbot hướng dẫn câu này
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAskChatbotAboutQuestion({
+                                question: q,
+                                selectedOption: ans.selectedOption,
+                                askMode: 'explain_more',
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                            Hỏi Chatbot giảng kỹ thêm
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 </article>

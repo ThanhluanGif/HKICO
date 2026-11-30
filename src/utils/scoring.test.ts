@@ -4,6 +4,9 @@ import {
   analyzeTopicPerformance,
   calculateHkicoScore,
   calculateStudyStreak,
+  filterAttemptsBySubject,
+  getAttemptSubject,
+  getSubjectByExamId,
   getWeeklyStudyStatus,
   isReminderDueNow,
   mergeAndRankLeaderboard,
@@ -319,4 +322,61 @@ test('getWeeklyStudyStatus returns 7 days Mon-Sun with accurate completion', () 
   assert.ok(sat);
   assert.equal(sat.isToday, true);
   assert.equal(sat.completed, true);
+});
+
+test('getSubjectByExamId and filterAttemptsBySubject separate Blockly, Scratch, and Python', () => {
+  assert.equal(getSubjectByExamId(1), 'blockly');
+  assert.equal(getSubjectByExamId(9), 'blockly');
+  assert.equal(getSubjectByExamId(101), 'scratch');
+  assert.equal(getSubjectByExamId(109), 'scratch');
+  assert.equal(getSubjectByExamId(201), 'python');
+  assert.equal(getSubjectByExamId(209), 'python');
+
+  const mkAttempt = (examId: number | 'weak_drill', answerExamId: number): ExamAttempt => ({
+    id: `att-${examId}-${answerExamId}`,
+    examId,
+    examTitle: `Đề ${examId}`,
+    mode: examId === 'weak_drill' ? 'weak_drill' : 'mock',
+    studentName: 'Minh',
+    studentSchool: 'THCS A',
+    startedAt: '2026-11-28T08:00:00',
+    completedAt: '2026-11-28T08:20:00',
+    durationSeconds: 1200,
+    timeLimitSeconds: null,
+    timedOut: false,
+    score: {
+      correctCount: 5,
+      wrongCount: 0,
+      skippedCount: 0,
+      totalQuestions: 5,
+      basePoints: 20,
+      correctPointsTotal: 20,
+      wrongPenaltyTotal: 0,
+      finalScore: 40,
+      maxScore: 40,
+      accuracyPercent: 100,
+      predictedAward: 'Vàng',
+    },
+    answers: [
+      {
+        questionId: `q-${answerExamId}`,
+        examId: answerExamId,
+        questionNumber: 1,
+        topic: 'loops',
+        selectedOption: 'A',
+        correctOption: 'A',
+        isCorrect: true,
+        isSkipped: false,
+      },
+    ],
+  });
+
+  const blocklyAtt = mkAttempt(1, 1);
+  const scratchAtt = mkAttempt(102, 102);
+  const pythonDrill = mkAttempt('weak_drill', 205);
+
+  assert.equal(getAttemptSubject(pythonDrill), 'python');
+  assert.equal(filterAttemptsBySubject([blocklyAtt, scratchAtt, pythonDrill], 'scratch').length, 1);
+  assert.equal(filterAttemptsBySubject([blocklyAtt, scratchAtt, pythonDrill], 'python').length, 1);
+  assert.equal(filterAttemptsBySubject([blocklyAtt, scratchAtt, pythonDrill], 'all').length, 3);
 });

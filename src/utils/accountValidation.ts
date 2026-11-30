@@ -1,19 +1,40 @@
 import {
   ActiveExamSession,
+  CourseSubject,
   ExamAttempt,
   ReminderSettings,
 } from '../types/exam';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'nluan5517@gmail.com';
 
+export const GRADE_OPTIONS = [
+  'Lớp 2',
+  'Lớp 3',
+  'Lớp 4',
+  'Lớp 5',
+  'Lớp 6',
+  'Lớp 7',
+  'Lớp 8',
+  'Lớp 9',
+  'Lớp 10',
+  'Lớp 11',
+  'Lớp 12',
+] as const;
+
 export const BLUEPRINT_LIMITS = {
   idPattern: /^[a-zA-Z0-9_-]+$/,
   idMaxLength: 128,
   studentCodePattern: /^[A-Z0-9_-]{4,32}$/,
+  classCodePattern: /^[A-Z0-9_-]{3,32}$/,
   passwordMinLength: 4,
   passwordMaxLength: 64,
   emailMaxLength: 200,
+  phoneMaxLength: 20,
   fullNameMaxLength: 120,
+  classNameMaxLength: 120,
+  teacherNameMaxLength: 120,
+  scheduleMaxLength: 120,
+  descriptionMaxLength: 300,
   schoolMaxLength: 160,
   gradeMaxLength: 40,
   targetAwardMaxLength: 120,
@@ -21,6 +42,34 @@ export const BLUEPRINT_LIMITS = {
   examTitleMaxLength: 160,
   maxAnswersPerAttempt: 30,
 } as const;
+
+export function normalizePhone(raw: string | null | undefined): string {
+  return (raw ?? '')
+    .trim()
+    .replace(/[^\d+\s.-]/g, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, BLUEPRINT_LIMITS.phoneMaxLength);
+}
+
+export function validatePhone(raw: string | null | undefined): {
+  valid: boolean;
+  phone: string;
+  errorVi?: string;
+} {
+  const cleaned = normalizePhone(raw);
+  if (!cleaned) {
+    return { valid: true, phone: '' };
+  }
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length < 8 || digits.length > 15) {
+    return {
+      valid: false,
+      phone: cleaned,
+      errorVi: 'Số điện thoại liên hệ phải có từ 8 đến 15 chữ số (ví dụ: 0912345678).',
+    };
+  }
+  return { valid: true, phone: cleaned };
+}
 
 export function normalizeEmail(raw: string | null | undefined): string {
   return (raw ?? '').trim().toLowerCase().slice(0, BLUEPRINT_LIMITS.emailMaxLength);
@@ -40,6 +89,67 @@ export function normalizeStudentCode(raw: string): string {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 32);
+}
+
+export function normalizeClassCode(raw: string | null | undefined): string {
+  return (raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+}
+
+export function normalizeSubject(raw: unknown): CourseSubject {
+  const val = String(raw ?? '').trim().toLowerCase();
+  if (val === 'scratch' || val === 'python' || val === 'blockly') {
+    return val;
+  }
+  return 'blockly';
+}
+
+export function getSubjectByGrade(grade: string): CourseSubject {
+  const normalized = normalizeGrade(grade);
+  const match = normalized.match(/\d+/);
+  const num = match ? Number(match[0]) : 6;
+  if (num >= 2 && num <= 4) return 'scratch';
+  if (num >= 8 && num <= 12) return 'python';
+  return 'blockly';
+}
+
+/**
+ * Resolves the exact list of HKICO courses a user is allowed to access.
+ * - Admins can access all 3 courses (Scratch, Blockly, Python).
+ * - Students are strictly locked to their assigned classroom's subject,
+ *   or (if not yet placed in a class) their admin-assigned course / grade subject.
+ */
+export function getAllowedSubjectsForAccount(params: {
+  role: 'admin' | 'student';
+  classSubject?: CourseSubject | null;
+  preferredSubject?: CourseSubject | null;
+  grade?: string;
+}): CourseSubject[] {
+  if (params.role === 'admin') {
+    return ['scratch', 'blockly', 'python'];
+  }
+  if (params.classSubject) {
+    return [normalizeSubject(params.classSubject)];
+  }
+  if (params.preferredSubject) {
+    return [normalizeSubject(params.preferredSubject)];
+  }
+  return [getSubjectByGrade(params.grade ?? 'Lớp 6')];
+}
+
+export function isSubjectAllowed(
+  subject: CourseSubject,
+  allowedSubjects: readonly CourseSubject[]
+): boolean {
+  return allowedSubjects.includes(subject);
 }
 
 function randomSixDigits(): number {
@@ -186,29 +296,164 @@ export async function computeVerifierHashBase64(proofKeyHex: string): Promise<st
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
-  if (typeof btoa === 'function') {
-    return btoa(binary);
-  }
-  return Buffer.from(bytes).toString('base64');
+  const stdBase64 =
+    typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
+  // Firestore Security Rules Bytes.toBase64() uses base64url ('-' and '_' instead of '+' and '/')
+  return stdBase64.replace(/\+/g, '-').replace(/\//g, '_');
 }
 
 export function normalizeGrade(raw: string | number | null | undefined): string {
   const str = String(raw ?? '').trim();
   if (!str) return 'Lớp 6';
-  if (/5/.test(str)) return 'Lớp 5';
-  if (/7/.test(str)) return 'Lớp 7';
-  if (/6/.test(str)) return 'Lớp 6';
+  // Match two-digit grades 10-12 before single-digit grades 2-9
+  const twoDigit = str.match(/\b(10|11|12)\b/) || str.match(/(10|11|12)/);
+  if (twoDigit) return `Lớp ${twoDigit[1]}`;
+  const singleDigit = str.match(/\b([2-9])\b/) || str.match(/([2-9])/);
+  if (singleDigit) return `Lớp ${singleDigit[1]}`;
   return str.slice(0, BLUEPRINT_LIMITS.gradeMaxLength);
+}
+
+/**
+ * Returns the Vietnamese academic-year start year (new school year begins August 1).
+ * E.g. Nov 2026 -> 2026 (2026–2027); May 2027 -> 2026 (2026–2027); Aug 2027 -> 2027 (2027–2028).
+ */
+export function getSchoolYearStartYear(date: Date = new Date()): number {
+  const year = date.getFullYear();
+  const month = date.getMonth(); // 0 = Jan ... 7 = Aug
+  return month >= 7 ? year : year - 1;
+}
+
+export function formatSchoolYearLabel(date: Date = new Date()): string {
+  const startYear = getSchoolYearStartYear(date);
+  return `${startYear}–${startYear + 1}`;
+}
+
+/**
+ * Automatically advances a student's grade by +1 for each elapsed academic year
+ * since the anchor school year (capped at Lớp 12). Admin labels remain unchanged.
+ */
+export function resolveCurrentGrade(
+  baseGrade: string,
+  gradeBaseYear?: number | null,
+  fallbackCreatedAt?: string | null,
+  now: Date = new Date()
+): string {
+  const trimmed = String(baseGrade ?? '').trim();
+  if (!trimmed) return 'Lớp 6';
+  if (trimmed === 'Quản trị viên') return 'Quản trị viên';
+
+  const normalized = normalizeGrade(trimmed);
+  const match = normalized.match(/\d+/);
+  if (!match) return normalized;
+
+  const baseNum = Number(match[0]);
+  if (!Number.isFinite(baseNum) || baseNum < 2 || baseNum > 12) {
+    return normalized;
+  }
+
+  let anchorYear: number;
+  if (
+    typeof gradeBaseYear === 'number' &&
+    Number.isFinite(gradeBaseYear) &&
+    gradeBaseYear >= 2000 &&
+    gradeBaseYear <= 2100
+  ) {
+    anchorYear = Math.floor(gradeBaseYear);
+  } else if (fallbackCreatedAt) {
+    const parsed = new Date(fallbackCreatedAt);
+    anchorYear = Number.isNaN(parsed.getTime())
+      ? getSchoolYearStartYear(now)
+      : getSchoolYearStartYear(parsed);
+  } else {
+    anchorYear = getSchoolYearStartYear(now);
+  }
+
+  const currentSchoolYear = getSchoolYearStartYear(now);
+  const yearsElapsed = Math.max(0, currentSchoolYear - anchorYear);
+  const effectiveNum = Math.min(12, baseNum + yearsElapsed);
+  return `Lớp ${effectiveNum}`;
+}
+
+export interface ClassGroupDraftInput {
+  classCode: string;
+  className: string;
+  subject: CourseSubject;
+  teacherName: string;
+  teacherEmail?: string;
+  schedule?: string;
+  description?: string;
+}
+
+export interface ClassGroupValidationResult {
+  valid: boolean;
+  errorVi?: string;
+  sanitized?: {
+    classId: string;
+    classCode: string;
+    className: string;
+    subject: CourseSubject;
+    teacherName: string;
+    teacherEmail: string;
+    schedule: string;
+    description: string;
+  };
+}
+
+export function validateClassGroupInput(
+  input: ClassGroupDraftInput
+): ClassGroupValidationResult {
+  const classCode = normalizeClassCode(input.classCode);
+  const className = input.className.trim().slice(0, BLUEPRINT_LIMITS.classNameMaxLength);
+  const subject = normalizeSubject(input.subject);
+  const teacherName = input.teacherName.trim().slice(0, BLUEPRINT_LIMITS.teacherNameMaxLength);
+  const teacherEmail = normalizeEmail(input.teacherEmail);
+  const schedule = (input.schedule ?? '').trim().slice(0, BLUEPRINT_LIMITS.scheduleMaxLength);
+  const description = (input.description ?? '').trim().slice(0, BLUEPRINT_LIMITS.descriptionMaxLength);
+
+  if (!BLUEPRINT_LIMITS.classCodePattern.test(classCode)) {
+    return {
+      valid: false,
+      errorVi:
+        'Mã lớp phải dài 3–32 ký tự và chỉ gồm chữ in hoa, số, gạch ngang (-) hoặc gạch dưới (_).',
+    };
+  }
+  if (!className) {
+    return { valid: false, errorVi: 'Vui lòng nhập tên lớp học.' };
+  }
+  if (!teacherName) {
+    return { valid: false, errorVi: 'Vui lòng nhập tên giáo viên phụ trách lớp.' };
+  }
+  if (teacherEmail && (!teacherEmail.includes('@') || !teacherEmail.includes('.'))) {
+    return { valid: false, errorVi: 'Email giáo viên chưa đúng định dạng.' };
+  }
+
+  return {
+    valid: true,
+    sanitized: {
+      classId: classCode,
+      classCode,
+      className,
+      subject,
+      teacherName,
+      teacherEmail,
+      schedule,
+      description,
+    },
+  };
 }
 
 export interface StudentAccountDraftInput {
   studentCode: string;
   email: string;
+  phone?: string;
   fullName: string;
   school: string;
   grade: string;
   targetAward: string;
   notes: string;
+  classCode?: string;
+  classId?: string;
+  preferredSubject?: CourseSubject;
   password?: string;
 }
 
@@ -218,11 +463,15 @@ export interface StudentAccountValidationResult {
   sanitized?: {
     studentCode: string;
     email: string;
+    phone: string;
     fullName: string;
     school: string;
     grade: string;
     targetAward: string;
     notes: string;
+    classCode: string;
+    classId: string;
+    preferredSubject?: CourseSubject;
     password?: string;
   };
 }
@@ -233,11 +482,13 @@ export function validateStudentAccountInput(
 ): StudentAccountValidationResult {
   const studentCode = normalizeStudentCode(input.studentCode);
   const email = normalizeEmail(input.email);
+  const phoneCheck = validatePhone(input.phone);
   const fullName = input.fullName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength);
   const school = input.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength);
   const grade = input.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength);
   const targetAward = input.targetAward.trim().slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength);
   const notes = input.notes.trim().slice(0, BLUEPRINT_LIMITS.notesMaxLength);
+  const classCode = normalizeClassCode(input.classCode ?? input.classId ?? '');
 
   if (!BLUEPRINT_LIMITS.studentCodePattern.test(studentCode)) {
     return {
@@ -258,6 +509,16 @@ export function validateStudentAccountInput(
   if (email && (!email.includes('@') || !email.includes('.'))) {
     return { valid: false, errorVi: 'Địa chỉ email Google chưa đúng định dạng.' };
   }
+  if (!phoneCheck.valid) {
+    return { valid: false, errorVi: phoneCheck.errorVi };
+  }
+  if (classCode && !BLUEPRINT_LIMITS.classCodePattern.test(classCode)) {
+    return {
+      valid: false,
+      errorVi:
+        'Mã lớp phải dài 3–32 ký tự và chỉ gồm chữ in hoa, số, gạch ngang (-) hoặc gạch dưới (_).',
+    };
+  }
 
   let cleanPassword: string | undefined;
   if (options.requirePassword || (input.password && input.password.trim().length > 0)) {
@@ -273,11 +534,17 @@ export function validateStudentAccountInput(
     sanitized: {
       studentCode,
       email,
+      phone: phoneCheck.phone,
       fullName,
       school,
       grade,
       targetAward: targetAward || 'Huy chương Vàng HKICO',
       notes,
+      classCode,
+      classId: classCode,
+      ...(input.preferredSubject
+        ? { preferredSubject: normalizeSubject(input.preferredSubject) }
+        : {}),
       password: cleanPassword,
     },
   };
