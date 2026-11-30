@@ -136,6 +136,16 @@ function writeNotifStorage(key: string, value: string): void {
   }
 }
 
+/** Formats a clear domain-specific error when Firebase rejects an unauthorized OAuth origin. */
+function formatUnauthorizedDomainError(hostname: string, projectId?: string): string {
+  const host = hostname || 'hiện tại';
+  const projectHint = projectId ? ` (dự án ${projectId})` : '';
+  if (host === '127.0.0.1' || host === '::1') {
+    return `Tên miền "${host}" chưa nằm trong Authorized domains của Firebase Auth${projectHint}. Bạn có thể mở http://localhost:3000 khi test local hoặc thêm "${host}" vào Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  return `Tên miền "${host}" chưa được cấp phép trong Firebase Auth${projectHint}. Vui lòng mở Firebase Console → Authentication → Settings → Authorized domains và thêm "${host}" để sử dụng Đăng nhập Google.`;
+}
+
 function createExamSession(examId: number, mode: ExamMode): ActiveExamSession | null {
   const exam = getExamById(examId);
   if (!exam) return null;
@@ -571,7 +581,10 @@ export default function App() {
       const code = (err as { code?: string })?.code ?? '';
       if (code === 'auth/unauthorized-domain') {
         setAuthError(
-          `Tên miền "${window.location.hostname}" chưa được bật trong Firebase Console → Authentication → Settings → Authorized domains.`
+          formatUnauthorizedDomainError(
+            window.location.hostname,
+            auth.app.options.projectId
+          )
         );
       }
     });
@@ -602,7 +615,10 @@ export default function App() {
       }
       if (code === 'auth/unauthorized-domain') {
         setAuthError(
-          `Tên miền "${window.location.hostname}" chưa nằm trong Authorized domains của Firebase Auth. Hãy truy cập bằng http://localhost:3000 hoặc thêm "${window.location.hostname}" vào Firebase Console → Authentication → Settings → Authorized domains.`
+          formatUnauthorizedDomainError(
+            window.location.hostname,
+            auth.app.options.projectId
+          )
         );
         return;
       }
