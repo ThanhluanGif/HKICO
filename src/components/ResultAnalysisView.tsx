@@ -22,7 +22,10 @@ import {
   getAttemptSubject,
   getSubjectByExamId,
 } from '../utils/scoring';
-import { BlockNodeView, QuestionVisualRenderer } from './BlockVisual';
+import { getQuestionPdfFigures } from '../data/examFigureManifest';
+import { APP_VISUALS } from '../utils/visualAssets';
+import { BlockNodeView } from './BlockVisual';
+import { QuestionFigureGallery } from './QuestionFigureGallery';
 
 interface ResultAnalysisViewProps {
   attempt: ExamAttempt;
@@ -150,11 +153,21 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
         </div>
       </div>
 
-      {/* Unified Executive Score Summary Card */}
+      {/* Unified Executive Score Summary Card with Olympiad Awards Visual Banner */}
       <section className="surface-card rounded-2xl overflow-hidden">
-        <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-slate-500">
+        <div className="relative h-32 sm:h-40 w-full overflow-hidden bg-slate-900">
+          <img
+            src={APP_VISUALS.olympiadAwards.src}
+            alt={APP_VISUALS.olympiadAwards.alt}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover object-center"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-950/60 to-slate-950/25"
+          />
+          <div className="absolute inset-0 px-6 sm:px-8 flex flex-col justify-center text-white">
+            <p className="text-xs font-medium text-slate-200/90">
               {attempt.mode === 'mock'
                 ? 'Thi thử áp lực thời gian thực'
                 : attempt.mode === 'weak_drill'
@@ -163,24 +176,36 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               · Thời gian làm: {formatDuration(attempt.durationSeconds)}
               {attempt.timedOut ? ' · Đã hết giờ tự động nộp' : ''}
             </p>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+            <h1 className="text-xl sm:text-3xl font-extrabold tracking-tight mt-1 text-white">
               Kết quả: {attempt.examTitle}
             </h1>
-            <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 pt-1">
+            <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-amber-300 mt-1.5">
               <Award className="h-4 w-4" aria-hidden="true" />
               Dự kiến xếp giải: {attempt.score.predictedAward}
             </p>
           </div>
+        </div>
 
-          <div className="text-left md:text-right shrink-0 space-y-1.5">
-            <span className="text-xs font-semibold text-slate-500 block">Tổng điểm HKICO</span>
+        <div className="p-6 sm:px-8 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <span className="text-xs font-semibold text-slate-500 block">
+              Tổng điểm chuẩn HKICO (+4 đúng · -1 sai · 0 bỏ trống)
+            </span>
+            <p className="text-sm text-slate-600">
+              Độ chính xác đạt{' '}
+              <strong className="font-mono text-slate-900">{attempt.score.accuracyPercent}%</strong> trên tổng số{' '}
+              <strong className="font-mono text-slate-900">{attempt.score.totalQuestions}</strong> câu hỏi.
+            </p>
+          </div>
+
+          <div className="text-left sm:text-right shrink-0 space-y-1.5">
             <div className="font-mono text-4xl sm:text-[2.75rem] font-extrabold text-slate-900 tabular-nums leading-none">
               {attempt.score.finalScore}
               <span className="text-xl font-semibold text-slate-400">
                 /{attempt.score.maxScore}
               </span>
             </div>
-            <div className="w-44 md:ml-auto h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div className="w-44 sm:ml-auto h-1.5 rounded-full bg-slate-100 overflow-hidden">
               <div
                 className="h-full rounded-full bg-blue-700"
                 style={{ width: `${scoreRatio}%` }}
@@ -379,64 +404,97 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                     {q.prompt}
                   </p>
 
-                  {q.visual && <QuestionVisualRenderer visual={q.visual} />}
+                  <QuestionFigureGallery
+                    questionId={q.id}
+                    fallbackVisual={q.visual}
+                    compact
+                  />
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-                    <div
-                      className={`rounded-xl border p-3.5 space-y-2 ${
-                        ans.isCorrect
-                          ? 'border-emerald-200 bg-emerald-50/70'
-                          : ans.isSkipped
-                          ? 'border-amber-200 bg-amber-50/70'
-                          : 'border-red-200 bg-red-50/70'
-                      }`}
-                    >
-                      <span className="text-xs font-semibold text-slate-500 block">
-                        Lựa chọn của bạn
-                      </span>
-                      <span className="font-semibold text-slate-900 mt-0.5 block whitespace-pre-line">
-                        {ans.selectedOption
-                          ? `${ans.selectedOption}. ${
-                              selectedObj?.text ?? (selectedObj?.code ? 'Đoạn mã:' : '(Khối lệnh)')
-                            }`
-                          : 'Chưa chọn (Bỏ qua)'}
-                      </span>
-                      {selectedObj?.code && (
-                        <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
-                          <code>{selectedObj.code}</code>
-                        </pre>
-                      )}
-                      {selectedObj?.blocks && (
-                        <div className="flex flex-col items-start gap-1 overflow-x-auto">
-                          {selectedObj.blocks.map((b, bIdx) => (
-                            <BlockNodeView key={bIdx} node={b} />
-                          ))}
+                  {(() => {
+                    const optImgs = getQuestionPdfFigures(q.id)?.optionImages ?? {};
+                    const selectedImg = ans.selectedOption ? optImgs[ans.selectedOption] : undefined;
+                    const correctImg = optImgs[ans.correctOption];
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                        <div
+                          className={`rounded-xl border p-3.5 space-y-2 ${
+                            ans.isCorrect
+                              ? 'border-emerald-200 bg-emerald-50/70'
+                              : ans.isSkipped
+                              ? 'border-amber-200 bg-amber-50/70'
+                              : 'border-red-200 bg-red-50/70'
+                          }`}
+                        >
+                          <span className="text-xs font-semibold text-slate-500 block">
+                            Lựa chọn của bạn
+                          </span>
+                          <span className="font-semibold text-slate-900 mt-0.5 block whitespace-pre-line">
+                            {ans.selectedOption
+                              ? `${ans.selectedOption}. ${
+                                  selectedObj?.text ?? (selectedObj?.code ? 'Đoạn mã:' : '(Hình / Khối lệnh)')
+                                }`
+                              : 'Chưa chọn (Bỏ qua)'}
+                          </span>
+                          {selectedImg ? (
+                            <img
+                              src={selectedImg}
+                              alt={`Đáp án ${ans.selectedOption}`}
+                              referrerPolicy="no-referrer"
+                              className="max-h-36 w-auto max-w-full rounded-lg border border-slate-200 bg-white p-1.5 object-contain"
+                            />
+                          ) : (
+                            <>
+                              {selectedObj?.code && (
+                                <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                                  <code>{selectedObj.code}</code>
+                                </pre>
+                              )}
+                              {selectedObj?.blocks && (
+                                <div className="flex flex-col items-start gap-1 overflow-x-auto">
+                                  {selectedObj.blocks.map((b, bIdx) => (
+                                    <BlockNodeView key={bIdx} node={b} />
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
-                      )}
-                    </div>
 
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
-                      <span className="text-xs font-semibold text-emerald-700 block">
-                        Đáp án chuẩn HKICO
-                      </span>
-                      <span className="font-semibold text-emerald-950 mt-0.5 block whitespace-pre-line">
-                        {ans.correctOption}.{' '}
-                        {correctObj?.text ?? (correctObj?.code ? 'Đoạn mã:' : '(Khối lệnh)')}
-                      </span>
-                      {correctObj?.code && (
-                        <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
-                          <code>{correctObj.code}</code>
-                        </pre>
-                      )}
-                      {correctObj?.blocks && (
-                        <div className="flex flex-col items-start gap-1 overflow-x-auto">
-                          {correctObj.blocks.map((b, bIdx) => (
-                            <BlockNodeView key={bIdx} node={b} />
-                          ))}
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
+                          <span className="text-xs font-semibold text-emerald-700 block">
+                            Đáp án chuẩn HKICO
+                          </span>
+                          <span className="font-semibold text-emerald-950 mt-0.5 block whitespace-pre-line">
+                            {ans.correctOption}.{' '}
+                            {correctObj?.text ?? (correctObj?.code ? 'Đoạn mã:' : '(Hình / Khối lệnh)')}
+                          </span>
+                          {correctImg ? (
+                            <img
+                              src={correctImg}
+                              alt={`Đáp án chuẩn ${ans.correctOption}`}
+                              referrerPolicy="no-referrer"
+                              className="max-h-36 w-auto max-w-full rounded-lg border border-emerald-200 bg-white p-1.5 object-contain"
+                            />
+                          ) : (
+                            <>
+                              {correctObj?.code && (
+                                <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                                  <code>{correctObj.code}</code>
+                                </pre>
+                              )}
+                              {correctObj?.blocks && (
+                                <div className="flex flex-col items-start gap-1 overflow-x-auto">
+                                  {correctObj.blocks.map((b, bIdx) => (
+                                    <BlockNodeView key={bIdx} node={b} />
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      </div>
+                    );
+                  })()}
 
                   <div className="rounded-xl bg-slate-50/90 p-4 space-y-2.5 text-sm">
                     <p className="text-slate-800 leading-relaxed whitespace-pre-line">

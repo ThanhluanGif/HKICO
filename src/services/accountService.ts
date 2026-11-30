@@ -57,6 +57,7 @@ import {
   validateStudentAccountInput,
   validateStudentPassword,
 } from '../utils/accountValidation';
+import { generateLocalTutorReply } from '../utils/localTutorEngine';
 import { getSubjectByExamId } from '../utils/scoring';
 import {
   SUPPORT_LIMITS,
@@ -1821,11 +1822,28 @@ export interface ChatbotStudentContext {
   isSignedIn?: boolean;
 }
 
+export type ChatbotRuntimeMode = 'ai' | 'builtin_tutor';
+
+function runBuiltInLocalTutor(
+  messages: Array<Pick<SupportChatTurn, 'role' | 'text'>>,
+  studentContext?: ChatbotStudentContext
+): { ok: true; reply: string; mode: ChatbotRuntimeMode } {
+  const latestUserText =
+    [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+  const local = generateLocalTutorReply({
+    userMessage: latestUserText,
+    studentContext,
+  });
+  return { ok: true, reply: local.reply, mode: 'builtin_tutor' };
+}
+
 export async function askSupportChatbot(params: {
   messages: Array<Pick<SupportChatTurn, 'role' | 'text'>>;
   studentContext?: ChatbotStudentContext;
   signal?: AbortSignal;
-}): Promise<{ ok: true; reply: string } | { ok: false; errorVi: string }> {
+}): Promise<
+  { ok: true; reply: string; mode?: ChatbotRuntimeMode } | { ok: false; errorVi: string }
+> {
   try {
     const res = await fetch('/api/support-chat', {
       method: 'POST',
@@ -1836,7 +1854,18 @@ export async function askSupportChatbot(params: {
         studentContext: params.studentContext,
       }),
     });
-    const data = (await res.json()) as { reply?: string; error?: string };
+
+    // Static deployments (e.g., Firebase Hosting / GitHub Pages) have no Express /api route
+    const contentType = res.headers.get('content-type') ?? '';
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      return runBuiltInLocalTutor(params.messages, params.studentContext);
+    }
+
+    const data = (await res.json()) as {
+      reply?: string;
+      error?: string;
+      mode?: ChatbotRuntimeMode;
+    };
     if (!res.ok || !data.reply) {
       return {
         ok: false,
@@ -1845,16 +1874,13 @@ export async function askSupportChatbot(params: {
           'Không thể nhận phản hồi từ Trợ lý Học tập. Bạn hãy nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
       };
     }
-    return { ok: true, reply: data.reply };
+    return { ok: true, reply: data.reply, mode: data.mode ?? 'ai' };
   } catch (err) {
     if ((err as { name?: string })?.name === 'AbortError') {
       return { ok: false, errorVi: 'Đã dừng câu trả lời.' };
     }
-    return {
-      ok: false,
-      errorVi:
-        'Kết nối tới Trợ lý Học tập tạm gián đoạn. Bạn vui lòng nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
-    };
+    // Network unreachable to backend endpoint -> fall back seamlessly to built-in HKICO tutor
+    return runBuiltInLocalTutor(params.messages, params.studentContext);
   }
 }
 
@@ -1862,8 +1888,11 @@ export async function streamSupportChatbot(params: {
   messages: Array<Pick<SupportChatTurn, 'role' | 'text'>>;
   studentContext?: ChatbotStudentContext;
   onChunk: (accumulatedText: string) => void;
+  onModeDetected?: (mode: ChatbotRuntimeMode) => void;
   signal?: AbortSignal;
-}): Promise<{ ok: true; reply: string } | { ok: false; errorVi: string }> {
+}): Promise<
+  { ok: true; reply: string; mode?: ChatbotRuntimeMode } | { ok: false; errorVi: string }
+> {
   try {
     const res = await fetch('/api/support-chat/stream', {
       method: 'POST',
@@ -1881,16 +1910,30 @@ export async function streamSupportChatbot(params: {
         studentContext: params.studentContext,
         signal: params.signal,
       });
-      if (fallback.ok) params.onChunk(fallback.reply);
+      if (fallback.ok) {
+        if (fallback.mode) params.onModeDetected?.(fallback.mode);
+        params.onChunk(fallback.reply);
+      }
       return fallback;
     }
 
     const contentType = res.headers.get('content-type') ?? '';
     if (!contentType.includes('text/event-stream') || !res.body) {
-      const data = (await res.json()) as { reply?: string; error?: string };
+      if (!contentType.includes('application/json')) {
+        const local = runBuiltInLocalTutor(params.messages, params.studentContext);
+        params.onModeDetected?.('builtin_tutor');
+        params.onChunk(local.reply);
+        return local;
+      }
+      const data = (await res.json()) as {
+        reply?: string;
+        error?: string;
+        mode?: ChatbotRuntimeMode;
+      };
       if (data.reply) {
+        if (data.mode) params.onModeDetected?.(data.mode);
         params.onChunk(data.reply);
-        return { ok: true, reply: data.reply };
+        return { ok: true, reply: data.reply, mode: data.mode ?? 'ai' };
       }
       return {
         ok: false,
@@ -1904,6 +1947,7 @@ export async function streamSupportChatbot(params: {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let accumulated = '';
+    let detectedMode: ChatbotRuntimeMode = 'ai';
 
     while (true) {
       const { value, done } = await reader.read();
@@ -1925,7 +1969,12 @@ export async function streamSupportChatbot(params: {
               replace?: string;
               done?: boolean;
               error?: string;
+              mode?: ChatbotRuntimeMode;
             };
+            if (parsed.mode) {
+              detectedMode = parsed.mode;
+              params.onModeDetected?.(parsed.mode);
+            }
             if (parsed.error) {
               return { ok: false, errorVi: parsed.error };
             }
@@ -1951,16 +2000,15 @@ export async function streamSupportChatbot(params: {
           'Trợ lý chưa tạo được phản hồi. Bạn hãy thử hỏi lại hoặc chuyển sang nhắn trực tiếp Admin.',
       };
     }
-    return { ok: true, reply: finalText };
+    return { ok: true, reply: finalText, mode: detectedMode };
   } catch (err) {
     if ((err as { name?: string })?.name === 'AbortError') {
       return { ok: false, errorVi: 'Đã dừng câu trả lời.' };
     }
-    return {
-      ok: false,
-      errorVi:
-        'Kết nối tới Trợ lý AI tạm gián đoạn. Bạn vui lòng nhắn trực tiếp cho Admin hoặc gửi email về nluan5517@gmail.com.',
-    };
+    const local = runBuiltInLocalTutor(params.messages, params.studentContext);
+    params.onModeDetected?.('builtin_tutor');
+    params.onChunk(local.reply);
+    return local;
   }
 }
 

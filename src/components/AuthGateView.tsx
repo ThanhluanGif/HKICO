@@ -13,6 +13,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
+import { APP_VISUALS } from '../utils/visualAssets';
 
 interface AuthGateViewProps {
   mode: 'signed_out' | 'loading' | 'suspended';
@@ -90,74 +91,130 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       </header>
 
       {/* Main Split Stage */}
-      <main className="flex-1 flex items-center px-4 sm:px-6 py-10 sm:py-14">
-        <div className="mx-auto max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
-          {/* Left: Editorial Academic Overview (7 cols) */}
-          <div className="lg:col-span-7 space-y-7">
-            <div className="space-y-4">
+      <main className="flex-1 flex items-center px-4 sm:px-6 py-5 sm:py-6">
+        <div className="mx-auto max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-center">
+          {/* Left: Editorial Academic Overview + Visual Showcase (7 cols) */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="space-y-2">
               <p className="font-mono text-xs font-semibold tracking-wide text-blue-700">
                 Olympic Tin học Quốc tế HKICO · Phòng ôn luyện chính thức
               </p>
-              <h1 className="text-3xl sm:text-[2.5rem] font-extrabold tracking-tight text-slate-900 text-balance leading-[1.16]">
+              <h1 className="text-2xl sm:text-[2.1rem] font-extrabold tracking-tight text-slate-900 text-balance leading-[1.15]">
                 Nền tảng Ôn tập & Thi thử Olympic Tin học Quốc tế HKICO
               </h1>
-              <p className="text-sm sm:text-[15.5px] text-slate-600 leading-relaxed max-w-2xl">
+              <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
                 Đăng nhập bằng Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả thi thật, lịch sử làm bài, phân tích lỗi sai và lộ trình rèn luyện mỗi ngày.
               </p>
             </div>
 
-            <ul className="space-y-3 text-sm text-slate-700 max-w-2xl">
-              <li className="flex items-start gap-3">
+            {/* Editorial Visual Showcase Banner */}
+            <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-900 shadow-sm">
+              <img
+                src={APP_VISUALS.heroArena.src}
+                alt={APP_VISUALS.heroArena.alt}
+                referrerPolicy="no-referrer"
+                className="h-40 sm:h-42 w-full object-cover object-center"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/40 to-transparent"
+              />
+              <div className="absolute bottom-3 left-4 right-4 flex flex-wrap items-end justify-between gap-2 text-white">
+                <div>
+                  <p className="text-xs font-bold tracking-wide text-blue-200">
+                    Đề thi & Hình minh họa gốc chuẩn HKICO
+                  </p>
+                  <p className="text-sm font-semibold text-white">
+                    27 đề thi thực chiến · 528 câu hỏi · Thi thử áp lực thời gian thực
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <ul className="space-y-2 text-[13.5px] text-slate-700 max-w-2xl">
+              <li className="flex items-start gap-2.5">
                 <CheckCircle2
-                  className="h-4.5 w-4.5 text-emerald-600 shrink-0 mt-0.5"
+                  className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <span className="leading-relaxed">
+                <span className="leading-snug">
                   27 đề thi chuẩn HKICO cho Scratch, Blockly và Python (528 câu hỏi) kèm thi thử áp lực thời gian thực.
                 </span>
               </li>
-              <li className="flex items-start gap-3">
+              <li className="flex items-start gap-2.5">
                 <CheckCircle2
-                  className="h-4.5 w-4.5 text-emerald-600 shrink-0 mt-0.5"
+                  className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <span className="leading-relaxed">
+                <span className="leading-snug">
                   Phân tích năng lực theo từng chuyên đề trọng tâm và tự động gợi ý bài tập khắc phục điểm yếu.
                 </span>
               </li>
-              <li className="flex items-start gap-3">
+              <li className="flex items-start gap-2.5">
                 <CheckCircle2
-                  className="h-4.5 w-4.5 text-emerald-600 shrink-0 mt-0.5"
+                  className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5"
                   aria-hidden="true"
                 />
-                <span className="leading-relaxed">
+                <span className="leading-snug">
                   Hồ sơ số cá nhân hóa với avatar riêng, kết nối lớp học theo mã lớp cùng giáo viên phụ trách và lộ trình rèn luyện mỗi ngày.
                 </span>
               </li>
             </ul>
 
-            {/* Unified 3-Subject Academic Matrix */}
-            <div className="surface-card rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80">
-              <div className="p-4 sm:p-4.5 space-y-1 border-t-2 border-t-orange-500 sm:border-t-2">
-                <p className="text-xs font-bold text-orange-700">Scratch · Lớp 2–4</p>
-                <p className="font-mono text-[15px] font-bold text-slate-900 tabular-nums">
-                  9 đề · 176 câu
-                </p>
-                <p className="text-xs text-slate-500">Sân khấu, Pen & Clone</p>
+            {/* Visual 3-Subject Academic Matrix */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
+                <div className="h-18 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  <img
+                    src={APP_VISUALS.courses.scratch.src}
+                    alt={APP_VISUALS.courses.scratch.alt}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="p-3 space-y-0.5">
+                  <p className="text-xs font-bold text-orange-700">Scratch · Lớp 2–4</p>
+                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                    9 đề · 176 câu
+                  </p>
+                  <p className="text-[11.5px] text-slate-500">Sân khấu, Pen & Clone</p>
+                </div>
               </div>
-              <div className="p-4 sm:p-4.5 space-y-1 sm:border-t-2 sm:border-t-blue-600">
-                <p className="text-xs font-bold text-blue-700">Blockly · Lớp 5–7</p>
-                <p className="font-mono text-[15px] font-bold text-slate-900 tabular-nums">
-                  9 đề · 176 câu
-                </p>
-                <p className="text-xs text-slate-500">Khối lệnh, Hàm & XML</p>
+
+              <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
+                <div className="h-18 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  <img
+                    src={APP_VISUALS.courses.blockly.src}
+                    alt={APP_VISUALS.courses.blockly.alt}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="p-3 space-y-0.5">
+                  <p className="text-xs font-bold text-blue-700">Blockly · Lớp 5–7</p>
+                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                    9 đề · 176 câu
+                  </p>
+                  <p className="text-[11.5px] text-slate-500">Khối lệnh, Hàm & XML</p>
+                </div>
               </div>
-              <div className="p-4 sm:p-4.5 space-y-1 sm:border-t-2 sm:border-t-emerald-600">
-                <p className="text-xs font-bold text-emerald-700">Python · Lớp 8–12</p>
-                <p className="font-mono text-[15px] font-bold text-slate-900 tabular-nums">
-                  9 đề · 176 câu
-                </p>
-                <p className="text-xs text-slate-500">Thuật toán & Cấu trúc dữ liệu</p>
+
+              <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
+                <div className="h-18 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                  <img
+                    src={APP_VISUALS.courses.python.src}
+                    alt={APP_VISUALS.courses.python.alt}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+                <div className="p-3 space-y-0.5">
+                  <p className="text-xs font-bold text-emerald-700">Python · Lớp 8–12</p>
+                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                    9 đề · 176 câu
+                  </p>
+                  <p className="text-[11.5px] text-slate-500">Thuật toán & Cấu trúc dữ liệu</p>
+                </div>
               </div>
             </div>
 

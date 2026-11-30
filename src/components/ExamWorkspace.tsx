@@ -22,7 +22,9 @@ import {
   formatDuration,
   getSubjectByExamId,
 } from '../utils/scoring';
-import { BlockNodeView, QuestionVisualRenderer } from './BlockVisual';
+import { getQuestionPdfFigures } from '../data/examFigureManifest';
+import { BlockNodeView } from './BlockVisual';
+import { QuestionFigureGallery } from './QuestionFigureGallery';
 
 interface ExamWorkspaceProps {
   session: ActiveExamSession;
@@ -87,9 +89,76 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     return () => window.clearInterval(timer);
   }, [hasTimer, session.examId, session.startedAt]);
 
+  // Keyboard shortcuts for crisp button-driven exam flow (A-E / 1-5 to select, Left/Right arrows to navigate)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const latest = sessionRef.current;
+      const q = questions[latest.currentIndex];
+      if (!q) return;
+
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (confirmSubmitOpen) return;
+
+      const isChecked = latest.mode !== 'mock' && Boolean(latest.checkedInPractice[q.id]);
+      const keyUpper = e.key.toUpperCase();
+      const idxMap: Record<string, number> = {
+        '1': 0,
+        '2': 1,
+        '3': 2,
+        '4': 3,
+        '5': 4,
+        A: 0,
+        B: 1,
+        C: 2,
+        D: 3,
+        E: 4,
+      };
+      if (keyUpper in idxMap && !isChecked) {
+        const opt = q.options[idxMap[keyUpper]];
+        if (opt) {
+          e.preventDefault();
+          onUpdateRef.current({
+            ...latest,
+            answers: {
+              ...latest.answers,
+              [q.id]: opt.letter,
+            },
+          });
+        }
+      } else if (e.key === 'ArrowRight' && latest.currentIndex < total - 1) {
+        e.preventDefault();
+        onUpdateRef.current({ ...latest, currentIndex: latest.currentIndex + 1 });
+      } else if (e.key === 'ArrowLeft' && latest.currentIndex > 0) {
+        e.preventDefault();
+        onUpdateRef.current({ ...latest, currentIndex: latest.currentIndex - 1 });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [questions, total, confirmSubmitOpen]);
+
   if (!currentQuestion) {
     return null;
   }
+
+  const pdfFigureEntry = getQuestionPdfFigures(currentQuestion.id);
+  const optionImages = pdfFigureEntry?.optionImages ?? {};
+  const hasRichOptionContent = currentQuestion.options.some(
+    (opt) =>
+      Boolean(opt.code) ||
+      Boolean(opt.blocks && opt.blocks.length > 0) ||
+      Boolean(optionImages[opt.letter]) ||
+      (opt.text ? opt.text.length > 42 || opt.text.includes('\n') : false)
+  );
 
   const selectedOption = session.answers[currentQuestion.id] ?? null;
   const isCheckedInPractice =
@@ -330,100 +399,131 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               </button>
             </div>
 
-            {/* Question Prompt & Visual Stimulus */}
+            {/* Question Prompt & Authentic PDF Visual Stimulus */}
             <div className="space-y-4">
               <p className="text-base sm:text-[17.5px] font-semibold text-slate-900 leading-[1.65] whitespace-pre-line">
                 {currentQuestion.prompt}
               </p>
-              {currentQuestion.visual && (
-                <QuestionVisualRenderer visual={currentQuestion.visual} />
-              )}
+              <QuestionFigureGallery
+                questionId={currentQuestion.id}
+                fallbackVisual={currentQuestion.visual}
+              />
             </div>
 
-            {/* Answer Options (Fitts's Law full-width interactive cards) */}
-            <div
-              role="radiogroup"
-              aria-label={`Các lựa chọn câu ${session.currentIndex + 1}`}
-              className="space-y-3"
-            >
-              {currentQuestion.options.map((opt) => {
-                const isSelected = selectedOption === opt.letter;
-                const isCorrectOpt = opt.letter === currentQuestion.correctAnswer;
+            {/* Tactile Interactive Answer Buttons */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="font-semibold text-slate-700">Chọn đáp án của bạn</span>
+                <span className="hidden sm:inline font-mono text-[11px] text-slate-400">
+                  Phím tắt: A–{currentQuestion.options[currentQuestion.options.length - 1]?.letter ?? 'D'} · ←/→ chuyển câu
+                </span>
+              </div>
 
-                let stateClasses =
-                  'border-slate-200/90 bg-white hover:border-blue-300 hover:bg-blue-50/25 text-slate-800';
-                if (isCheckedInPractice) {
-                  if (isCorrectOpt) {
-                    stateClasses = 'border-emerald-500 bg-emerald-50/85 text-emerald-950';
-                  } else if (isSelected && !isCorrectOpt) {
-                    stateClasses = 'border-red-400 bg-red-50/85 text-red-950';
-                  } else {
-                    stateClasses = 'border-slate-200/80 bg-slate-50/50 text-slate-500';
-                  }
-                } else if (isSelected) {
-                  stateClasses =
-                    'border-blue-600 bg-blue-50/75 text-blue-950 ring-2 ring-blue-600/20';
+              <div
+                role="radiogroup"
+                aria-label={`Các lựa chọn câu ${session.currentIndex + 1}`}
+                className={
+                  hasRichOptionContent
+                    ? 'grid grid-cols-1 gap-3'
+                    : 'grid grid-cols-1 sm:grid-cols-2 gap-3'
                 }
+              >
+                {currentQuestion.options.map((opt) => {
+                  const isSelected = selectedOption === opt.letter;
+                  const isCorrectOpt = opt.letter === currentQuestion.correctAnswer;
+                  const optionPdfImage = optionImages[opt.letter];
 
-                return (
-                  <button
-                    key={opt.letter}
-                    type="button"
-                    role="radio"
-                    aria-checked={isSelected}
-                    disabled={isCheckedInPractice}
-                    onClick={() => handleSelectOption(opt.letter)}
-                    className={`w-full min-h-[54px] text-left rounded-xl border p-4 transition-all duration-150 flex items-start gap-3.5 cursor-pointer disabled:cursor-default ${stateClasses}`}
-                  >
-                    <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold border transition-colors ${
-                        isCheckedInPractice && isCorrectOpt
-                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : isCheckedInPractice && isSelected && !isCorrectOpt
-                          ? 'border-red-600 bg-red-600 text-white'
-                          : isSelected
-                          ? 'border-blue-700 bg-blue-700 text-white'
-                          : 'border-slate-300 bg-slate-50 text-slate-700'
-                      }`}
+                  let stateClasses =
+                    'border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-slate-900 shadow-[0_2px_0_0_rgba(15,23,42,0.06)] active:translate-y-[1px] active:shadow-none';
+                  if (isCheckedInPractice) {
+                    if (isCorrectOpt) {
+                      stateClasses =
+                        'border-emerald-500 bg-emerald-50 text-emerald-950 shadow-[0_2px_0_0_rgba(16,185,129,0.2)]';
+                    } else if (isSelected && !isCorrectOpt) {
+                      stateClasses =
+                        'border-red-400 bg-red-50 text-red-950 shadow-[0_2px_0_0_rgba(239,68,68,0.18)]';
+                    } else {
+                      stateClasses =
+                        'border-slate-200/80 bg-slate-50/60 text-slate-500 shadow-none';
+                    }
+                  } else if (isSelected) {
+                    stateClasses =
+                      'border-blue-600 bg-blue-50/90 text-blue-950 ring-2 ring-blue-600/20 shadow-[0_2px_0_0_rgba(37,99,235,0.22)]';
+                  }
+
+                  return (
+                    <button
+                      key={opt.letter}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isCheckedInPractice}
+                      onClick={() => handleSelectOption(opt.letter)}
+                      className={`group w-full min-h-[58px] text-left rounded-xl border-2 px-4 py-3.5 transition-all duration-150 flex items-start gap-3.5 cursor-pointer disabled:cursor-default ${stateClasses}`}
                     >
-                      {opt.letter}
-                    </span>
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-sm font-extrabold border transition-colors ${
+                          isCheckedInPractice && isCorrectOpt
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : isCheckedInPractice && isSelected && !isCorrectOpt
+                            ? 'border-red-600 bg-red-600 text-white'
+                            : isSelected
+                            ? 'border-blue-700 bg-blue-700 text-white shadow-xs'
+                            : 'border-slate-300 bg-slate-100 text-slate-800 group-hover:border-blue-400 group-hover:bg-blue-600 group-hover:text-white'
+                        }`}
+                      >
+                        {opt.letter}
+                      </span>
 
-                    <div className="flex-1 min-w-0 space-y-2">
-                      {opt.text && (
-                        <span className="block text-sm sm:text-[15px] leading-relaxed pt-0.5 whitespace-pre-line">
-                          {opt.text}
+                      <div className="flex-1 min-w-0 space-y-2 pt-0.5">
+                        {opt.text && (
+                          <span className="block text-sm sm:text-[15px] font-semibold leading-snug whitespace-pre-line">
+                            {opt.text}
+                          </span>
+                        )}
+                        {optionPdfImage ? (
+                          <div className="rounded-lg border border-slate-200/90 bg-white p-2 inline-block max-w-full">
+                            <img
+                              src={optionPdfImage}
+                              alt={`Đáp án ${opt.letter}`}
+                              referrerPolicy="no-referrer"
+                              className="max-h-40 w-auto max-w-full object-contain rounded"
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            {opt.code && (
+                              <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
+                                <code>{opt.code}</code>
+                              </pre>
+                            )}
+                            {opt.blocks && (
+                              <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
+                                {opt.blocks.map((b, bIdx) => (
+                                  <BlockNodeView key={bIdx} node={b} />
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {isCheckedInPractice && isCorrectOpt && (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 shrink-0 pt-1">
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          Đúng
                         </span>
                       )}
-                      {opt.code && (
-                        <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
-                          <code>{opt.code}</code>
-                        </pre>
+                      {isCheckedInPractice && isSelected && !isCorrectOpt && (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 shrink-0 pt-1">
+                          <XCircle className="h-4 w-4" aria-hidden="true" />
+                          Sai
+                        </span>
                       )}
-                      {opt.blocks && (
-                        <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
-                          {opt.blocks.map((b, bIdx) => (
-                            <BlockNodeView key={bIdx} node={b} />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    {isCheckedInPractice && isCorrectOpt && (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 shrink-0 pt-1">
-                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                        Đúng
-                      </span>
-                    )}
-                    {isCheckedInPractice && isSelected && !isCorrectOpt && (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 shrink-0 pt-1">
-                        <XCircle className="h-4 w-4" aria-hidden="true" />
-                        Sai
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Practice Mode Instant Feedback & Chatbot Tutor Hook */}

@@ -40,6 +40,7 @@ import {
 } from '../utils/accountValidation';
 import { calculateStudyStreak, filterAttemptsBySubject } from '../utils/scoring';
 import { AVATAR_CATALOG, StudentAvatar } from './StudentAvatar';
+import { APP_VISUALS } from '../utils/visualAssets';
 
 interface ProfileViewProps {
   profile: StudentProfile;
@@ -281,18 +282,46 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </section>
 
       {/* My Classroom & Classmates Section */}
-      <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-bold text-blue-700">
-              <Users className="h-4 w-4" aria-hidden="true" />
-              Lớp học của tôi
+      <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl overflow-hidden">
+        <div className="relative h-32 sm:h-36 w-full bg-slate-900 overflow-hidden">
+          <img
+            src={APP_VISUALS.classroomHub.src}
+            alt={APP_VISUALS.classroomHub.alt}
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover object-center opacity-55"
+          />
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/70 to-slate-900/30"
+          />
+          <div className="absolute inset-0 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="space-y-1 text-white">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-200">
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                Lớp học của tôi
+              </div>
+              <h2 id="profile-classroom-heading" className="text-lg sm:text-xl font-extrabold text-white">
+                {myClass
+                  ? `${myClass.className} (${myClass.classCode})`
+                  : 'Chưa được gán vào lớp học'}
+              </h2>
             </div>
-            <h2 id="profile-classroom-heading" className="text-lg font-extrabold text-slate-900">
-              {myClass
-                ? `${myClass.className} (${myClass.classCode})`
-                : 'Chưa được gán vào lớp học'}
-            </h2>
+
+            {myClass && (
+              <button
+                type="button"
+                onClick={() => onSelectSubjectAndGo(myClass.subject)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/95 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-white transition-colors whitespace-nowrap shrink-0 self-start sm:self-end cursor-pointer shadow-xs"
+              >
+                Vào đề {SUBJECT_INFO[myClass.subject].label} của lớp
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="border-b border-slate-100 pb-4">
             {myClass ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600">
                 <span>
@@ -321,21 +350,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </p>
             )}
             {myClass?.description && (
-              <p className="text-xs text-slate-500 pt-0.5">{myClass.description}</p>
+              <p className="text-xs text-slate-500 pt-1">{myClass.description}</p>
             )}
           </div>
-
-          {myClass && (
-            <button
-              type="button"
-              onClick={() => onSelectSubjectAndGo(myClass.subject)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/75 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Vào đề {SUBJECT_INFO[myClass.subject].label} của lớp
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
 
         {myClass &&
           (myClassmates.length === 0 ? (
@@ -386,6 +403,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
             </div>
           ))}
+        </div>
       </section>
 
       {/* Avatar Picker & Editable Profile Details */}
@@ -632,37 +650,53 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               return (
                 <article
                   key={subj}
-                  className="rounded-2xl border border-slate-200/80 bg-slate-100/60 p-6 flex flex-col justify-between space-y-5"
+                  className="rounded-2xl border border-slate-200/80 bg-slate-100/60 overflow-hidden flex flex-col justify-between"
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-semibold text-slate-500">
-                        {renderCourseIcon(subj)}
-                        {info.shortTitle}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-mono font-semibold text-slate-500">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        Chưa mở khóa
-                      </span>
+                  <div>
+                    <div className="relative h-32 w-full bg-slate-200 overflow-hidden">
+                      <img
+                        src={APP_VISUALS.courses[subj].src}
+                        alt={APP_VISUALS.courses[subj].alt}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover grayscale opacity-60"
+                      />
+                      <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
+                        <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-white">
+                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                          Chưa mở khóa
+                        </span>
+                      </div>
                     </div>
 
-                    <div>
-                      <h3 className="text-lg font-bold text-slate-700">{info.title}</h3>
-                      <p className="text-sm text-slate-500 mt-1 leading-relaxed">
-                        Khóa học này chưa được gán cho tài khoản của bạn. Vui lòng liên hệ giáo viên nếu cần mở thêm khóa học.
-                      </p>
+                    <div className="p-5 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-500">
+                          {renderCourseIcon(subj)}
+                          {info.shortTitle}
+                        </span>
+                        <span className="font-mono text-slate-400">{info.gradeRange}</span>
+                      </div>
+
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-700">{info.title}</h3>
+                        <p className="text-sm text-slate-500 mt-1 leading-relaxed">
+                          Khóa học này chưa được gán cho tài khoản của bạn. Vui lòng liên hệ giáo viên nếu cần mở thêm khóa học.
+                        </p>
+                      </div>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled
-                    aria-disabled="true"
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
-                  >
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                    Chưa được cấp quyền
-                  </button>
+                  <div className="px-5 pb-5">
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
+                    >
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                      Chưa được cấp quyền
+                    </button>
+                  </div>
                 </article>
               );
             }
@@ -670,58 +704,71 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             return (
               <article
                 key={subj}
-                className={`surface-card rounded-2xl p-6 flex flex-col justify-between space-y-5 ${
+                className={`surface-card rounded-2xl overflow-hidden flex flex-col justify-between ${
                   isCurrent ? 'ring-2 ring-blue-600/20 border-blue-300' : ''
                 }`}
               >
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
-                      {renderCourseIcon(subj)}
-                      {info.shortTitle}
-                    </span>
-                    <span className="font-mono font-semibold text-emerald-700">
-                      Đang mở · {info.examCount} đề
-                    </span>
+                <div>
+                  <div className="relative h-32 w-full bg-slate-100 overflow-hidden border-b border-slate-100">
+                    <img
+                      src={APP_VISUALS.courses[subj].src}
+                      alt={APP_VISUALS.courses[subj].alt}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
                   </div>
 
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-900">
-                      {info.title} ({info.questionCount} câu)
-                    </h3>
-                    <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                      {info.subtitle}
-                    </p>
-                  </div>
-
-                  <div className="border-t border-slate-100 pt-3 grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <span className="text-slate-400 block">Tiến độ đề thi</span>
-                      <span className="font-mono font-bold text-slate-900 tabular-nums">
-                        {subjUniqueDone}/{subjExams.length || info.examCount} đề đã thử
+                  <div className="p-5 space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
+                        {renderCourseIcon(subj)}
+                        {info.shortTitle}
+                      </span>
+                      <span className="font-mono font-semibold text-emerald-700">
+                        Đang mở · {info.examCount} đề
                       </span>
                     </div>
+
                     <div>
-                      <span className="text-slate-400 block">Tổng lượt làm</span>
-                      <span className="font-mono font-bold text-slate-900 tabular-nums">
-                        {subjAttempts.length} lượt nộp
-                      </span>
+                      <h3 className="text-lg font-bold text-slate-900">
+                        {info.title} ({info.questionCount} câu)
+                      </h3>
+                      <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+                        {info.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="border-t border-slate-100 pt-3 grid grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <span className="text-slate-400 block">Tiến độ đề thi</span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {subjUniqueDone}/{subjExams.length || info.examCount} đề đã thử
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block">Tổng lượt làm</span>
+                        <span className="font-mono font-bold text-slate-900 tabular-nums">
+                          {subjAttempts.length} lượt nộp
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onSelectSubjectAndGo(subj)}
-                  className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    isCurrent
-                      ? 'bg-blue-700 text-white hover:bg-blue-800 shadow-xs'
-                      : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
-                  }`}
-                >
-                  Vào luyện {info.label}
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                <div className="px-5 pb-5">
+                  <button
+                    type="button"
+                    onClick={() => onSelectSubjectAndGo(subj)}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      isCurrent
+                        ? 'bg-blue-700 text-white hover:bg-blue-800 shadow-xs'
+                        : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                    }`}
+                  >
+                    Vào luyện {info.label}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </article>
             );
           })}

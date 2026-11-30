@@ -15,6 +15,7 @@ import {
   mergeAndRankLeaderboard,
 } from '../utils/scoring';
 import { StudentAvatar } from './StudentAvatar';
+import { APP_VISUALS } from '../utils/visualAssets';
 
 interface LeaderboardViewProps {
   exams: ExamPaper[];
@@ -67,31 +68,46 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            {isSingleCourseLocked
-              ? `Bảng xếp hạng HKICO — ${SUBJECT_INFO[lockedSubject].label}`
-              : 'Bảng xếp hạng HKICO (Scratch · Blockly · Python)'}
-          </h1>
-          <p className="text-sm text-slate-600 max-w-2xl">
-            {isSingleCourseLocked
-              ? `Theo dõi thứ hạng thí sinh đang thi môn ${SUBJECT_INFO[lockedSubject].label} tại ứng dụng theo tỷ lệ điểm và tốc độ hoàn thành.`
-              : 'Theo dõi thứ hạng thí sinh đang thi tại ứng dụng theo từng môn học hoặc đối chiếu cùng bảng điểm tham khảo theo tỷ lệ điểm và tốc độ hoàn thành.'}
-          </p>
-        </div>
+      <header className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-900 shadow-sm">
+        <img
+          src={APP_VISUALS.olympiadAwards.src}
+          alt={APP_VISUALS.olympiadAwards.alt}
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-50"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-900/82 to-slate-900/40"
+        />
+        <div className="relative p-6 sm:p-8 flex flex-col md:flex-row md:items-end justify-between gap-5">
+          <div className="space-y-2 max-w-2xl">
+            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">
+              Vinh danh thành tích Olympic Tin học Quốc tế
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight text-balance">
+              {isSingleCourseLocked
+                ? `Bảng xếp hạng HKICO — ${SUBJECT_INFO[lockedSubject].label}`
+                : 'Bảng xếp hạng HKICO (Scratch · Blockly · Python)'}
+            </h1>
+            <p className="text-sm text-slate-200 leading-relaxed">
+              {isSingleCourseLocked
+                ? `Theo dõi thứ hạng thí sinh đang thi môn ${SUBJECT_INFO[lockedSubject].label} tại ứng dụng theo tỷ lệ điểm và tốc độ hoàn thành.`
+                : 'Theo dõi thứ hạng thí sinh đang thi tại ứng dụng theo từng môn học hoặc đối chiếu cùng bảng điểm tham khảo theo tỷ lệ điểm và tốc độ hoàn thành.'}
+            </p>
+          </div>
 
-        <button
-          type="button"
-          onClick={onOpenProfile}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors self-start cursor-pointer shadow-2xs"
-        >
-          <StudentAvatar avatarId={profile.avatarId} size="xs" />
-          <UserCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
-          <span>
-            {profile.name} · {profile.grade}
-          </span>
-        </button>
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/95 px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-white transition-colors self-start md:self-auto cursor-pointer shadow-xs shrink-0"
+          >
+            <StudentAvatar avatarId={profile.avatarId} size="xs" />
+            <UserCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
+            <span>
+              {profile.name} · {profile.grade}
+            </span>
+          </button>
+        </div>
       </header>
 
       {/* Current User Highlight Banner */}

@@ -13,6 +13,7 @@ import {
   sanitizeContextString,
   SerializedQuestionContext,
 } from './src/utils/chatGuardrails';
+import { generateLocalTutorReply } from './src/utils/localTutorEngine';
 
 dotenv.config();
 
@@ -247,6 +248,7 @@ function sanitizeIncomingPayload(body: unknown): {
   isAdmin: boolean;
   systemInstruction: string;
   hasQuestionTutorContext: boolean;
+  studentContext: StudentChatContext;
 } {
   const obj = (body ?? {}) as {
     messages?: IncomingChatTurn[];
@@ -280,6 +282,11 @@ function sanitizeIncomingPayload(body: unknown): {
     isAdmin: Boolean(ctx.isAdmin),
     systemInstruction: `${SYSTEM_INSTRUCTION}${contextSummary}`,
     hasQuestionTutorContext: Boolean(ctx.questionContext?.prompt),
+    studentContext: {
+      ...ctx,
+      allowedSubjects,
+      isAdmin: Boolean(ctx.isAdmin),
+    },
   };
 }
 
@@ -417,6 +424,7 @@ async function startServer() {
       isAdmin,
       systemInstruction,
       hasQuestionTutorContext,
+      studentContext,
     } = sanitizeIncomingPayload(req.body);
 
     if (messages.length === 0) {
@@ -435,10 +443,15 @@ async function startServer() {
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
-      res.status(503).json({
-        error: `Trợ lý tự động tạm thời chưa sẵn sàng. Bạn vui lòng nhắn trực tiếp trong mục Liên hệ Admin hoặc gửi email về ${ADMIN_EMAIL}.`,
+      const localRes = generateLocalTutorReply({
+        userMessage: latestUserText,
+        studentContext,
+      });
+      res.json({
+        reply: localRes.reply,
+        mode: 'builtin_tutor',
       });
       return;
     }
@@ -487,6 +500,7 @@ async function startServer() {
       isAdmin,
       systemInstruction,
       hasQuestionTutorContext,
+      studentContext,
     } = sanitizeIncomingPayload(req.body);
 
     if (messages.length === 0) {
@@ -530,11 +544,14 @@ async function startServer() {
       return;
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
-      writeEvent({
-        error: `Trợ lý tự động tạm thời chưa sẵn sàng. Bạn vui lòng nhắn trực tiếp trong mục Liên hệ Admin hoặc gửi email về ${ADMIN_EMAIL}.`,
+      const localRes = generateLocalTutorReply({
+        userMessage: latestUserText,
+        studentContext,
       });
+      writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });
+      writeEvent({ done: true, mode: 'builtin_tutor' });
       res.end();
       return;
     }

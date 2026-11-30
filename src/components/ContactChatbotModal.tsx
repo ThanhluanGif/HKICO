@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import {
   ChatbotQuestionContext,
+  ChatbotRuntimeMode,
   sendSupportMessageToCloud,
   streamSupportChatbot,
 } from '../services/accountService';
@@ -243,6 +244,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   const [chatError, setChatError] = useState<string | null>(null);
   const [resetNotice, setResetNotice] = useState(false);
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
+  const [chatbotMode, setChatbotMode] = useState<ChatbotRuntimeMode | null>(null);
   const [activeQuestionContext, setActiveQuestionContext] =
     useState<ChatbotQuestionContext | null>(null);
 
@@ -377,6 +379,9 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             recentExamSummary: studyStats?.recentExamSummary,
             questionContext: effectiveQuestionCtx,
             isSignedIn,
+          },
+          onModeDetected: (mode) => {
+            setChatbotMode(mode);
           },
           onChunk: (accumulatedText) => {
             setChatTurns((prev) =>
@@ -622,8 +627,10 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   {isSignedIn
                     ? `${SUBJECT_INFO[activeSubject].shortTitle}${
                         myClass ? ` · Lớp ${myClass.classCode} (GV ${myClass.teacherName})` : ''
-                      }`
-                    : `Kết nối trực tiếp tới Admin (${BOOTSTRAPPED_ADMIN_EMAIL})`}
+                      }${chatbotMode === 'builtin_tutor' ? ' · Gia sư HKICO tích hợp' : ''}`
+                    : `Kết nối trực tiếp tới Admin (${BOOTSTRAPPED_ADMIN_EMAIL})${
+                        chatbotMode === 'builtin_tutor' ? ' · Gia sư HKICO tích hợp' : ''
+                      }`}
                 </p>
               </div>
             </div>
