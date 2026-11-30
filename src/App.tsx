@@ -950,6 +950,23 @@ export default function App() {
       ? 'admin'
       : 'dashboard';
 
+  const resolvedViewKey =
+    view === 'exam' && activeSession && activeScoringConfig
+      ? `exam-${activeSession.examId}-${activeSession.startedAt}`
+      : view === 'result' && inspectedAttempt
+      ? `result-${inspectedAttempt.id}`
+      : view === 'history'
+      ? 'history'
+      : view === 'leaderboard'
+      ? 'leaderboard'
+      : view === 'reminders'
+      ? 'reminders'
+      : view === 'profile'
+      ? 'profile'
+      : view === 'admin' && isAdmin && accountDoc
+      ? 'admin'
+      : 'dashboard';
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-slate-900">
       <TopNav
@@ -965,6 +982,7 @@ export default function App() {
       />
 
       <main className="flex-1">
+        <div key={resolvedViewKey} className="animate-view-fade-in">
         {view === 'exam' && activeSession && activeScoringConfig && (
           <ExamWorkspace
             session={activeSession}
@@ -1102,6 +1120,7 @@ export default function App() {
             onOpenProfile={() => handleSelectTab('profile')}
           />
         )}
+        </div>
       </main>
 
       {view !== 'exam' && (
