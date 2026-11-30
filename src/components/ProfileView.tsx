@@ -39,6 +39,8 @@ import {
   validatePhone,
 } from '../utils/accountValidation';
 import { calculateStudyStreak, filterAttemptsBySubject } from '../utils/scoring';
+import { AchievementSummary } from '../utils/achievements';
+import { AchievementProfileSection } from './AchievementShowcase';
 import { AVATAR_CATALOG, StudentAvatar } from './StudentAvatar';
 import { APP_VISUALS } from '../utils/visualAssets';
 
@@ -51,10 +53,12 @@ interface ProfileViewProps {
   allowedSubjects: CourseSubject[];
   myClass: ClassGroup | null;
   myClassmates: ClassMember[];
+  achievementSummary: AchievementSummary;
   onUpdateProfile: (next: StudentProfile) => void;
   onSelectSubjectAndGo: (subject: CourseSubject) => void;
   onGoToExams: () => void;
   onOpenHistory: () => void;
+  onOpenLeaderboard: () => void;
   onOpenChatbot: (initialTab?: 'chat' | 'message') => void;
 }
 
@@ -67,10 +71,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   allowedSubjects,
   myClass,
   myClassmates,
+  achievementSummary,
   onUpdateProfile,
   onSelectSubjectAndGo,
   onGoToExams,
   onOpenHistory,
+  onOpenLeaderboard,
   onOpenChatbot,
 }) => {
   const isAdmin = profile.role === 'admin';
@@ -195,6 +201,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <p className="text-sm text-slate-600">
                 Mục tiêu hiện tại:{' '}
                 <strong className="text-slate-900">{profile.targetAward}</strong>
+                <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
+                <span className="font-mono text-xs font-bold text-blue-700 tabular-nums">
+                  {achievementSummary.unlockedCount}/{achievementSummary.totalCount} huy hiệu số
+                </span>
               </p>
             </div>
           </div>
@@ -280,6 +290,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Achievement & Digital Badges Cabinet */}
+      <AchievementProfileSection
+        summary={achievementSummary}
+        onGoToExams={onGoToExams}
+        onOpenLeaderboard={onOpenLeaderboard}
+      />
 
       {/* My Classroom & Classmates Section */}
       <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl overflow-hidden">

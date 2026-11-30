@@ -13,6 +13,10 @@ import {
   sanitizeContextString,
   SerializedQuestionContext,
 } from './src/utils/chatGuardrails';
+import {
+  buildTrainedQuestionSystemBrief,
+  resolveQuestionQueryFromKnowledgeBase,
+} from './src/utils/chatbotKnowledge';
 import { generateLocalTutorReply } from './src/utils/localTutorEngine';
 
 dotenv.config();
@@ -43,6 +47,8 @@ interface StudentChatContext {
   weakTopics?: string[];
   recentExamSummary?: string;
   questionContext?: SerializedQuestionContext | null;
+  completedQuestionIds?: string[];
+  completedAnswersMap?: Record<string, string>;
   isSignedIn?: boolean;
 }
 
@@ -86,7 +92,8 @@ QUY TẮC BẢO MẬT & PHẠM VI BẮT BUỘC (KHÔNG BAO GIỜ ĐƯỢC VI PH�
 2. TUYỆT ĐỐI KHÔNG cung cấp đường dẫn tải file PDF, không gửi tệp tài liệu gốc/tài liệu nội bộ, không xuất/liệt kê toàn bộ ngân hàng đề thi hay bảng đáp án hàng loạt. Chỉ giải thích từng câu hỏi cụ thể mà học sinh đang học hoặc vừa làm sai.
 3. TUYỆT ĐỐI KHÔNG hỗ trợ gian lận thi cử, hack điểm, dừng đồng hồ thi thử, vượt khóa lớp/khóa môn, hoặc cung cấp thông tin cá nhân/mật khẩu của tài khoản khác; không trả lời nội dung bị cấm, độc hại, không phù hợp lứa tuổi học sinh.
 4. Nếu tài khoản học sinh chỉ được gán 1 môn học duy nhất (xem mục Ngữ cảnh học sinh), CHỈ hỗ trợ kiến thức và câu hỏi của đúng môn học đó; từ chối lịch sự nếu học sinh hỏi xem đề/tài liệu của môn chưa được phân bổ.
-5. Nếu người dùng hỏi về những mục bị hạn chế ở trên, hãy từ chối ngắn gọn, lịch sự bằng tiếng Việt và mời họ quay lại hỏi bài học hoặc liên hệ Thầy/Cô.
+5. QUY TẮC HỌC TẬP TRUNG THỰC BẮT BUỘC: Bạn đã được huấn luyện toàn bộ 528 câu hỏi HKICO, nhưng TUYỆT ĐỐI KHÔNG trả lời, giải hộ, chọn giúp hay gợi ý lộ đáp án cho BẤT KỲ câu hỏi HKICO nào mà học sinh CHƯA LÀM hoặc đã bỏ trống chưa chọn đáp án. Chỉ giải thích chi tiết các câu hỏi đã được xác minh là học sinh đã làm xong (có trong mục KIẾN THỨC HUẤN LUYỆN CHÍNH THỨC hoặc ngữ cảnh câu hỏi đã hoàn thành).
+6. Nếu người dùng hỏi về những mục bị hạn chế ở trên, hãy từ chối ngắn gọn, lịch sự bằng tiếng Việt và mời họ tự làm bài rồi quay lại hỏi hoặc liên hệ Thầy/Cô.
 
 KIẾN THỨC CHUẨN VỀ NỀN TẢNG HKICO ARENA (CHỈ CHIA SẺ PHẦN NGƯỜI DÙNG ĐƯỢC PHÉP BIẾT):
 1. Đăng nhập, Tài khoản & Lớp học:
@@ -273,20 +280,55 @@ function sanitizeIncomingPayload(body: unknown): {
     [...cleanedMessages].reverse().find((m) => m.role === 'user')?.parts[0]?.text ?? '';
 
   const ctx = obj.studentContext ?? {};
+  const isSignedIn = Boolean(ctx.isSignedIn);
+  const isAdmin = Boolean(ctx.isAdmin);
   const allowedSubjects = normalizeAllowedSubjects(ctx.allowedSubjects, ctx.activeSubject);
-  const contextSummary = buildDynamicContextSummary(ctx);
+
+  // Sanitize completedQuestionIds & completedAnswersMap (always empty when signed out)
+  const completedQuestionIds: string[] =
+    isSignedIn && Array.isArray(ctx.completedQuestionIds)
+      ? Array.from(
+          new Set(
+            ctx.completedQuestionIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim().slice(0, 32))
+              .filter(Boolean)
+          )
+        ).slice(0, 600)
+      : [];
+
+  const completedAnswersMap: Record<string, string> = {};
+  if (isSignedIn && ctx.completedAnswersMap && typeof ctx.completedAnswersMap === 'object') {
+    let entriesCount = 0;
+    for (const [qId, opt] of Object.entries(ctx.completedAnswersMap)) {
+      if (entriesCount >= 600) break;
+      if (typeof opt !== 'string') continue;
+      const upper = opt.trim().toUpperCase();
+      if (upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D' || upper === 'E') {
+        completedAnswersMap[qId.trim().slice(0, 32)] = upper;
+        entriesCount += 1;
+      }
+    }
+  }
+
+  const sanitizedStudentContext: StudentChatContext = {
+    ...ctx,
+    isSignedIn,
+    isAdmin,
+    allowedSubjects,
+    completedQuestionIds,
+    completedAnswersMap,
+  };
+
+  const contextSummary = buildDynamicContextSummary(sanitizedStudentContext);
   return {
     messages: cleanedMessages,
     latestUserText,
     allowedSubjects,
-    isAdmin: Boolean(ctx.isAdmin),
+    isAdmin,
     systemInstruction: `${SYSTEM_INSTRUCTION}${contextSummary}`,
     hasQuestionTutorContext: Boolean(ctx.questionContext?.prompt),
-    studentContext: {
-      ...ctx,
-      allowedSubjects,
-      isAdmin: Boolean(ctx.isAdmin),
-    },
+    studentContext: sanitizedStudentContext,
   };
 }
 
@@ -443,11 +485,53 @@ async function startServer() {
       return;
     }
 
+    // Deterministic Layer 2 trained HKICO 528-question gate (strictly locks unattempted questions)
+    const knowledgeHit = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: latestUserText,
+      activeSubject: studentContext.activeSubject,
+      allowedSubjects,
+      isAdmin,
+      isSignedIn: studentContext.isSignedIn,
+      completedQuestionIds: studentContext.completedQuestionIds,
+      completedAnswersMap: studentContext.completedAnswersMap,
+      explicitQuestionContext: studentContext.questionContext,
+    });
+
+    if (
+      knowledgeHit.status === 'unauthorized_course' ||
+      knowledgeHit.status === 'unattempted_locked'
+    ) {
+      res.json({
+        reply: sanitizeAssistantOutput(knowledgeHit.refusalVi),
+        blockedCategory: knowledgeHit.status,
+      });
+      return;
+    }
+    if (knowledgeHit.status === 'ambiguous_exam') {
+      res.json({ reply: sanitizeAssistantOutput(knowledgeHit.promptVi) });
+      return;
+    }
+    if (knowledgeHit.status === 'out_of_range') {
+      res.json({ reply: sanitizeAssistantOutput(knowledgeHit.messageVi) });
+      return;
+    }
+
+    const effectiveSystemInstruction =
+      knowledgeHit.status === 'matched_completed'
+        ? `${systemInstruction}${buildTrainedQuestionSystemBrief(knowledgeHit)}`
+        : systemInstruction;
+    const effectiveHasQuestionTutorContext =
+      hasQuestionTutorContext || knowledgeHit.status === 'matched_completed';
+    const effectiveStudentContext: StudentChatContext =
+      knowledgeHit.status === 'matched_completed'
+        ? { ...studentContext, questionContext: knowledgeHit.questionContext }
+        : studentContext;
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       const localRes = generateLocalTutorReply({
         userMessage: latestUserText,
-        studentContext,
+        studentContext: effectiveStudentContext,
       });
       res.json({
         reply: localRes.reply,
@@ -465,8 +549,8 @@ async function startServer() {
       const replyText = await generateWithModelFallback({
         ai,
         messages,
-        systemInstruction,
-        hasQuestionTutorContext,
+        systemInstruction: effectiveSystemInstruction,
+        hasQuestionTutorContext: effectiveHasQuestionTutorContext,
       });
 
       if (!replyText) {
@@ -544,11 +628,56 @@ async function startServer() {
       return;
     }
 
+    // Deterministic Layer 2 trained HKICO 528-question gate (strictly locks unattempted questions)
+    const knowledgeHit = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: latestUserText,
+      activeSubject: studentContext.activeSubject,
+      allowedSubjects,
+      isAdmin,
+      isSignedIn: studentContext.isSignedIn,
+      completedQuestionIds: studentContext.completedQuestionIds,
+      completedAnswersMap: studentContext.completedAnswersMap,
+      explicitQuestionContext: studentContext.questionContext,
+    });
+
+    if (
+      knowledgeHit.status === 'unauthorized_course' ||
+      knowledgeHit.status === 'unattempted_locked'
+    ) {
+      writeEvent({ chunk: sanitizeAssistantOutput(knowledgeHit.refusalVi) });
+      writeEvent({ done: true });
+      res.end();
+      return;
+    }
+    if (knowledgeHit.status === 'ambiguous_exam') {
+      writeEvent({ chunk: sanitizeAssistantOutput(knowledgeHit.promptVi) });
+      writeEvent({ done: true });
+      res.end();
+      return;
+    }
+    if (knowledgeHit.status === 'out_of_range') {
+      writeEvent({ chunk: sanitizeAssistantOutput(knowledgeHit.messageVi) });
+      writeEvent({ done: true });
+      res.end();
+      return;
+    }
+
+    const effectiveSystemInstruction =
+      knowledgeHit.status === 'matched_completed'
+        ? `${systemInstruction}${buildTrainedQuestionSystemBrief(knowledgeHit)}`
+        : systemInstruction;
+    const effectiveHasQuestionTutorContext =
+      hasQuestionTutorContext || knowledgeHit.status === 'matched_completed';
+    const effectiveStudentContext: StudentChatContext =
+      knowledgeHit.status === 'matched_completed'
+        ? { ...studentContext, questionContext: knowledgeHit.questionContext }
+        : studentContext;
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       const localRes = generateLocalTutorReply({
         userMessage: latestUserText,
-        studentContext,
+        studentContext: effectiveStudentContext,
       });
       writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });
       writeEvent({ done: true, mode: 'builtin_tutor' });
@@ -582,8 +711,8 @@ async function startServer() {
           contents: messages,
           config: buildGenerateConfig({
             model,
-            systemInstruction,
-            hasQuestionTutorContext,
+            systemInstruction: effectiveSystemInstruction,
+            hasQuestionTutorContext: effectiveHasQuestionTutorContext,
             abortSignal: streamAbort.signal,
           }),
         });
@@ -640,8 +769,8 @@ async function startServer() {
       const replyText = await generateWithModelFallback({
         ai,
         messages,
-        systemInstruction,
-        hasQuestionTutorContext,
+        systemInstruction: effectiveSystemInstruction,
+        hasQuestionTutorContext: effectiveHasQuestionTutorContext,
       });
       if (!replyText) {
         writeEvent({

@@ -29,7 +29,7 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     subtitle: 'Tư duy khối lệnh trực quan, tọa độ sân khấu, nhân vật & clone',
     description:
       'Bộ 9 đề thi HKICO môn Scratch (176 câu hỏi) dành cho học sinh Tiểu học khối 2, 3, 4 với sơ đồ sân khấu, bút vẽ Pen và khối lệnh Scratch 3.0 trực quan.',
-    pdfUrl: '/assets/aistudio/Tai-lieu-on-tap-Scratch__1__4_d88484fa.pdf',
+    pdfUrl: '/assets/study-docs/hkico-scratch-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Scratch (PDF)',
     examCount: 9,
     questionCount: 176,
@@ -44,7 +44,7 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     subtitle: 'Khối lệnh tư duy thuật toán, biến, danh sách, hàm & XML',
     description:
       'Bộ 9 đề thi HKICO môn Blockly (176 câu hỏi) dành cho học sinh khối 5, 6, 7 bám sát cấu trúc Vòng loại và Vòng Chung kết Quốc gia.',
-    pdfUrl: '/assets/aistudio/Tai-lieu-on-tap-Blockly_5_027fa98a.pdf',
+    pdfUrl: '/assets/study-docs/hkico-blockly-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Blockly (PDF)',
     examCount: 9,
     questionCount: 176,
@@ -59,7 +59,7 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     subtitle: 'Ngôn ngữ Python, cấu trúc dữ liệu, hàm, đệ quy & lập trình OOP',
     description:
       'Bộ 9 đề thi HKICO môn Python (176 câu hỏi) dành cho học sinh THCS & THPT khối 8–12, phân tích code từng dòng và bẫy lỗi thường gặp.',
-    pdfUrl: '/assets/aistudio/Tai-lieu-on-tap-Python__1__6_554bda3e.pdf',
+    pdfUrl: '/assets/study-docs/hkico-python-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Python (PDF)',
     examCount: 9,
     questionCount: 176,

@@ -23,6 +23,7 @@ import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { AppTab, TopNav } from './components/TopNav';
 import { APP_VISUALS } from './utils/visualAssets';
+import { buildCompletedQuestionLookup } from './utils/chatbotKnowledge';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
 import {
   DEFAULT_PROFILE,
@@ -76,6 +77,7 @@ import {
   normalizeSubject,
   resolveCurrentGrade,
 } from './utils/accountValidation';
+import { evaluateStudentAchievements } from './utils/achievements';
 import { buildQuestionContextPayload } from './utils/chatGuardrails';
 import {
   analyzeTopicPerformance,
@@ -423,6 +425,18 @@ export default function App() {
     [reminderSettings, attempts, nowTick]
   );
 
+  const achievementSummary = useMemo(
+    () =>
+      evaluateStudentAchievements({
+        attempts,
+        exams: allowedExams,
+        leaderboardEntries: leaderboardSeedEntries,
+        allowedSubjects,
+        selectedSubject: effectiveSubject,
+      }),
+    [attempts, allowedExams, leaderboardSeedEntries, allowedSubjects, effectiveSubject]
+  );
+
   // Trigger native browser notification at most once per day when due
   useEffect(() => {
     if (
@@ -625,6 +639,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const handleOpenAchievements = useCallback(() => {
+    setView('profile');
+    window.setTimeout(() => {
+      const target = document.getElementById('profile-achievements-section');
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 80);
+  }, []);
+
   const handleStartExam = useCallback(
     (examId: number, mode: ExamMode) => {
       const targetExam = getExamById(examId);
@@ -821,6 +847,11 @@ export default function App() {
     [studentSupportMessages]
   );
 
+  const completedQuestionLookup = useMemo(
+    () => buildCompletedQuestionLookup(attempts, activeSession),
+    [attempts, activeSession]
+  );
+
   const handleOpenChatbot = useCallback((initialTab: ChatbotInitialTab = 'chat') => {
     setChatbotTab(initialTab);
     setChatbotOpen(true);
@@ -840,6 +871,25 @@ export default function App() {
       const qSubject = exam?.subject ?? effectiveSubject;
       const examTitle = exam?.title ?? inspectedAttempt?.examTitle ?? 'Đề luyện HKICO';
       const topicLabel = getTopicLabelForSubject(question.topic, qSubject);
+
+      const isCompletedQuestion =
+        isAdmin || completedQuestionLookup.completedQuestionIds.includes(question.id);
+
+      if (!isCompletedQuestion) {
+        setPendingQuestionSeed({
+          id: `q_locked_${question.id}_${Date.now()}`,
+          userPrompt: `Thầy/trợ lý giải thích giúp em Câu ${question.number} (${examTitle}) ạ.`,
+          questionContext: {
+            questionId: question.id,
+            examTitle,
+            subject: qSubject,
+            questionNumber: question.number,
+          },
+        });
+        setChatbotTab('chat');
+        setChatbotOpen(true);
+        return;
+      }
 
       let userPrompt: string;
       if (askMode === 'similar_example') {
@@ -868,7 +918,7 @@ export default function App() {
       setChatbotTab('chat');
       setChatbotOpen(true);
     },
-    [inspectedAttempt, effectiveSubject]
+    [inspectedAttempt, effectiveSubject, isAdmin, completedQuestionLookup.completedQuestionIds]
   );
 
   const handleAskChatbotAboutExamMistakes = useCallback(
@@ -1072,6 +1122,7 @@ export default function App() {
             allowedSubjects={allowedSubjects}
             myClass={myClass}
             myClassmates={myClassmates}
+            achievementSummary={achievementSummary}
             onUpdateProfile={handleUpdateProfile}
             onSelectSubjectAndGo={(subj) => {
               if (!isSubjectAllowed(subj, allowedSubjects)) return;
@@ -1080,6 +1131,7 @@ export default function App() {
             }}
             onGoToExams={() => handleSelectTab('dashboard')}
             onOpenHistory={() => handleSelectTab('history')}
+            onOpenLeaderboard={() => handleSelectTab('leaderboard')}
             onOpenChatbot={handleOpenChatbot}
           />
         )}
@@ -1118,6 +1170,9 @@ export default function App() {
             onOpenHistory={() => setView('history')}
             onOpenReminders={() => setView('reminders')}
             onOpenProfile={() => handleSelectTab('profile')}
+            onOpenLeaderboard={() => handleSelectTab('leaderboard')}
+            onOpenAchievements={handleOpenAchievements}
+            achievementSummary={achievementSummary}
           />
         )}
         </div>
@@ -1197,6 +1252,8 @@ export default function App() {
         allowedSubjects={allowedSubjects}
         myClass={myClass}
         studyStats={chatbotStudyStats}
+        completedQuestionIds={completedQuestionLookup.completedQuestionIds}
+        completedAnswersMap={completedQuestionLookup.completedAnswersMap}
         pendingQuestionSeed={pendingQuestionSeed}
         onClearPendingQuestionSeed={() => setPendingQuestionSeed(null)}
         studentMessages={studentSupportMessages}

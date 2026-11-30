@@ -7,6 +7,7 @@ import {
   SerializedQuestionContext,
   stripVietnameseDiacritics,
 } from './chatGuardrails';
+import { resolveQuestionQueryFromKnowledgeBase } from './chatbotKnowledge';
 
 export interface LocalTutorStudentContext {
   name?: string;
@@ -24,6 +25,8 @@ export interface LocalTutorStudentContext {
   weakTopics?: string[];
   recentExamSummary?: string;
   questionContext?: SerializedQuestionContext | null;
+  completedQuestionIds?: string[];
+  completedAnswersMap?: Record<string, string>;
   isSignedIn?: boolean;
 }
 
@@ -177,7 +180,8 @@ function buildSimilarPracticeExample(
 function buildQuestionReviewReply(
   queryNorm: string,
   q: SerializedQuestionContext,
-  fallbackSubject: CourseSubject
+  fallbackSubject: CourseSubject,
+  isTeacherBypass = false
 ): string {
   const subject = q.subject ?? fallbackSubject;
   const qLabel = q.questionNumber ? `Câu ${q.questionNumber}` : 'câu hỏi này';
@@ -227,7 +231,14 @@ function buildQuestionReviewReply(
 
   const lines: string[] = [];
 
-  if (selected && correct && selected !== correct) {
+  if (isTeacherBypass && correct) {
+    lines.push(
+      `[Chế độ Giáo viên] Giải thích chuẩn cho **${qLabel}${examLabel}** (chuyên đề **${topicLabel}**) — Đáp án đúng là **${correct}**:`
+    );
+    if (correctLine) {
+      lines.push('', `• **Đáp án chuẩn:** ${correctLine}`);
+    }
+  } else if (selected && correct && selected !== correct) {
     lines.push(
       `Ở **${qLabel}${examLabel}**, em chọn **${selected}** nhưng đáp án chuẩn HKICO là **${correct}**. Mình cùng gỡ từng bước để em hiểu rõ vì sao nhé:`
     );
@@ -240,14 +251,14 @@ function buildQuestionReviewReply(
     }
   } else if (!selected && correct) {
     lines.push(
-      `Ở **${qLabel}${examLabel}** (em đang bỏ trống), đáp án chuẩn là **${correct}**. Dưới đây là hướng dẫn giải từng bước:`
+      `Ở **${qLabel}${examLabel}** (chuyên đề **${topicLabel}**), đáp án chuẩn HKICO là **${correct}**. Dưới đây là phân tích từng bước:`
     );
     if (correctLine) {
       lines.push('', `• **Đáp án chuẩn:** ${correctLine}`);
     }
   } else if (correct) {
     lines.push(
-      `Tuyệt vời! Ở **${qLabel}${examLabel}**, đáp án **${correct}** là hoàn toàn chính xác. Mình phân tích sâu hơn để em nhớ chắc kiến thức chuyên đề **${topicLabel}**:`
+      `Tuyệt vời! Ở **${qLabel}${examLabel}**, em đã chọn đúng đáp án **${correct}**. Mình phân tích sâu hơn để em nhớ chắc kiến thức chuyên đề **${topicLabel}**:`
     );
     if (correctLine) {
       lines.push('', `• **Đáp án đúng:** ${correctLine}`);
@@ -297,13 +308,71 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
   const queryNorm = normalizeQuery(input.userMessage);
   const qCtx = ctx.questionContext;
 
-  // 2. Active question context review ("Vì sao em sai?", "Giảng từng bước", "Ví dụ tương tự")
+  // 2. Trained 528-question HKICO knowledge lookup + strict unattempted-question lock
+  const knowledgeHit = resolveQuestionQueryFromKnowledgeBase({
+    userMessage: input.userMessage,
+    activeSubject,
+    allowedSubjects: ctx.allowedSubjects,
+    isAdmin: Boolean(ctx.isAdmin),
+    isSignedIn: ctx.isSignedIn,
+    completedQuestionIds: ctx.completedQuestionIds,
+    completedAnswersMap: ctx.completedAnswersMap,
+    explicitQuestionContext: qCtx,
+  });
+
+  if (
+    knowledgeHit.status === 'unauthorized_course' ||
+    knowledgeHit.status === 'unattempted_locked'
+  ) {
+    return {
+      reply: sanitizeAssistantOutput(knowledgeHit.refusalVi),
+      blocked: true,
+      source: 'guardrail',
+    };
+  }
+
+  if (knowledgeHit.status === 'ambiguous_exam') {
+    return {
+      reply: sanitizeAssistantOutput(knowledgeHit.promptVi),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  if (knowledgeHit.status === 'out_of_range') {
+    return {
+      reply: sanitizeAssistantOutput(knowledgeHit.messageVi),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  if (knowledgeHit.status === 'matched_completed') {
+    const reply = buildQuestionReviewReply(
+      queryNorm,
+      knowledgeHit.questionContext,
+      activeSubject,
+      knowledgeHit.isTeacherBypass
+    );
+    return {
+      reply: sanitizeAssistantOutput(reply),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  // Fallback for synthetic inline questionContext not in the official bank (only if already answered)
   const asksAccountOrResetOutsideQ =
     /\b(reset\s*mat\s*khau|quen\s*mat\s*khau|ma\s*hoc\s*sinh|dang\s*nhap|xep\s*lop|tinh\s*diem|huy\s*chuong)\b/.test(
       queryNorm
     );
 
-  if (qCtx && (qCtx.prompt || qCtx.explanationVi) && !asksAccountOrResetOutsideQ) {
+  if (
+    qCtx &&
+    (qCtx.prompt || qCtx.explanationVi) &&
+    (Boolean(ctx.isAdmin) || Boolean(qCtx.selectedOption)) &&
+    !asksAccountOrResetOutsideQ
+  ) {
     const reply = buildQuestionReviewReply(queryNorm, qCtx, activeSubject);
     return {
       reply: sanitizeAssistantOutput(reply),
@@ -314,7 +383,7 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
 
   // 3. Reset / refresh features & password recovery
   if (
-    /\b(reset|lam\s*moi|quen\s*mat\s*khau|mat\s*khau|doi\s*mat\s*khau|lam\s*lai\s*bai|huy\s*bai)\b/.test(
+    /\b(reset|lam\s*moi|quen\s*mat\s*khau|mat\s*khau|doi\s*mat\s*khau|lam\s*lai\s*(bai|de)|huy\s*bai)\b/.test(
       queryNorm
     )
   ) {
@@ -464,7 +533,7 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
   const reply = [
     `Mình đã nhận câu hỏi của em về **${subjectMeta.title}**! Để mình giải thích sát nhất với bài em đang gặp khó khăn:`,
     '',
-    '• Nếu em đang vướng **một câu hỏi cụ thể trong đề**, hãy bấm nút **“Hỏi Chatbot: Vì sao em sai?”** hoặc **“Giảng từng bước”** ngay dưới câu hỏi đó — mình sẽ đọc đúng đề bài, so sánh phương án em chọn với đáp án chuẩn và chỉ ra lỗi nhầm ngay lập tức.',
+    '• Nếu em muốn hỏi **một câu cụ thể mà em đã làm xong**, em chỉ cần nhắn theo dạng **“Giải thích Câu 5 Đề số 1”** hoặc bấm **“Hỏi Chatbot: Vì sao em sai?”** ngay dưới câu hỏi đó — mình đã học toàn bộ câu hỏi trong hệ thống để phân tích từng bước và chỉ ra lỗi nhầm ngay lập tức (lưu ý: mình sẽ không trả lời các câu hỏi em chưa làm).',
     '',
     `**Ghi nhớ nhanh hay gặp trong đề ${subjectMeta.label}:**`,
     ...conceptHints[activeSubject],

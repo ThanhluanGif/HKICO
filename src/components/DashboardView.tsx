@@ -40,6 +40,8 @@ import {
   formatDuration,
   generateSmartRecommendations,
 } from '../utils/scoring';
+import { AchievementSummary } from '../utils/achievements';
+import { AchievementDashboardWidget } from './AchievementShowcase';
 import { StudentAvatar } from './StudentAvatar';
 import { APP_VISUALS } from '../utils/visualAssets';
 
@@ -63,6 +65,9 @@ interface DashboardViewProps {
   onOpenHistory: () => void;
   onOpenReminders: () => void;
   onOpenProfile: () => void;
+  onOpenLeaderboard: () => void;
+  onOpenAchievements: () => void;
+  achievementSummary: AchievementSummary;
 }
 
 const FEATURED_MOCK_ID: Record<CourseSubject, number> = {
@@ -97,6 +102,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenHistory,
   onOpenReminders,
   onOpenProfile,
+  onOpenLeaderboard,
+  onOpenAchievements,
+  achievementSummary,
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
 
@@ -531,6 +539,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Achievement & Digital Badges Showcase */}
+      <AchievementDashboardWidget
+        summary={achievementSummary}
+        onOpenAchievements={onOpenAchievements}
+        onOpenLeaderboard={onOpenLeaderboard}
+      />
 
       {/* My Classroom Summary Card (With Editorial Classroom Thumbnail) */}
       <section aria-labelledby="my-class-dashboard-heading" className="surface-card rounded-2xl p-6 space-y-5">

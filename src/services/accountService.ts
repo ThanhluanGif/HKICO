@@ -1790,6 +1790,7 @@ function mapSupportMessageDoc(
 }
 
 export interface ChatbotQuestionContext {
+  questionId?: string;
   examTitle?: string;
   subject?: CourseSubject;
   questionNumber?: number;
@@ -1819,6 +1820,8 @@ export interface ChatbotStudentContext {
   weakTopics?: string[];
   recentExamSummary?: string;
   questionContext?: ChatbotQuestionContext | null;
+  completedQuestionIds?: string[];
+  completedAnswersMap?: Record<string, string>;
   isSignedIn?: boolean;
 }
 

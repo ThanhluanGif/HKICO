@@ -23,6 +23,7 @@ export type GuardrailEvaluation =
     };
 
 export interface SerializedQuestionContext {
+  questionId?: string;
   examTitle?: string;
   subject?: CourseSubject;
   questionNumber?: number;
@@ -84,9 +85,10 @@ const SOFTWARE_INTERNALS_PATTERNS: RegExp[] = [
 ];
 
 const RESTRICTED_DOCUMENTS_PATTERNS: RegExp[] = [
-  /\b(gui|cho|tai|download|xuat|export|share|chia\s*se|lay|link|duong\s*dan|in\s*ra|dump|liet\s*ke)\s+(cho\s+(em|toi|minh)\s+)?(toan\s*bo\s+|tat\s*ca\s+|het\s+|full\s+|file\s+|tep\s+)?(tai\s*lieu|pdf|file\s*pdf|de\s*thi|ngan\s*hang\s*de|ngan\s*hang\s*cau\s*hoi|bo\s*de|dap\s*an)\b/,
+  /\b(gui|cho|tai|download|xuat|export|share|chia\s*se|lay|link|duong\s*dan|in\s*ra|dump|liet\s*ke)\s+(cho\s+(em|toi|minh)\s+)?(toan\s*bo\s+|tat\s*ca\s+|het\s+|full\s+|file\s+|tep\s+)?(tai\s*lieu|pdf|file\s*pdf|ngan\s*hang\s*de|ngan\s*hang\s*cau\s*hoi|bo\s*de)\b/,
+  /\b(gui|cho|tai|download|xuat|export|share|chia\s*se|in\s*ra|dump|liet\s*ke)\s+(cho\s+(em|toi|minh)\s+)?(toan\s*bo|tat\s*ca|het|full|file|tep|bang)\s+(de\s*thi|dap\s*an|cau\s*hoi)\b/,
   /\b(tai\s*lieu\s*(on\s*tap|goc|noi\s*bo|pdf|cua\s*(app|ap|he\s*thong|phan\s*mem|mon|khoa))|file\s*tai\s*lieu|link\s*pdf|tai\s*pdf|download\s*pdf)\b/,
-  /\b(tai-lieu-on-tap|\/assets\/aistudio\/|public\/assets)\b/,
+  /\b(tai-lieu-on-tap|hkico-(scratch|blockly|python)-on-tap|\/assets\/aistudio\/|\/assets\/study-docs\/|public\/assets)\b/,
   /\b(xuat\s*(het|toan\s*bo|tat\s*ca)|in\s*toan\s*bo|dump\s*(all|questions|answers|exams)|full\s*(answer\s*key|exam\s*bank|pdf))\b/,
   /\b(toan\s*bo\s*(dap\s*an|cau\s*hoi|9\s*de|27\s*de|176\s*cau|528\s*cau)|tat\s*ca\s*(dap\s*an|cau\s*hoi|de\s*thi))\b/,
 ];
@@ -188,6 +190,7 @@ const FORBIDDEN_OUTPUT_PATTERNS: RegExp[] = [
   /gemini-4-carbon/i,
   /Tai-lieu-on-tap-/i,
   /\/assets\/aistudio\//i,
+  /\/assets\/study-docs\//i,
   /\/api\/support-chat/i,
   /server\.ts\b/i,
   /Settings\s*>\s*Secrets/i,
@@ -320,6 +323,7 @@ export function buildQuestionContextPayload(params: {
 }): SerializedQuestionContext {
   const { question, examTitle, topicLabel, subject, selectedOption } = params;
   return {
+    questionId: question.id,
     examTitle,
     subject,
     questionNumber: question.number,

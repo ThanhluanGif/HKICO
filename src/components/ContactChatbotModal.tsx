@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  HelpCircle,
+  Lightbulb,
   Mail,
   MessageSquare,
   RefreshCw,
@@ -13,6 +15,7 @@ import {
   ShieldCheck,
   Square,
   User,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -36,6 +39,12 @@ import {
 } from '../utils/supportChat';
 
 export type ChatbotInitialTab = 'chat' | 'message';
+
+type ModalSectionTab = 'error_review' | 'practice_tips' | 'tech_support';
+
+function mapInitialTab(tab: ChatbotInitialTab): ModalSectionTab {
+  return tab === 'message' ? 'tech_support' : 'error_review';
+}
 
 export interface PendingChatbotQuestionSeed {
   id: string;
@@ -64,6 +73,8 @@ interface ContactChatbotModalProps {
     weakTopics: string[];
     recentExamSummary?: string;
   };
+  completedQuestionIds?: string[];
+  completedAnswersMap?: Record<string, string>;
   pendingQuestionSeed?: PendingChatbotQuestionSeed | null;
   onClearPendingQuestionSeed?: () => void;
   studentMessages?: SupportMessage[];
@@ -87,10 +98,10 @@ function buildWelcomeTurn(params: {
   const text = params.isSignedIn
     ? `Xin chào${params.studentName ? ` ${params.studentName}` : ''}! Mình là Trợ lý Học tập HKICO Arena (${subjLabel}${
         params.myClass ? ` · Lớp ${params.myClass.classCode}` : ''
-      }). Em có thể hỏi mình vì sao một câu bài tập bị sai, nhờ giảng từng bước kiến thức ${
+      }). Mình đã học toàn bộ câu hỏi ${
         isSingleCourse ? `môn ${subjLabel}` : 'Scratch / Blockly / Python'
-      }, hỏi cách làm mới/reset, hoặc nhắn trực tiếp cho Thầy/Cô nhé!`
-    : `Xin chào! Mình là Trợ lý Học tập HKICO Arena, kết nối trực tiếp với Giáo viên Quản trị (${BOOTSTRAPPED_ADMIN_EMAIL}). Em hoặc phụ huynh cần hỏi về mã học sinh, reset mật khẩu, cách tính điểm hay muốn gửi tin nhắn trực tiếp cho Thầy/Cô?`;
+      } — em có thể hỏi trực tiếp bất kỳ câu nào **em đã làm xong** (ví dụ: **“Giải thích Câu 5 Đề số 1”**) hoặc bấm **“Hỏi Chatbot: Vì sao em sai?”** để mình giảng từng bước nhé (lưu ý: mình sẽ không trả lời các câu em chưa làm)!`
+    : `Xin chào! Mình là Trợ lý Học tập HKICO Arena, kết nối trực tiếp với Giáo viên Quản trị (${BOOTSTRAPPED_ADMIN_EMAIL}). Em hoặc phụ huynh cần hỏi về mã học sinh, reset mật khẩu, cách tính điểm hay muốn gửi tin nhắn trực tiếp cho Thầy/Cô? (Để xem giải thích chi tiết từng câu hỏi HKICO, em hãy đăng nhập và làm bài trước nhé!)`;
 
   return {
     id: 'welcome_bot',
@@ -222,13 +233,17 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   allowedSubjects,
   myClass = null,
   studyStats,
+  completedQuestionIds = [],
+  completedAnswersMap = {},
   pendingQuestionSeed = null,
   onClearPendingQuestionSeed,
   studentMessages = [],
 }) => {
   const storageKey = getStorageKey(isSignedIn, studentCode);
 
-  const [activeTab, setActiveTab] = useState<ChatbotInitialTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<ModalSectionTab>(() =>
+    mapInitialTab(initialTab)
+  );
   const [chatTurns, setChatTurns] = useState<SupportChatTurn[]>(() => {
     const welcome = buildWelcomeTurn({
       isSignedIn,
@@ -291,7 +306,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab(initialTab);
+      setActiveTab(mapInitialTab(initialTab));
       if (studentName) setSenderName(studentName);
       if (studentCode) setSenderCode(studentCode);
       if (studentEmail) setContactEmail(studentEmail);
@@ -378,6 +393,8 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             weakTopics: studyStats?.weakTopics,
             recentExamSummary: studyStats?.recentExamSummary,
             questionContext: effectiveQuestionCtx,
+            completedQuestionIds,
+            completedAnswersMap,
             isSignedIn,
           },
           onModeDetected: (mode) => {
@@ -434,6 +451,8 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       allowedSubjects,
       isAdmin,
       studyStats,
+      completedQuestionIds,
+      completedAnswersMap,
       isSignedIn,
     ]
   );
@@ -447,7 +466,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       !chatLoading
     ) {
       handledSeedIdRef.current = pendingQuestionSeed.id;
-      setActiveTab('chat');
+      setActiveTab('error_review');
       const nextCtx = pendingQuestionSeed.questionContext ?? null;
       setActiveQuestionContext(nextCtx);
       void sendChatPrompt(pendingQuestionSeed.userPrompt, nextCtx);
@@ -461,32 +480,107 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     onClearPendingQuestionSeed,
   ]);
 
-  const quickPrompts = useMemo(
-    () =>
-      getChatbotQuickPrompts({
-        isSignedIn,
-        activeSubject,
-        allowedSubjects,
-        hasWeakTopics: Boolean(studyStats?.weakTopics && studyStats.weakTopics.length > 0),
-        hasClass: Boolean(myClass || studentClassCode),
-        activeQuestion: activeQuestionContext?.prompt
-          ? {
-              questionNumber: activeQuestionContext.questionNumber,
-              selectedOption: activeQuestionContext.selectedOption,
-              correctOption: activeQuestionContext.correctOption,
-            }
-          : null,
-      }),
-    [
+  const quickPrompts = useMemo(() => {
+    const subjLabel = SUBJECT_INFO[activeSubject].label;
+    if (activeTab === 'practice_tips') {
+      const hasWeak = Boolean(studyStats?.weakTopics && studyStats.weakTopics.length > 0);
+      const topWeak = studyStats?.weakTopics?.[0];
+      if (!isSignedIn) {
+        return [
+          {
+            id: 'tips_overview',
+            label: 'Lộ trình ôn thi HKICO',
+            prompt:
+              'Lộ trình ôn tập và luyện thi HKICO hiệu quả cho học sinh Scratch, Blockly, Python nên bắt đầu như thế nào?',
+          },
+          {
+            id: 'tips_scoring',
+            label: 'Chiến thuật tránh trừ điểm -1',
+            prompt:
+              'Cách tính điểm đúng, sai, bỏ trống và chiến thuật làm bài thi thử HKICO để tránh bị trừ điểm như thế nào?',
+          },
+          {
+            id: 'tips_mock',
+            label: 'Mẹo thi thử 60 phút',
+            prompt:
+              'Chia sẻ giúp em chiến thuật phân bổ thời gian khi thi thử áp lực 60 phút đạt điểm cao nhé!',
+          },
+        ];
+      }
+      return [
+        {
+          id: 'tips_weak_topic',
+          label: hasWeak && topWeak ? `Ôn chuyên đề: ${topWeak}` : `Gợi ý bài tập ${subjLabel}`,
+          prompt:
+            hasWeak && topWeak
+              ? `Em đang yếu chuyên đề "${topWeak}" môn ${subjLabel}. Gợi ý cho em cách ôn tập và 1 bài tập ví dụ ngắn để luyện ngay nhé!`
+              : `Gợi ý cho em lộ trình luyện đề và các chuyên đề trọng tâm môn ${subjLabel} để đạt Huy chương Vàng HKICO!`,
+        },
+        {
+          id: 'tips_similar',
+          label: 'Cho 1 ví dụ tương tự',
+          prompt: activeQuestionContext?.prompt
+            ? `Cho em 1 ví dụ ngắn tương tự Câu ${activeQuestionContext.questionNumber ?? ''} kèm gợi ý tự giải để em luyện chắc dạng này nhé!`
+            : `Cho em 1 câu ví dụ ngắn đặc trưng của môn ${subjLabel} (kèm giải thích từng bước) để em tự luyện tư duy nhé!`,
+        },
+        {
+          id: 'tips_plan',
+          label: 'Lộ trình ôn 7 ngày',
+          prompt: `Lập giúp em kế hoạch ôn luyện môn ${subjLabel} 20 phút mỗi ngày trong 7 ngày tới nhé!`,
+        },
+        {
+          id: 'tips_scoring_strategy',
+          label: 'Mẹo đạt điểm cao HKICO',
+          prompt:
+            'Cách tính điểm đúng, sai, bỏ trống và chiến thuật làm bài thi thử áp lực để tối ưu điểm số HKICO như thế nào?',
+        },
+      ];
+    }
+
+    return getChatbotQuickPrompts({
       isSignedIn,
       activeSubject,
       allowedSubjects,
-      studyStats,
-      myClass,
-      studentClassCode,
-      activeQuestionContext,
-    ]
-  );
+      hasWeakTopics: Boolean(studyStats?.weakTopics && studyStats.weakTopics.length > 0),
+      hasClass: Boolean(myClass || studentClassCode),
+      activeQuestion: activeQuestionContext?.prompt
+        ? {
+            questionNumber: activeQuestionContext.questionNumber,
+            selectedOption: activeQuestionContext.selectedOption,
+            correctOption: activeQuestionContext.correctOption,
+          }
+        : null,
+    });
+  }, [
+    activeTab,
+    isSignedIn,
+    activeSubject,
+    allowedSubjects,
+    studyStats,
+    myClass,
+    studentClassCode,
+    activeQuestionContext,
+  ]);
+
+  const techQuickActions = [
+    {
+      id: 'tech_reset_pw',
+      label: 'Quên mật khẩu / Reset',
+      prompt: 'Em quên mật khẩu hoặc cần reset tài khoản mã học sinh thì làm thế nào?',
+    },
+    {
+      id: 'tech_reset_features',
+      label: 'Cách làm mới / Hủy bài dở',
+      prompt: 'Các tính năng làm mới hội thoại, làm lại bài thi và hủy bài đang làm dở hoạt động ra sao?',
+    },
+    {
+      id: 'tech_class_grade',
+      label: 'Mã lớp & Quy định khối lớp',
+      prompt: 'Làm sao để xem lớp học, giáo viên phụ trách và vì sao học sinh không tự sửa khối lớp được?',
+    },
+  ];
+
+  const isChatMode = activeTab === 'error_review' || activeTab === 'practice_tips';
 
   if (!isOpen) return null;
 
@@ -561,7 +655,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     if (lastUserMessage && !directMessage.trim()) {
       setDirectMessage(lastUserMessage);
     }
-    setActiveTab('message');
+    setActiveTab('tech_support');
   };
 
   const handleSubmitDirectMessage = async (e: React.FormEvent) => {
@@ -610,10 +704,10 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     >
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.25)] overflow-hidden">
         {/* Header */}
-        <header className="border-b border-slate-200/80 bg-white px-4 sm:px-5 py-4 space-y-3.5">
+        <header className="border-b border-slate-200/85 bg-white px-4 sm:px-5 pt-4 pb-3.5 space-y-3.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shrink-0 shadow-xs">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-700 to-slate-900 text-white shrink-0 shadow-xs">
                 <Bot className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
@@ -636,7 +730,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {activeTab === 'chat' && (
+              {isChatMode && (
                 <button
                   type="button"
                   onClick={handleResetConversation}
@@ -660,44 +754,120 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             </div>
           </div>
 
-          {/* Segmented Mode Switcher (Responsive grid on mobile, inline on sm+) */}
-          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-full sm:w-auto">
+          {/* Modern 3-Tab Icon Switcher */}
+          <div
+            role="tablist"
+            aria-label="Chức năng Chatbot hỗ trợ"
+            className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-100/90 p-1.5"
+          >
             <button
               type="button"
-              onClick={() => setActiveTab('chat')}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === 'chat'
-                  ? 'bg-white text-blue-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
+              role="tab"
+              aria-selected={activeTab === 'error_review'}
+              onClick={() => setActiveTab('error_review')}
+              className={`group flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-1.5 sm:px-3 py-2 text-center sm:text-left transition-all cursor-pointer ${
+                activeTab === 'error_review'
+                  ? 'bg-white text-blue-700 shadow-xs ring-1 ring-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
               }`}
             >
-              <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">Hỏi đáp & Sửa lỗi</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('message')}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                activeTab === 'message'
-                  ? 'bg-white text-blue-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="sm:hidden truncate">Nhắn Admin</span>
-              <span className="hidden sm:inline">Nhắn trực tiếp Admin & Email</span>
-              {repliedCount > 0 && (
-                <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
-                  ({repliedCount})
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                  activeTab === 'error_review'
+                    ? 'bg-blue-50 text-blue-700'
+                    : 'bg-white/80 text-slate-500 group-hover:text-blue-700'
+                }`}
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 w-full sm:w-auto">
+                <span className="block text-[11px] sm:text-xs font-bold leading-tight sm:truncate">
+                  Hỏi lỗi sai
                 </span>
-              )}
+                <span className="hidden sm:block text-[10.5px] font-medium text-slate-500 truncate mt-0.5">
+                  Chữa từng bước
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'practice_tips'}
+              onClick={() => setActiveTab('practice_tips')}
+              className={`group flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-1.5 sm:px-3 py-2 text-center sm:text-left transition-all cursor-pointer ${
+                activeTab === 'practice_tips'
+                  ? 'bg-white text-emerald-700 shadow-xs ring-1 ring-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <span
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                  activeTab === 'practice_tips'
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-white/80 text-slate-500 group-hover:text-emerald-700'
+                }`}
+              >
+                <Lightbulb className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0 w-full sm:w-auto">
+                <span className="block text-[11px] sm:text-xs font-bold leading-tight sm:truncate">
+                  Gợi ý bài tập
+                </span>
+                <span className="hidden sm:block text-[10.5px] font-medium text-slate-500 truncate mt-0.5">
+                  Ôn chuyên đề yếu
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'tech_support'}
+              onClick={() => setActiveTab('tech_support')}
+              className={`group flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-1.5 sm:gap-2.5 rounded-xl px-1.5 sm:px-3 py-2 text-center sm:text-left transition-all cursor-pointer ${
+                activeTab === 'tech_support'
+                  ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+              }`}
+            >
+              <span
+                className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                  activeTab === 'tech_support'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-white/80 text-slate-500 group-hover:text-slate-900'
+                }`}
+              >
+                <Wrench className="h-4 w-4" aria-hidden="true" />
+                {repliedCount > 0 && (
+                  <span
+                    className="sm:hidden absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums"
+                    aria-label={`${repliedCount} phản hồi mới`}
+                  >
+                    {repliedCount}
+                  </span>
+                )}
+              </span>
+              <span className="min-w-0 w-full sm:w-auto">
+                <span className="flex items-center justify-center sm:justify-start gap-1 text-[11px] sm:text-xs font-bold leading-tight">
+                  <span className="sm:truncate">Hỗ trợ kỹ thuật</span>
+                  {repliedCount > 0 && (
+                    <span className="hidden sm:inline font-mono text-[10px] font-bold text-emerald-700 tabular-nums shrink-0">
+                      ({repliedCount})
+                    </span>
+                  )}
+                </span>
+                <span className="hidden sm:block text-[10.5px] font-medium text-slate-500 truncate mt-0.5">
+                  Reset & Nhắn Admin
+                </span>
+              </span>
             </button>
           </div>
         </header>
 
-        {/* Tab 1: Interactive Tutor & Error-Review Chatbot */}
-        {activeTab === 'chat' && (
-          <div className="flex-1 flex flex-col min-h-0">
+        {/* Tabs 1 & 2: Interactive Error-Review & Practice-Tips Chatbot */}
+        {isChatMode && (
+          <div className="flex-1 flex flex-col min-h-0 animate-view-fade-in">
             {activeQuestionContext?.prompt && (
               <div className="border-b border-blue-200 bg-blue-50/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950">
                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -879,18 +1049,37 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
 
             {/* Quick question buttons & chat form */}
             <div className="border-t border-slate-200 bg-white p-4 space-y-3">
-              <div className="flex flex-wrap gap-1.5">
-                {quickPrompts.map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    disabled={chatLoading}
-                    onClick={() => void sendChatPrompt(q.prompt)}
-                    className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800 disabled:opacity-50 cursor-pointer"
-                  >
-                    {q.label}
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  {activeTab === 'practice_tips' ? (
+                    <>
+                      <Lightbulb className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                      <span>Gợi ý bài tập & lộ trình luyện nhanh</span>
+                    </>
+                  ) : (
+                    <>
+                      <HelpCircle className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                      <span>Gợi ý hỏi lỗi sai & giải thích từng bước</span>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {quickPrompts.map((q) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      disabled={chatLoading}
+                      onClick={() => void sendChatPrompt(q.prompt)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 cursor-pointer ${
+                        activeTab === 'practice_tips'
+                          ? 'border-emerald-200/80 bg-emerald-50/50 text-emerald-900 hover:bg-emerald-100/70 hover:border-emerald-300'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-800'
+                      }`}
+                    >
+                      {q.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <form
@@ -917,11 +1106,15 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                       }
                     }}
                     placeholder={
-                      activeQuestionContext?.prompt
+                      activeTab === 'practice_tips'
+                        ? isSignedIn
+                          ? `Nhờ gợi ý bài tập ${SUBJECT_INFO[activeSubject].label}, chuyên đề yếu hoặc xin ví dụ tương tự...`
+                          : 'Hỏi về lộ trình ôn tập, mẹo thi thử hoặc gợi ý bài tập HKICO...'
+                        : activeQuestionContext?.prompt
                         ? `Hỏi tiếp về Câu ${activeQuestionContext.questionNumber ?? ''} (Enter để gửi, Shift+Enter xuống dòng)...`
                         : isSignedIn
-                        ? `Hỏi vì sao sai, cách giải bài ${SUBJECT_INFO[activeSubject].label} hoặc cách reset...`
-                        : 'Hỏi về mã học sinh, cách reset mật khẩu, cách tính điểm HKICO...'
+                        ? `Hỏi câu đã làm (VD: "Giải thích Câu 5 Đề số 1") hoặc vì sao sai bài ${SUBJECT_INFO[activeSubject].label}...`
+                        : 'Hỏi về mã học sinh, cách tính điểm hoặc nhắn trực tiếp giáo viên...'
                     }
                     className="w-full resize-none rounded-xl border border-slate-300/90 bg-slate-50/40 px-3.5 py-2.5 text-sm text-slate-900 transition-colors focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none leading-snug"
                   />
@@ -955,7 +1148,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                  Chỉ hỗ trợ bài học, sửa lỗi sai và tài khoản; không cung cấp thông số kỹ thuật hay tệp tài liệu gốc.
+                  Chỉ giải thích câu hỏi em đã làm; không trả lời câu chưa làm, thông số kỹ thuật hay tệp tài liệu gốc.
                 </span>
                 <button
                   type="button"
@@ -970,9 +1163,32 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
           </div>
         )}
 
-        {/* Tab 2: Direct Admin Messaging + Email Linkage */}
-        {activeTab === 'message' && (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+        {/* Tab 3: Technical Support + Direct Admin Messaging & Email */}
+        {activeTab === 'tech_support' && (
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 animate-view-fade-in">
+            {/* Instant Technical Self-Help Quick Actions */}
+            <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 p-3.5 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                <Wrench className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                <span>Hỏi nhanh trợ lý về kỹ thuật & tài khoản</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {techQuickActions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('error_review');
+                      void sendChatPrompt(item.prompt);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 transition-colors cursor-pointer"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <form onSubmit={handleSubmitDirectMessage} className="space-y-4">
               <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 text-xs text-blue-950 space-y-1">
                 <p className="font-semibold">
