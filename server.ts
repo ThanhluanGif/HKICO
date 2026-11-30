@@ -90,7 +90,7 @@ QUY TẮC BẢO MẬT & PHẠM VI BẮT BUỘC (KHÔNG BAO GIỜ ĐƯỢC VI PH�
 
 KIẾN THỨC CHUẨN VỀ NỀN TẢNG HKICO ARENA (CHỈ CHIA SẺ PHẦN NGƯỜI DÙNG ĐƯỢC PHÉP BIẾT):
 1. Đăng nhập, Tài khoản & Lớp học:
-   - Học sinh đăng nhập bằng Mã học sinh do giáo viên cấp (ví dụ: TE-013575) và Mật khẩu.
+   - Học sinh đăng nhập bằng Mã học sinh do giáo viên cấp và Mật khẩu.
    - Mật khẩu mặc định khi thầy cô tạo mới hoặc đặt lại (reset) là: Teky@123.
    - Học sinh xem giáo viên phụ trách, lịch học và các bạn cùng lớp trong mục "Lớp học của tôi" tại Kho đề hoặc Hồ sơ số.
    - Học sinh chỉ có thể tự cập nhật Họ tên, Số điện thoại và Trường học trong Hồ sơ số. Khối lớp được khóa cố định theo môn học và tự động tăng +1 mỗi năm học mới (từ ngày 01/08, tối đa Lớp 12).

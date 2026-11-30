@@ -70,22 +70,53 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
   return (
     <div className="min-h-screen bg-auth-canvas flex flex-col">
-      {/* Subtle Top Brand Bar */}
-      <header className="w-full border-b border-slate-200/70 bg-white/75 backdrop-blur-md">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 h-15 flex items-center justify-between gap-4">
-          <div className="inline-flex items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white font-mono text-xs font-bold tracking-tight"
-            >
-              HK
-            </span>
-            <span className="font-display text-base font-extrabold tracking-tight text-slate-900">
-              HKICO Arena
-            </span>
+      {/* Unified Top Brand Menubar */}
+      <header className="sticky top-0 z-20 w-full border-b border-slate-200/80 bg-white/95 backdrop-blur-md shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 h-[68px] flex items-center justify-between gap-4">
+          <div className="inline-flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <img
+              src={APP_VISUALS.brandLogo.src}
+              alt={APP_VISUALS.brandLogo.alt}
+              referrerPolicy="no-referrer"
+              className="h-10 sm:h-11 w-auto object-contain mix-blend-multiply"
+            />
+            <span aria-hidden="true" className="h-7 w-px bg-slate-200/90" />
+            <div className="flex flex-col leading-tight">
+              <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-slate-900">
+                HKICO Arena
+              </span>
+              <span className="hidden sm:block text-[11px] font-medium text-slate-500">
+                Ôn luyện Olympic Tin học
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-xs text-slate-500">
-            <span className="font-medium">Scratch · Blockly · Python</span>
+
+          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+            <div className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-orange-500" aria-hidden="true" />
+                Scratch
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true" />
+                Blockly
+              </span>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
+                Python
+              </span>
+            </div>
+            <span aria-hidden="true" className="hidden md:inline-block h-5 w-px bg-slate-200/90" />
+            <button
+              type="button"
+              onClick={() => onOpenChatbot('chat')}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+              <span>Hỗ trợ học tập</span>
+            </button>
           </div>
         </div>
       </header>
@@ -103,7 +134,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 Nền tảng Ôn tập & Thi thử Olympic Tin học Quốc tế HKICO
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                Đăng nhập bằng Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả thi thật, lịch sử làm bài, phân tích lỗi sai và lộ trình rèn luyện mỗi ngày.
+                Đăng nhập bằng Mã học sinh và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả thi thật, lịch sử làm bài, phân tích lỗi sai và lộ trình rèn luyện mỗi ngày.
               </p>
             </div>
 
@@ -257,13 +288,26 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
               {mode === 'signed_out' && (
                 <>
-                  <div className="space-y-1.5">
-                    <h2 className="text-xl sm:text-[22px] font-extrabold text-slate-900 tracking-tight">
-                      Đăng nhập phòng ôn thi HKICO
-                    </h2>
-                    <p className="text-sm text-slate-600 leading-relaxed">
-                      Nhập Mã học sinh (ví dụ: TE-013575) và mật khẩu do giáo viên cấp để vào lớp học và bắt đầu làm bài.
-                    </p>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+                      <img
+                        src={APP_VISUALS.brandLogo.src}
+                        alt={APP_VISUALS.brandLogo.alt}
+                        referrerPolicy="no-referrer"
+                        className="h-12 w-auto object-contain mix-blend-multiply"
+                      />
+                      <span className="font-mono text-[11px] font-semibold text-blue-700">
+                        HKICO Portal
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      <h2 className="text-xl sm:text-[22px] font-extrabold text-slate-900 tracking-tight">
+                        Đăng nhập phòng ôn thi HKICO
+                      </h2>
+                      <p className="text-sm text-slate-600 leading-relaxed">
+                        Nhập Mã học sinh và mật khẩu do giáo viên cấp để vào lớp học và bắt đầu làm bài.
+                      </p>
+                    </div>
                   </div>
 
                   {(authError || loginError) && (
@@ -303,7 +347,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           autoComplete="username"
                           value={loginCode}
                           onChange={(e) => setLoginCode(e.target.value.toUpperCase())}
-                          placeholder="Ví dụ: TE-013575"
+                          placeholder="Nhập Mã học sinh..."
                           className="w-full h-11 rounded-xl border border-slate-300/90 bg-slate-50/40 pl-10 pr-3.5 font-mono text-sm uppercase placeholder:normal-case placeholder:font-sans text-slate-900 transition-colors focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
                         />
                       </div>

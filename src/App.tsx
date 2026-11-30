@@ -22,6 +22,7 @@ import { ProfileView } from './components/ProfileView';
 import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { AppTab, TopNav } from './components/TopNav';
+import { APP_VISUALS } from './utils/visualAssets';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
 import {
   DEFAULT_PROFILE,
@@ -1106,11 +1107,20 @@ export default function App() {
       {view !== 'exam' && (
         <footer className="border-t border-slate-200/80 bg-white py-5 mt-14">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-            <span className="font-medium">
-              {allowedSubjects.length === 1
-                ? `HKICO Arena · Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
-                : 'HKICO Arena · Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'}
-            </span>
+            <div className="flex items-center gap-3">
+              <img
+                src={APP_VISUALS.brandLogo.src}
+                alt={APP_VISUALS.brandLogo.alt}
+                referrerPolicy="no-referrer"
+                className="h-9 w-auto object-contain mix-blend-multiply shrink-0"
+              />
+              <span aria-hidden="true" className="hidden sm:inline-block h-5 w-px bg-slate-200" />
+              <span className="font-medium">
+                {allowedSubjects.length === 1
+                  ? `HKICO Arena · Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
+                  : 'HKICO Arena · Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'}
+              </span>
+            </div>
             <div className="flex flex-wrap items-center gap-3">
               <span>
                 Liên hệ Quản trị viên:{' '}

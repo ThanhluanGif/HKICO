@@ -7,6 +7,10 @@ import olympiadAwardsBannerImg from '../assets/images/olympiad_awards_banner_179
 import type { CourseSubject } from '../types/exam';
 
 export const APP_VISUALS = {
+  brandLogo: {
+    src: '/assets/aistudio/image_d11e2313.png',
+    alt: 'Logo SteamLab TL — Nguyễn Thành Luân',
+  },
   heroArena: {
     src: heroHkicoArenaImg,
     alt: 'Phòng luyện thi Olympic Tin học Quốc tế HKICO hiện đại với học sinh đang giải thuật toán trên máy tính',

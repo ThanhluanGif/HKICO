@@ -19,7 +19,7 @@ export const CHATBOT_QUICK_PROMPTS: QuickPromptItem[] = [
   {
     id: 'forgot_pw',
     label: 'Quên mật khẩu / Reset',
-    prompt: 'Em quên mật khẩu hoặc cần reset tài khoản mã học sinh (dạng TE-013575) thì làm thế nào?',
+    prompt: 'Em quên mật khẩu hoặc cần reset tài khoản mã học sinh thì làm thế nào?',
   },
   {
     id: 'scoring',

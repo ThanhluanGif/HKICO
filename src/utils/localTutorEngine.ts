@@ -327,7 +327,7 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
       '   • Sau khi nộp bài, bấm **“Làm lại đề này”** để thi lại từ đầu và cố gắng phá kỷ lục cũ (hệ thống vẫn lưu lịch sử các lần làm trước).',
       '3. **Reset mật khẩu Mã học sinh:** Học sinh không tự đặt lại mật khẩu. Em hoặc phụ huynh hãy chuyển sang tab **“Nhắn trực tiếp Admin & Email”** hoặc gửi email tới `' +
         BOOTSTRAPPED_ADMIN_EMAIL +
-        '` kèm **Mã học sinh** (ví dụ `TE-013575`) để Thầy/Cô đặt lại mật khẩu (mật khẩu mặc định khi cấp mới thường là `Teky@123`).',
+        '` kèm **Mã học sinh** để Thầy/Cô đặt lại mật khẩu (mật khẩu mặc định khi cấp mới thường là `Teky@123`).',
     ].join('\n');
     return { reply: sanitizeAssistantOutput(reply), blocked: false, source: 'builtin_tutor' };
   }
@@ -435,7 +435,7 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
     const reply = [
       '**Hướng dẫn đăng nhập & Liên hệ Thầy/Cô Quản trị:**',
       '',
-      '• **Đăng nhập học sinh:** Nhập **Mã học sinh** do giáo viên cấp (ví dụ `TE-013575`) và **Mật khẩu** ở màn hình đăng nhập.',
+      '• **Đăng nhập học sinh:** Nhập **Mã học sinh** do giáo viên cấp và **Mật khẩu** ở màn hình đăng nhập.',
       `• **Liên hệ trực tiếp:** Em hoặc phụ huynh chuyển sang tab **“Nhắn trực tiếp Admin & Email”** ngay trên cửa sổ này để gửi tin nhắn vào Hộp thư Quản trị viên, hoặc gửi email trực tiếp tới \`${BOOTSTRAPPED_ADMIN_EMAIL}\`.`,
       '• Khi liên hệ, nhớ ghi rõ **Họ tên + Mã học sinh + Lớp học** để Thầy/Cô hỗ trợ nhanh nhất nhé!',
     ].join('\n');

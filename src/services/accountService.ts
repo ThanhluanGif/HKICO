@@ -357,7 +357,7 @@ export async function resolveAuthenticatedAccount(
     return {
       state: 'signed_out',
       reasonVi: email
-        ? `Tài khoản Google "${email}" không có quyền truy cập. Đăng nhập Google chỉ dành riêng cho Quản trị viên duy nhất (nluan5517@gmail.com); học sinh vui lòng đăng nhập bằng Mã học sinh (ví dụ: TE-013575) và mật khẩu.`
+        ? `Tài khoản Google "${email}" không có quyền truy cập. Đăng nhập Google chỉ dành riêng cho Quản trị viên duy nhất (nluan5517@gmail.com); học sinh vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`
         : 'Đăng nhập Google chỉ dành riêng cho Quản trị viên duy nhất (nluan5517@gmail.com).',
     };
   }
@@ -424,7 +424,7 @@ export async function signInWithStudentCodeAndPassword(
   if (!BLUEPRINT_LIMITS.studentCodePattern.test(code)) {
     return {
       ok: false,
-      errorVi: 'Mã học sinh không hợp lệ (ví dụ: TE-013575).',
+      errorVi: 'Mã học sinh không hợp lệ. Vui lòng kiểm tra lại mã do giáo viên cấp.',
     };
   }
   const pwCheck = validateStudentPassword(rawPassword);

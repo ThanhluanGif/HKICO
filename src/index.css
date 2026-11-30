@@ -43,6 +43,14 @@
   text-wrap: balance;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 /* Subtle architectural atmospheric canvas for the sign-in screen */
 .bg-auth-canvas {
   background-color: #f6f8fb;

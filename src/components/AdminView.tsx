@@ -295,7 +295,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       .filter(Boolean);
     const uniqueTokens = Array.from(new Set(rawTokens));
     if (uniqueTokens.length === 0) {
-      setAssignNotice('Vui lòng nhập hoặc dán ít nhất 1 mã học sinh (ví dụ: TE-013575).');
+      setAssignNotice('Vui lòng nhập hoặc dán ít nhất 1 mã học sinh.');
       return;
     }
 
@@ -1324,7 +1324,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         type="text"
                         value={pasteCodesText}
                         onChange={(e) => setPasteCodesText(e.target.value)}
-                        placeholder="Hoặc dán nhanh nhiều Mã HS (ví dụ: TE-013575, TE-024680)..."
+                        placeholder="Hoặc dán nhanh nhiều Mã học sinh cách nhau bằng dấu phẩy..."
                         className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                       />
                       <button
@@ -1356,7 +1356,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               Cấp tài khoản học sinh mới
             </h2>
             <p className="text-xs text-slate-500">
-              Hệ thống tự động sinh Mã học sinh (dạng TE-013575) & Mật khẩu, đồng thời xếp đúng vào Mã lớp đã chọn.
+              Hệ thống tự động sinh Mã học sinh & Mật khẩu, đồng thời xếp đúng vào Mã lớp đã chọn.
             </p>
           </div>
         </div>

@@ -1028,7 +1028,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                     type="text"
                     value={senderCode}
                     onChange={(e) => setSenderCode(e.target.value.toUpperCase())}
-                    placeholder="TE-013575"
+                    placeholder="Nhập Mã học sinh..."
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </div>
@@ -1069,7 +1069,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   rows={3}
                   value={directMessage}
                   onChange={(e) => setDirectMessage(e.target.value)}
-                  placeholder="Ví dụ: Em quên mật khẩu tài khoản TE-013575, hoặc nhờ thầy thêm em vào lớp Python..."
+                  placeholder="Ví dụ: Em quên mật khẩu tài khoản, hoặc nhờ thầy hỗ trợ xếp lớp..."
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </div>
