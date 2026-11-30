@@ -164,79 +164,79 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   const isTimeCritical = isMock && remaining <= 60;
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-slate-50">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F6F8FB]">
       {/* Focused Exam Status Header */}
-      <div className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="border-b border-slate-200/85 bg-white">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onExitToDashboard}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               Lưu & Thoát
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span className="font-medium">
                   {isMock
                     ? 'Thi thử áp lực thời gian thực'
                     : session.mode === 'weak_drill'
-                    ? 'Bài luyện tập khắc phục điểm yếu'
-                    : 'Chế độ ôn tập theo đề'}
+                    ? 'Luyện tập khắc phục điểm yếu'
+                    : 'Ôn tập theo đề'}
                 </span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
                 <span className="font-mono tabular-nums">
                   +{scoringConfig.correctPoints} đúng / -{scoringConfig.wrongPenalty} sai / 0 bỏ
                 </span>
               </div>
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
-                Đang làm: {session.examTitle}
+              <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
+                {session.examTitle}
               </h1>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 shrink-0">
-            {/* Live score or progress indicator */}
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            {/* Live score or progress readout */}
             {!isMock ? (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-right">
+              <div className="rounded-xl bg-slate-50 px-3.5 py-2 text-right">
                 <span className="block text-[11px] font-medium text-slate-500">
-                  Điểm hiện tại (đã kiểm tra {checkedQuestions.length}/{total})
+                  Điểm hiện tại ({checkedQuestions.length}/{total} câu)
                 </span>
-                <span className="font-mono text-base font-bold text-blue-700 tabular-nums">
+                <span className="font-mono text-sm font-extrabold text-blue-700 tabular-nums">
                   {liveScore.finalScore} / {scoringConfig.maxScore} điểm
                 </span>
               </div>
             ) : (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-right">
+              <div className="rounded-xl bg-slate-50 px-3.5 py-2 text-right">
                 <span className="block text-[11px] font-medium text-slate-500">
                   Đã chọn · Bỏ trống
                 </span>
                 <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                  {answeredCount}/{total} câu · {skippedCount} bỏ trống
+                  {answeredCount}/{total} · {skippedCount} trống
                 </span>
               </div>
             )}
 
-            {/* Real-time Countdown Timer */}
+            {/* Calm Real-time Countdown Timer */}
             {isMock && session.remainingSeconds !== null && (
               <div
                 aria-live="polite"
-                className={`flex items-center gap-2 rounded-lg border px-3.5 py-2 ${
+                className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2 transition-colors ${
                   isTimeCritical
                     ? 'border-red-300 bg-red-50 text-red-800'
                     : isTimeWarning
-                    ? 'border-amber-300 bg-amber-50 text-amber-800'
-                    : 'border-slate-200 bg-slate-900 text-white'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-slate-800 bg-slate-900 text-white'
                 }`}
               >
                 <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <div>
-                  <span className="block text-[10px] uppercase tracking-wider opacity-80">
+                  <span className="block text-[10px] font-medium opacity-75 leading-tight">
                     Thời gian còn lại
                   </span>
-                  <span className="font-mono text-base font-bold tabular-nums leading-none">
+                  <span className="font-mono text-base font-bold tabular-nums leading-tight">
                     {formatDuration(session.remainingSeconds)}
                   </span>
                 </div>
@@ -246,7 +246,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setConfirmSubmitOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-800 transition-colors whitespace-nowrap cursor-pointer"
             >
               <Send className="h-4 w-4" aria-hidden="true" />
               Nộp bài
@@ -254,9 +254,9 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Time pressure bar in Mock mode */}
+        {/* Time pressure progress hairline in Mock mode */}
         {isMock && (
-          <div className="h-1 w-full bg-slate-200">
+          <div className="h-1 w-full bg-slate-100">
             <div
               className={`h-full transition-all duration-500 ${
                 isTimeCritical
@@ -287,25 +287,25 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Main 2-column Exam Workspace */}
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Question Stage (8 cols) */}
+      {/* Main 2-column Assessment Studio */}
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Distraction-free Question Stage (8 cols) */}
         <div className="lg:col-span-8 space-y-5">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
-            {/* Question Metadata Line (no pills!) */}
+          <div className="surface-card rounded-2xl p-6 sm:p-8 space-y-6">
+            {/* Question Metadata Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono font-bold text-slate-900 text-sm">
+                <span className="font-mono font-extrabold text-slate-900 text-sm">
                   Câu {session.currentIndex + 1} / {total}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span className="font-medium text-slate-700">
                   {getTopicLabelForSubject(
                     currentQuestion.topic,
                     getSubjectByExamId(currentQuestion.examId)
                   )}
                 </span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
                 <span>
                   {currentQuestion.difficulty === 'basic'
                     ? 'Cơ bản'
@@ -319,20 +319,20 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 type="button"
                 onClick={handleToggleFlag}
                 aria-pressed={isFlagged}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   isFlagged
                     ? 'border-amber-300 bg-amber-50 text-amber-800'
                     : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                 }`}
               >
                 <Flag className="h-3.5 w-3.5" aria-hidden="true" />
-                {isFlagged ? 'Đã đánh dấu xem lại' : 'Đánh dấu xem lại'}
+                {isFlagged ? 'Đã đánh dấu' : 'Đánh dấu xem lại'}
               </button>
             </div>
 
-            {/* Question Prompt */}
-            <div className="space-y-2">
-              <p className="text-base sm:text-lg font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
+            {/* Question Prompt & Visual Stimulus */}
+            <div className="space-y-4">
+              <p className="text-base sm:text-[17.5px] font-semibold text-slate-900 leading-[1.65] whitespace-pre-line">
                 {currentQuestion.prompt}
               </p>
               {currentQuestion.visual && (
@@ -340,24 +340,29 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               )}
             </div>
 
-            {/* Answer Options */}
-            <div role="radiogroup" aria-label={`Các lựa chọn câu ${session.currentIndex + 1}`} className="space-y-2.5">
+            {/* Answer Options (Fitts's Law full-width interactive cards) */}
+            <div
+              role="radiogroup"
+              aria-label={`Các lựa chọn câu ${session.currentIndex + 1}`}
+              className="space-y-3"
+            >
               {currentQuestion.options.map((opt) => {
                 const isSelected = selectedOption === opt.letter;
                 const isCorrectOpt = opt.letter === currentQuestion.correctAnswer;
 
                 let stateClasses =
-                  'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/80 text-slate-800';
+                  'border-slate-200/90 bg-white hover:border-blue-300 hover:bg-blue-50/25 text-slate-800';
                 if (isCheckedInPractice) {
                   if (isCorrectOpt) {
-                    stateClasses = 'border-emerald-500 bg-emerald-50 text-emerald-950';
+                    stateClasses = 'border-emerald-500 bg-emerald-50/85 text-emerald-950';
                   } else if (isSelected && !isCorrectOpt) {
-                    stateClasses = 'border-red-400 bg-red-50 text-red-950';
+                    stateClasses = 'border-red-400 bg-red-50/85 text-red-950';
                   } else {
-                    stateClasses = 'border-slate-200 bg-slate-50/50 text-slate-500';
+                    stateClasses = 'border-slate-200/80 bg-slate-50/50 text-slate-500';
                   }
                 } else if (isSelected) {
-                  stateClasses = 'border-blue-600 bg-blue-50/80 text-blue-950 ring-1 ring-blue-600';
+                  stateClasses =
+                    'border-blue-600 bg-blue-50/75 text-blue-950 ring-2 ring-blue-600/20';
                 }
 
                 return (
@@ -368,11 +373,15 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                     aria-checked={isSelected}
                     disabled={isCheckedInPractice}
                     onClick={() => handleSelectOption(opt.letter)}
-                    className={`w-full text-left rounded-xl border p-3.5 sm:p-4 transition-colors flex items-start gap-3.5 cursor-pointer disabled:cursor-default ${stateClasses}`}
+                    className={`w-full min-h-[54px] text-left rounded-xl border p-4 transition-all duration-150 flex items-start gap-3.5 cursor-pointer disabled:cursor-default ${stateClasses}`}
                   >
                     <span
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold border ${
-                        isSelected
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold border transition-colors ${
+                        isCheckedInPractice && isCorrectOpt
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : isCheckedInPractice && isSelected && !isCorrectOpt
+                          ? 'border-red-600 bg-red-600 text-white'
+                          : isSelected
                           ? 'border-blue-700 bg-blue-700 text-white'
                           : 'border-slate-300 bg-slate-50 text-slate-700'
                       }`}
@@ -382,12 +391,12 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
 
                     <div className="flex-1 min-w-0 space-y-2">
                       {opt.text && (
-                        <span className="block text-sm sm:text-base leading-snug pt-0.5 whitespace-pre-line">
+                        <span className="block text-sm sm:text-[15px] leading-relaxed pt-0.5 whitespace-pre-line">
                           {opt.text}
                         </span>
                       )}
                       {opt.code && (
-                        <pre className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2.5 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
+                        <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
                           <code>{opt.code}</code>
                         </pre>
                       )}
@@ -401,13 +410,13 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                     </div>
 
                     {isCheckedInPractice && isCorrectOpt && (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0 pt-1">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 shrink-0 pt-1">
                         <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                         Đúng
                       </span>
                     )}
                     {isCheckedInPractice && isSelected && !isCorrectOpt && (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 shrink-0 pt-1">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 shrink-0 pt-1">
                         <XCircle className="h-4 w-4" aria-hidden="true" />
                         Sai
                       </span>
@@ -417,13 +426,13 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               })}
             </div>
 
-            {/* Practice Mode Instant Feedback & Error Analysis */}
+            {/* Practice Mode Instant Feedback & Chatbot Tutor Hook */}
             {isCheckedInPractice && (
               <div
-                className={`rounded-xl border p-4 space-y-2 ${
+                className={`rounded-2xl border p-5 space-y-2.5 ${
                   selectedOption === currentQuestion.correctAnswer
-                    ? 'border-emerald-200 bg-emerald-50/70'
-                    : 'border-red-200 bg-red-50/70'
+                    ? 'border-emerald-200 bg-emerald-50/75'
+                    : 'border-red-200 bg-red-50/75'
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -446,7 +455,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                   <strong>Lỗi thường gặp:</strong> {currentQuestion.commonMistakeVi}
                 </p>
                 {onAskChatbotAboutQuestion && (
-                  <div className="pt-2 flex flex-wrap items-center gap-2 border-t border-slate-200/70">
+                  <div className="pt-3 flex flex-wrap items-center gap-2 border-t border-slate-200/70">
                     {selectedOption !== currentQuestion.correctAnswer ? (
                       <>
                         <button
@@ -458,7 +467,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                               askMode: 'why_wrong',
                             })
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                           Hỏi Chatbot: Vì sao em sai?
@@ -472,7 +481,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                               askMode: 'step_by_step',
                             })
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           Giảng từng bước
                         </button>
@@ -487,7 +496,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                             askMode: 'explain_more',
                           })
                         }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                         Hỏi Chatbot giảng thêm / Cho ví dụ tương tự
@@ -498,14 +507,14 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               </div>
             )}
 
-            {/* Action Footer */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+            {/* Question Navigation Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={session.currentIndex === 0}
                   onClick={() => goToIndex(session.currentIndex - 1)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                   Câu trước
@@ -514,7 +523,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                   type="button"
                   disabled={session.currentIndex === total - 1}
                   onClick={() => goToIndex(session.currentIndex + 1)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   Câu tiếp
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -526,7 +535,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                   <button
                     type="button"
                     onClick={handleClearOption}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
                   >
                     <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
                     Bỏ chọn (0đ)
@@ -538,7 +547,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                     type="button"
                     disabled={!selectedOption}
                     onClick={handleCheckPracticeAnswer}
-                    className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    className="rounded-xl bg-blue-700 px-4.5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed"
                   >
                     Kiểm tra đáp án
                   </button>
@@ -548,12 +557,12 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Right: Question Navigator & Scoring Rule Panel (4 cols) */}
-        <aside className="lg:col-span-4 space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+        {/* Right: Sticky Question Navigator & Scoring Rule Panel (4 cols) */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
+          <div className="surface-card rounded-2xl p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold text-slate-900">Bảng câu hỏi</h2>
-              <span className="font-mono text-xs text-slate-500 tabular-nums">
+              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
                 {answeredCount}/{total} đã chọn
               </span>
             </div>
@@ -565,7 +574,8 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 const flagged = session.flaggedIds.includes(q.id);
                 const checked = !isMock && Boolean(session.checkedInPractice[q.id]);
 
-                let btnStyle = 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100';
+                let btnStyle =
+                  'border-slate-200/90 bg-slate-50/70 text-slate-700 hover:bg-slate-100';
                 if (checked) {
                   btnStyle =
                     ans === q.correctAnswer
@@ -585,13 +595,13 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                     type="button"
                     onClick={() => goToIndex(idx)}
                     aria-label={`Đến câu ${idx + 1}`}
-                    className={`relative h-10 rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors cursor-pointer ${btnStyle}`}
+                    className={`relative h-10 rounded-xl border font-mono text-xs font-bold tabular-nums transition-all cursor-pointer ${btnStyle}`}
                   >
                     {idx + 1}
                     {flagged && (
                       <span
                         aria-label="Đã đánh dấu"
-                        className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-500 border border-white"
+                        className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-500 border-2 border-white"
                       />
                     )}
                   </button>
@@ -599,25 +609,35 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               })}
             </div>
 
-            <div className="border-t border-slate-100 pt-3 grid grid-cols-2 gap-2 text-xs text-slate-600">
-              <span>Xanh dương: Đã chọn</span>
-              <span>Trắng: Bỏ trống (0đ)</span>
-              <span>Chấm cam: Xem lại</span>
-              <span>Đen viền: Đang xem</span>
+            <div className="border-t border-slate-100 pt-3.5 grid grid-cols-2 gap-2.5 text-xs text-slate-600">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs bg-blue-600 shrink-0" aria-hidden="true" />
+                Đã chọn
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs border border-slate-300 bg-slate-50 shrink-0" aria-hidden="true" />
+                Bỏ trống (0đ)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+                Đánh dấu xem lại
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-xs ring-2 ring-slate-900 bg-white shrink-0" aria-hidden="true" />
+                Câu đang xem
+              </span>
             </div>
-          </div>
 
-          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-2 text-xs text-slate-600">
-            <h3 className="text-sm font-bold text-slate-900">Chiến thuật tính điểm HKICO</h3>
-            <p className="leading-relaxed">
-              Mỗi câu đúng được <strong className="text-emerald-700">+{scoringConfig.correctPoints} điểm</strong>,
-              làm sai bị <strong className="text-red-700">-{scoringConfig.wrongPenalty} điểm</strong>, bỏ trống
-              được <strong className="text-slate-900">0 điểm</strong> (cộng sẵn{' '}
-              <strong className="text-slate-900">+{scoringConfig.basePoints} điểm nền</strong>).
-            </p>
-            <p className="leading-relaxed">
-              Nếu hoàn toàn không chắc chắn ở một câu, bấm <strong>Bỏ chọn (0đ)</strong> tốt hơn chọn bừa để tránh mất 1 điểm.
-            </p>
+            <div className="border-t border-slate-100 pt-3.5 space-y-1.5 text-xs text-slate-600">
+              <h3 className="text-xs font-bold text-slate-900">Chiến thuật tính điểm HKICO</h3>
+              <p className="leading-relaxed">
+                Đúng <strong className="text-emerald-700">+{scoringConfig.correctPoints}đ</strong> ·
+                Sai <strong className="text-red-700">-{scoringConfig.wrongPenalty}đ</strong> · Bỏ trống{' '}
+                <strong className="text-slate-900">0đ</strong> (điểm nền{' '}
+                <strong className="text-slate-900">+{scoringConfig.basePoints}đ</strong>). Nếu chưa chắc chắn, bấm{' '}
+                <strong>Bỏ chọn (0đ)</strong> để tránh bị trừ điểm.
+              </p>
+            </div>
           </div>
         </aside>
       </div>
@@ -628,21 +648,31 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           role="dialog"
           aria-modal="true"
           aria-labelledby="submit-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 space-y-4 shadow-xl">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
-              <div className="space-y-1">
-                <h2 id="submit-dialog-title" className="text-lg font-bold text-slate-900">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 space-y-5 shadow-2xl">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shrink-0">
+                <AlertCircle className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 id="submit-dialog-title" className="text-lg font-extrabold text-slate-900">
                   Xác nhận nộp bài?
                 </h2>
-                <p className="text-sm text-slate-600">
-                  Đề đang làm: <strong>{session.examTitle}</strong>. Bạn đã chọn{' '}
-                  <strong className="font-mono tabular-nums">{answeredCount}/{total}</strong> câu
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Đề đang làm: <strong className="text-slate-900">{session.examTitle}</strong>. Bạn đã chọn{' '}
+                  <strong className="font-mono tabular-nums text-slate-900">
+                    {answeredCount}/{total}
+                  </strong>{' '}
+                  câu
                   {skippedCount > 0 && (
                     <>
-                      {' '}(còn <strong className="font-mono tabular-nums">{skippedCount}</strong> câu bỏ trống nhận 0 điểm)
+                      {' '}
+                      (còn{' '}
+                      <strong className="font-mono tabular-nums text-slate-900">
+                        {skippedCount}
+                      </strong>{' '}
+                      câu bỏ trống nhận 0 điểm)
                     </>
                   )}
                   .
@@ -650,11 +680,11 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex items-center justify-end gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={() => setConfirmSubmitOpen(false)}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 Làm tiếp
               </button>
@@ -664,7 +694,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                   setConfirmSubmitOpen(false);
                   onSubmitExam(session, false);
                 }}
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-800 transition-colors cursor-pointer"
               >
                 Nộp bài & Chấm điểm
               </button>

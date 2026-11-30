@@ -919,7 +919,7 @@ export default function App() {
             type="button"
             onClick={() => handleOpenChatbot('chat')}
             aria-label="Mở Trợ lý Chatbot HKICO"
-            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(15,23,42,0.35)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Bot className="h-4 w-4" aria-hidden="true" />
             <span>Hỏi Chatbot hỗ trợ</span>
@@ -950,7 +950,7 @@ export default function App() {
       : 'dashboard';
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-slate-900">
       <TopNav
         activeTab={topNavTab}
         onSelectTab={handleSelectTab}
@@ -1104,9 +1104,9 @@ export default function App() {
       </main>
 
       {view !== 'exam' && (
-        <footer className="border-t border-slate-200 bg-white py-5 mt-12">
+        <footer className="border-t border-slate-200/80 bg-white py-5 mt-14">
           <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-            <span>
+            <span className="font-medium">
               {allowedSubjects.length === 1
                 ? `HKICO Arena · Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
                 : 'HKICO Arena · Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'}
@@ -1124,7 +1124,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleOpenChatbot('chat')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/75 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                 Nhắn qua Chatbot
@@ -1139,12 +1139,12 @@ export default function App() {
           type="button"
           onClick={() => handleOpenChatbot('chat')}
           aria-label="Mở Trợ lý Chatbot HKICO"
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(15,23,42,0.35)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Bot className="h-4 w-4" aria-hidden="true" />
           <span>Trợ lý Chatbot</span>
           {repliedSupportCount > 0 && (
-            <span className="ml-0.5 rounded bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+            <span className="ml-0.5 rounded-md bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
               {repliedSupportCount}
             </span>
           )}

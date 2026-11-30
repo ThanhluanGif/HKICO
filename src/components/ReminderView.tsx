@@ -108,22 +108,22 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
       : 'Chỉ 15 phút mỗi ngày với 1 bài luyện nhỏ sẽ giúp bạn tiến bộ vượt bậc trước kỳ thi.';
 
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 space-y-8">
-      <header className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+      <header className="space-y-1.5">
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
           Nhắc nhở & Nhịp học tập mỗi ngày
         </h1>
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-slate-600 max-w-2xl">
           Xây dựng thói quen ôn luyện nhẹ nhàng nhưng đều đặn, theo dõi tuần học và hoàn thành nhiệm vụ phần còn yếu.
         </p>
       </header>
 
-      {/* Today's Goal + Streak + Weekly 7-Day Tracker */}
-      <section className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-          <div className="md:col-span-7 rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+      {/* Unified Goal + Streak + Weekly 7-Day Rhythm Card */}
+      <section className="surface-card rounded-2xl overflow-hidden">
+        <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-100">
+          <div className="md:col-span-7 p-6 space-y-4">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
+              <span className="text-sm font-extrabold text-slate-900 inline-flex items-center gap-2">
                 <Target className="h-4 w-4 text-blue-700" aria-hidden="true" />
                 Mục tiêu hôm nay
               </span>
@@ -132,9 +132,9 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
               </span>
             </div>
 
-            <div className="h-3 w-full rounded-full bg-slate-100 overflow-hidden">
+            <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
               <div
-                className={`h-full transition-all duration-300 ${
+                className={`h-full rounded-full transition-all duration-300 ${
                   progressPct >= 100 ? 'bg-emerald-600' : 'bg-blue-700'
                 }`}
                 style={{ width: `${progressPct}%` }}
@@ -146,10 +146,10 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
             </p>
           </div>
 
-          <div className="md:col-span-5 rounded-2xl border border-slate-200 bg-white p-6 flex items-center justify-between gap-4">
+          <div className="md:col-span-5 p-6 flex items-center justify-between gap-4 bg-slate-50/40">
             <div className="space-y-1.5">
-              <span className="text-sm font-bold text-slate-900 inline-flex items-center gap-2">
-                <Flame className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              <span className="text-sm font-extrabold text-slate-900 inline-flex items-center gap-2">
+                <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
                 Chuỗi ngày chăm chỉ
               </span>
               <p className="text-xs text-slate-600 leading-relaxed">
@@ -161,24 +161,24 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
               </p>
             </div>
             <div className="text-right shrink-0">
-              <div className="font-mono text-3xl sm:text-4xl font-extrabold text-slate-900 tabular-nums">
+              <div className="font-mono text-4xl font-extrabold text-slate-900 tabular-nums leading-none">
                 {streak}
               </div>
-              <div className="text-xs font-medium text-slate-500">ngày liên tiếp</div>
+              <div className="text-xs font-medium text-slate-500 mt-1">ngày liên tiếp</div>
             </div>
           </div>
         </div>
 
         {/* 7-Day Weekly Rhythm Strip */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <div className="border-t border-slate-100 p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-blue-700" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-slate-900">
+              <h2 className="text-sm font-extrabold text-slate-900">
                 Nhật ký rèn luyện tuần này
               </h2>
             </div>
-            <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums">
+            <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
               Đã học {completedThisWeek}/7 ngày
             </span>
           </div>
@@ -189,12 +189,12 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
               return (
                 <div
                   key={day.dateKey}
-                  className={`flex flex-col items-center justify-center rounded-xl border py-3 px-1 text-center transition-colors ${
+                  className={`flex flex-col items-center justify-center rounded-xl py-3 px-1 text-center transition-colors ${
                     day.completed
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                      ? 'bg-emerald-50/90 text-emerald-900 ring-1 ring-emerald-200/80'
                       : day.isToday
-                      ? 'border-blue-300 bg-blue-50/70 text-blue-900'
-                      : 'border-slate-200 bg-slate-50/60 text-slate-600'
+                      ? 'bg-blue-50/80 text-blue-900 ring-1 ring-blue-300'
+                      : 'bg-slate-50/80 text-slate-600'
                   }`}
                 >
                   <span className="text-xs font-bold">{day.short}</span>
@@ -234,19 +234,23 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
       </section>
 
       {/* Reminder Settings Form */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-6">
+      <section className="surface-card rounded-2xl p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div className="flex items-center gap-2.5">
-            <Bell className="h-5 w-5 text-blue-700" aria-hidden="true" />
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shrink-0">
+              <Bell className="h-4.5 w-4.5" aria-hidden="true" />
+            </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Cài đặt khung giờ nhắc học</h2>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Cài đặt khung giờ nhắc học
+              </h2>
               <p className="text-xs text-slate-500">
-                Chọn giờ cố định phù hợp với lịch sinh hoạt của gia đình để hệ thống nhắc khi chưa đủ mục tiêu ngày.
+                Chọn giờ cố định phù hợp với lịch sinh hoạt để hệ thống nhắc khi chưa đủ mục tiêu ngày.
               </p>
             </div>
           </div>
 
-          <label className="inline-flex items-center gap-2 cursor-pointer rounded-lg border border-slate-200 px-3 py-1.5 hover:bg-slate-50">
+          <label className="inline-flex items-center gap-2 cursor-pointer rounded-xl border border-slate-200/90 bg-slate-50/70 px-3.5 py-2 hover:bg-slate-100/70 transition-colors">
             <input
               type="checkbox"
               checked={settings.enabled}
@@ -287,7 +291,7 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
                 });
                 setSavedBanner(true);
               }}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              className="w-full h-11 rounded-xl border border-slate-300/90 px-3.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
             />
           </div>
 
@@ -306,7 +310,7 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
                       onSaveSettings({ ...settings, dailyQuestionGoal: preset.count });
                       setSavedBanner(true);
                     }}
-                    className={`rounded-lg border px-2.5 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+                    className={`rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors ${
                       active
                         ? 'border-blue-700 bg-blue-50 text-blue-800'
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -329,7 +333,7 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
                   onSaveSettings({ ...settings, dailyQuestionGoal: val });
                   setSavedBanner(true);
                 }}
-                className="w-20 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-20 rounded-xl border border-slate-300/90 px-2.5 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
           </div>
@@ -350,9 +354,9 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
                   aria-pressed={active}
                   aria-label={day.label}
                   onClick={() => toggleDay(day.id)}
-                  className={`rounded-lg border px-3.5 py-2 text-xs font-semibold cursor-pointer transition-colors ${
+                  className={`rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer transition-colors ${
                     active
-                      ? 'border-blue-700 bg-blue-700 text-white'
+                      ? 'border-blue-700 bg-blue-700 text-white shadow-xs'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
@@ -384,7 +388,7 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
             <button
               type="button"
               onClick={handleRequestBrowserNotifications}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               {settings.browserNotifications
                 ? 'Đã bật thông báo trình duyệt'
@@ -399,16 +403,14 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
             )}
           </div>
 
-          {notifFeedback && (
-            <p className="text-xs text-slate-600">{notifFeedback}</p>
-          )}
+          {notifFeedback && <p className="text-xs text-slate-600">{notifFeedback}</p>}
         </div>
       </section>
 
       {/* Daily Missions: Smart Weak-Topic Plan */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+      <section className="surface-card rounded-2xl p-6 space-y-5">
         <div>
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 className="text-base font-extrabold text-slate-900">
             Nhiệm vụ gợi ý cho buổi học hôm nay
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -420,14 +422,14 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
           {recommendations.map((rec, idx) => (
             <article
               key={rec.topic}
-              className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 flex flex-col justify-between space-y-4"
+              className="rounded-xl bg-slate-50/85 p-4.5 flex flex-col justify-between space-y-4"
             >
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-mono font-bold text-blue-700">
                     Nhiệm vụ #{idx + 1}
                   </span>
-                  <span className="font-mono font-semibold text-slate-600 tabular-nums">
+                  <span className="font-mono font-semibold text-slate-500 tabular-nums">
                     {rec.totalAttempted > 0 ? `${rec.accuracyPercent}% đúng` : 'Mới'}
                   </span>
                 </div>
@@ -437,9 +439,9 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
               <button
                 type="button"
                 onClick={() => onStartWeakDrill(rec)}
-                className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
               >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                 Luyện ngay ({rec.suggestedQuestionIds.length} câu)
               </button>
             </article>

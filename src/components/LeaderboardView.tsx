@@ -66,15 +66,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       <header className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+        <div className="space-y-1.5">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
             {isSingleCourseLocked
               ? `Bảng xếp hạng HKICO — ${SUBJECT_INFO[lockedSubject].label}`
               : 'Bảng xếp hạng HKICO (Scratch · Blockly · Python)'}
           </h1>
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-600 max-w-2xl">
             {isSingleCourseLocked
               ? `Theo dõi thứ hạng thí sinh đang thi môn ${SUBJECT_INFO[lockedSubject].label} tại ứng dụng theo tỷ lệ điểm và tốc độ hoàn thành.`
               : 'Theo dõi thứ hạng thí sinh đang thi tại ứng dụng theo từng môn học hoặc đối chiếu cùng bảng điểm tham khảo theo tỷ lệ điểm và tốc độ hoàn thành.'}
@@ -84,7 +84,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
         <button
           type="button"
           onClick={onOpenProfile}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 self-start cursor-pointer"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors self-start cursor-pointer shadow-2xs"
         >
           <StudentAvatar avatarId={profile.avatarId} size="xs" />
           <UserCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
@@ -96,28 +96,31 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
       {/* Current User Highlight Banner */}
       {userBestRank && (
-        <section className="rounded-xl border border-blue-200 bg-blue-50/70 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="rounded-2xl border border-blue-200/90 bg-blue-50/75 p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
           <div className="flex items-center gap-3.5">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-700 text-white font-mono text-lg font-bold tabular-nums shrink-0">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-700 text-white font-mono text-lg font-extrabold tabular-nums shrink-0 shadow-xs">
               #{userBestRank.rank}
             </div>
             <StudentAvatar avatarId={userBestRank.avatarId ?? profile.avatarId} size="md" />
             <div>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-base font-extrabold text-slate-900">
                 Thành tích cao nhất của bạn: {userBestRank.studentName}
               </h2>
               <p className="text-xs text-slate-600 mt-0.5">
                 {SUBJECT_INFO[userBestRank.subject ?? getSubjectByExamId(userBestRank.examId)].label}
                 {' · '}
                 {userBestRank.examTitle} · Thời gian {formatDuration(userBestRank.durationSeconds)} · Độ chính xác{' '}
-                <span className="font-mono font-semibold tabular-nums">
+                <span className="font-mono font-bold tabular-nums text-slate-800">
                   {userBestRank.accuracyPercent}%
                 </span>
               </p>
             </div>
           </div>
-          <div className="font-mono text-2xl font-extrabold text-blue-800 tabular-nums shrink-0">
-            {userBestRank.score}/{userBestRank.maxScore} điểm
+          <div className="font-mono text-2xl sm:text-3xl font-extrabold text-blue-800 tabular-nums shrink-0">
+            {userBestRank.score}
+            <span className="text-base font-semibold text-blue-600/80">
+              /{userBestRank.maxScore}đ
+            </span>
           </div>
         </section>
       )}
@@ -125,20 +128,20 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
       {/* Filters & Ranked Table */}
       <section className="space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {/* Subject Filter (Admin multi-course only) */}
             {!isSingleCourseLocked && (
               <div
                 role="group"
                 aria-label="Lọc bảng xếp hạng theo môn học"
-                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1"
+                className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1"
               >
                 <button
                   type="button"
                   onClick={() => handleChangeSubject('all')}
-                  className={`rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                     effectiveFilterSubject === 'all'
-                      ? 'bg-white text-slate-900 shadow-sm'
+                      ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -149,9 +152,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                     key={subj}
                     type="button"
                     onClick={() => handleChangeSubject(subj)}
-                    className={`rounded-md px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                       effectiveFilterSubject === subj
-                        ? 'bg-white text-blue-700 shadow-sm'
+                        ? 'bg-white text-blue-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -165,14 +168,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <div
               role="group"
               aria-label="Lọc nhóm thí sinh trên bảng xếp hạng"
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1"
+              className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1"
             >
               <button
                 type="button"
                 onClick={() => setScopeFilter('app_only')}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   scopeFilter === 'app_only'
-                    ? 'bg-white text-blue-700 shadow-sm'
+                    ? 'bg-white text-blue-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -181,9 +184,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => setScopeFilter('all')}
-                className={`rounded-md px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   scopeFilter === 'all'
-                    ? 'bg-white text-slate-900 shadow-sm'
+                    ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -192,7 +195,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
-              <label htmlFor="leaderboard-exam-select" className="text-xs sm:text-sm font-medium text-slate-700 whitespace-nowrap">
+              <label
+                htmlFor="leaderboard-exam-select"
+                className="text-xs font-semibold text-slate-600 whitespace-nowrap"
+              >
                 Đề thi:
               </label>
               <select
@@ -201,7 +207,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                 onChange={(e) =>
                   setFilterExamId(e.target.value === 'all' ? 'all' : Number(e.target.value))
                 }
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-medium text-slate-900"
+                className="rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
               >
                 <option value="all">Tất cả các đề (Tổng hợp)</option>
                 {filteredExamsForSelect.map((ex) => (
@@ -213,14 +219,14 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </div>
           </div>
 
-          <span className="text-xs text-slate-500 font-mono tabular-nums">
+          <span className="text-xs text-slate-500 font-mono font-medium tabular-nums">
             {ranked.length} lượt xếp hạng
           </span>
         </div>
 
         {ranked.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-10 text-center space-y-3">
-            <Users className="h-8 w-8 text-slate-400 mx-auto" aria-hidden="true" />
+          <div className="surface-card rounded-2xl p-12 text-center space-y-3">
+            <Users className="h-9 w-9 text-slate-400 mx-auto" aria-hidden="true" />
             <div className="space-y-1">
               <p className="text-base font-bold text-slate-900">
                 Chưa có thí sinh nào tại ứng dụng nộp bài cho lựa chọn này
@@ -232,22 +238,22 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             <button
               type="button"
               onClick={() => setScopeFilter('all')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               Xem thêm bảng điểm tham chiếu
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <div className="surface-card overflow-x-auto rounded-2xl">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+              <thead className="border-b border-slate-200/80 bg-slate-50/75 text-xs font-semibold text-slate-500">
                 <tr>
-                  <th className="px-4 py-3 w-16">Hạng</th>
-                  <th className="px-4 py-3">Thí sinh & Trường</th>
-                  <th className="px-4 py-3">Môn & Đề thi</th>
-                  <th className="px-4 py-3 text-right">Độ chính xác</th>
-                  <th className="px-4 py-3 text-right">Thời gian</th>
-                  <th className="px-4 py-3 text-right">Điểm số</th>
+                  <th className="px-5 py-3.5 w-20">Hạng</th>
+                  <th className="px-5 py-3.5">Thí sinh & Trường</th>
+                  <th className="px-5 py-3.5">Môn & Đề thi</th>
+                  <th className="px-5 py-3.5 text-right">Độ chính xác</th>
+                  <th className="px-5 py-3.5 text-right">Thời gian</th>
+                  <th className="px-5 py-3.5 text-right">Điểm số</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -256,15 +262,29 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                   return (
                     <tr
                       key={row.id}
-                      className={row.isCurrentUser ? 'bg-blue-50/60' : 'hover:bg-slate-50/70'}
+                      className={
+                        row.isCurrentUser
+                          ? 'bg-blue-50/65'
+                          : 'hover:bg-slate-50/80 transition-colors'
+                      }
                     >
-                      <td className="px-4 py-3.5 font-mono font-bold tabular-nums">
-                        <span className="inline-flex items-center gap-1.5">
+                      <td className="px-5 py-4 font-mono font-bold tabular-nums">
+                        <span
+                          className={`inline-flex items-center gap-1.5 ${
+                            row.rank === 1
+                              ? 'text-amber-600'
+                              : row.rank === 2
+                              ? 'text-slate-600'
+                              : row.rank === 3
+                              ? 'text-amber-800'
+                              : 'text-slate-500'
+                          }`}
+                        >
                           {row.rank === 1 && (
                             <Trophy className="h-4 w-4 text-amber-500" aria-hidden="true" />
                           )}
                           {row.rank === 2 && (
-                            <Medal className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                            <Medal className="h-4 w-4 text-slate-400" aria-hidden="true" />
                           )}
                           {row.rank === 3 && (
                             <Award className="h-4 w-4 text-amber-700" aria-hidden="true" />
@@ -272,40 +292,42 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           <span>#{row.rank}</span>
                         </span>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-5 py-4">
                         <div className="flex items-center gap-3">
                           <StudentAvatar avatarId={row.avatarId} size="sm" />
                           <div>
-                            <div className="font-semibold text-slate-900">
+                            <div className="font-bold text-slate-900">
                               {row.studentName}
                               {row.isCurrentUser && (
-                                <span className="ml-1.5 text-xs font-bold text-blue-700">(Bạn)</span>
+                                <span className="ml-1.5 text-xs font-bold text-blue-700">
+                                  (Bạn)
+                                </span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-500">
+                            <div className="text-xs text-slate-500 mt-0.5">
                               {row.school}
                               {!row.isAppParticipant && (
-                                <span className="text-slate-400"> · Bảng tham chiếu</span>
+                                <span className="text-slate-400"> · Tham chiếu</span>
                               )}
                             </div>
                           </div>
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700">
-                        <div className="font-medium text-slate-900">
+                      <td className="px-5 py-4 text-xs text-slate-700">
+                        <div className="font-semibold text-slate-900">
                           {SUBJECT_INFO[rowSubject].label} · {row.examTitle}
                         </div>
-                        <div className="text-slate-500">
+                        <div className="text-slate-500 mt-0.5">
                           {row.mode === 'mock' ? 'Thi thử' : 'Ôn tập'}
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                      <td className="px-5 py-4 text-right font-mono text-xs font-bold text-slate-800 tabular-nums">
                         {row.accuracyPercent}%
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-600 tabular-nums">
+                      <td className="px-5 py-4 text-right font-mono text-xs text-slate-600 tabular-nums">
                         {formatDuration(row.durationSeconds)}
                       </td>
-                      <td className="px-4 py-3.5 text-right font-mono font-bold text-slate-900 tabular-nums">
+                      <td className="px-5 py-4 text-right font-mono font-extrabold text-slate-900 tabular-nums">
                         {row.score}/{row.maxScore}
                       </td>
                     </tr>

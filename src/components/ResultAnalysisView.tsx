@@ -88,25 +88,30 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
     return true;
   });
 
+  const scoreRatio = Math.max(
+    0,
+    Math.min(100, Math.round((attempt.score.finalScore / Math.max(1, attempt.score.maxScore)) * 100))
+  );
+
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       {/* Top Action Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
           onClick={onBackToDashboard}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+          className="inline-flex items-center gap-2 text-sm font-semibold text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           Quay lại kho đề
         </button>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           {wrongOrSkippedIds.length > 0 && onAskChatbotAboutExamMistakes && (
             <button
               type="button"
               onClick={() => onAskChatbotAboutExamMistakes(attempt)}
-              className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
             >
               <Bot className="h-4 w-4" aria-hidden="true" />
               Hỏi Chatbot tổng kết lỗi sai
@@ -121,7 +126,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                   `Ôn lại ${wrongOrSkippedIds.length} câu lỗi sai (${attempt.examTitle})`
                 )
               }
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-amber-800 transition-colors cursor-pointer"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               Luyện lại {wrongOrSkippedIds.length} câu chưa đúng
@@ -130,14 +135,14 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
           <button
             type="button"
             onClick={onOpenLeaderboard}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="rounded-xl border border-slate-200/90 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
           >
-            Xem Bảng xếp hạng
+            Bảng xếp hạng
           </button>
           <button
             type="button"
             onClick={onRetryExam}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             Làm lại đề này
@@ -145,10 +150,10 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
         </div>
       </div>
 
-      {/* Score Summary Card */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
-          <div className="space-y-1">
+      {/* Unified Executive Score Summary Card */}
+      <section className="surface-card rounded-2xl overflow-hidden">
+        <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-1.5">
             <p className="text-xs font-medium text-slate-500">
               {attempt.mode === 'mock'
                 ? 'Thi thử áp lực thời gian thực'
@@ -158,7 +163,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               · Thời gian làm: {formatDuration(attempt.durationSeconds)}
               {attempt.timedOut ? ' · Đã hết giờ tự động nộp' : ''}
             </p>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
               Kết quả: {attempt.examTitle}
             </h1>
             <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 pt-1">
@@ -167,47 +172,56 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 px-6 py-4 text-left md:text-right shrink-0">
-            <span className="text-xs font-medium text-slate-500 block">Tổng điểm HKICO</span>
-            <span className="font-mono text-3xl sm:text-4xl font-extrabold text-slate-900 tabular-nums">
+          <div className="text-left md:text-right shrink-0 space-y-1.5">
+            <span className="text-xs font-semibold text-slate-500 block">Tổng điểm HKICO</span>
+            <div className="font-mono text-4xl sm:text-[2.75rem] font-extrabold text-slate-900 tabular-nums leading-none">
               {attempt.score.finalScore}
-              <span className="text-lg font-semibold text-slate-500">
+              <span className="text-xl font-semibold text-slate-400">
                 /{attempt.score.maxScore}
               </span>
-            </span>
+            </div>
+            <div className="w-44 md:ml-auto h-1.5 rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-blue-700"
+                style={{ width: `${scoreRatio}%` }}
+              />
+            </div>
           </div>
         </div>
 
-        {/* Formula & Counts */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="rounded-lg border border-slate-200 p-3.5">
-            <span className="text-xs text-slate-500 block">Câu đúng</span>
-            <span className="mt-1 font-mono text-xl font-bold text-emerald-700 tabular-nums">
-              {attempt.score.correctCount} (+{attempt.score.correctPointsTotal}đ)
+        {/* Unified 4-Stat Breakdown Divider Strip */}
+        <div className="border-y border-slate-100 bg-slate-50/60 grid grid-cols-2 sm:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70">
+          <div className="p-4 sm:px-6">
+            <span className="text-xs font-medium text-slate-500 block">Câu đúng</span>
+            <span className="mt-1 font-mono text-xl font-extrabold text-emerald-700 tabular-nums block">
+              {attempt.score.correctCount}{' '}
+              <span className="text-xs font-semibold">(+{attempt.score.correctPointsTotal}đ)</span>
             </span>
           </div>
-          <div className="rounded-lg border border-slate-200 p-3.5">
-            <span className="text-xs text-slate-500 block">Câu sai (bị trừ điểm)</span>
-            <span className="mt-1 font-mono text-xl font-bold text-red-700 tabular-nums">
-              {attempt.score.wrongCount} (-{attempt.score.wrongPenaltyTotal}đ)
+          <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
+            <span className="text-xs font-medium text-slate-500 block">Câu sai (bị trừ)</span>
+            <span className="mt-1 font-mono text-xl font-extrabold text-red-700 tabular-nums block">
+              {attempt.score.wrongCount}{' '}
+              <span className="text-xs font-semibold">(-{attempt.score.wrongPenaltyTotal}đ)</span>
             </span>
           </div>
-          <div className="rounded-lg border border-slate-200 p-3.5">
-            <span className="text-xs text-slate-500 block">Bỏ trống</span>
-            <span className="mt-1 font-mono text-xl font-bold text-slate-700 tabular-nums">
-              {attempt.score.skippedCount} (0đ)
+          <div className="p-4 sm:px-6 border-t border-slate-200/70 sm:border-t-0">
+            <span className="text-xs font-medium text-slate-500 block">Bỏ trống</span>
+            <span className="mt-1 font-mono text-xl font-extrabold text-slate-700 tabular-nums block">
+              {attempt.score.skippedCount}{' '}
+              <span className="text-xs font-semibold text-slate-500">(0đ)</span>
             </span>
           </div>
-          <div className="rounded-lg border border-slate-200 p-3.5">
-            <span className="text-xs text-slate-500 block">Điểm nền & Tỷ lệ đúng</span>
-            <span className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+          <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 sm:border-t-0 sm:border-l-0">
+            <span className="text-xs font-medium text-slate-500 block">Điểm nền & Tỷ lệ đúng</span>
+            <span className="mt-1 font-mono text-xl font-extrabold text-slate-900 tabular-nums block">
               +{attempt.score.basePoints}đ · {attempt.score.accuracyPercent}%
             </span>
           </div>
         </div>
 
         {/* Topic Breakdown inside this exam */}
-        <div className="space-y-3 pt-2">
+        <div className="p-6 sm:px-8 space-y-3.5">
           <h2 className="text-sm font-bold text-slate-900">
             Phân tích hiệu suất theo chủ đề trong bài thi
           </h2>
@@ -218,7 +232,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               return (
                 <div
                   key={topic}
-                  className="rounded-lg border border-slate-200 p-3 space-y-2 bg-slate-50/50"
+                  className="rounded-xl bg-slate-50/85 px-4 py-3 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-slate-800 truncate">
@@ -236,9 +250,9 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                       {stat.correct}/{stat.total} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                  <div className="h-1.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
                     <div
-                      className={`h-full ${
+                      className={`h-full rounded-full ${
                         isWeak
                           ? 'bg-red-600'
                           : pct < 80
@@ -257,12 +271,12 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
 
       {/* Detailed Error Analysis List */}
       <section aria-labelledby="error-analysis-heading" className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div>
-            <h2 id="error-analysis-heading" className="text-xl font-bold text-slate-900">
+            <h2 id="error-analysis-heading" className="text-xl font-extrabold text-slate-900">
               Phân tích lỗi sai & Lời giải chi tiết từng câu
             </h2>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-slate-600 mt-0.5">
               Đối chiếu đáp án bạn đã chọn, nguyên nhân hay nhầm lẫn và cách suy luận đúng.
             </p>
           </div>
@@ -270,14 +284,14 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
           <div
             role="group"
             aria-label="Lọc danh sách câu hỏi"
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1 self-start"
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1 self-start"
           >
             <button
               type="button"
               onClick={() => setFilter('wrong_only')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 filter === 'wrong_only'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -286,9 +300,9 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
             <button
               type="button"
               onClick={() => setFilter('skipped_only')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 filter === 'skipped_only'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -297,9 +311,9 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
             <button
               type="button"
               onClick={() => setFilter('all')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 filter === 'all'
-                  ? 'bg-white text-slate-900 shadow-sm'
+                  ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -309,9 +323,9 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
         </div>
 
         {filteredAnswers.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 text-center space-y-2">
-            <CheckCircle2 className="h-8 w-8 text-emerald-600 mx-auto" aria-hidden="true" />
-            <p className="text-base font-semibold text-slate-900">
+          <div className="surface-card rounded-2xl p-10 text-center space-y-2.5">
+            <CheckCircle2 className="h-9 w-9 text-emerald-600 mx-auto" aria-hidden="true" />
+            <p className="text-base font-bold text-slate-900">
               Không có câu nào trong nhóm lọc này!
             </p>
             <p className="text-sm text-slate-600">
@@ -330,15 +344,15 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               return (
                 <article
                   key={ans.questionId}
-                  className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4"
+                  className="surface-card rounded-2xl p-6 space-y-4"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
                     <div className="flex items-center gap-2 text-xs text-slate-500">
-                      <span className="font-mono font-bold text-slate-900 text-sm">
+                      <span className="font-mono font-extrabold text-slate-900 text-sm">
                         Câu {ans.questionNumber}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="font-medium text-slate-700">
                         {getTopicLabelForSubject(q.topic, getSubjectByExamId(q.examId))}
                       </span>
                     </div>
@@ -361,7 +375,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                     )}
                   </div>
 
-                  <p className="text-sm sm:text-base font-semibold text-slate-900 whitespace-pre-line">
+                  <p className="text-sm sm:text-base font-semibold text-slate-900 leading-relaxed whitespace-pre-line">
                     {q.prompt}
                   </p>
 
@@ -369,7 +383,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
                     <div
-                      className={`rounded-lg border p-3 space-y-2 ${
+                      className={`rounded-xl border p-3.5 space-y-2 ${
                         ans.isCorrect
                           ? 'border-emerald-200 bg-emerald-50/70'
                           : ans.isSkipped
@@ -388,7 +402,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                           : 'Chưa chọn (Bỏ qua)'}
                       </span>
                       {selectedObj?.code && (
-                        <pre className="rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                        <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
                           <code>{selectedObj.code}</code>
                         </pre>
                       )}
@@ -401,7 +415,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                       )}
                     </div>
 
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 space-y-2">
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 space-y-2">
                       <span className="text-xs font-semibold text-emerald-700 block">
                         Đáp án chuẩn HKICO
                       </span>
@@ -410,7 +424,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                         {correctObj?.text ?? (correctObj?.code ? 'Đoạn mã:' : '(Khối lệnh)')}
                       </span>
                       {correctObj?.code && (
-                        <pre className="rounded-md border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                        <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
                           <code>{correctObj.code}</code>
                         </pre>
                       )}
@@ -424,7 +438,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2 text-sm">
+                  <div className="rounded-xl bg-slate-50/90 p-4 space-y-2.5 text-sm">
                     <p className="text-slate-800 leading-relaxed whitespace-pre-line">
                       <strong>Phân tích cách giải:</strong> {q.explanationVi}
                     </p>
@@ -437,7 +451,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                       </p>
                     )}
                     {onAskChatbotAboutQuestion && (
-                      <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
+                      <div className="pt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70">
                         {!ans.isCorrect && !ans.isSkipped ? (
                           <>
                             <button
@@ -449,7 +463,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                                   askMode: 'similar_example',
                                 })
                               }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               Cho ví dụ tương tự
                             </button>
@@ -462,7 +476,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                                   askMode: 'why_wrong',
                                 })
                               }
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                               Hỏi Chatbot: Vì sao em sai?
@@ -478,7 +492,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                                 askMode: 'step_by_step',
                               })
                             }
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                             Hỏi Chatbot hướng dẫn câu này
@@ -493,7 +507,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                                 askMode: 'explain_more',
                               })
                             }
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                             Hỏi Chatbot giảng kỹ thêm

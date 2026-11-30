@@ -158,129 +158,137 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-8">
-      {/* Header Identity Banner */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-          <StudentAvatar avatarId={currentAvatar} size="xl" />
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              <span className="font-mono font-bold text-blue-700">
-                {profile.studentCode || 'TE-HOCSINH'}
-              </span>
-              {myClass && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono font-semibold text-slate-700">
-                    Lớp {myClass.classCode}
-                  </span>
-                </>
-              )}
-              <span aria-hidden="true">·</span>
-              <span>{profile.grade}</span>
-              <span aria-hidden="true">·</span>
-              <span>{profile.school}</span>
-              {profile.phone && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono text-slate-600">{profile.phone}</span>
-                </>
-              )}
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+      {/* Unified Identity Header + Integrated 4-KPI Bar */}
+      <section className="surface-card rounded-2xl overflow-hidden">
+        <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+            <StudentAvatar avatarId={currentAvatar} size="xl" />
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <span className="font-mono font-bold text-blue-700">
+                  {profile.studentCode || 'TE-HOCSINH'}
+                </span>
+                {myClass && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="font-mono font-semibold text-slate-700">
+                      Lớp {myClass.classCode}
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span>{profile.grade}</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
+                <span>{profile.school}</span>
+                {profile.phone && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span className="font-mono text-slate-600">{profile.phone}</span>
+                  </>
+                )}
+              </div>
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
+                Hồ sơ số: {profile.name}
+              </h1>
+              <p className="text-sm text-slate-600">
+                Mục tiêu hiện tại:{' '}
+                <strong className="text-slate-900">{profile.targetAward}</strong>
+              </p>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
-              Hồ sơ số: {profile.name}
-            </h1>
-            <p className="text-sm text-slate-600">
-              Mục tiêu hiện tại: <strong className="text-slate-900">{profile.targetAward}</strong>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onGoToExams}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Vào luyện đề {SUBJECT_INFO[selectedSubject].label}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onOpenHistory}
+              className="rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Lịch sử bài thi
+            </button>
+          </div>
+        </div>
+
+        {/* Integrated 4-KPI Divider Strip */}
+        <div
+          aria-label="Tổng quan thành tích hồ sơ số"
+          className="border-t border-slate-100 bg-slate-50/55 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
+        >
+          <div className="p-4 sm:px-6 sm:py-4.5">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Lượt bài đã hoàn thành</span>
+              <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
+            </div>
+            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              {attempts.length}{' '}
+              <span className="text-xs font-sans font-semibold text-slate-500">lượt</span>
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Đã thử {uniqueExamsCompleted}/{exams.length} đề chuẩn
             </p>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={onGoToExams}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
-          >
-            Vào luyện đề {SUBJECT_INFO[selectedSubject].label}
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenHistory}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-          >
-            Xem lịch sử bài thi
-          </button>
-        </div>
-      </section>
-
-      {/* Summary KPI Strip */}
-      <section aria-label="Tổng quan thành tích hồ sơ số" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Lượt bài đã hoàn thành</span>
-            <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
+          <div className="p-4 sm:px-6 sm:py-4.5 border-l border-slate-200/70 sm:border-l-0">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Điểm cao nhất</span>
+              <Award className="h-4 w-4 text-amber-500" aria-hidden="true" />
+            </div>
+            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              {bestAttempt
+                ? `${bestAttempt.score.finalScore}/${bestAttempt.score.maxScore}`
+                : '—'}
+            </p>
+            <p className="mt-1 text-xs text-slate-500 truncate">
+              {bestAttempt ? bestAttempt.examTitle : 'Chưa có bài nộp'}
+            </p>
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {attempts.length} lượt
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Đã thử {uniqueExamsCompleted}/{exams.length} đề chuẩn
-          </p>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Điểm cao nhất</span>
-            <Award className="h-4 w-4 text-amber-600" aria-hidden="true" />
+          <div className="p-4 sm:px-6 sm:py-4.5 border-t border-slate-200/70 lg:border-t-0">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Độ chính xác trung bình</span>
+              <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+            </div>
+            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              {avgAccuracy}%
+            </p>
+            <p className="mt-1 text-xs text-slate-500 truncate">
+              {strongestTopic
+                ? `Mạnh nhất: ${strongestTopic.label}`
+                : 'Sẽ cập nhật sau bài đầu tiên'}
+            </p>
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {bestAttempt
-              ? `${bestAttempt.score.finalScore}/${bestAttempt.score.maxScore}`
-              : '—'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 truncate">
-            {bestAttempt ? bestAttempt.examTitle : 'Chưa có bài nộp'}
-          </p>
-        </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Độ chính xác trung bình</span>
-            <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+          <div className="p-4 sm:px-6 sm:py-4.5 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Chuỗi ngày duy trì</span>
+              <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
+            </div>
+            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              {streak}{' '}
+              <span className="text-xs font-sans font-semibold text-slate-500">ngày</span>
+            </p>
+            <p className="mt-1 text-xs text-slate-500">Rèn luyện đều mỗi ngày</p>
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {avgAccuracy}%
-          </p>
-          <p className="mt-1 text-xs text-slate-500 truncate">
-            {strongestTopic
-              ? `Mạnh nhất: ${strongestTopic.label}`
-              : 'Sẽ cập nhật sau bài đầu tiên'}
-          </p>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Chuỗi ngày duy trì</span>
-            <Flame className="h-4 w-4 text-amber-600" aria-hidden="true" />
-          </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-            {streak} ngày
-          </p>
-          <p className="mt-1 text-xs text-slate-500">Rèn luyện đều mỗi ngày</p>
         </div>
       </section>
 
       {/* My Classroom & Classmates Section */}
-      <section aria-labelledby="profile-classroom-heading" className="rounded-2xl border border-slate-200 bg-white p-6 space-y-5">
+      <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-blue-700">
+            <div className="flex items-center gap-2 text-xs font-bold text-blue-700">
               <Users className="h-4 w-4" aria-hidden="true" />
               Lớp học của tôi
             </div>
-            <h2 id="profile-classroom-heading" className="text-lg font-bold text-slate-900">
+            <h2 id="profile-classroom-heading" className="text-lg font-extrabold text-slate-900">
               {myClass
                 ? `${myClass.className} (${myClass.classCode})`
                 : 'Chưa được gán vào lớp học'}
@@ -288,15 +296,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {myClass ? (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600">
                 <span>
-                  Môn học: <strong className="text-slate-900">{SUBJECT_INFO[myClass.subject].shortTitle}</strong>
+                  Môn học:{' '}
+                  <strong className="text-slate-900">
+                    {SUBJECT_INFO[myClass.subject].shortTitle}
+                  </strong>
                 </span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="text-slate-300">·</span>
                 <span>
                   Giáo viên: <strong className="text-slate-900">{myClass.teacherName}</strong>
                 </span>
                 {myClass.schedule && (
                   <>
-                    <span aria-hidden="true">·</span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
                     <span className="inline-flex items-center gap-1">
                       <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                       {myClass.schedule}
@@ -318,7 +329,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <button
               type="button"
               onClick={() => onSelectSubjectAndGo(myClass.subject)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/75 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Vào đề {SUBJECT_INFO[myClass.subject].label} của lớp
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -326,17 +337,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
 
-        {myClass && (
-          myClassmates.length === 0 ? (
+        {myClass &&
+          (myClassmates.length === 0 ? (
             <p className="text-xs text-slate-500">
               Chưa có học sinh nào trong lớp {myClass.classCode}.
             </p>
           ) : (
             <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              <p className="text-xs font-semibold text-slate-500">
                 Danh sách học sinh trong lớp ({myClassmates.length} bạn)
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                 {myClassmates.map((member) => {
                   const isSelf =
                     Boolean(profile.studentCode) &&
@@ -344,10 +355,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   return (
                     <div
                       key={member.accountId}
-                      className={`flex items-center gap-3 rounded-xl border p-3 text-xs ${
+                      className={`flex items-center gap-3 rounded-xl px-3.5 py-3 text-xs transition-colors ${
                         isSelf
-                          ? 'border-blue-300 bg-blue-50/70'
-                          : 'border-slate-200 bg-slate-50/50'
+                          ? 'bg-blue-50/80 ring-1 ring-blue-200/90'
+                          : 'bg-slate-50/85 hover:bg-slate-100/75'
                       }`}
                     >
                       <StudentAvatar avatarId={member.avatarId} size="sm" />
@@ -358,7 +369,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             <span className="ml-1.5 font-bold text-blue-700">(Bạn)</span>
                           )}
                         </div>
-                        <div className="text-slate-500 truncate">
+                        <div className="text-slate-500 truncate mt-0.5">
                           <span className="font-mono font-medium text-slate-700">
                             {member.studentCode}
                           </span>
@@ -374,17 +385,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 })}
               </div>
             </div>
-          )
-        )}
+          ))}
       </section>
 
       {/* Avatar Picker & Editable Profile Details */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Avatar Selector */}
-        <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+        <div className="lg:col-span-6 surface-card rounded-2xl p-6 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-slate-900">
+              <h2 className="text-base font-extrabold text-slate-900">
                 Chọn Avatar cá nhân hóa
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -408,10 +418,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="button"
                   aria-pressed={selected}
                   onClick={() => handleSelectAvatar(item.id)}
-                  className={`flex flex-col items-center text-center gap-2 rounded-xl border p-3 transition-colors cursor-pointer ${
+                  className={`flex flex-col items-center text-center gap-2 rounded-xl border p-3 transition-all cursor-pointer ${
                     selected
-                      ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-600'
-                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                      ? 'border-blue-600 bg-blue-50/75 ring-2 ring-blue-600/20'
+                      : 'border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300'
                   }`}
                 >
                   <StudentAvatar avatarId={item.id} size="lg" />
@@ -428,13 +438,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* Profile Form */}
         <form
           onSubmit={handleSaveDetails}
-          className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white p-6 space-y-4"
+          className="lg:col-span-6 surface-card rounded-2xl p-6 space-y-4"
         >
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-extrabold text-slate-900">
               Thông tin học sinh & Phụ huynh theo dõi
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
               Học sinh có thể cập nhật Họ và tên, Số điện thoại và Trường học. Khối lớp tự động tăng theo từng năm học mới và gắn với môn học nên không tự chỉnh sửa.
             </p>
           </div>
@@ -446,8 +456,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label htmlFor="digital-profile-name" className="text-xs font-semibold text-slate-700 block">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="digital-profile-name"
+                className="text-xs font-semibold text-slate-700 block"
+              >
                 Họ và tên học sinh
               </label>
               <input
@@ -455,17 +468,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 rounded-xl border border-slate-300/90 px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
               />
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="digital-profile-phone" className="text-xs font-semibold text-slate-700 block">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="digital-profile-phone"
+                className="text-xs font-semibold text-slate-700 block"
+              >
                 Số điện thoại liên hệ
               </label>
               <div className="relative">
                 <Phone
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
                   aria-hidden="true"
                 />
                 <input
@@ -474,13 +490,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="Ví dụ: 0912 345 678"
-                  className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full h-10 rounded-xl border border-slate-300/90 pl-10 pr-3.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="digital-profile-school" className="text-xs font-semibold text-slate-700 block">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="digital-profile-school"
+                className="text-xs font-semibold text-slate-700 block"
+              >
                 Trường học
               </label>
               <input
@@ -488,12 +507,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="text"
                 value={school}
                 onChange={(e) => setSchool(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 rounded-xl border border-slate-300/90 px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
               />
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="digital-profile-code" className="text-xs font-semibold text-slate-700 block">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="digital-profile-code"
+                className="text-xs font-semibold text-slate-700 block"
+              >
                 Mã học sinh & Mã lớp (cấp bởi Admin)
               </label>
               <input
@@ -505,25 +527,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     ? `${profile.studentCode || 'ADMIN'} · Lớp ${myClass.classCode}`
                     : profile.studentCode || 'ADMIN'
                 }
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm font-semibold text-slate-600"
+                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3.5 font-mono text-sm font-semibold text-slate-600"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label htmlFor="digital-profile-grade" className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="digital-profile-grade"
+                className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"
+              >
                 <span>Khối lớp (Năm học {currentSchoolYearLabel})</span>
-                {!isAdmin && (
-                  <Lock className="h-3 w-3 text-slate-400" aria-hidden="true" />
-                )}
+                {!isAdmin && <Lock className="h-3 w-3 text-slate-400" aria-hidden="true" />}
               </label>
               {isAdmin ? (
                 <select
                   id="digital-profile-grade"
                   value={grade}
                   onChange={(e) => setGrade(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="w-full h-10 rounded-xl border border-slate-300/90 px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   {GRADE_OPTIONS.map((g) => (
                     <option key={g} value={g}>
@@ -539,7 +562,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="text"
                     readOnly
                     value={profile.grade}
-                    className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 cursor-not-allowed"
+                    className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-700 cursor-not-allowed"
                   />
                   <p className="text-[11px] text-slate-500">
                     Tự động lên lớp mỗi năm học mới (tháng 8). Liên hệ giáo viên nếu cần điều chỉnh.
@@ -548,8 +571,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
 
-            <div className="space-y-1">
-              <label htmlFor="digital-profile-target" className="text-xs font-semibold text-slate-700 block">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="digital-profile-target"
+                className="text-xs font-semibold text-slate-700 block"
+              >
                 Mục tiêu giải thưởng HKICO
               </label>
               <input
@@ -557,15 +583,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 type="text"
                 value={targetAward}
                 onChange={(e) => setTargetAward(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full h-10 rounded-xl border border-slate-300/90 px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="flex justify-end pt-1">
+          <div className="flex justify-end pt-2">
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4.5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors cursor-pointer"
             >
               <Save className="h-4 w-4" aria-hidden="true" />
               Lưu thay đổi hồ sơ
@@ -577,7 +603,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Course Access & Roadmap: Scratch, Blockly, Python */}
       <section aria-labelledby="course-roadmap-heading" className="space-y-4">
         <div>
-          <h2 id="course-roadmap-heading" className="text-xl font-bold text-slate-900">
+          <h2 id="course-roadmap-heading" className="text-xl font-extrabold text-slate-900">
             {allowedSubjects.length === 1
               ? `Khóa học HKICO được cấp quyền (${SUBJECT_INFO[allowedSubjects[0]].label})`
               : 'Tiến độ 3 nhóm môn học lập trình HKICO'}
@@ -606,7 +632,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               return (
                 <article
                   key={subj}
-                  className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 flex flex-col justify-between space-y-5"
+                  className="rounded-2xl border border-slate-200/80 bg-slate-100/60 p-6 flex flex-col justify-between space-y-5"
                 >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs">
@@ -632,7 +658,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     type="button"
                     disabled
                     aria-disabled="true"
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-400 cursor-not-allowed"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
                   >
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                     Chưa được cấp quyền
@@ -644,13 +670,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             return (
               <article
                 key={subj}
-                className={`rounded-2xl border bg-white p-6 flex flex-col justify-between space-y-5 ${
-                  isCurrent ? 'border-blue-300 ring-1 ring-blue-100' : 'border-slate-200'
+                className={`surface-card rounded-2xl p-6 flex flex-col justify-between space-y-5 ${
+                  isCurrent ? 'ring-2 ring-blue-600/20 border-blue-300' : ''
                 }`}
               >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
                       {renderCourseIcon(subj)}
                       {info.shortTitle}
                     </span>
@@ -670,13 +696,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
                   <div className="border-t border-slate-100 pt-3 grid grid-cols-2 gap-3 text-xs">
                     <div>
-                      <span className="text-slate-500 block">Tiến độ đề thi</span>
+                      <span className="text-slate-400 block">Tiến độ đề thi</span>
                       <span className="font-mono font-bold text-slate-900 tabular-nums">
                         {subjUniqueDone}/{subjExams.length || info.examCount} đề đã thử
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-500 block">Tổng lượt làm</span>
+                      <span className="text-slate-400 block">Tổng lượt làm</span>
                       <span className="font-mono font-bold text-slate-900 tabular-nums">
                         {subjAttempts.length} lượt nộp
                       </span>
@@ -687,9 +713,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectSubjectAndGo(subj)}
-                  className={`w-full inline-flex items-center justify-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer ${
+                  className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
                     isCurrent
-                      ? 'bg-blue-700 text-white hover:bg-blue-800'
+                      ? 'bg-blue-700 text-white hover:bg-blue-800 shadow-xs'
                       : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
                   }`}
                 >
@@ -703,16 +729,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </section>
 
       {/* Admin Contact Card (No email copy button) */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shrink-0">
             <GraduationCap className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
-            <h2 className="text-base font-bold text-slate-900">
+            <h2 className="text-base font-extrabold text-slate-900">
               Liên hệ Giáo viên / Quản trị viên hỗ trợ
             </h2>
-            <p className="text-sm text-slate-600 mt-0.5">
+            <p className="text-sm text-slate-600 mt-0.5 leading-relaxed">
               Phụ huynh và học sinh cần hỗ trợ về tài khoản, mật khẩu, xếp lớp hoặc lộ trình ôn thi vui lòng liên hệ qua email:{' '}
               <a
                 href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
@@ -728,14 +754,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenChatbot('chat')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
           >
             <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
             Nhắn qua Chatbot
           </button>
           <a
             href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
           >
             <Mail className="h-3.5 w-3.5" aria-hidden="true" />
             Gửi email

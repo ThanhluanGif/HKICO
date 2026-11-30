@@ -306,6 +306,17 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     }
   }, [chatTurns, chatLoading, activeTab, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   const sendChatPrompt = useCallback(
     async (promptText: string, explicitQuestionContext?: ChatbotQuestionContext | null) => {
       const trimmed = promptText.trim().slice(0, MAX_CHAT_INPUT_LENGTH);
@@ -587,24 +598,27 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="contact-chatbot-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-4"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.25)] overflow-hidden">
         {/* Header */}
-        <header className="border-b border-slate-200 bg-slate-50 px-5 py-4 space-y-3">
+        <header className="border-b border-slate-200/80 bg-white px-4 sm:px-5 py-4 space-y-3.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-700 text-white shrink-0">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white shrink-0 shadow-xs">
                 <Bot className="h-5 w-5" aria-hidden="true" />
               </div>
               <div className="min-w-0">
                 <h2
                   id="contact-chatbot-title"
-                  className="text-base sm:text-lg font-bold text-slate-900 truncate"
+                  className="text-base sm:text-lg font-extrabold text-slate-900 truncate tracking-tight"
                 >
                   Chatbot Gia sư & Hỗ trợ HKICO
                 </h2>
-                <p className="text-xs text-slate-600 truncate">
+                <p className="text-xs text-slate-500 truncate">
                   {isSignedIn
                     ? `${SUBJECT_INFO[activeSubject].shortTitle}${
                         myClass ? ` · Lớp ${myClass.classCode} (GV ${myClass.teacherName})` : ''
@@ -622,7 +636,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   disabled={!canResetChat && !resetNotice}
                   title="Đặt lại lịch sử trò chuyện và bắt đầu hội thoại mới"
                   aria-label="Làm mới cuộc trò chuyện"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Làm mới</span>
@@ -632,41 +646,42 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                 type="button"
                 onClick={onClose}
                 aria-label="Đóng cửa sổ chatbot liên hệ"
-                className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-900 cursor-pointer shrink-0"
+                className="rounded-xl border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          {/* Mode switcher */}
-          <div className="flex items-center gap-2">
+          {/* Segmented Mode Switcher (Responsive grid on mobile, inline on sm+) */}
+          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setActiveTab('chat')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'chat'
-                  ? 'bg-blue-700 text-white'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-              Hỏi đáp & Sửa lỗi sai
+              <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">Hỏi đáp & Sửa lỗi</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('message')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
                 activeTab === 'message'
-                  ? 'bg-blue-700 text-white'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-              Nhắn trực tiếp Admin & Email
+              <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden truncate">Nhắn Admin</span>
+              <span className="hidden sm:inline">Nhắn trực tiếp Admin & Email</span>
               {repliedCount > 0 && (
-                <span className="ml-1 font-mono text-[11px] font-bold tabular-nums opacity-95">
-                  ({repliedCount} phản hồi)
+                <span className="font-mono text-[11px] font-bold tabular-nums opacity-95">
+                  ({repliedCount})
                 </span>
               )}
             </button>
@@ -740,7 +755,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
 
             <div
               ref={chatScrollRef}
-              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3.5 bg-slate-50/70 min-h-[260px] max-h-[420px]"
+              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[#F6F8FB] min-h-[260px] max-h-[430px]"
             >
               {chatTurns.map((turn) => {
                 const isUser = turn.role === 'user';
@@ -762,7 +777,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                       className={`flex h-7 w-7 items-center justify-center rounded-lg shrink-0 mt-0.5 ${
                         isUser
                           ? 'bg-slate-900 text-white'
-                          : 'bg-blue-100 text-blue-700'
+                          : 'bg-blue-100/90 text-blue-700'
                       }`}
                     >
                       {isUser ? (
@@ -771,12 +786,12 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                         <Bot className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
                     </div>
-                    <div className="max-w-[84%] space-y-1.5">
+                    <div className="max-w-[85%] space-y-1.5">
                       <div
-                        className={`rounded-2xl px-4 py-2.5 text-sm ${
+                        className={`rounded-2xl px-4 py-3 text-sm ${
                           isUser
-                            ? 'bg-blue-700 text-white whitespace-pre-wrap leading-relaxed'
-                            : 'border border-slate-200 bg-white text-slate-800'
+                            ? 'bg-blue-700 text-white whitespace-pre-wrap leading-relaxed shadow-xs'
+                            : 'border border-slate-200/85 bg-white text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.03)]'
                         }`}
                       >
                         {isUser ? (
@@ -901,7 +916,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                         ? `Hỏi vì sao sai, cách giải bài ${SUBJECT_INFO[activeSubject].label} hoặc cách reset...`
                         : 'Hỏi về mã học sinh, cách reset mật khẩu, cách tính điểm HKICO...'
                     }
-                    className="w-full resize-none rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none leading-snug"
+                    className="w-full resize-none rounded-xl border border-slate-300/90 bg-slate-50/40 px-3.5 py-2.5 text-sm text-slate-900 transition-colors focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none leading-snug"
                   />
                   {chatInput.length > 800 && (
                     <span className="absolute bottom-1.5 right-2.5 font-mono text-[10px] text-slate-400 tabular-nums">
