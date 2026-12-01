@@ -256,6 +256,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       {/* Unified Role-Aware Identity Header + 4-KPI Bar */}
       <section className="surface-card rounded-2xl overflow-hidden">
+        <div
+          aria-hidden="true"
+          className={`h-1.5 w-full bg-gradient-to-r ${
+            isSuperadmin
+              ? 'from-[#0B2545] via-amber-500 to-indigo-600'
+              : isTeacher
+              ? 'from-emerald-600 via-teal-500 to-sky-500'
+              : 'from-blue-700 via-sky-500 to-amber-500'
+          }`}
+        />
         <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex flex-col sm:flex-row sm:items-center gap-5 min-w-0">
             <StudentAvatar avatarId={currentAvatar} role={role} size="xl" />
@@ -427,9 +437,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             className="border-t border-slate-100 bg-slate-50/60 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
           >
             <div className="p-4 sm:px-6">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Giáo viên hệ thống</span>
-                <GraduationCap className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 shrink-0">
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {activeTeachersCount}
@@ -439,9 +451,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Lớp học & Duyệt lớp</span>
-                <Layers className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0">
+                  <Layers className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {activeClassesCount}
@@ -455,9 +469,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-t border-slate-200/70 lg:border-t-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Tổng thí sinh ghi danh</span>
-                <Users className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700 shrink-0">
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {studentAccounts.length}
@@ -466,9 +482,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Đề xuất cấp quyền từ GV</span>
-                <MessageSquare className="h-4 w-4 text-rose-500" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-rose-100 text-rose-700 shrink-0">
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {pendingPermissionReqs}
@@ -482,9 +500,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             className="border-t border-slate-100 bg-slate-50/60 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
           >
             <div className="p-4 sm:px-6">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Lớp đang phụ trách</span>
-                <Users className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 shrink-0">
+                  <Users className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {activeClassesCount}
@@ -498,9 +518,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Học sinh đang giảng dạy</span>
-                <GraduationCap className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0">
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {studentAccounts.length}
@@ -509,9 +531,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-t border-slate-200/70 lg:border-t-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Môn được phân công</span>
-                <Code2 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700 shrink-0">
+                  <Code2 className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {allowedSubjects.length}
@@ -523,9 +547,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Quyền nghiệp vụ</span>
-                <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-teal-100 text-teal-700 shrink-0">
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 text-sm font-bold text-slate-900">
                 {(myTeacherRecord?.canCreateClasses ?? true) ? 'Mở lớp (cần duyệt)' : 'Chỉ xem lớp'}
@@ -543,9 +569,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             className="border-t border-slate-100 bg-slate-50/55 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
           >
             <div className="p-4 sm:px-6">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Lượt bài đã hoàn thành</span>
-                <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {attempts.length}{' '}
@@ -557,9 +585,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Điểm cao nhất</span>
-                <Award className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shrink-0">
+                  <Award className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {bestAttempt
@@ -572,9 +602,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-t border-slate-200/70 lg:border-t-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Độ chính xác trung bình</span>
-                <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 shrink-0">
+                  <TrendingUp className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {avgAccuracy}%
@@ -587,9 +619,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Chuỗi ngày duy trì</span>
-                <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-orange-100 text-orange-700 shrink-0">
+                  <Flame className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {streak}{' '}

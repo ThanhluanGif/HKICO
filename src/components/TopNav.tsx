@@ -46,15 +46,20 @@ interface NavItemConfig {
   label: string;
   compactLabel: string;
   icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+  iconChipClass: string;
 }
 
 const ROLE_PILL_META: Record<
   UserRole,
-  { label: string; className: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }
+  {
+    label: string;
+    className: string;
+    icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+  }
 > = {
   superadmin: {
     label: 'Superadmin',
-    className: 'bg-slate-900 text-amber-300 border-slate-800',
+    className: 'bg-[#0B2545] text-amber-300 border-[#173a66]',
     icon: Crown,
   },
   teacher: {
@@ -91,12 +96,48 @@ export const TopNav: React.FC<TopNavProps> = ({
       : 'Hồ sơ Thí sinh';
 
   const baseNavItems: NavItemConfig[] = [
-    { id: 'dashboard', label: 'Kho đề thi', compactLabel: 'Kho đề', icon: BookOpen },
-    { id: 'history', label: 'Lịch sử & Lỗi sai', compactLabel: 'Lịch sử', icon: History },
-    { id: 'leaderboard', label: 'Bảng xếp hạng', compactLabel: 'Xếp hạng', icon: Trophy },
-    { id: 'messages', label: 'Tin nhắn', compactLabel: 'Tin nhắn', icon: MessageSquare },
-    { id: 'reminders', label: 'Lịch ôn tập', compactLabel: 'Nhắc nhở', icon: Bell },
-    { id: 'profile', label: profileLabel, compactLabel: 'Hồ sơ', icon: UserCircle2 },
+    {
+      id: 'dashboard',
+      label: 'Kho đề thi',
+      compactLabel: 'Kho đề',
+      icon: BookOpen,
+      iconChipClass: 'bg-blue-100 text-blue-700',
+    },
+    {
+      id: 'history',
+      label: 'Lịch sử & Lỗi sai',
+      compactLabel: 'Lịch sử',
+      icon: History,
+      iconChipClass: 'bg-violet-100 text-violet-700',
+    },
+    {
+      id: 'leaderboard',
+      label: 'Bảng xếp hạng',
+      compactLabel: 'Xếp hạng',
+      icon: Trophy,
+      iconChipClass: 'bg-amber-100 text-amber-700',
+    },
+    {
+      id: 'messages',
+      label: 'Tin nhắn',
+      compactLabel: 'Tin nhắn',
+      icon: MessageSquare,
+      iconChipClass: 'bg-rose-100 text-rose-700',
+    },
+    {
+      id: 'reminders',
+      label: 'Lịch ôn tập',
+      compactLabel: 'Nhắc nhở',
+      icon: Bell,
+      iconChipClass: 'bg-teal-100 text-teal-700',
+    },
+    {
+      id: 'profile',
+      label: profileLabel,
+      compactLabel: 'Hồ sơ',
+      icon: UserCircle2,
+      iconChipClass: 'bg-sky-100 text-sky-700',
+    },
   ];
 
   const adminNavItem: NavItemConfig = {
@@ -104,6 +145,7 @@ export const TopNav: React.FC<TopNavProps> = ({
     label: role === 'teacher' ? 'Quản lý Lớp & HS' : 'Quản trị Hệ thống',
     compactLabel: role === 'teacher' ? 'Lớp & HS' : 'Quản trị',
     icon: ShieldCheck,
+    iconChipClass: 'bg-indigo-100 text-indigo-700',
   };
 
   const navItems = isAdmin ? [...baseNavItems, adminNavItem] : baseNavItems;
@@ -111,9 +153,15 @@ export const TopNav: React.FC<TopNavProps> = ({
   const RoleIcon = roleMeta.icon;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_1px_4px_rgba(11,21,40,0.04)]">
+    <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_2px_10px_rgba(11,37,69,0.06)]">
+      {/* Brand Accent Line */}
+      <div
+        aria-hidden="true"
+        className="h-[3px] w-full bg-gradient-to-r from-[#0B2545] via-[#0284C7] to-[#F59E0B]"
+      />
+
       {/* Tier 1: Brand Identity + Role Status + Account Chip + Primary Exam CTA */}
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 h-[60px]">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 h-[58px]">
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
@@ -133,10 +181,10 @@ export const TopNav: React.FC<TopNavProps> = ({
             className="hidden sm:inline-block h-6 w-px bg-slate-200"
           />
           <span className="hidden sm:flex flex-col leading-tight">
-            <span className="font-display text-[15px] font-extrabold tracking-tight text-slate-900">
+            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#0B2545]">
               HKICO Arena
             </span>
-            <span className="text-[11px] font-medium text-slate-500">
+            <span className="text-[11px] font-semibold text-sky-700">
               Đấu trường Olympic Tin học
             </span>
           </span>
@@ -144,7 +192,7 @@ export const TopNav: React.FC<TopNavProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           <span
-            className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${roleMeta.className}`}
+            className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shadow-2xs ${roleMeta.className}`}
           >
             <RoleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
             <span>{roleMeta.label}</span>
@@ -155,7 +203,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             onClick={() => onSelectTab('profile')}
             title={`${profileLabel}: ${userLabel}`}
             aria-label={`Mở ${profileLabel} của ${userLabel}`}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/80 pl-1.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 hover:border-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/90 pl-1.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-blue-50/70 hover:border-blue-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <StudentAvatar avatarId={avatarId} role={role} size="xs" />
             <span className="hidden sm:inline max-w-[135px] truncate font-semibold text-slate-800">
@@ -167,7 +215,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onPrimaryAction}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-700 px-3 sm:px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-700 to-sky-600 px-3 sm:px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:from-blue-800 hover:to-sky-700 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               <span>{hasActiveSession ? 'Tiếp tục làm bài' : 'Thi thử ngay'}</span>
@@ -179,15 +227,15 @@ export const TopNav: React.FC<TopNavProps> = ({
             onClick={onSignOut}
             title={`Đăng xuất (${userLabel})`}
             aria-label={`Đăng xuất ${userLabel}`}
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3 text-xs font-medium text-slate-600 hover:text-rose-700 hover:bg-rose-50/60 hover:border-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <LogOut className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="hidden sm:inline">Đăng xuất</span>
           </button>
         </div>
       </div>
 
-      {/* Tier 2: Full-width Symmetrically Aligned Menubar across ALL Functions */}
+      {/* Tier 2: Color-coded Full-Width Aligned Menubar */}
       <div className="border-t border-slate-200/80 bg-slate-50/90">
         <nav
           aria-label="Thanh menu chức năng chính"
@@ -209,24 +257,25 @@ export const TopNav: React.FC<TopNavProps> = ({
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
-                className={`relative inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg px-3 lg:px-2.5 text-[12.5px] xl:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
+                className={`relative inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl px-2.5 lg:px-2 text-[12.5px] xl:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-white text-blue-700 font-semibold shadow-xs ring-1 ring-slate-200/95'
-                    : 'text-slate-600 font-medium hover:bg-white/75 hover:text-slate-900'
+                    ? 'bg-[#0B2545] text-white font-semibold shadow-sm'
+                    : 'text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:shadow-2xs'
                 }`}
               >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-blue-700' : 'text-slate-400'
+                <span
+                  className={`inline-flex h-6 w-6 items-center justify-center rounded-lg shrink-0 ${
+                    isActive ? 'bg-white/15 text-amber-300' : item.iconChipClass
                   }`}
-                  aria-hidden={true}
-                />
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden={true} />
+                </span>
                 <span className="hidden md:inline">{item.label}</span>
                 <span className="md:hidden">{item.compactLabel}</span>
                 {badgeCount > 0 && (
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none text-white tabular-nums ${
-                      item.id === 'admin' ? 'bg-amber-600' : 'bg-rose-600'
+                      item.id === 'admin' ? 'bg-amber-500' : 'bg-rose-600'
                     }`}
                   >
                     {badgeCount > 9 ? '9+' : badgeCount}

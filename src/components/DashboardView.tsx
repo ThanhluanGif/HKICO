@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   Bell,
   BookOpen,
   Calendar,
@@ -13,6 +14,7 @@ import {
   Play,
   Target,
   TrendingUp,
+  Trophy,
   Users,
 } from 'lucide-react';
 import {
@@ -298,16 +300,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   .map((a) => a.examId)
                   .filter((id): id is number => typeof id === 'number')
               ).size;
+              const activeTabStyle =
+                subj === 'scratch'
+                  ? 'bg-gradient-to-r from-orange-600 to-amber-500 text-white shadow-sm'
+                  : subj === 'python'
+                  ? 'bg-gradient-to-r from-emerald-700 to-teal-600 text-white shadow-sm'
+                  : 'bg-gradient-to-r from-blue-700 to-sky-600 text-white shadow-sm';
               return (
                 <button
                   key={subj}
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => onSelectSubject(subj)}
-                  className={`relative flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-all duration-150 cursor-pointer ${
+                  className={`relative flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-slate-900 text-white shadow-xs'
-                      : 'bg-transparent text-slate-700 hover:bg-slate-100/80'
+                      ? activeTabStyle
+                      : 'bg-transparent text-slate-700 hover:bg-slate-100/90'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
@@ -477,12 +485,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {/* Unified 4-Column KPI Divider Strip (No floating boxes) */}
-          <div className="border-t border-slate-100 bg-slate-50/55 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-x-0 sm:divide-x divide-slate-200/70">
+          {/* Unified 4-Column KPI Divider Strip with Color-Coded Icon Badges */}
+          <div className="border-t border-slate-100 bg-slate-50/70 grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 divide-x-0 sm:divide-x divide-slate-200/75">
             <div className="p-4 sm:px-6 sm:py-4.5">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Bài đã hoàn thành</span>
-                <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
               <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
                 {subjectAttempts.length}{' '}
@@ -496,11 +506,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 sm:py-4.5 border-l border-slate-200/70 sm:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Độ chính xác</span>
-                <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 shrink-0">
+                  <TrendingUp className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-emerald-800 tabular-nums">
                 {avgAccuracy}%
               </p>
               <p className="mt-1 text-xs text-slate-500 truncate">
@@ -509,11 +521,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 sm:py-4.5 border-t border-slate-200/70 lg:border-t-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Mục tiêu hôm nay</span>
-                <Target className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700 shrink-0">
+                  <Target className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-indigo-900 tabular-nums">
                 {doneToday}/{reminderSettings.dailyQuestionGoal}{' '}
                 <span className="text-xs font-sans font-semibold text-slate-500">câu</span>
               </p>
@@ -527,11 +541,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="p-4 sm:px-6 sm:py-4.5 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
                 <span>Chuỗi ngày ôn tập</span>
-                <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shrink-0">
+                  <Flame className="h-4 w-4" aria-hidden="true" />
+                </span>
               </div>
-              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-amber-800 tabular-nums">
                 {streak}{' '}
                 <span className="text-xs font-sans font-semibold text-slate-500">ngày</span>
               </p>
@@ -680,13 +696,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Smart Weak-Topic Recommendations */}
       <section aria-labelledby="smart-rec-heading" className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
-            <h2 id="smart-rec-heading" className="text-xl font-extrabold text-slate-900">
-              Gợi ý bài tập khắc phục điểm yếu — {subjectMeta.label}
-            </h2>
-            <p className="text-sm text-slate-600 mt-0.5">
-              Phân tích tỷ lệ đúng từ lịch sử làm bài môn {subjectMeta.label} để ưu tiên các chuyên đề cần củng cố nhất.
-            </p>
+          <div className="flex items-start gap-3">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-700 shrink-0 mt-0.5">
+              <Target className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 id="smart-rec-heading" className="text-xl font-extrabold text-slate-900">
+                Gợi ý bài tập khắc phục điểm yếu — {subjectMeta.label}
+              </h2>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Phân tích tỷ lệ đúng từ lịch sử làm bài môn {subjectMeta.label} để ưu tiên các chuyên đề cần củng cố nhất.
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -741,14 +762,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* Exam Library Grid */}
       <section aria-labelledby="exam-list-heading" className="space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h2 id="exam-list-heading" className="text-xl font-extrabold text-slate-900">
-              Bộ {subjectExams.length} Đề thi {subjectMeta.title} ({subjectMeta.questionCount} câu chuẩn)
-            </h2>
-            <p className="text-sm text-slate-600 mt-0.5">
-              Chọn <strong className="text-slate-800">Thi thử áp lực</strong> để tính giờ thực, hoặc{' '}
-              <strong className="text-slate-800">Ôn tập từng câu</strong> để xem đáp án và giải thích chi tiết.
-            </p>
+          <div className="flex items-start gap-3">
+            <span
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl shrink-0 mt-0.5 ${
+                selectedSubject === 'scratch'
+                  ? 'bg-orange-100 text-orange-700'
+                  : selectedSubject === 'python'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : 'bg-blue-100 text-blue-700'
+              }`}
+            >
+              <BookOpen className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 id="exam-list-heading" className="text-xl font-extrabold text-slate-900">
+                Bộ {subjectExams.length} Đề thi {subjectMeta.title} ({subjectMeta.questionCount} câu chuẩn)
+              </h2>
+              <p className="text-sm text-slate-600 mt-0.5">
+                Chọn <strong className="text-slate-800">Thi thử áp lực</strong> để tính giờ thực, hoặc{' '}
+                <strong className="text-slate-800">Ôn tập từng câu</strong> để xem đáp án và giải thích chi tiết.
+              </p>
+            </div>
           </div>
 
           <div
@@ -800,18 +834,46 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               ? Math.max(0, Math.min(100, Math.round((best.score.finalScore / exam.maxScore) * 100)))
               : 0;
 
+            const isFinalRound = exam.roundType !== 'preliminary';
+            const topRibbonClass = isFinalRound
+              ? 'from-amber-500 to-orange-500'
+              : selectedSubject === 'scratch'
+              ? 'from-orange-500 to-amber-400'
+              : selectedSubject === 'python'
+              ? 'from-emerald-600 to-teal-500'
+              : 'from-blue-600 to-sky-500';
+            const primaryBtnClass =
+              selectedSubject === 'scratch'
+                ? 'bg-orange-600 hover:bg-orange-700'
+                : selectedSubject === 'python'
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-blue-700 hover:bg-blue-800';
+
             return (
               <article
                 key={exam.id}
-                className="surface-card rounded-2xl p-5 flex flex-col justify-between transition-all duration-200 hover:border-slate-300 hover:shadow-[0_6px_22px_-8px_rgba(15,23,42,0.1)]"
+                className="surface-card rounded-2xl overflow-hidden flex flex-col justify-between transition-colors hover:border-slate-300"
               >
+                <div
+                  aria-hidden="true"
+                  className={`h-1 w-full bg-gradient-to-r ${topRibbonClass}`}
+                />
+                <div className="p-5 flex-1 flex flex-col justify-between">
                 <div className="space-y-3.5">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-medium">
-                      {exam.roundType === 'preliminary'
-                        ? 'Vòng loại QG'
-                        : 'Chung kết QG'}{' '}
-                      · {exam.yearLabel}
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                        isFinalRound
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : 'border-sky-200 bg-sky-50 text-sky-800'
+                      }`}
+                    >
+                      {isFinalRound ? (
+                        <Trophy className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Award className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      )}
+                      {isFinalRound ? 'Chung kết QG' : 'Vòng loại QG'} · {exam.yearLabel}
                     </span>
                     <span className="font-mono tabular-nums text-slate-400">
                       Tr. {exam.pdfStartPage}
@@ -877,7 +939,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onStartExam(exam.id, 'mock')}
-                    className="flex-1 rounded-xl bg-blue-700 px-3 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+                    className={`flex-1 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition-colors whitespace-nowrap cursor-pointer shadow-xs ${primaryBtnClass}`}
                   >
                     {isActiveThis && activeSession?.mode === 'mock'
                       ? 'Đang thi thử...'
@@ -890,6 +952,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     Ôn tập từng câu
                   </button>
+                </div>
                 </div>
               </article>
             );

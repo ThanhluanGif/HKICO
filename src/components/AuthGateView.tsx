@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
-  CheckCircle2,
+  BookOpen,
   Eye,
   EyeOff,
+  GraduationCap,
   KeyRound,
   Lock,
   LogIn,
@@ -11,6 +12,9 @@ import {
   Mail,
   MessageSquare,
   ShieldAlert,
+  ShieldCheck,
+  Target,
+  Trophy,
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import { APP_VISUALS } from '../utils/visualAssets';
@@ -71,8 +75,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   return (
     <div className="min-h-screen bg-auth-canvas flex flex-col pb-16">
       {/* Unified Top Brand Menubar */}
-      <header className="sticky top-0 z-20 w-full border-b border-slate-200/80 bg-white/95 backdrop-blur-md shadow-[0_1px_3px_rgba(15,23,42,0.03)]">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 h-[68px] flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-20 w-full border-b border-slate-200/85 bg-white/95 backdrop-blur-md shadow-[0_2px_10px_rgba(11,37,69,0.05)]">
+        <div
+          aria-hidden="true"
+          className="h-[3px] w-full bg-gradient-to-r from-[#0B2545] via-[#0284C7] to-[#F59E0B]"
+        />
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 h-[64px] flex items-center justify-between gap-4">
           <div className="inline-flex items-center gap-2.5 sm:gap-3 shrink-0">
             <img
               src={APP_VISUALS.brandLogo.src}
@@ -82,28 +90,26 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             />
             <span aria-hidden="true" className="h-7 w-px bg-slate-200/90" />
             <div className="flex flex-col leading-tight">
-              <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-slate-900">
+              <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-[#0B2545]">
                 HKICO Arena
               </span>
-              <span className="hidden sm:block text-[11px] font-medium text-slate-500">
+              <span className="hidden sm:block text-[11px] font-semibold text-sky-700">
                 Ôn luyện Olympic Tin học
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-            <div className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-600">
-              <span className="inline-flex items-center gap-1.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+            <div className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-orange-800">
                 <span className="h-2 w-2 rounded-full bg-orange-500" aria-hidden="true" />
                 Scratch
               </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-blue-800">
                 <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true" />
                 Blockly
               </span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-800">
                 <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
                 Python
               </span>
@@ -112,9 +118,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenChatbot('chat')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100 hover:border-sky-300 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <MessageSquare className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+              <MessageSquare className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
               <span>Hỗ trợ học tập</span>
             </button>
           </div>
@@ -126,11 +132,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         <div className="mx-auto max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-center">
           {/* Left: Editorial Academic Overview + Visual Showcase (7 cols) */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="space-y-2">
-              <p className="font-mono text-xs font-semibold tracking-wide text-blue-700">
-                Olympic Tin học Quốc tế HKICO · Phòng ôn luyện chính thức
-              </p>
-              <h1 className="text-2xl sm:text-[2.1rem] font-extrabold tracking-tight text-slate-900 text-balance leading-[1.15]">
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-gradient-to-r from-blue-50 to-amber-50 px-3 py-1 text-xs font-bold text-[#0B2545]">
+                <Trophy className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                <span>Olympic Tin học Quốc tế HKICO · Phòng ôn luyện chính thức</span>
+              </div>
+              <h1 className="text-2xl sm:text-[2.1rem] font-extrabold tracking-tight text-[#0B2545] text-balance leading-[1.15]">
                 Nền tảng Ôn tập & Thi thử Olympic Tin học Quốc tế HKICO
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
@@ -139,7 +146,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             </div>
 
             {/* Editorial Visual Showcase Banner */}
-            <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-900 shadow-sm">
+            <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-[#0B2545] shadow-md">
               <img
                 src={APP_VISUALS.heroArena.src}
                 alt={APP_VISUALS.heroArena.alt}
@@ -149,13 +156,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/40 to-transparent"
+                className="absolute inset-0 bg-gradient-to-t from-[#0B2545]/95 via-[#0B2545]/45 to-transparent"
               />
               <div className="absolute bottom-3 left-4 right-4 flex flex-wrap items-end justify-between gap-2 text-white">
-                <div>
-                  <p className="text-xs font-bold tracking-wide text-blue-200">
-                    Đề thi & Hình minh họa gốc chuẩn HKICO
-                  </p>
+                <div className="space-y-1">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">
+                    Kho đề chuẩn HKICO
+                  </span>
                   <p className="text-sm font-semibold text-white">
                     27 đề thi thực chiến · 528 câu hỏi · Thi thử áp lực thời gian thực
                   </p>
@@ -163,40 +170,37 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </div>
             </div>
 
-            <ul className="space-y-2 text-[13.5px] text-slate-700 max-w-2xl">
-              <li className="flex items-start gap-2.5">
-                <CheckCircle2
-                  className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
+            <ul className="grid grid-cols-1 gap-2 text-[13.5px] text-slate-700 max-w-2xl">
+              <li className="flex items-start gap-3 rounded-xl border border-blue-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0 mt-0.5">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <span className="leading-snug">
-                  27 đề thi chuẩn HKICO cho Scratch, Blockly và Python (528 câu hỏi) kèm thi thử áp lực thời gian thực.
+                  <strong className="text-slate-900">27 đề thi chuẩn HKICO</strong> cho Scratch, Blockly và Python (528 câu hỏi) kèm thi thử áp lực thời gian thực.
                 </span>
               </li>
-              <li className="flex items-start gap-2.5">
-                <CheckCircle2
-                  className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
+              <li className="flex items-start gap-3 rounded-xl border border-amber-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shrink-0 mt-0.5">
+                  <Target className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <span className="leading-snug">
-                  Phân tích năng lực theo từng chuyên đề trọng tâm và tự động gợi ý bài tập khắc phục điểm yếu.
+                  <strong className="text-slate-900">Phân tích năng lực theo chuyên đề</strong> và tự động gợi ý bài tập khắc phục điểm yếu.
                 </span>
               </li>
-              <li className="flex items-start gap-2.5">
-                <CheckCircle2
-                  className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
+              <li className="flex items-start gap-3 rounded-xl border border-emerald-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 shrink-0 mt-0.5">
+                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <span className="leading-snug">
-                  Hồ sơ số cá nhân hóa với avatar riêng, kết nối lớp học theo mã lớp cùng giáo viên phụ trách và lộ trình rèn luyện mỗi ngày.
+                  <strong className="text-slate-900">Hồ sơ 3D & kết nối lớp học trực tuyến</strong> cùng giáo viên phụ trách và lộ trình rèn luyện mỗi ngày.
                 </span>
               </li>
             </ul>
 
             {/* Visual 3-Subject Academic Matrix */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
-                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-slate-100 ${APP_VISUALS.courses.scratch.logoBgClass}`}>
+              <div className="surface-card rounded-2xl overflow-hidden flex flex-col border-orange-200/80 hover:border-orange-300 transition-colors">
+                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-orange-100 ${APP_VISUALS.courses.scratch.logoBgClass}`}>
                   <img
                     src={APP_VISUALS.courses.scratch.src}
                     alt={APP_VISUALS.courses.scratch.alt}
@@ -205,7 +209,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     className="h-full max-h-12 w-auto object-contain"
                   />
                 </div>
-                <div className="p-3 space-y-0.5">
+                <div className="p-3 space-y-0.5 bg-gradient-to-b from-orange-50/40 to-white">
                   <p className="text-xs font-bold text-orange-700">Scratch · Lớp 2–4</p>
                   <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
                     9 đề · 176 câu
@@ -214,8 +218,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 </div>
               </div>
 
-              <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
-                <div className={`h-20 w-full flex items-center justify-center p-2.5 border-b border-slate-100 ${APP_VISUALS.courses.blockly.logoBgClass}`}>
+              <div className="surface-card rounded-2xl overflow-hidden flex flex-col border-blue-200/80 hover:border-blue-300 transition-colors">
+                <div className={`h-20 w-full flex items-center justify-center p-2.5 border-b border-blue-100 ${APP_VISUALS.courses.blockly.logoBgClass}`}>
                   <img
                     src={APP_VISUALS.courses.blockly.src}
                     alt={APP_VISUALS.courses.blockly.alt}
@@ -224,7 +228,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     className="h-full max-h-14 w-auto object-contain"
                   />
                 </div>
-                <div className="p-3 space-y-0.5">
+                <div className="p-3 space-y-0.5 bg-gradient-to-b from-blue-50/40 to-white">
                   <p className="text-xs font-bold text-blue-700">Blockly · Lớp 5–7</p>
                   <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
                     9 đề · 176 câu
@@ -233,8 +237,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 </div>
               </div>
 
-              <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
-                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-slate-100 ${APP_VISUALS.courses.python.logoBgClass}`}>
+              <div className="surface-card rounded-2xl overflow-hidden flex flex-col border-emerald-200/80 hover:border-emerald-300 transition-colors">
+                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-emerald-900/10 ${APP_VISUALS.courses.python.logoBgClass}`}>
                   <img
                     src={APP_VISUALS.courses.python.src}
                     alt={APP_VISUALS.courses.python.alt}
@@ -243,7 +247,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     className="h-full max-h-13 w-auto object-contain"
                   />
                 </div>
-                <div className="p-3 space-y-0.5">
+                <div className="p-3 space-y-0.5 bg-gradient-to-b from-emerald-50/40 to-white">
                   <p className="text-xs font-bold text-emerald-700">Python · Lớp 8–12</p>
                   <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
                     9 đề · 176 câu
@@ -280,7 +284,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
           {/* Right: Elevated Sign-In Card (5 cols) */}
           <div className="lg:col-span-5">
-            <div className="rounded-2xl border border-slate-200/90 bg-white p-6 sm:p-8 shadow-[0_12px_36px_-12px_rgba(15,23,42,0.1)] space-y-6">
+            <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden shadow-[0_16px_40px_-14px_rgba(11,37,69,0.16)]">
+              <div
+                aria-hidden="true"
+                className="h-1.5 w-full bg-gradient-to-r from-[#0B2545] via-[#0284C7] to-[#F59E0B]"
+              />
+              <div className="p-6 sm:p-8 space-y-6">
               {mode === 'loading' && (
                 <div className="py-12 text-center space-y-3.5">
                   <div className="h-8 w-8 rounded-full border-2 border-blue-700 border-t-transparent animate-spin mx-auto" />
@@ -300,7 +309,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="h-12 w-auto object-contain mix-blend-multiply"
                       />
-                      <span className="font-mono text-[11px] font-semibold text-blue-700">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                         HKICO Portal
                       </span>
                     </div>
@@ -396,7 +406,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     <button
                       type="submit"
                       disabled={loggingInByCode}
-                      className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer"
+                      className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-700 to-sky-600 px-5 text-sm font-semibold text-white shadow-sm hover:from-blue-800 hover:to-sky-700 disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       <LogIn className="h-4 w-4" aria-hidden="true" />
                       {loggingInByCode ? 'Đang xác thực...' : 'Đăng nhập bằng Mã học sinh'}
@@ -486,6 +496,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   </div>
                 </div>
               )}
+              </div>
             </div>
           </div>
         </div>
