@@ -1157,21 +1157,8 @@ service cloud.firestore {
         (resource != null && canAccessConversation(existing()))
       );
       allow list: if isSuperadmin() || (
-        (isActiveTeacher() || hasAnyValidCodeSession()) && (
-          (resource.data.type == 'teacher_lounge' && isActiveTeacher()) ||
-          (
-            resource.data.type == 'class_group' &&
-            resource.data.classId != '' &&
-            exists(/databases/$(database)/documents/classes/$(resource.data.classId)) && (
-              isClassTeacher(get(/databases/$(database)/documents/classes/$(resource.data.classId)).data) ||
-              (
-                get(/databases/$(database)/documents/classes/$(resource.data.classId)).data.status == 'active' &&
-                isMemberOfClass(resource.data.classId)
-              )
-            )
-          ) ||
-          currentActorId() in resource.data.participantIds
-        )
+        (isActiveTeacher() || hasAnyValidCodeSession()) &&
+        currentActorId() in resource.data.participantIds
       );
 
       allow create: if isValidId(conversationId) &&
