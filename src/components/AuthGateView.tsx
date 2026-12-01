@@ -445,7 +445,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.26 6.64l3.99 3.09C6.2 6.88 8.86 4.76 12 4.76z"
                       />
                     </svg>
-                    <span>Đăng nhập Google (Superadmin & Giáo viên)</span>
+                    <span>Đăng nhập bằng Google</span>
                   </button>
                 </>
               )}
