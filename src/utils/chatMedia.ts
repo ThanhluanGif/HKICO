@@ -1,10 +1,15 @@
 import {
   BLOCKLY_CURRICULUM_EXAM_ID,
-  BLOCKLY_CURRICULUM_MAP,
   BLOCKLY_CURRICULUM_QUESTIONS,
 } from '../data/blocklyCurriculum';
+import {
+  ALL_EXTRA_CURRICULUM_MAP,
+  SCRATCH_CURRICULUM_EXAM_ID,
+  SCRATCH_CURRICULUM_QUESTIONS,
+} from '../data/curriculumLibrary';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP } from '../data/exams';
 import { loadPersistedGeneratedQuestions } from './examMixerAndGenerator';
+import { getSubjectByExamId } from './scoring';
 import {
   ChatMediaType,
   CourseSubject,
@@ -203,6 +208,23 @@ const VIRTUAL_CURRICULUM_EXAM: ExamPaper = {
   questions: BLOCKLY_CURRICULUM_QUESTIONS,
 };
 
+const VIRTUAL_SCRATCH_CURRICULUM_EXAM: ExamPaper = {
+  id: SCRATCH_CURRICULUM_EXAM_ID,
+  subject: 'scratch',
+  title: 'Giáo trình Scratch HKICO Quốc tế',
+  subtitle: 'Bộ câu hỏi hình chụp thực tế từ đề Scratch HKICO Quốc tế 1 & 2',
+  yearLabel: 'HKICO Quốc tế',
+  roundType: 'national_final',
+  questionCount: SCRATCH_CURRICULUM_QUESTIONS.length,
+  durationMinutes: 40,
+  correctPoints: 4,
+  wrongPenalty: 1,
+  basePoints: SCRATCH_CURRICULUM_QUESTIONS.length,
+  maxScore: SCRATCH_CURRICULUM_QUESTIONS.length * 5,
+  pdfStartPage: 1,
+  questions: SCRATCH_CURRICULUM_QUESTIONS,
+};
+
 export function resolveAttachedQuestionRecord(
   questionId: string
 ): ResolvedAttachedQuestion | null {
@@ -221,28 +243,33 @@ export function resolveAttachedQuestionRecord(
     };
   }
 
-  const curriculumQ = BLOCKLY_CURRICULUM_MAP.get(cleanId);
+  const curriculumQ = ALL_EXTRA_CURRICULUM_MAP.get(cleanId);
   if (curriculumQ) {
+    const subj = getSubjectByExamId(curriculumQ.examId);
+    const virtualExam =
+      subj === 'scratch' ? VIRTUAL_SCRATCH_CURRICULUM_EXAM : VIRTUAL_CURRICULUM_EXAM;
     return {
       question: curriculumQ,
-      exam: VIRTUAL_CURRICULUM_EXAM,
-      subject: 'blockly',
-      subjectLabel: SUBJECT_INFO.blockly.label,
-      shortLabel: `Giáo án Blockly · Câu ${curriculumQ.number}`,
+      exam: virtualExam,
+      subject: subj,
+      subjectLabel: SUBJECT_INFO[subj].label,
+      shortLabel: `Giáo trình ${SUBJECT_INFO[subj].label} · Câu ${curriculumQ.number}`,
     };
   }
 
   const generatedQ = loadPersistedGeneratedQuestions().find((q) => q.id === cleanId);
   if (generatedQ) {
+    const subj = getSubjectByExamId(generatedQ.examId);
     return {
       question: generatedQ,
       exam: {
-        ...VIRTUAL_CURRICULUM_EXAM,
-        title: 'Đề sinh phản xạ Blockly HKICO',
+        ...(subj === 'scratch' ? VIRTUAL_SCRATCH_CURRICULUM_EXAM : VIRTUAL_CURRICULUM_EXAM),
+        subject: subj,
+        title: `Đề sinh phản xạ ${SUBJECT_INFO[subj].label} HKICO`,
       },
-      subject: 'blockly',
-      subjectLabel: SUBJECT_INFO.blockly.label,
-      shortLabel: `Đề sinh Blockly · Câu ${generatedQ.number}`,
+      subject: subj,
+      subjectLabel: SUBJECT_INFO[subj].label,
+      shortLabel: `Đề sinh ${SUBJECT_INFO[subj].label} · Câu ${generatedQ.number}`,
     };
   }
 

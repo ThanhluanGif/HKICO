@@ -5,6 +5,7 @@ import {
   BLOCKLY_CURRICULUM_QUESTIONS,
   BLOCKLY_GENERATED_EXAM_ID,
 } from '../data/blocklyCurriculum';
+import { SCRATCH_CURRICULUM_QUESTIONS } from '../data/curriculumLibrary';
 import {
   BlockVisualNode,
   CourseSubject,
@@ -16,6 +17,7 @@ import {
   Question,
   TopicCategory,
 } from '../types/exam';
+import { renderQuestionVisualToAuthenticImageUrl } from './authenticBlockImageRenderer';
 
 export type BlueprintId = 'preliminary' | 'national_final' | 'quick_reflex';
 export type DifficultyPresetId = 'standard' | 'final_boost' | 'hardcore' | 'custom';
@@ -235,6 +237,13 @@ export function mixHkicoExam(options: MixExamOptions): MixedExamResult {
 
   if (options.subject === 'blockly' && options.includeCurriculumBank) {
     for (const q of BLOCKLY_CURRICULUM_QUESTIONS) {
+      if (topicSet && !topicSet.has(q.topic)) continue;
+      if (!poolMap.has(q.id)) {
+        poolMap.set(q.id, q);
+      }
+    }
+  } else if (options.subject === 'scratch' && options.includeCurriculumBank) {
+    for (const q of SCRATCH_CURRICULUM_QUESTIONS) {
       if (topicSet && !topicSet.has(q.topic)) continue;
       if (!poolMap.has(q.id)) {
         poolMap.set(q.id, q);
@@ -2049,8 +2058,20 @@ export function generateBlocklyReflexExam(
     for (let i = 0; i < count; i += 1) {
       const fam = families[i % families.length];
       const q = fam.build({ rng, seed, index: questions.length });
+      let figureUrls = q.figureUrls;
+      if ((!figureUrls || figureUrls.length === 0) && q.visual) {
+        const rendered = renderQuestionVisualToAuthenticImageUrl(q.visual);
+        if (rendered) {
+          figureUrls = [rendered];
+        }
+      }
       // Preserve target tier label if a chapter/topic filter borrowed from a neighboring tier
-      questions.push({ ...q, difficulty: key, number: questions.length + 1 });
+      questions.push({
+        ...q,
+        ...(figureUrls && figureUrls.length > 0 ? { figureUrls } : {}),
+        difficulty: key,
+        number: questions.length + 1,
+      });
     }
   }
 

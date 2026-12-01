@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
+  BookMarked,
   BookOpen,
   Check,
   Clock,
   ExternalLink,
   FileText,
   Flame,
+  Image as ImageIcon,
   Layers,
   Maximize2,
   Play,
@@ -18,23 +19,22 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { CurriculumFigureNote } from '../data/blocklyCurriculum';
+import { SUBJECT_CURRICULUM_BUNDLES } from '../data/curriculumLibrary';
 import {
-  BLOCKLY_CURRICULUM_CHAPTERS,
-  BLOCKLY_CURRICULUM_PDF_URL,
-  BLOCKLY_CURRICULUM_QUESTIONS,
-  BlocklyChapterId,
-  CurriculumFigureNote,
-  getQuestionsByBlocklyChapter,
-} from '../data/blocklyCurriculum';
-import {
+  AiLearningRoadmap,
+  ClassGroup,
   CourseSubject,
   ExamAttempt,
   ExamMode,
   ExamPaper,
   getTopicLabelForSubject,
+  ProvisionedStudentAccount,
   Question,
   SUBJECT_INFO,
+  TeacherKnowledgeResource,
   TopicCategory,
+  UserRole,
 } from '../types/exam';
 import {
   BlueprintId,
@@ -42,15 +42,26 @@ import {
   DIFFICULTY_PRESET_LABELS,
   DifficultyDistribution,
   DifficultyPresetId,
-  generateBlocklyReflexExam,
   HKICO_BLUEPRINTS,
-  inferWeakBlocklyChapters,
   mixHkicoExam,
   normalizeDifficultyDistribution,
 } from '../utils/examMixerAndGenerator';
+import {
+  generateSubjectReflexExam,
+  ReflexSourceMode,
+} from '../utils/subjectReflexGenerators';
+import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
 import { QuestionVisualRenderer } from './BlockVisual';
+import {
+  RoadmapLaunchTarget,
+  TeacherKnowledgeRoadmapPanel,
+} from './TeacherKnowledgeRoadmapPanel';
 
-export type KnowledgeSubTab = 'curriculum' | 'mixer' | 'generator';
+export type KnowledgeSubTab =
+  | 'curriculum'
+  | 'mixer'
+  | 'generator'
+  | 'resources_roadmap';
 
 export interface CustomExamLaunchPayload {
   title: string;
@@ -61,10 +72,20 @@ export interface CustomExamLaunchPayload {
 }
 
 interface KnowledgeTrainingViewProps {
+  role: UserRole;
+  currentUid: string;
+  actorId: string;
+  actorName: string;
   selectedSubject: CourseSubject;
   allowedSubjects: CourseSubject[];
   exams: ExamPaper[];
   attempts: ExamAttempt[];
+  classes: ClassGroup[];
+  studentAccounts: ProvisionedStudentAccount[];
+  knowledgeResources: TeacherKnowledgeResource[];
+  learningRoadmaps: AiLearningRoadmap[];
+  roadmapLaunchTarget?: RoadmapLaunchTarget | null;
+  onClearRoadmapLaunchTarget?: () => void;
   onSelectSubject: (subject: CourseSubject) => void;
   onStartCustomExam: (payload: CustomExamLaunchPayload) => void;
   initialSubTab?: KnowledgeSubTab;
@@ -83,25 +104,46 @@ const ALL_TOPICS: TopicCategory[] = [
 ];
 
 export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
+  role,
+  currentUid,
+  actorId,
+  actorName,
   selectedSubject,
   allowedSubjects,
   exams,
   attempts,
+  classes,
+  studentAccounts,
+  knowledgeResources,
+  learningRoadmaps,
+  roadmapLaunchTarget,
+  onClearRoadmapLaunchTarget,
   onSelectSubject,
   onStartCustomExam,
   initialSubTab = 'curriculum',
 }) => {
-  const isBlockly = selectedSubject === 'blockly';
-  const canSwitchToBlockly = allowedSubjects.includes('blockly');
   const subjectMeta = SUBJECT_INFO[selectedSubject];
+  const bundle = SUBJECT_CURRICULUM_BUNDLES[selectedSubject];
+  const isStaff = role === 'superadmin' || role === 'teacher';
 
-  const [subTab, setSubTab] = useState<KnowledgeSubTab>(
-    !isBlockly && initialSubTab === 'curriculum' ? 'mixer' : initialSubTab
+  const [subTab, setSubTab] = useState<KnowledgeSubTab>(initialSubTab);
+
+  // Sync subTab when launched externally (e.g. "Lộ trình AI" button in AdminView)
+  useEffect(() => {
+    if (roadmapLaunchTarget) {
+      setSubTab('resources_roadmap');
+    }
+  }, [roadmapLaunchTarget]);
+
+  // ---------------- Tab 1: Unified Multi-Subject Curriculum ----------------
+  const [activeChapterId, setActiveChapterId] = useState<string>(
+    bundle.chapters[0]?.id ?? 'ch1'
   );
-
-  // ---------------- Tab 1: Blockly 6-Chapter Curriculum ----------------
-  const [activeChapterId, setActiveChapterId] = useState<BlocklyChapterId>('ch1');
   const [zoomedFigure, setZoomedFigure] = useState<CurriculumFigureNote | null>(null);
+
+  useEffect(() => {
+    setActiveChapterId(bundle.chapters[0]?.id ?? 'ch1');
+  }, [selectedSubject, bundle.chapters]);
 
   useEffect(() => {
     if (!zoomedFigure) return;
@@ -114,15 +156,22 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
 
   const activeChapter = useMemo(
     () =>
-      BLOCKLY_CURRICULUM_CHAPTERS.find((c) => c.id === activeChapterId) ??
-      BLOCKLY_CURRICULUM_CHAPTERS[0],
-    [activeChapterId]
+      bundle.chapters.find((c) => c.id === activeChapterId) ?? bundle.chapters[0],
+    [bundle.chapters, activeChapterId]
   );
 
   const activeChapterQuestions = useMemo(
-    () => getQuestionsByBlocklyChapter(activeChapter.id),
-    [activeChapter.id]
+    () => (activeChapter ? bundle.chapterQuestionsMap[activeChapter.id] ?? [] : []),
+    [bundle.chapterQuestionsMap, activeChapter]
   );
+
+  const totalCurriculumQuestions = useMemo(() => {
+    const ids = new Set<string>();
+    for (const qs of Object.values(bundle.chapterQuestionsMap)) {
+      for (const q of qs) ids.add(q.id);
+    }
+    return ids.size;
+  }, [bundle.chapterQuestionsMap]);
 
   // ---------------- Tab 2: Hardcore HKICO Exam Mixer ----------------
   const subjectExams = useMemo(
@@ -158,13 +207,15 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     }
   }, [mixBlueprintId, mixPreset]);
 
+  const hasExtraCurriculumBank = bundle.extraQuestions.length > 0;
+
   const mixedPreview = useMemo(
     () =>
       mixHkicoExam({
         subject: selectedSubject,
         exams,
         selectedExamIds,
-        includeCurriculumBank: isBlockly && includeCurriculumInMix,
+        includeCurriculumBank: hasExtraCurriculumBank && includeCurriculumInMix,
         topics: selectedMixTopics,
         blueprintId: mixBlueprintId,
         difficultyPreset: mixPreset,
@@ -177,7 +228,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       selectedSubject,
       exams,
       selectedExamIds,
-      isBlockly,
+      hasExtraCurriculumBank,
       includeCurriculumInMix,
       selectedMixTopics,
       mixBlueprintId,
@@ -189,20 +240,26 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     ]
   );
 
-  // ---------------- Tab 3: Auto Blueprint Reflex Generator ----------------
+  // ---------------- Tab 3: Multi-Subject Authentic Reflex Generator ----------------
   const [genBlueprintId, setGenBlueprintId] = useState<BlueprintId>('preliminary');
   const [genPreset, setGenPreset] = useState<DifficultyPresetId>('standard');
   const [genCustomDist, setGenCustomDist] = useState<DifficultyDistribution>(
     HKICO_BLUEPRINTS.preliminary.presets.standard
   );
+  const [genSourceMode, setGenSourceMode] =
+    useState<ReflexSourceMode>('hybrid_real_images');
   const [genFocusMode, setGenFocusMode] = useState<'all' | 'weak' | 'chapters'>('all');
-  const [genSelectedChapters, setGenSelectedChapters] = useState<BlocklyChapterId[]>([
-    'ch1',
-    'ch2',
-    'ch3',
-  ]);
+  const [genSelectedChapterIds, setGenSelectedChapterIds] = useState<string[]>(() =>
+    bundle.chapters.slice(0, 3).map((c) => c.id)
+  );
   const [genMode, setGenMode] = useState<ExamMode>('practice');
-  const [genSeed, setGenSeed] = useState<number>(() => Math.floor((Date.now() + 7919) % 1_000_000));
+  const [genSeed, setGenSeed] = useState<number>(() =>
+    Math.floor((Date.now() + 7919) % 1_000_000)
+  );
+
+  useEffect(() => {
+    setGenSelectedChapterIds(bundle.chapters.slice(0, 3).map((c) => c.id));
+  }, [selectedSubject, bundle.chapters]);
 
   useEffect(() => {
     const bp = HKICO_BLUEPRINTS[genBlueprintId];
@@ -213,28 +270,55 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     }
   }, [genBlueprintId, genPreset]);
 
-  const weakChapters = useMemo(() => inferWeakBlocklyChapters(attempts), [attempts]);
+  const weakSubjectTopics = useMemo<TopicCategory[]>(() => {
+    const subAttempts = filterAttemptsBySubject(attempts, selectedSubject);
+    return analyzeTopicPerformance(subAttempts)
+      .filter((tp) => tp.totalAttempted > 0 && (tp.accuracyPercent < 80 || tp.wrongCount > 0))
+      .sort((a, b) => a.accuracyPercent - b.accuracyPercent || b.wrongCount - a.wrongCount)
+      .slice(0, 3)
+      .map((tp) => tp.topic);
+  }, [attempts, selectedSubject]);
 
-  const activeGenChapters = useMemo<BlocklyChapterId[] | undefined>(() => {
+  const activeGenTopics = useMemo<TopicCategory[] | undefined>(() => {
     if (genFocusMode === 'weak') {
-      return weakChapters.length > 0 ? weakChapters : undefined;
+      return weakSubjectTopics.length > 0 ? weakSubjectTopics : undefined;
     }
     if (genFocusMode === 'chapters') {
-      return genSelectedChapters.length > 0 ? genSelectedChapters : undefined;
+      const topics = new Set<TopicCategory>();
+      for (const chap of bundle.chapters) {
+        if (genSelectedChapterIds.includes(chap.id)) {
+          for (const t of chap.topics) topics.add(t);
+        }
+      }
+      return topics.size > 0 ? Array.from(topics) : undefined;
     }
     return undefined;
-  }, [genFocusMode, weakChapters, genSelectedChapters]);
+  }, [genFocusMode, weakSubjectTopics, bundle.chapters, genSelectedChapterIds]);
 
   const generatedPreview = useMemo(
     () =>
-      generateBlocklyReflexExam({
+      generateSubjectReflexExam({
+        subject: selectedSubject,
         blueprintId: genBlueprintId,
         difficultyPreset: genPreset,
         customDistribution: genCustomDist,
-        focusChapters: activeGenChapters,
+        focusTopics: activeGenTopics,
+        sourceMode: genSourceMode,
+        officialExams: exams,
+        attempts,
         seed: genSeed,
       }),
-    [genBlueprintId, genPreset, genCustomDist, activeGenChapters, genSeed]
+    [
+      selectedSubject,
+      genBlueprintId,
+      genPreset,
+      genCustomDist,
+      activeGenTopics,
+      genSourceMode,
+      exams,
+      attempts,
+      genSeed,
+    ]
   );
 
   // Helper to adjust custom difficulty sliders cleanly
@@ -251,7 +335,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       const diff = nextVal - prev[key];
       if (diff === 0) return prev;
       const next = { ...prev, [key]: nextVal };
-      const others = (['basic', 'intermediate', 'advanced'] as const).filter((k) => k !== key);
+      const others = (['basic', 'intermediate', 'advanced'] as const).filter(
+        (k) => k !== key
+      );
       let rem = -diff;
       for (const otherKey of others) {
         if (rem === 0) break;
@@ -264,12 +350,12 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     });
   };
 
-  const handleLaunchChapterPractice = (chapterId: BlocklyChapterId) => {
-    const chap = BLOCKLY_CURRICULUM_CHAPTERS.find((c) => c.id === chapterId);
-    const qs = getQuestionsByBlocklyChapter(chapterId);
+  const handleLaunchChapterPractice = (chapterId: string) => {
+    const chap = bundle.chapters.find((c) => c.id === chapterId);
+    const qs = bundle.chapterQuestionsMap[chapterId] ?? [];
     if (!chap || qs.length === 0) return;
     onStartCustomExam({
-      title: `Ôn tập Giáo án ${chap.title}`,
+      title: `Ôn tập ${subjectMeta.label} · ${chap.title}`,
       mode: 'practice',
       questions: qs,
       scoringConfig: {
@@ -278,40 +364,44 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
         basePoints: qs.length,
         roundType: 'national_final',
         maxScore: qs.length * 5,
-        durationMinutes: 20,
+        durationMinutes: Math.max(15, qs.length * 2),
       },
     });
   };
 
   const handleLaunchFullCurriculumBank = () => {
     const res = mixHkicoExam({
-      subject: 'blockly',
-      exams: [],
-      selectedExamIds: [],
-      includeCurriculumBank: true,
+      subject: selectedSubject,
+      exams,
+      selectedExamIds: subjectExams.map((e) => e.id),
+      includeCurriculumBank: hasExtraCurriculumBank,
       blueprintId: 'national_final',
       difficultyPreset: 'standard',
       prioritizeWeakOrUnattempted: true,
       attempts,
       seed: Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0),
     });
-    const qs = res.questions.length > 0 ? res.questions : BLOCKLY_CURRICULUM_QUESTIONS.slice(0, 20);
+    if (res.questions.length === 0) return;
     onStartCustomExam({
-      title: 'Tổng ôn Giáo án Blockly 6 Chương (Chuẩn 20 câu PDF)',
+      title: `Tổng ôn ${subjectMeta.label} · ${bundle.chapters.length} Chuyên đề (20 câu hình thật)`,
       mode: 'practice',
-      questions: qs,
+      questions: res.questions,
       scoringConfig: res.scoringConfig,
     });
   };
 
-  const handleLaunchChapterReflex = (chapterId: BlocklyChapterId) => {
-    const chap = BLOCKLY_CURRICULUM_CHAPTERS.find((c) => c.id === chapterId);
-    const res = generateBlocklyReflexExam({
+  const handleLaunchChapterReflex = (chapterId: string) => {
+    const chap = bundle.chapters.find((c) => c.id === chapterId);
+    const res = generateSubjectReflexExam({
+      subject: selectedSubject,
       blueprintId: 'quick_reflex',
       difficultyPreset: 'standard',
-      focusChapters: [chapterId],
+      focusTopics: chap?.topics,
+      sourceMode: 'hybrid_real_images',
+      officialExams: exams,
+      attempts,
       seed: Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0),
-      titleOverride: `Phản xạ nhanh · ${chap?.title ?? 'Blockly'}`,
+      titleOverride: `Phản xạ nhanh · ${chap?.title ?? subjectMeta.label}`,
     });
     onStartCustomExam({
       title: res.title,
@@ -334,8 +424,8 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     );
   };
 
-  const toggleGenChapter = (chapterId: BlocklyChapterId) => {
-    setGenSelectedChapters((prev) =>
+  const toggleGenChapter = (chapterId: string) => {
+    setGenSelectedChapterIds((prev) =>
       prev.includes(chapterId)
         ? prev.length > 1
           ? prev.filter((c) => c !== chapterId)
@@ -344,9 +434,11 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     );
   };
 
+  const roadmapBadgeCount = learningRoadmaps.length;
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      {/* Studio Header + Segmented Mode Switcher */}
+      {/* Studio Header + Subject Switcher + 4-Tab Segmented Switcher */}
       <section className="surface-card rounded-2xl p-6 sm:p-7 space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="space-y-2 max-w-3xl">
@@ -354,54 +446,68 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               <Flame className="h-4 w-4" aria-hidden="true" />
               <span>Trung tâm Ôn luyện Hardcore · {subjectMeta.title}</span>
               <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className="text-slate-500">Hình cắt trực tiếp từ Giáo án TEKY 84 trang</span>
+              <span className="text-slate-500">
+                100% hiển thị hình ảnh khối lệnh & mã nguồn chuẩn đề thi thật
+              </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              Ôn luyện Kiến thức, Trộn đề & Sinh đề phản xạ HKICO
+              Ôn luyện Kiến thức, Trộn đề & Lộ trình AI HKICO
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Ôn chắc 6 chương kiến thức Blockly với hình khối lệnh cắt chuẩn từ giáo án, trộn đề theo đúng quy chuẩn Dễ – Trung bình – Khó của HKICO, hoặc tự động sinh đề mới liên tục để rèn phản xạ giải bài.
+              {bundle.subtitle}
             </p>
           </div>
 
-          <a
-            href={BLOCKLY_CURRICULUM_PDF_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap shrink-0 self-start lg:self-auto"
-          >
-            <FileText className="h-4 w-4 text-blue-700" aria-hidden="true" />
-            Mở Giáo án Chuẩn Blockly (84 tr.)
-            <ExternalLink className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-          </a>
+          {/* Multi-Subject Switcher (if user has access to > 1 subject) */}
+          {allowedSubjects.length > 1 && (
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 shrink-0 self-start lg:self-auto">
+              {allowedSubjects.map((subj) => {
+                const active = subj === selectedSubject;
+                return (
+                  <button
+                    key={subj}
+                    type="button"
+                    onClick={() => onSelectSubject(subj)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#0B2545] text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                    }`}
+                  >
+                    {SUBJECT_INFO[subj].label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
-        {/* Clean 3-Tab Segmented Switcher */}
+        {/* Clean 4-Tab Segmented Switcher */}
         <div
           role="tablist"
           aria-label="Chế độ ôn luyện kiến thức"
-          className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl bg-slate-100/90 p-1.5 border border-slate-200/80"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl bg-slate-100/90 p-1.5 border border-slate-200/80"
         >
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'curriculum'}
             onClick={() => setSubTab('curriculum')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'curriculum'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
             }`}
           >
             <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Giáo trình 6 Chương Blockly
+            Giáo trình {subjectMeta.label} ({bundle.chapters.length})
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'mixer'}
             onClick={() => setSubTab('mixer')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'mixer'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
@@ -415,57 +521,89 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             role="tab"
             aria-selected={subTab === 'generator'}
             onClick={() => setSubTab('generator')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'generator'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
             }`}
           >
             <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Tự động sinh đề phản xạ
+            Sinh đề phản xạ
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'resources_roadmap'}
+            onClick={() => setSubTab('resources_roadmap')}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              subTab === 'resources_roadmap'
+                ? 'bg-[#0B2545] text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white hover:text-slate-950'
+            }`}
+          >
+            <BookMarked className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {isStaff ? 'Kho tài liệu & Lộ trình AI' : 'Lộ trình AI & Tài liệu'}
+            {roadmapBadgeCount > 0 && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                  subTab === 'resources_roadmap'
+                    ? 'bg-blue-500/30 text-white'
+                    : 'bg-blue-100 text-blue-800'
+                }`}
+              >
+                {roadmapBadgeCount}
+              </span>
+            )}
           </button>
         </div>
 
-        {!isBlockly && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs sm:text-sm text-amber-950">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                Tài liệu Giáo án 6 chương và bộ Tự động sinh đề phản xạ hiện được xây dựng ưu tiên cho môn <strong>Blockly</strong>. Với môn <strong>{subjectMeta.label}</strong>, em vẫn có thể dùng đầy đủ tính năng <strong>Trộn đề chuẩn HKICO</strong> ngay bây giờ.
-              </span>
-            </div>
-            {canSwitchToBlockly && (
-              <button
-                type="button"
-                onClick={() => onSelectSubject('blockly')}
-                className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+        {/* Study PDF Quick Strip */}
+        {subTab === 'curriculum' && bundle.studyPdfs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-semibold text-slate-500 mr-1">
+              Tài liệu PDF gốc:
+            </span>
+            {bundle.studyPdfs.map((pdf) => (
+              <a
+                key={pdf.url}
+                href={pdf.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50/50 transition-colors"
               >
-                Chuyển sang Blockly
-              </button>
-            )}
+                <FileText className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                <span>{pdf.label}</span>
+                <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">
+                  {pdf.badge}
+                </span>
+                <ExternalLink className="h-3 w-3 text-slate-400" aria-hidden="true" />
+              </a>
+            ))}
           </div>
         )}
       </section>
 
       {/* =====================================================================
-          TAB 1: 6-CHAPTER BLOCKLY CURRICULUM (EXACT PDF SCREENSHOTS)
+          TAB 1: UNIFIED MULTI-SUBJECT CURRICULUM (REAL PDF SCREENSHOTS)
       ===================================================================== */}
-      {subTab === 'curriculum' && (
+      {subTab === 'curriculum' && activeChapter && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: 6 Chapters Navigation (4 cols) */}
+          {/* Left: Chapters Navigation (4 cols) */}
           <aside className="lg:col-span-4 space-y-3">
             <div className="surface-card rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between px-1 pb-1">
-                <h2 className="text-sm font-bold text-slate-900">6 Chương Giáo án Blockly</h2>
+                <h2 className="text-sm font-bold text-slate-900">
+                  {bundle.chapters.length} Chuyên đề {subjectMeta.label}
+                </h2>
                 <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                  36 câu chuẩn PDF
+                  {totalCurriculumQuestions} câu ảnh thật
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                {BLOCKLY_CURRICULUM_CHAPTERS.map((chap) => {
+                {bundle.chapters.map((chap) => {
                   const isActive = chap.id === activeChapter.id;
-                  const count = getQuestionsByBlocklyChapter(chap.id).length;
+                  const count = (bundle.chapterQuestionsMap[chap.id] ?? []).length;
                   return (
                     <button
                       key={chap.id}
@@ -500,19 +638,20 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
 
             <div className="surface-card rounded-2xl p-4 space-y-3">
               <div className="space-y-1">
-                <h3 className="text-sm font-bold text-slate-900">Tổng ôn 6 Chương chuẩn 20 câu</h3>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Tổng ôn {subjectMeta.label} chuẩn 20 câu
+                </h3>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Trích ngẫu nhiên 20 câu theo đúng khung 6 Dễ · 8 Trung bình · 6 Khó từ kho 36 câu hình cắt chuẩn tài liệu.
+                  Trích ngẫu nhiên 20 câu theo đúng khung 6 Dễ · 8 Trung bình · 6 Khó kèm ảnh đề thật chuẩn HKICO.
                 </p>
               </div>
               <button
                 type="button"
-                disabled={!canSwitchToBlockly}
                 onClick={handleLaunchFullCurriculumBank}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-45 transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 transition-colors cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                Luyện 20 câu Tổng ôn 6 Chương
+                Luyện 20 câu Tổng ôn {subjectMeta.label}
               </button>
             </div>
           </aside>
@@ -540,7 +679,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </div>
 
                 <a
-                  href={`${BLOCKLY_CURRICULUM_PDF_URL}#page=${activeChapter.pdfStartPage}`}
+                  href={`${activeChapter.pdfUrl}#page=${activeChapter.pdfStartPage}`}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
@@ -554,18 +693,17 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={!canSwitchToBlockly}
+                  disabled={activeChapterQuestions.length === 0}
                   onClick={() => handleLaunchChapterPractice(activeChapter.id)}
                   className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4.5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                  Luyện {activeChapterQuestions.length} câu Chương {activeChapter.number} (Hình chuẩn PDF)
+                  Luyện {activeChapterQuestions.length} câu Chương {activeChapter.number} (Ảnh chuẩn PDF)
                 </button>
                 <button
                   type="button"
-                  disabled={!canSwitchToBlockly}
                   onClick={() => handleLaunchChapterReflex(activeChapter.id)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2.5 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-45 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2.5 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
                 >
                   <Zap className="h-4 w-4" aria-hidden="true" />
                   Sinh 10 câu phản xạ Chương {activeChapter.number}
@@ -575,7 +713,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               {/* Core Takeaways */}
               <div className="rounded-xl border border-slate-200/90 bg-slate-50/75 p-4.5 space-y-2.5">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Trọng tâm kiến thức & bẫy đề HKICO
+                  Trọng tâm kiến thức & bẫy đề HKICO ({subjectMeta.label})
                 </h3>
                 <ul className="space-y-2 text-sm text-slate-700">
                   {activeChapter.keyTakeaways.map((item, idx) => (
@@ -589,11 +727,11 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </ul>
               </div>
 
-              {/* Cropped Authentic Block Diagrams from PDF */}
+              {/* Cropped Authentic Figures from PDF */}
               <div className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900">
-                    Hình khối lệnh mẫu trích trực tiếp từ Giáo án ({activeChapter.figures.length} hình)
+                    Hình minh họa trích trực tiếp từ đề & giáo án thật ({activeChapter.figures.length} hình)
                   </h3>
                   <span className="text-xs text-slate-500">Bấm vào từng hình để phóng to</span>
                 </div>
@@ -607,14 +745,14 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setZoomedFigure(fig)}
-                        className="group relative w-full bg-slate-50/70 p-4 flex items-center justify-center min-h-[145px] border-b border-slate-100 cursor-zoom-in"
+                        className="group relative w-full bg-slate-50/70 p-4 flex items-center justify-center min-h-[155px] border-b border-slate-100 cursor-zoom-in"
                       >
                         <img
                           src={fig.imageUrl}
                           alt={fig.title}
                           loading="lazy"
                           referrerPolicy="no-referrer"
-                          className="max-h-36 w-auto max-w-full object-contain rounded"
+                          className="max-h-40 w-auto max-w-full object-contain rounded"
                         />
                         <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-2 py-1 text-[11px] font-semibold text-slate-600 group-hover:border-blue-300 group-hover:text-blue-700">
                           <Maximize2 className="h-3 w-3" aria-hidden="true" />
@@ -845,7 +983,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 })}
               </div>
 
-              {isBlockly && (
+              {hasExtraCurriculumBank && (
                 <label className="flex items-start gap-3 rounded-xl border border-blue-200/90 bg-blue-50/50 p-3.5 text-xs sm:text-sm cursor-pointer">
                   <input
                     type="checkbox"
@@ -854,7 +992,10 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700"
                   />
                   <span className="text-slate-800 leading-snug">
-                    <strong>Trộn kèm Kho 36 câu Giáo án Blockly (Hình cắt chuẩn PDF)</strong> — tăng cường câu hỏi bám sát 6 chương tài liệu học.
+                    <strong>
+                      Trộn kèm Kho {bundle.extraQuestions.length} câu Giáo trình {subjectMeta.label} (Ảnh cắt chuẩn PDF)
+                    </strong>{' '}
+                    — tăng cường câu hỏi hình khối thật bám sát tài liệu học.
                   </span>
                 </label>
               )}
@@ -936,19 +1077,31 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                       <div
                         className="h-full bg-emerald-500"
                         style={{
-                          width: `${(mixedPreview.achievedDistribution.basic / mixedPreview.questions.length) * 100}%`,
+                          width: `${
+                            (mixedPreview.achievedDistribution.basic /
+                              mixedPreview.questions.length) *
+                            100
+                          }%`,
                         }}
                       />
                       <div
                         className="h-full bg-amber-500"
                         style={{
-                          width: `${(mixedPreview.achievedDistribution.intermediate / mixedPreview.questions.length) * 100}%`,
+                          width: `${
+                            (mixedPreview.achievedDistribution.intermediate /
+                              mixedPreview.questions.length) *
+                            100
+                          }%`,
                         }}
                       />
                       <div
                         className="h-full bg-rose-600"
                         style={{
-                          width: `${(mixedPreview.achievedDistribution.advanced / mixedPreview.questions.length) * 100}%`,
+                          width: `${
+                            (mixedPreview.achievedDistribution.advanced /
+                              mixedPreview.questions.length) *
+                            100
+                          }%`,
                         }}
                       />
                     </>
@@ -956,19 +1109,25 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
                   <div className="rounded-lg bg-emerald-50 border border-emerald-200/80 px-2.5 py-2">
-                    <div className="text-[11px] font-sans font-semibold text-emerald-800">Dễ</div>
+                    <div className="text-[11px] font-sans font-semibold text-emerald-800">
+                      Dễ
+                    </div>
                     <div className="text-sm font-extrabold text-emerald-900">
                       {mixedPreview.achievedDistribution.basic} câu
                     </div>
                   </div>
                   <div className="rounded-lg bg-amber-50 border border-amber-200/80 px-2.5 py-2">
-                    <div className="text-[11px] font-sans font-semibold text-amber-800">Trung bình</div>
+                    <div className="text-[11px] font-sans font-semibold text-amber-800">
+                      Trung bình
+                    </div>
                     <div className="text-sm font-extrabold text-amber-900">
                       {mixedPreview.achievedDistribution.intermediate} câu
                     </div>
                   </div>
                   <div className="rounded-lg bg-rose-50 border border-rose-200/80 px-2.5 py-2">
-                    <div className="text-[11px] font-sans font-semibold text-rose-800">Khó</div>
+                    <div className="text-[11px] font-sans font-semibold text-rose-800">
+                      Khó
+                    </div>
                     <div className="text-sm font-extrabold text-rose-900">
                       {mixedPreview.achievedDistribution.advanced} câu
                     </div>
@@ -984,7 +1143,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
 
               {/* Exam Mode Selector */}
               <div className="space-y-2 border-t border-slate-100 pt-4">
-                <span className="text-xs font-bold text-slate-700 block">Chế độ làm bài</span>
+                <span className="text-xs font-bold text-slate-700 block">
+                  Chế độ làm bài
+                </span>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -1032,7 +1193,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setMixSeed((s) => (s + 137 + Math.floor(Math.random() * 900)) % 999999)}
+                  onClick={() =>
+                    setMixSeed((s) => (s + 137 + Math.floor(Math.random() * 900)) % 999999)
+                  }
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1045,7 +1208,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       )}
 
       {/* =====================================================================
-          TAB 3: AUTO BLUEPRINT REFLEX EXAM GENERATOR (BLOCKLY)
+          TAB 3: MULTI-SUBJECT AUTHENTIC REFLEX EXAM GENERATOR
       ===================================================================== */}
       {subTab === 'generator' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -1055,11 +1218,49 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               <div className="space-y-1">
                 <h2 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-blue-700" aria-hidden="true" />
-                  1. Khung đề & Cường độ sinh tự động
+                  1. Khung đề & Chế độ ảnh đề chuẩn ({subjectMeta.label})
                 </h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Động cơ sinh đề tự tạo số liệu, chuỗi, danh sách, điều kiện và góc vẽ Turtle mới theo 18 dạng toán cốt lõi của 6 chương Blockly HKICO (100% kiểm chứng đáp án tự động).
+                  Mọi câu hỏi sinh ra đều xuất thành hình ảnh sắc nét chuẩn phòng thi HKICO (ảnh cắt từ PDF thật kết hợp ảnh khối lệnh/mã nguồn chuẩn {subjectMeta.label}).
                 </p>
+              </div>
+
+              {/* Authentic Image Source Mode Toggle */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGenSourceMode('hybrid_real_images')}
+                  className={`rounded-xl border-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                    genSourceMode === 'hybrid_real_images'
+                      ? 'border-blue-600 bg-blue-50/85 text-slate-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <ImageIcon className="h-3.5 w-3.5 text-blue-700" />
+                    Ảnh đề thật + Biến thể ảnh chuẩn
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    50% ảnh cắt PDF đề thi thật + 50% biến thể số liệu mới
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGenSourceMode('pure_variants')}
+                  className={`rounded-xl border-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                    genSourceMode === 'pure_variants'
+                      ? 'border-blue-600 bg-blue-50/85 text-slate-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Zap className="h-3.5 w-3.5 text-blue-700" />
+                    100% Biến thể số liệu mới
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Đổi số liệu hoàn toàn mới mỗi lần bấm, ảnh chuẩn đề thi
+                  </p>
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -1186,7 +1387,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  Đủ 6 Chương (Chuẩn đề)
+                  Đủ {bundle.chapters.length} Chương
                 </button>
                 <button
                   type="button"
@@ -1214,18 +1415,18 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
 
               {genFocusMode === 'weak' && (
                 <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 leading-relaxed">
-                  {weakChapters.length > 0
-                    ? `Hệ thống phát hiện em nên tăng cường va chạm ở: ${weakChapters
-                        .map((id) => `Chương ${id.replace('ch', '')}`)
-                        .join(', ')} dựa trên lịch sử các bài đã nộp.`
-                    : 'Em chưa có lịch sử lỗi sai Blockly — hệ thống sẽ sinh đều trên toàn bộ 6 chương để kiểm tra phản xạ.'}
+                  {weakSubjectTopics.length > 0
+                    ? `Hệ thống phát hiện em nên tăng cường phản xạ ở: ${weakSubjectTopics
+                        .map((t) => getTopicLabelForSubject(t, selectedSubject))
+                        .join(', ')} dựa trên lịch sử bài đã nộp.`
+                    : `Em chưa có lịch sử lỗi sai môn ${subjectMeta.label} — hệ thống sẽ sinh đều trên toàn bộ ${bundle.chapters.length} chuyên đề.`}
                 </p>
               )}
 
               {genFocusMode === 'chapters' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {BLOCKLY_CURRICULUM_CHAPTERS.map((chap) => {
-                    const checked = genSelectedChapters.includes(chap.id);
+                  {bundle.chapters.map((chap) => {
+                    const checked = genSelectedChapterIds.includes(chap.id);
                     return (
                       <button
                         key={chap.id}
@@ -1311,43 +1512,56 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Sinh bộ số liệu mới
+                  Sinh bộ đề mới
                 </button>
               </div>
 
-              {/* Sample Preview of first 2 dynamically generated questions */}
+              {/* Sample Preview of first 2 questions rendered as crisp authentic exam images */}
               <div className="space-y-3 border-t border-slate-100 pt-4">
                 <div className="text-xs font-bold text-slate-700">
-                  Xem trước câu hỏi vừa sinh tự động (mỗi lần bấm sẽ ra bộ số liệu mới):
+                  Xem trước câu hỏi dạng ảnh đề thi thật:
                 </div>
-                {generatedPreview.questions.slice(0, 2).map((q) => (
-                  <div
-                    key={q.id}
-                    className="rounded-xl border border-slate-200/90 bg-slate-50/75 p-4 space-y-3"
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-bold text-slate-900">
-                        Câu {q.number} · {getTopicLabelForSubject(q.topic, 'blockly')}
-                      </span>
-                      <span className="font-mono text-[11px] font-semibold text-slate-500">
-                        {q.difficulty === 'basic'
-                          ? 'Dễ'
-                          : q.difficulty === 'intermediate'
-                          ? 'Trung bình'
-                          : 'Khó'}
-                      </span>
+                {generatedPreview.questions.slice(0, 2).map((q) => {
+                  const previewImg = q.figureUrls?.[0];
+                  return (
+                    <div
+                      key={q.id}
+                      className="rounded-xl border border-slate-200/90 bg-slate-50/75 p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-bold text-slate-900">
+                          Câu {q.number} · {getTopicLabelForSubject(q.topic, selectedSubject)}
+                        </span>
+                        <span className="font-mono text-[11px] font-semibold text-slate-500">
+                          {q.difficulty === 'basic'
+                            ? 'Dễ'
+                            : q.difficulty === 'intermediate'
+                            ? 'Trung bình'
+                            : 'Khó'}
+                        </span>
+                      </div>
+                      <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
+                        {q.prompt}
+                      </p>
+                      {previewImg ? (
+                        <div className="rounded-xl border border-slate-200 bg-white p-3 flex items-center justify-center">
+                          <img
+                            src={previewImg}
+                            alt={`Hình minh họa Câu ${q.number}`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-56 w-auto max-w-full object-contain rounded"
+                          />
+                        </div>
+                      ) : (
+                        q.visual && <QuestionVisualRenderer visual={q.visual} />
+                      )}
                     </div>
-                    <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
-                      {q.prompt}
-                    </p>
-                    {q.visual && <QuestionVisualRenderer visual={q.visual} />}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <button
                 type="button"
-                disabled={!canSwitchToBlockly}
                 onClick={() =>
                   onStartCustomExam({
                     title: generatedPreview.title,
@@ -1357,14 +1571,38 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     persistGenerated: true,
                   })
                 }
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-45 transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                Bắt đầu làm Đề sinh phản xạ ({generatedPreview.questions.length} câu)
+                Bắt đầu làm Đề phản xạ ({generatedPreview.questions.length} câu)
               </button>
             </div>
           </div>
         </div>
+      )}
+
+      {/* =====================================================================
+          TAB 4: TEACHER KNOWLEDGE RESOURCE LIBRARY & AI LEARNING ROADMAP
+      ===================================================================== */}
+      {subTab === 'resources_roadmap' && (
+        <TeacherKnowledgeRoadmapPanel
+          role={role}
+          currentUid={currentUid}
+          actorId={actorId}
+          actorName={actorName}
+          selectedSubject={selectedSubject}
+          allowedSubjects={allowedSubjects}
+          exams={exams}
+          studentOwnAttempts={attempts}
+          classes={classes}
+          studentAccounts={studentAccounts}
+          knowledgeResources={knowledgeResources}
+          learningRoadmaps={learningRoadmaps}
+          roadmapLaunchTarget={roadmapLaunchTarget}
+          onClearRoadmapLaunchTarget={onClearRoadmapLaunchTarget}
+          onSelectSubject={onSelectSubject}
+          onStartCustomExam={onStartCustomExam}
+        />
       )}
 
       {/* Fullscreen Figure Lightbox for Chapter Reference Screenshots */}
@@ -1384,7 +1622,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               <div>
                 <h3 className="text-sm font-bold text-slate-900">{zoomedFigure.title}</h3>
                 <p className="text-xs text-slate-500">
-                  Giáo án Chuẩn Blockly HKICO · Trang {zoomedFigure.pdfPage}
+                  Giáo trình {subjectMeta.label} HKICO · Trang {zoomedFigure.pdfPage}
                 </p>
               </div>
               <button

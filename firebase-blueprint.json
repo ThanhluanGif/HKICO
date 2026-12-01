@@ -391,6 +391,114 @@
         "attachmentQuestionId",
         "createdAt"
       ]
+    },
+    "KnowledgeResource": {
+      "title": "KnowledgeResource",
+      "description": "Teacher-built study guide, worksheet, exam tip, diagram, or external resource scoped by subject, class, or individual student",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
+        "category": { "type": "string", "enum": ["lesson_plan", "worksheet", "exam_tips", "video_link", "external_doc"] },
+        "summary": { "type": "string", "maxLength": 600 },
+        "contentMarkdown": { "type": "string", "maxLength": 15000 },
+        "resourceUrl": { "type": "string", "maxLength": 500 },
+        "coverImageDataUrl": { "type": "string", "maxLength": 450000 },
+        "topics": { "type": "array" },
+        "scope": { "type": "string", "enum": ["subject_all", "class", "student"] },
+        "classId": { "type": "string", "maxLength": 32 },
+        "classCode": { "type": "string", "maxLength": 32 },
+        "studentAccountId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorRole": { "type": "string", "enum": ["superadmin", "teacher"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "subject",
+        "category",
+        "summary",
+        "contentMarkdown",
+        "resourceUrl",
+        "coverImageDataUrl",
+        "topics",
+        "scope",
+        "classId",
+        "classCode",
+        "studentAccountId",
+        "studentName",
+        "authorId",
+        "authorName",
+        "authorRole",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LearningRoadmap": {
+      "title": "LearningRoadmap",
+      "description": "AI-generated and teacher-curated multi-week HKICO learning roadmap assigned to a classroom or individual student",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "subject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
+        "targetType": { "type": "string", "enum": ["class", "student"] },
+        "classId": { "type": "string", "maxLength": 32 },
+        "classCode": { "type": "string", "maxLength": 32 },
+        "className": { "type": "string", "maxLength": 120 },
+        "studentAccountId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "goal": { "type": "string", "maxLength": 200 },
+        "durationWeeks": { "type": "number" },
+        "sourceResourceIds": { "type": "array" },
+        "summaryVi": { "type": "string", "maxLength": 2000 },
+        "strengthsVi": { "type": "array" },
+        "focusGapsVi": { "type": "array" },
+        "weakTopics": { "type": "array" },
+        "weeks": { "type": "array" },
+        "teacherNotes": { "type": "string", "maxLength": 2000 },
+        "generatedByModel": { "type": "string", "maxLength": 80 },
+        "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorRole": { "type": "string", "enum": ["superadmin", "teacher"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "subject",
+        "targetType",
+        "classId",
+        "classCode",
+        "className",
+        "studentAccountId",
+        "studentName",
+        "goal",
+        "durationWeeks",
+        "sourceResourceIds",
+        "summaryVi",
+        "strengthsVi",
+        "focusGapsVi",
+        "weakTopics",
+        "weeks",
+        "teacherNotes",
+        "generatedByModel",
+        "authorId",
+        "authorName",
+        "authorRole",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -454,6 +562,14 @@
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Messages inside a scoped conversation thread (text, HKICO question attachments, compressed image, or voice audio)"
+    },
+    "/knowledge_resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/KnowledgeResource" },
+      "description": "Teacher-built knowledge library items scoped by subject, classroom, or individual student"
+    },
+    "/learning_roadmaps/{roadmapId}": {
+      "schema": { "$ref": "#/entities/LearningRoadmap" },
+      "description": "AI-generated and teacher-curated multi-week learning roadmaps assigned to classes or individual students"
     }
   }
 }

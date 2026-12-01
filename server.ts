@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
@@ -788,6 +788,238 @@ async function startServer() {
       writeEvent({ error: mapped.messageVi });
       res.end();
     }
+  });
+
+  app.post('/api/ai/learning-roadmap', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (isRateLimited(clientIp)) {
+      res.status(429).json({
+        error: 'Hệ thống đang nhận quá nhiều yêu cầu tạo lộ trình. Vui lòng thử lại sau 1 phút.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      subject?: CourseSubject;
+      targetType?: 'class' | 'student';
+      targetName?: string;
+      targetMeta?: string;
+      goal?: string;
+      durationWeeks?: number;
+      customInstructions?: string;
+      telemetry?: {
+        totalAttempts?: number;
+        studentCountAnalyzed?: number;
+        averageAccuracyPercent?: number;
+        averageScorePercent?: number;
+        weakTopics?: string[];
+        weakTopicDetails?: Array<{
+          topic: string;
+          label: string;
+          accuracyPercent: number;
+          attempted: number;
+          wrong: number;
+        }>;
+        strongTopicDetails?: Array<{
+          topic: string;
+          label: string;
+          accuracyPercent: number;
+          attempted: number;
+        }>;
+        recentAttemptsBrief?: string[];
+      };
+      selectedResources?: Array<{
+        id?: string;
+        title?: string;
+        category?: string;
+        topics?: string[];
+        summary?: string;
+        contentText?: string;
+      }>;
+    };
+
+    const subject: CourseSubject =
+      body.subject && VALID_SUBJECTS.includes(body.subject) ? body.subject : 'blockly';
+    const targetType = body.targetType === 'student' ? 'student' : 'class';
+    const targetName = sanitizeContextString(body.targetName, 120);
+    if (!targetName) {
+      res.status(400).json({ error: 'Thiếu thông tin lớp học hoặc học sinh mục tiêu.' });
+      return;
+    }
+
+    const durationWeeks = Math.max(
+      1,
+      Math.min(8, Math.round(Number(body.durationWeeks) || 4))
+    );
+    const goal =
+      sanitizeContextString(body.goal, 200) ||
+      'Đạt giải cao kỳ thi Olympic Tin học Quốc tế HKICO';
+    const customInstructions = sanitizeContextString(body.customInstructions, 600);
+    const targetMeta = sanitizeContextString(body.targetMeta, 240);
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(503).json({
+        error:
+          'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên chưa thể gọi AI Gemini tạo lộ trình tự động.',
+      });
+      return;
+    }
+
+    const tel = body.telemetry ?? {};
+    const weakLines = Array.isArray(tel.weakTopicDetails)
+      ? tel.weakTopicDetails
+          .slice(0, 6)
+          .map(
+            (w) =>
+              `- ${sanitizeContextString(w.label, 80)} (mã: ${sanitizeContextString(
+                w.topic,
+                32
+              )}): đúng ${Math.round(Number(w.accuracyPercent) || 0)}% (${Number(w.wrong) || 0} câu sai / ${Number(w.attempted) || 0} lượt)`
+          )
+      : [];
+
+    const strongLines = Array.isArray(tel.strongTopicDetails)
+      ? tel.strongTopicDetails
+          .slice(0, 5)
+          .map(
+            (s) =>
+              `- ${sanitizeContextString(s.label, 80)} (${Math.round(Number(s.accuracyPercent) || 0)}% / ${Number(s.attempted) || 0} lượt)`
+          )
+      : [];
+
+    const recentLines = Array.isArray(tel.recentAttemptsBrief)
+      ? tel.recentAttemptsBrief
+          .slice(0, 6)
+          .map((line) => `- ${sanitizeContextString(line, 180)}`)
+      : [];
+
+    const resources = Array.isArray(body.selectedResources)
+      ? body.selectedResources.slice(0, 8)
+      : [];
+    const resourceBriefs = resources.map((r, idx) => {
+      const rTitle = sanitizeContextString(r.title, 140) || `Tài liệu #${idx + 1}`;
+      const rCat = sanitizeContextString(r.category, 40);
+      const rTopics = Array.isArray(r.topics)
+        ? r.topics.slice(0, 6).map((t) => sanitizeContextString(t, 32)).join(', ')
+        : '';
+      const rBody = sanitizeContextString(r.contentText || r.summary, 1600);
+      return `[Tài liệu ${idx + 1}] "${rTitle}" (${rCat}${rTopics ? ` · Chuyên đề: ${rTopics}` : ''})\nNội dung giáo viên cung cấp:\n${rBody}`;
+    });
+
+    const roadmapPrompt = `Bạn là Chuyên gia Học thuật & Huấn luyện viên đội tuyển Olympic Tin học Quốc tế HKICO.
+Hãy xây dựng một LỘ TRÌNH ÔN LUYỆN ${durationWeeks} TUẦN thật thực chiến, bám sát 100% kho tài liệu riêng của giáo viên và dữ liệu làm bài thực tế sau đây.
+
+1. ĐỐI TƯỢNG & MỤC TIÊU:
+- Môn học: ${SUBJECT_NAMES[subject]} (mã môn: ${subject})
+- Hình thức: ${targetType === 'class' ? 'Toàn bộ lớp học' : 'Cá nhân hóa cho 1 học sinh'}
+- Tên đối tượng: ${targetName}${targetMeta ? ` (${targetMeta})` : ''}
+- Mục tiêu thi đấu: ${goal}
+- Thời lượng: ${durationWeeks} tuần
+${customInstructions ? `- Yêu cầu bổ sung từ giáo viên: ${customInstructions}` : ''}
+
+2. DỮ LIỆU LÀM BÀI THỰC TẾ TRÊN HỆ THỐNG:
+- Tổng số bài đã phân tích: ${Number(tel.totalAttempts) || 0} bài (${Number(tel.studentCountAnalyzed) || 0} học sinh)
+- Độ chính xác trung bình: ${Math.round(Number(tel.averageAccuracyPercent) || 0)}% · Tỷ lệ điểm trung bình: ${Math.round(Number(tel.averageScorePercent) || 0)}%
+- Chuyên đề đang yếu / dễ mất điểm:
+${weakLines.length > 0 ? weakLines.join('\n') : '- Chưa có dữ liệu lỗi sai rõ rệt (hãy xây lộ trình toàn diện từ nền tảng tới nâng cao).'}
+- Chuyên đề đang làm tốt:
+${strongLines.length > 0 ? strongLines.join('\n') : '- Chưa có dữ liệu điểm mạnh.'}
+- Kết quả làm bài gần nhất:
+${recentLines.length > 0 ? recentLines.join('\n') : '- Chưa có lượt nộp bài gần đây.'}
+
+3. KHO TÀI LIỆU & GIÁO ÁN RIÊNG DO GIÁO VIÊN TỰ BUILD (${resources.length} tài liệu):
+${resourceBriefs.length > 0 ? resourceBriefs.join('\n\n') : '- Giáo viên chưa chọn tài liệu riêng; hãy bám sát chuẩn kiến thức HKICO chính thức của môn học.'}
+
+QUY ĐỊNH ĐẦU RA BẮT BUỘC:
+- Trả về đúng JSON theo schema. Toàn bộ nội dung bằng tiếng Việt sư phạm, rõ ràng, cụ thể từng bước hành động.
+- Các mã chuyên đề trong "weakTopics", "focusTopics", "practiceDrill.topics" CHỈ ĐƯỢC dùng đúng các mã sau: math, variables, logic, loops, functions, text, lists, colour_turtle, blockly_core.
+- Nếu giáo viên có cung cấp tài liệu riêng ở mục 3, BẮT BUỘC lồng ghép tên tài liệu đó vào "recommendedResources" và hướng dẫn cách dạy/học từ đúng tài liệu đó trong các tuần phù hợp.
+- Mỗi tuần phải có "practiceDrill" với blueprintId là một trong ('quick_reflex', 'preliminary', 'national_final') và difficultyPreset là một trong ('standard', 'final_boost', 'hardcore') tăng dần độ khó theo tiến trình ${durationWeeks} tuần.`;
+
+    const roadmapSchema = {
+      type: Type.OBJECT,
+      properties: {
+        title: { type: Type.STRING },
+        summaryVi: { type: Type.STRING },
+        strengthsVi: { type: Type.ARRAY, items: { type: Type.STRING } },
+        focusGapsVi: { type: Type.ARRAY, items: { type: Type.STRING } },
+        weakTopics: { type: Type.ARRAY, items: { type: Type.STRING } },
+        weeks: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              weekNumber: { type: Type.INTEGER },
+              title: { type: Type.STRING },
+              objective: { type: Type.STRING },
+              focusTopics: { type: Type.ARRAY, items: { type: Type.STRING } },
+              recommendedResources: { type: Type.ARRAY, items: { type: Type.STRING } },
+              practiceDrill: {
+                type: Type.OBJECT,
+                properties: {
+                  blueprintId: { type: Type.STRING },
+                  difficultyPreset: { type: Type.STRING },
+                  topics: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  note: { type: Type.STRING },
+                },
+                required: ['blueprintId', 'difficultyPreset', 'topics', 'note'],
+              },
+              teacherActionNote: { type: Type.STRING },
+            },
+            required: [
+              'weekNumber',
+              'title',
+              'objective',
+              'focusTopics',
+              'recommendedResources',
+              'practiceDrill',
+              'teacherActionNote',
+            ],
+          },
+        },
+      },
+      required: ['title', 'summaryVi', 'strengthsVi', 'focusGapsVi', 'weakTopics', 'weeks'],
+    };
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+
+    const modelsToTry = [PRIMARY_CHAT_MODEL, FALLBACK_CHAT_MODEL];
+    let lastError: unknown;
+
+    for (const model of modelsToTry) {
+      try {
+        const response = await withTransientRetry(() =>
+          ai.models.generateContent({
+            model,
+            contents: roadmapPrompt,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: roadmapSchema,
+            },
+          })
+        );
+        const rawText = response.text?.trim();
+        if (rawText) {
+          const parsed = JSON.parse(rawText);
+          res.json({ roadmap: parsed, model });
+          return;
+        }
+      } catch (error) {
+        lastError = error;
+        const mapped = mapGeminiError(error);
+        if (mapped.status === 503) {
+          break;
+        }
+      }
+    }
+
+    const mapped = mapGeminiError(lastError);
+    console.warn(`Learning roadmap AI upstream status ${mapped.status}`);
+    res.status(mapped.status).json({ error: mapped.messageVi });
   });
 
   if (process.env.NODE_ENV !== 'production') {

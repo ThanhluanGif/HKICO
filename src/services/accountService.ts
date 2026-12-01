@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -16,7 +17,13 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { DEFAULT_REMINDER_SETTINGS } from '../data/seedData';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  reportFirestoreListenerError,
+} from '../firebase';
 import {
   AccountStatus,
   ActiveExamSession,
@@ -447,6 +454,8 @@ export async function resolveAuthenticatedAccount(
           role: 'superadmin',
           status: 'active',
           allowedSubjects: ['scratch', 'blockly', 'python'],
+          canCreateClasses: true,
+          canManageStudents: true,
         },
       };
     }
@@ -467,14 +476,18 @@ export async function resolveAuthenticatedAccount(
       classCode: '',
       preferredSubject: 'blockly',
       allowedSubjects: ['scratch', 'blockly', 'python'],
+      canCreateClasses: true,
+      canManageStudents: true,
       avatarId: 'trophy',
       role: 'superadmin',
       status: 'active',
       reminderSettings: DEFAULT_REMINDER_SETTINGS,
     };
     try {
+      const { canCreateClasses: _cc, canManageStudents: _cm, ...persistableProfile } =
+        superadminProfile;
       await setDoc(doc(db, 'users', uid), {
-        ...superadminProfile,
+        ...persistableProfile,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -582,6 +595,8 @@ export async function resolveAuthenticatedAccount(
         accountId: teacher.id,
         teacherId: teacher.id,
         allowedSubjects: teacher.allowedSubjects,
+        canCreateClasses: teacher.canCreateClasses,
+        canManageStudents: teacher.canManageStudents,
         preferredSubject:
           mapped.preferredSubject &&
           teacher.allowedSubjects.includes(mapped.preferredSubject)
@@ -612,6 +627,8 @@ export async function resolveAuthenticatedAccount(
     classCode: '',
     preferredSubject: teacher.allowedSubjects[0] ?? 'blockly',
     allowedSubjects: teacher.allowedSubjects,
+    canCreateClasses: teacher.canCreateClasses,
+    canManageStudents: teacher.canManageStudents,
     avatarId: 'owl',
     role: 'teacher',
     status: 'active',
@@ -619,8 +636,10 @@ export async function resolveAuthenticatedAccount(
   };
 
   try {
+    const { canCreateClasses: _cc, canManageStudents: _cm, ...persistableProfile } =
+      teacherProfile;
     await setDoc(doc(db, 'users', uid), {
-      ...teacherProfile,
+      ...persistableProfile,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -767,7 +786,7 @@ export function subscribeUserAttempts(
   onData: (attempts: ExamAttempt[]) => void
 ): () => void {
   const path = `users/${profileId}/attempts`;
-  const q = query(collection(db, path), orderBy('completedAt', 'desc'));
+  const q = query(collection(db, path), orderBy('completedAt', 'desc'), limit(120));
   return onSnapshot(
     q,
     (snapshot) => {
@@ -777,7 +796,7 @@ export function subscribeUserAttempts(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -821,7 +840,7 @@ export function subscribeActiveSession(
       });
     },
     (error) => {
-      handleFirestoreError(error, OperationType.GET, path);
+      reportFirestoreListenerError(error, OperationType.GET, path);
     }
   );
 }
@@ -967,8 +986,9 @@ export function subscribeLeaderboardFromCloud(
   onData: (entries: LeaderboardEntry[]) => void
 ): () => void {
   const path = 'leaderboard';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
   return onSnapshot(
-    collection(db, path),
+    q,
     (snap) => {
       const items: LeaderboardEntry[] = snap.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
@@ -1002,7 +1022,7 @@ export function subscribeLeaderboardFromCloud(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1022,7 +1042,7 @@ export function subscribeAllTeacherAccounts(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1197,7 +1217,7 @@ export function subscribeAllClasses(
   onData: (classes: ClassGroup[]) => void
 ): () => void {
   const path = 'classes';
-  const q = query(collection(db, path), orderBy('classCode', 'asc'));
+  const q = query(collection(db, path), orderBy('classCode', 'asc'), limit(200));
   return onSnapshot(
     q,
     (snap) => {
@@ -1208,7 +1228,7 @@ export function subscribeAllClasses(
       );
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1244,7 +1264,7 @@ export function subscribeTeacherClasses(
           emitMerged();
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'classes(teacherId)');
+          reportFirestoreListenerError(error, OperationType.LIST, 'classes(teacherId)');
         }
       )
     : () => {};
@@ -1260,7 +1280,7 @@ export function subscribeTeacherClasses(
           emitMerged();
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'classes(teacherEmail)');
+          reportFirestoreListenerError(error, OperationType.LIST, 'classes(teacherEmail)');
         }
       )
     : () => {};
@@ -1294,7 +1314,7 @@ export function subscribeClassMembers(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1322,7 +1342,7 @@ export function subscribeMyClassDetails(
       onClass(mapClassGroup(snap.id, snap.data() as Record<string, unknown>));
     },
     (error) => {
-      handleFirestoreError(error, OperationType.GET, classPath);
+      reportFirestoreListenerError(error, OperationType.GET, classPath);
     }
   );
 
@@ -1340,7 +1360,7 @@ export function subscribeMyClassDetails(
       onMembers(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, membersPath);
+      reportFirestoreListenerError(error, OperationType.LIST, membersPath);
     }
   );
 
@@ -1742,7 +1762,7 @@ export function subscribeAllStudentAccounts(
   onData: (accounts: ProvisionedStudentAccount[]) => void
 ): () => void {
   const path = 'student_accounts';
-  const q = query(collection(db, path), orderBy('createdAt', 'desc'));
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(400));
   return onSnapshot(
     q,
     (snap) => {
@@ -1753,7 +1773,7 @@ export function subscribeAllStudentAccounts(
       );
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1762,8 +1782,9 @@ export function subscribeAllUserProfiles(
   onData: (users: UserAccountDoc[]) => void
 ): () => void {
   const path = 'users';
+  const q = query(collection(db, path), limit(400));
   return onSnapshot(
-    collection(db, path),
+    q,
     (snap) => {
       onData(
         snap.docs.map((d) =>
@@ -1772,7 +1793,7 @@ export function subscribeAllUserProfiles(
       );
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1786,7 +1807,7 @@ export function subscribeTeacherStudentAccounts(
     return () => {};
   }
   const path = 'student_accounts';
-  const q = query(collection(db, path), where('teacherId', '==', teacherId));
+  const q = query(collection(db, path), where('teacherId', '==', teacherId), limit(300));
   return onSnapshot(
     q,
     (snap) => {
@@ -1796,7 +1817,7 @@ export function subscribeTeacherStudentAccounts(
       onData(items);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -1810,7 +1831,7 @@ export function subscribeTeacherUserProfiles(
     return () => {};
   }
   const path = 'users';
-  const q = query(collection(db, path), where('teacherId', '==', teacherId));
+  const q = query(collection(db, path), where('teacherId', '==', teacherId), limit(300));
   return onSnapshot(
     q,
     (snap) => {
@@ -1821,7 +1842,7 @@ export function subscribeTeacherUserProfiles(
       );
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -2757,7 +2778,7 @@ export function subscribeStudentSupportMessages(
     return () => {};
   }
   const path = 'support_messages';
-  const q = query(collection(db, path), where('profileId', '==', profileId));
+  const q = query(collection(db, path), where('profileId', '==', profileId), limit(60));
   return onSnapshot(
     q,
     (snap) => {
@@ -2767,8 +2788,7 @@ export function subscribeStudentSupportMessages(
       onData(items);
     },
     (error) => {
-      if (!auth.currentUser) return;
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }
@@ -2777,7 +2797,7 @@ export function subscribeAllSupportMessages(
   onData: (messages: SupportMessage[]) => void
 ): () => void {
   const path = 'support_messages';
-  const q = query(collection(db, path), orderBy('createdAt', 'desc'));
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
   return onSnapshot(
     q,
     (snap) => {
@@ -2788,7 +2808,7 @@ export function subscribeAllSupportMessages(
       );
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      reportFirestoreListenerError(error, OperationType.LIST, path);
     }
   );
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Award,
@@ -12,6 +12,7 @@ import {
   MessageSquare,
   RefreshCw,
   Search,
+  Sparkles,
   Target,
   TrendingUp,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ import {
   SUBJECT_INFO,
   TopicCategory,
 } from '../types/exam';
+import { formatFriendlyFirestoreError } from '../firebase';
 import { loadStudentsAttemptsBatch } from '../services/accountService';
 import { getSubjectByGrade, resolveCurrentGrade } from '../utils/accountValidation';
 import {
@@ -42,6 +44,7 @@ interface StudentProgressMatrixProps {
   allowedSubjects: CourseSubject[];
   onInspectStudent: (acc: ProvisionedStudentAccount) => void;
   onMessageStudent?: (acc: ProvisionedStudentAccount) => void;
+  onCreateRoadmapForStudent?: (acc: ProvisionedStudentAccount) => void;
 }
 
 export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
@@ -51,6 +54,7 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
   allowedSubjects,
   onInspectStudent,
   onMessageStudent,
+  onCreateRoadmapForStudent,
 }) => {
   const activeClasses = useMemo(
     () => classes.filter((c) => c.status === 'active'),
@@ -68,6 +72,8 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
   const [attemptsByStudent, setAttemptsByStudent] = useState<Record<string, ExamAttempt[]>>({});
   const [loading, setLoading] = useState(false);
   const [loadedOnce, setLoadedOnce] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (selectedClassId !== 'ALL' && !activeClasses.some((c) => c.id === selectedClassId)) {
@@ -111,26 +117,36 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
       });
   }, [accounts, selectedClassId, allowedSubjects, searchQuery]);
 
-  const handleLoadProgress = async (targetStudents = scopedStudents) => {
-    if (targetStudents.length === 0) {
-      setAttemptsByStudent({});
+  const handleLoadProgress = async (
+    targetStudents = scopedStudents,
+    forceRefresh = true
+  ) => {
+    const toFetch = forceRefresh
+      ? targetStudents
+      : targetStudents.filter((s) => !loadedIdsRef.current.has(s.id));
+    if (toFetch.length === 0) {
       setLoadedOnce(true);
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
-      const map = await loadStudentsAttemptsBatch(targetStudents);
+      const map = await loadStudentsAttemptsBatch(toFetch);
+      for (const s of toFetch) loadedIdsRef.current.add(s.id);
       setAttemptsByStudent((prev) => ({ ...prev, ...map }));
       setLoadedOnce(true);
+    } catch (error) {
+      setLoadError(formatFriendlyFirestoreError(error, 'tải dữ liệu bài làm học sinh'));
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (scopedStudents.length > 0 && scopedStudents.length <= 45) {
-      void handleLoadProgress(scopedStudents);
-    } else if (scopedStudents.length === 0) {
+    const uncached = scopedStudents.filter((s) => !loadedIdsRef.current.has(s.id));
+    if (uncached.length > 0 && uncached.length <= 15) {
+      void handleLoadProgress(uncached, false);
+    } else if (scopedStudents.length === 0 || uncached.length === 0) {
       setLoadedOnce(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -556,6 +572,16 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
                             <Eye className="h-3 w-3" aria-hidden="true" />
                             Chi tiết
                           </button>
+                          {onCreateRoadmapForStudent && (
+                            <button
+                              type="button"
+                              onClick={() => onCreateRoadmapForStudent(acc)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                            >
+                              <Sparkles className="h-3 w-3" aria-hidden="true" />
+                              Lộ trình AI
+                            </button>
+                          )}
                           {onMessageStudent && (
                             <button
                               type="button"
@@ -573,6 +599,14 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
                 })}
               </tbody>
             </table>
+            {loadError && (
+              <p
+                role="alert"
+                className="m-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900"
+              >
+                {loadError}
+              </p>
+            )}
           </div>
         )}
       </div>

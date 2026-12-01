@@ -528,10 +528,88 @@ export interface UserAccountDoc {
   classCode?: string;
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
+  canCreateClasses?: boolean;
+  canManageStudents?: boolean;
   avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
   reminderSettings: ReminderSettings;
+}
+
+export type KnowledgeResourceCategory =
+  | 'lesson_note'
+  | 'exam_tip'
+  | 'worked_example'
+  | 'practice_sheet'
+  | 'reference_doc';
+
+export type KnowledgeResourceScope = 'subject' | 'class' | 'student';
+
+export interface TeacherKnowledgeResource {
+  id: string;
+  title: string;
+  subject: CourseSubject;
+  category: KnowledgeResourceCategory;
+  summary: string;
+  contentText: string;
+  diagramDataUrl: string;
+  topics: TopicCategory[];
+  scope: KnowledgeResourceScope;
+  classId: string;
+  classCode: string;
+  studentAccountId: string;
+  studentName: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'superadmin' | 'teacher';
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RoadmapTargetType = 'class' | 'student';
+
+export interface AiLearningRoadmapWeek {
+  weekNumber: number;
+  title: string;
+  objective: string;
+  focusTopics: TopicCategory[];
+  recommendedResources: string[];
+  practiceDrill: {
+    blueprintId: 'preliminary' | 'national_final' | 'quick_reflex';
+    difficultyPreset: 'standard' | 'final_boost' | 'hardcore';
+    topics: TopicCategory[];
+    note: string;
+  };
+  teacherActionNote: string;
+}
+
+export interface AiLearningRoadmap {
+  id: string;
+  title: string;
+  subject: CourseSubject;
+  targetType: RoadmapTargetType;
+  classId: string;
+  classCode: string;
+  className: string;
+  studentAccountId: string;
+  studentName: string;
+  goal: string;
+  durationWeeks: number;
+  sourceResourceIds: string[];
+  summaryVi: string;
+  strengthsVi: string[];
+  focusGapsVi: string[];
+  weakTopics: TopicCategory[];
+  weeks: AiLearningRoadmapWeek[];
+  teacherNotes: string;
+  generatedByModel: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'superadmin' | 'teacher';
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SupportChatTurn {

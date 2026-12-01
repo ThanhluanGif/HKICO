@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -13,7 +14,13 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  reportFirestoreListenerError,
+} from '../firebase';
 import {
   ChatConversation,
   ChatMediaType,
@@ -300,8 +307,13 @@ export function subscribeActorConversations(params: {
   const unsubs: Array<() => void> = [];
 
   if (role === 'superadmin') {
-    const unsubAll = onSnapshot(
+    const qAll = query(
       collection(db, 'conversations'),
+      orderBy('updatedAt', 'desc'),
+      limit(100)
+    );
+    const unsubAll = onSnapshot(
+      qAll,
       (snap) => {
         directMap.clear();
         for (const d of snap.docs) {
@@ -310,15 +322,15 @@ export function subscribeActorConversations(params: {
         emitSorted();
       },
       (error) => {
-        if (!auth.currentUser) return;
-        console.error('subscribeActorConversations(all) error:', error);
+        reportFirestoreListenerError(error, OperationType.LIST, 'conversations');
       }
     );
     unsubs.push(unsubAll);
   } else {
     const qDirect = query(
       collection(db, 'conversations'),
-      where('participantIds', 'array-contains', actorId)
+      where('participantIds', 'array-contains', actorId),
+      limit(80)
     );
     unsubs.push(
       onSnapshot(
@@ -331,8 +343,7 @@ export function subscribeActorConversations(params: {
           emitSorted();
         },
         (error) => {
-          if (!auth.currentUser) return;
-          console.error('subscribeActorConversations(participant) error:', error);
+          reportFirestoreListenerError(error, OperationType.LIST, 'conversations');
         }
       )
     );
@@ -424,17 +435,18 @@ export function subscribeConversationMessages(
     return () => {};
   }
   const path = `conversations/${safeId}/messages`;
-  const q = query(collection(db, path), orderBy('createdAt', 'asc'));
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
   return onSnapshot(
     q,
     (snap) => {
-      onData(
-        snap.docs.map((d) => mapChatMessage(d.id, d.data() as Record<string, unknown>))
-      );
+      const chronological = snap.docs
+        .map((d) => mapChatMessage(d.id, d.data() as Record<string, unknown>))
+        .reverse();
+      onData(chronological);
     },
     (error) => {
       if (!auth.currentUser) return;
-      console.error('subscribeConversationMessages error:', { conversationId: safeId, error });
+      reportFirestoreListenerError(error, OperationType.LIST, path);
       onError?.(formatMessagingError(error, 'tải lịch sử tin nhắn'));
     }
   );

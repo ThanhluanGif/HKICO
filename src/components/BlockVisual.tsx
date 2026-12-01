@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   BlockColor,
   BlockInlinePart,
@@ -6,6 +6,7 @@ import {
   QuestionVisual,
   ScratchSceneType,
 } from '../types/exam';
+import { renderQuestionVisualToAuthenticImageUrl } from '../utils/authenticBlockImageRenderer';
 
 const BLOCK_BG: Record<BlockColor, { bg: string; border: string; inner: string }> = {
   variables: { bg: '#A55B80', border: '#874465', inner: '#BA7899' },
@@ -660,6 +661,26 @@ const ScratchSceneVisual: React.FC<{
 };
 
 export const QuestionVisualRenderer: React.FC<{ visual: QuestionVisual }> = ({ visual }) => {
+  const authenticImageUrl = useMemo(
+    () => renderQuestionVisualToAuthenticImageUrl(visual),
+    [visual]
+  );
+
+  if (authenticImageUrl && (visual.kind === 'blocks' || visual.kind === 'code')) {
+    return (
+      <div className="my-3 flex flex-col items-start gap-2">
+        <div className="inline-block max-w-full rounded-xl border border-slate-200 bg-white p-2 shadow-2xs overflow-x-auto">
+          <img
+            src={authenticImageUrl}
+            alt={visual.caption ?? 'Hình minh họa đề thi HKICO'}
+            className="block max-w-full h-auto rounded-lg"
+            loading="lazy"
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="my-3 space-y-2">
       {visual.caption && (

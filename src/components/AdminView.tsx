@@ -47,6 +47,7 @@ import {
   TeacherAccount,
   UserAccountDoc,
 } from '../types/exam';
+import { formatFriendlyFirestoreError } from '../firebase';
 import {
   adminAssignStudentsToClass,
   adminBatchProvisionStudentAccounts,
@@ -109,6 +110,8 @@ interface AdminViewProps {
     email: string;
     teacherCode: string;
     allowedSubjects: CourseSubject[];
+    canCreateClasses?: boolean;
+    canManageStudents?: boolean;
   };
   teachers?: TeacherAccount[];
   accounts: ProvisionedStudentAccount[];
@@ -118,6 +121,12 @@ interface AdminViewProps {
   supportMessages: SupportMessage[];
   conversations?: ChatConversation[];
   onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
+  onOpenRoadmapStudio?: (target: {
+    targetType: 'class' | 'student';
+    classId?: string;
+    studentAccountId?: string;
+    subject?: CourseSubject;
+  }) => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -133,9 +142,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   supportMessages,
   conversations = [],
   onOpenMessaging,
+  onOpenRoadmapStudio,
 }) => {
   const isSuperadmin = role === 'superadmin';
   const isTeacher = role === 'teacher';
+  const teacherCanCreateClasses =
+    isSuperadmin || teacherProfile?.canCreateClasses !== false;
   const allowedTeacherSubjects = useMemo<CourseSubject[]>(() => {
     if (isSuperadmin) return [...SUBJECT_ORDER];
     if (teacherProfile?.allowedSubjects && teacherProfile.allowedSubjects.length > 0) {
@@ -313,8 +325,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
     e.preventDefault();
     setClsError(null);
     setClsSuccess(null);
+    if (isTeacher && !editingClass && !teacherCanCreateClasses) {
+      setClsError(
+        'Tài khoản Giáo viên của bạn hiện chưa được Superadmin bật quyền "Tạo lớp học mới". Hãy bấm "Nhắn xin cấp quyền Superadmin" để yêu cầu mở quyền.'
+      );
+      return;
+    }
     setClsSaving(true);
     try {
+      const resolvedTeacherEmail = isTeacher
+        ? (teacherProfile?.email || clsTeacherEmail).trim().toLowerCase()
+        : clsTeacherEmail.trim().toLowerCase();
       const res = await adminSaveClassGroup(
         adminUid,
         {
@@ -326,9 +347,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           teacherName: isTeacher
             ? teacherProfile?.fullName || clsTeacherName
             : clsTeacherName,
-          teacherEmail: isTeacher
-            ? teacherProfile?.email || clsTeacherEmail
-            : clsTeacherEmail,
+          teacherEmail: resolvedTeacherEmail,
           schedule: clsSchedule,
           description: clsDescription,
         },
@@ -352,10 +371,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
             ? `Đã cập nhật và gửi lại lớp ${res.classCode} cho Superadmin duyệt.`
             : `Đã cập nhật thông tin lớp ${res.classCode}.`
           : isTeacher
-          ? `Đã tạo đề xuất lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}). Lớp sẽ hoạt động sau khi Superadmin duyệt.`
+          ? `Đã tạo đề xuất lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}). Lớp đã được gửi lên hàng chờ duyệt của Superadmin.`
           : `Đã tạo lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}).`
       );
       handleResetClassForm();
+    } catch (error) {
+      setClsError(
+        formatFriendlyFirestoreError(
+          error,
+          editingClass ? 'cập nhật lớp học' : 'tạo lớp học mới'
+        )
+      );
     } finally {
       setClsSaving(false);
     }
@@ -374,6 +400,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setAssignNotice(
         `Đã thêm ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} (${selectedClass.className}).`
       );
+    } catch (error) {
+      setAssignNotice(formatFriendlyFirestoreError(error, 'xếp học sinh vào lớp'));
     } finally {
       setAssignBusy(false);
     }
@@ -414,6 +442,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           ? `Đã xếp ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode}. Mã chưa tồn tại: ${notFound.join(', ')}.`
           : `Đã xếp ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} thành công.`
       );
+    } catch (error) {
+      setAssignNotice(formatFriendlyFirestoreError(error, 'xếp học sinh theo mã'));
     } finally {
       setAssignBusy(false);
     }
@@ -1044,6 +1074,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
         })}
       </nav>
 
+      {/* Global Pending Class Approval Alert for Superadmin (visible from every tab) */}
+      {isSuperadmin && pendingApprovalClasses.length > 0 && activeSection !== 'classes' && activeSection !== 'overview' && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertCircle className="h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
+            <span>
+              Đang có <strong>{pendingApprovalClasses.length}</strong> lớp học mới do Giáo viên đề xuất đang chờ Superadmin phê duyệt.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveSection('classes')}
+            className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800 cursor-pointer"
+          >
+            Xem &amp; Duyệt ngay
+          </button>
+        </div>
+      )}
+
       {/* OVERVIEW TAB */}
       {activeSection === 'overview' && (
         <div className="space-y-6">
@@ -1294,6 +1346,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
           exams={exams}
           allowedSubjects={allowedTeacherSubjects}
           onInspectStudent={(acc) => void handleInspectStudent(acc)}
+          onCreateRoadmapForStudent={
+            onOpenRoadmapStudio
+              ? (acc) =>
+                  onOpenRoadmapStudio({
+                    targetType: 'student',
+                    studentAccountId: acc.id,
+                    classId: acc.classId || undefined,
+                    subject: acc.preferredSubject,
+                  })
+              : undefined
+          }
           onMessageStudent={
             onOpenMessaging
               ? (acc) =>
@@ -1343,6 +1406,30 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </button>
           )}
         </div>
+
+        {/* Teacher Capability Notice if Class Creation is Disabled */}
+        {isTeacher && !teacherCanCreateClasses && !editingClass && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+            <span>
+              Superadmin hiện chưa bật quyền <strong>Tạo lớp học mới</strong> cho tài khoản Giáo viên của bạn. Bạn vẫn có thể quản lý các lớp đã được phân công.
+            </span>
+            {onOpenMessaging && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenMessaging({
+                    nonce: Date.now(),
+                    kind: 'teacher_superadmin',
+                    requestCategory: 'class_approval',
+                  })
+                }
+                className="rounded-lg bg-amber-700 px-3 py-1.5 font-bold text-white hover:bg-amber-800 cursor-pointer shrink-0"
+              >
+                Nhắn xin mở quyền tạo lớp
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Create / Edit Class Form */}
         <form onSubmit={handleSaveClassGroup} className="space-y-4">
@@ -1615,14 +1702,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           >
                             <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteClass(cls)}
-                            aria-label={`Xóa lớp ${cls.classCode}`}
-                            className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {(isSuperadmin || cls.status === 'pending_approval' || cls.status === 'rejected') && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteClass(cls)}
+                              aria-label={`Xóa lớp ${cls.classCode}`}
+                              className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1674,12 +1763,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         {selectedClass.status === 'active' && (
                           <button
                             type="button"
-                            onClick={() =>
-                              void teacherSetClassChatEnabled(
-                                selectedClass.id,
-                                selectedClass.chatEnabled === false
-                              )
-                            }
+                            onClick={async () => {
+                              try {
+                                await teacherSetClassChatEnabled(
+                                  selectedClass.id,
+                                  selectedClass.chatEnabled === false
+                                );
+                              } catch (error) {
+                                setAssignNotice(
+                                  formatFriendlyFirestoreError(error, 'cập nhật cài đặt chat nhóm')
+                                );
+                              }
+                            }}
                             className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer ${
                               selectedClass.chatEnabled === false
                                 ? 'border-amber-200 bg-amber-50 text-amber-800'
@@ -1689,6 +1784,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             {selectedClass.chatEnabled === false
                               ? 'Chat nhóm: Đang khóa'
                               : 'Chat nhóm: Đang mở'}
+                          </button>
+                        )}
+                        {selectedClass.status === 'active' && onOpenRoadmapStudio && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenRoadmapStudio({
+                                targetType: 'class',
+                                classId: selectedClass.id,
+                                subject: selectedClass.subject,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
+                          >
+                            <Sparkles className="h-3 w-3" aria-hidden="true" />
+                            Lộ trình AI
                           </button>
                         )}
                         {selectedClass.status === 'active' && onOpenMessaging && (
@@ -1758,13 +1869,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
                               <button
                                 type="button"
-                                onClick={() =>
-                                  void adminRemoveStudentFromClass(selectedClass.id, {
-                                    id: member.accountId,
-                                    claimedUid: acc?.claimedUid ?? null,
-                                    classId: selectedClass.id,
-                                  })
-                                }
+                                onClick={async () => {
+                                  try {
+                                    await adminRemoveStudentFromClass(selectedClass.id, {
+                                      id: member.accountId,
+                                      claimedUid: acc?.claimedUid ?? null,
+                                      classId: selectedClass.id,
+                                    });
+                                  } catch (error) {
+                                    setAssignNotice(
+                                      formatFriendlyFirestoreError(error, 'xóa học sinh khỏi lớp')
+                                    );
+                                  }
+                                }}
                                 className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-red-700 hover:border-red-200 whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 <UserMinus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -3464,11 +3581,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const target = confirmDeleteClass;
                   setConfirmDeleteClass(null);
                   if (editingClass?.id === target.id) handleResetClassForm();
-                  void adminDeleteClassGroup(target.id);
+                  try {
+                    await adminDeleteClassGroup(target.id);
+                    setClsSuccess(`Đã xóa lớp ${target.classCode}.`);
+                  } catch (error) {
+                    setClsError(formatFriendlyFirestoreError(error, `xóa lớp ${target.classCode}`));
+                  }
                 }}
                 className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 whitespace-nowrap shrink-0 cursor-pointer"
               >

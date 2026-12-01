@@ -1,0 +1,525 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  db,
+  formatFriendlyFirestoreError,
+  OperationType,
+  reportFirestoreListenerError,
+} from '../firebase';
+import {
+  AiLearningRoadmap,
+  CourseSubject,
+  RoadmapTargetType,
+  TeacherKnowledgeResource,
+} from '../types/exam';
+import {
+  GeneratedRoadmapDraft,
+  KnowledgeResourceInput,
+  RoadmapTelemetrySummary,
+  sanitizeRoadmapDraft,
+  validateKnowledgeResourceInput,
+  validateSaveRoadmapMeta,
+} from '../utils/knowledgeRoadmapUtils';
+
+function toIsoString(val: unknown): string {
+  if (val instanceof Timestamp) {
+    return val.toDate().toISOString();
+  }
+  if (typeof val === 'string' && val.trim()) {
+    return val;
+  }
+  return new Date().toISOString();
+}
+
+function mapKnowledgeResourceDoc(
+  id: string,
+  data: Record<string, unknown>
+): TeacherKnowledgeResource {
+  return {
+    id,
+    title: String(data.title ?? ''),
+    subject: (data.subject as CourseSubject) ?? 'blockly',
+    category: (data.category as TeacherKnowledgeResource['category']) ?? 'lesson_note',
+    summary: String(data.summary ?? ''),
+    contentText: String(data.contentText ?? ''),
+    diagramDataUrl: String(data.diagramDataUrl ?? ''),
+    topics: Array.isArray(data.topics) ? (data.topics as TeacherKnowledgeResource['topics']) : [],
+    scope: (data.scope as TeacherKnowledgeResource['scope']) ?? 'subject',
+    classId: String(data.classId ?? ''),
+    classCode: String(data.classCode ?? ''),
+    studentAccountId: String(data.studentAccountId ?? ''),
+    studentName: String(data.studentName ?? ''),
+    authorId: String(data.authorId ?? ''),
+    authorName: String(data.authorName ?? ''),
+    authorRole: data.authorRole === 'superadmin' ? 'superadmin' : 'teacher',
+    createdByUid: String(data.createdByUid ?? ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function mapLearningRoadmapDoc(
+  id: string,
+  data: Record<string, unknown>
+): AiLearningRoadmap {
+  return {
+    id,
+    title: String(data.title ?? ''),
+    subject: (data.subject as CourseSubject) ?? 'blockly',
+    targetType: data.targetType === 'student' ? 'student' : 'class',
+    classId: String(data.classId ?? ''),
+    classCode: String(data.classCode ?? ''),
+    className: String(data.className ?? ''),
+    studentAccountId: String(data.studentAccountId ?? ''),
+    studentName: String(data.studentName ?? ''),
+    goal: String(data.goal ?? ''),
+    durationWeeks: Number(data.durationWeeks ?? 4),
+    sourceResourceIds: Array.isArray(data.sourceResourceIds)
+      ? data.sourceResourceIds.map(String)
+      : [],
+    summaryVi: String(data.summaryVi ?? ''),
+    strengthsVi: Array.isArray(data.strengthsVi) ? data.strengthsVi.map(String) : [],
+    focusGapsVi: Array.isArray(data.focusGapsVi) ? data.focusGapsVi.map(String) : [],
+    weakTopics: Array.isArray(data.weakTopics)
+      ? (data.weakTopics as AiLearningRoadmap['weakTopics'])
+      : [],
+    weeks: Array.isArray(data.weeks)
+      ? (data.weeks as AiLearningRoadmap['weeks'])
+      : [],
+    teacherNotes: String(data.teacherNotes ?? ''),
+    generatedByModel: String(data.generatedByModel ?? 'gemini-4-hydrogen'),
+    authorId: String(data.authorId ?? ''),
+    authorName: String(data.authorName ?? ''),
+    authorRole: data.authorRole === 'superadmin' ? 'superadmin' : 'teacher',
+    createdByUid: String(data.createdByUid ?? ''),
+    createdAt: toIsoString(data.createdAt),
+    updatedAt: toIsoString(data.updatedAt),
+  };
+}
+
+function generateDocId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+export async function saveKnowledgeResource(params: {
+  input: KnowledgeResourceInput;
+  authorId: string;
+  authorName: string;
+  authorRole: 'superadmin' | 'teacher';
+  createdByUid: string;
+}): Promise<{ ok: true; id: string } | { ok: false; errorVi: string }> {
+  const check = validateKnowledgeResourceInput(params.input);
+  if (!check.ok) {
+    return check;
+  }
+  const v = check.value;
+  const isEdit = Boolean(params.input.id && params.input.id.trim());
+  const resourceId = isEdit ? params.input.id!.trim() : generateDocId('res');
+  const docRef = doc(db, 'knowledge_resources', resourceId);
+
+  try {
+    if (isEdit) {
+      await updateDoc(docRef, {
+        title: v.title,
+        subject: v.subject,
+        category: v.category,
+        summary: v.summary,
+        contentText: v.contentText,
+        diagramDataUrl: v.diagramDataUrl,
+        topics: v.topics,
+        scope: v.scope,
+        classId: v.classId,
+        classCode: v.classCode,
+        studentAccountId: v.studentAccountId,
+        studentName: v.studentName,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id: resourceId,
+        title: v.title,
+        subject: v.subject,
+        category: v.category,
+        summary: v.summary,
+        contentText: v.contentText,
+        diagramDataUrl: v.diagramDataUrl,
+        topics: v.topics,
+        scope: v.scope,
+        classId: v.classId,
+        classCode: v.classCode,
+        studentAccountId: v.studentAccountId,
+        studentName: v.studentName,
+        authorId: params.authorRole === 'superadmin' ? 'SUPERADMIN' : params.authorId,
+        authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
+        authorRole: params.authorRole,
+        createdByUid: params.createdByUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { ok: true, id: resourceId };
+  } catch (error) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
+  }
+}
+
+export async function deleteKnowledgeResource(
+  resourceId: string
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  try {
+    await deleteDoc(doc(db, 'knowledge_resources', resourceId));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
+  }
+}
+
+export async function saveLearningRoadmap(params: {
+  id?: string;
+  draft: GeneratedRoadmapDraft;
+  subject: CourseSubject;
+  targetType: RoadmapTargetType;
+  classId: string;
+  classCode: string;
+  className: string;
+  studentAccountId: string;
+  studentName: string;
+  goal: string;
+  durationWeeks: number;
+  sourceResourceIds: string[];
+  teacherNotes: string;
+  authorId: string;
+  authorName: string;
+  authorRole: 'superadmin' | 'teacher';
+  createdByUid: string;
+}): Promise<{ ok: true; id: string } | { ok: false; errorVi: string }> {
+  const check = validateSaveRoadmapMeta({
+    targetType: params.targetType,
+    classId: params.classId,
+    studentAccountId: params.studentAccountId,
+    subject: params.subject,
+    title: params.draft.title,
+    weeks: params.draft.weeks,
+  });
+  if (!check.ok) {
+    return check;
+  }
+
+  const isEdit = Boolean(params.id && params.id.trim());
+  const roadmapId = isEdit ? params.id!.trim() : generateDocId('rmp');
+  const docRef = doc(db, 'learning_roadmaps', roadmapId);
+  const clampedWeeks = Math.max(1, Math.min(12, Math.round(params.durationWeeks || 4)));
+
+  try {
+    if (isEdit) {
+      await updateDoc(docRef, {
+        title: params.draft.title.trim().slice(0, 180),
+        goal: params.goal.trim().slice(0, 200),
+        durationWeeks: clampedWeeks,
+        sourceResourceIds: params.sourceResourceIds.slice(0, 20),
+        summaryVi: params.draft.summaryVi.trim().slice(0, 2000),
+        strengthsVi: params.draft.strengthsVi.slice(0, 12),
+        focusGapsVi: params.draft.focusGapsVi.slice(0, 12),
+        weakTopics: params.draft.weakTopics.slice(0, 12),
+        weeks: params.draft.weeks.slice(0, 12),
+        teacherNotes: params.teacherNotes.trim().slice(0, 2000),
+        generatedByModel: params.draft.generatedByModel.trim().slice(0, 80),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id: roadmapId,
+        title: params.draft.title.trim().slice(0, 180),
+        subject: params.subject,
+        targetType: params.targetType,
+        classId: params.targetType === 'class' ? params.classId.trim().toUpperCase() : '',
+        classCode: params.targetType === 'class' ? params.classCode.trim().toUpperCase() : '',
+        className: params.targetType === 'class' ? params.className.trim().slice(0, 120) : '',
+        studentAccountId:
+          params.targetType === 'student' ? params.studentAccountId.trim() : '',
+        studentName:
+          params.targetType === 'student' ? params.studentName.trim().slice(0, 120) : '',
+        goal: params.goal.trim().slice(0, 200),
+        durationWeeks: clampedWeeks,
+        sourceResourceIds: params.sourceResourceIds.slice(0, 20),
+        summaryVi: params.draft.summaryVi.trim().slice(0, 2000),
+        strengthsVi: params.draft.strengthsVi.slice(0, 12),
+        focusGapsVi: params.draft.focusGapsVi.slice(0, 12),
+        weakTopics: params.draft.weakTopics.slice(0, 12),
+        weeks: params.draft.weeks.slice(0, 12),
+        teacherNotes: params.teacherNotes.trim().slice(0, 2000),
+        generatedByModel: params.draft.generatedByModel.trim().slice(0, 80),
+        authorId: params.authorRole === 'superadmin' ? 'SUPERADMIN' : params.authorId,
+        authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
+        authorRole: params.authorRole,
+        createdByUid: params.createdByUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return { ok: true, id: roadmapId };
+  } catch (error) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
+  }
+}
+
+export async function deleteLearningRoadmap(
+  roadmapId: string
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  try {
+    await deleteDoc(doc(db, 'learning_roadmaps', roadmapId));
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
+  }
+}
+
+/**
+ * Role-scoped realtime subscription to `knowledge_resources` strictly matching firestore.rules `allow list`.
+ */
+export function subscribeKnowledgeResourcesForUser(params: {
+  role: 'superadmin' | 'teacher' | 'student';
+  teacherId?: string;
+  studentClassId?: string;
+  studentAccountId?: string;
+  onData: (items: TeacherKnowledgeResource[]) => void;
+}): () => void {
+  const colRef = collection(db, 'knowledge_resources');
+  const buckets = new Map<string, Map<string, TeacherKnowledgeResource>>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, TeacherKnowledgeResource>();
+    for (const bucket of buckets.values()) {
+      for (const [id, item] of bucket.entries()) {
+        merged.set(id, item);
+      }
+    }
+    const sorted = Array.from(merged.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+    params.onData(sorted);
+  };
+
+  const unsubs: Array<() => void> = [];
+  const attach = (bucketKey: string, q: ReturnType<typeof query>) => {
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const nextMap = new Map<string, TeacherKnowledgeResource>();
+        snap.forEach((docSnap) => {
+          nextMap.set(
+            docSnap.id,
+            mapKnowledgeResourceDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+          );
+        });
+        buckets.set(bucketKey, nextMap);
+        emitMerged();
+      },
+      (err) => {
+        reportFirestoreListenerError(
+          err,
+          OperationType.LIST,
+          `knowledge_resources/${bucketKey}`
+        );
+      }
+    );
+    unsubs.push(unsub);
+  };
+
+  if (params.role === 'superadmin') {
+    attach('all', query(colRef, limit(100)));
+  } else if (params.role === 'teacher') {
+    if (params.teacherId) {
+      attach('mine', query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+    }
+    attach('subject', query(colRef, where('scope', '==', 'subject'), limit(80)));
+  } else {
+    attach('subject', query(colRef, where('scope', '==', 'subject'), limit(60)));
+    if (params.studentClassId) {
+      attach(
+        'class',
+        query(
+          colRef,
+          where('scope', '==', 'class'),
+          where('classId', '==', params.studentClassId),
+          limit(60)
+        )
+      );
+    }
+    if (params.studentAccountId) {
+      attach(
+        'student',
+        query(
+          colRef,
+          where('scope', '==', 'student'),
+          where('studentAccountId', '==', params.studentAccountId),
+          limit(40)
+        )
+      );
+    }
+  }
+
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
+}
+
+/**
+ * Role-scoped realtime subscription to `learning_roadmaps` strictly matching firestore.rules `allow list`.
+ */
+export function subscribeLearningRoadmapsForUser(params: {
+  role: 'superadmin' | 'teacher' | 'student';
+  teacherId?: string;
+  studentClassId?: string;
+  studentAccountId?: string;
+  onData: (items: AiLearningRoadmap[]) => void;
+}): () => void {
+  const colRef = collection(db, 'learning_roadmaps');
+  const buckets = new Map<string, Map<string, AiLearningRoadmap>>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, AiLearningRoadmap>();
+    for (const bucket of buckets.values()) {
+      for (const [id, item] of bucket.entries()) {
+        merged.set(id, item);
+      }
+    }
+    const sorted = Array.from(merged.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+    params.onData(sorted);
+  };
+
+  const unsubs: Array<() => void> = [];
+  const attach = (bucketKey: string, q: ReturnType<typeof query>) => {
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const nextMap = new Map<string, AiLearningRoadmap>();
+        snap.forEach((docSnap) => {
+          nextMap.set(
+            docSnap.id,
+            mapLearningRoadmapDoc(docSnap.id, docSnap.data() as Record<string, unknown>)
+          );
+        });
+        buckets.set(bucketKey, nextMap);
+        emitMerged();
+      },
+      (err) => {
+        reportFirestoreListenerError(
+          err,
+          OperationType.LIST,
+          `learning_roadmaps/${bucketKey}`
+        );
+      }
+    );
+    unsubs.push(unsub);
+  };
+
+  if (params.role === 'superadmin') {
+    attach('all', query(colRef, limit(100)));
+  } else if (params.role === 'teacher') {
+    if (params.teacherId) {
+      attach('mine', query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+    }
+  } else {
+    if (params.studentAccountId) {
+      attach(
+        'student',
+        query(
+          colRef,
+          where('targetType', '==', 'student'),
+          where('studentAccountId', '==', params.studentAccountId),
+          limit(40)
+        )
+      );
+    }
+    if (params.studentClassId) {
+      attach(
+        'class',
+        query(
+          colRef,
+          where('targetType', '==', 'class'),
+          where('classId', '==', params.studentClassId),
+          limit(40)
+        )
+      );
+    }
+  }
+
+  return () => {
+    unsubs.forEach((fn) => fn());
+  };
+}
+
+/** Calls the server-side Gemini endpoint to synthesize a structured multi-week HKICO learning roadmap. */
+export async function requestAiLearningRoadmap(params: {
+  subject: CourseSubject;
+  targetType: RoadmapTargetType;
+  targetName: string;
+  targetMeta?: string;
+  goal: string;
+  durationWeeks: number;
+  customInstructions?: string;
+  telemetry: RoadmapTelemetrySummary;
+  selectedResources: Array<{
+    id: string;
+    title: string;
+    category: string;
+    topics: string[];
+    summary: string;
+    contentText: string;
+  }>;
+}): Promise<
+  { ok: true; draft: GeneratedRoadmapDraft } | { ok: false; errorVi: string }
+> {
+  try {
+    const resp = await fetch('/api/ai/learning-roadmap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+    });
+
+    const data = (await resp.json().catch(() => ({}))) as {
+      roadmap?: unknown;
+      model?: string;
+      error?: string;
+    };
+
+    if (!resp.ok || !data.roadmap) {
+      return {
+        ok: false,
+        errorVi:
+          data.error ||
+          'AI Gemini hiện chưa tạo được lộ trình. Thầy/Cô vui lòng thử lại sau ít giây.',
+      };
+    }
+
+    const draft = sanitizeRoadmapDraft(data.roadmap, {
+      targetLabel: params.targetName,
+      subject: params.subject,
+      durationWeeks: params.durationWeeks,
+      fallbackWeakTopics: params.telemetry.weakTopics,
+      modelName: data.model || 'gemini-4-hydrogen',
+    });
+
+    return { ok: true, draft };
+  } catch {
+    return {
+      ok: false,
+      errorVi: 'Không thể kết nối máy chủ AI để tạo lộ trình. Vui lòng kiểm tra kết nối mạng.',
+    };
+  }
+}

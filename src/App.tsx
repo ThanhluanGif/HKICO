@@ -12,7 +12,7 @@ import {
   User,
 } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
-import { Bot, MessageSquare } from 'lucide-react';
+import { AlertTriangle, Bot, MessageSquare, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { AuthGateView } from './components/AuthGateView';
@@ -34,24 +34,30 @@ import { MessagingHub, MessagingLaunchTarget } from './components/MessagingHub';
 import { ProfileView } from './components/ProfileView';
 import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
+import { RoadmapLaunchTarget } from './components/TeacherKnowledgeRoadmapPanel';
 import { AppTab, TopNav } from './components/TopNav';
 import { APP_VISUALS } from './utils/visualAssets';
 import { buildCompletedQuestionLookup } from './utils/chatbotKnowledge';
-import { BLOCKLY_CURRICULUM_QUESTIONS } from './data/blocklyCurriculum';
+import { ALL_EXTRA_CURRICULUM_QUESTIONS } from './data/curriculumLibrary';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
 import {
   CustomExamScoringConfig,
-  generateBlocklyReflexExam,
-  inferWeakBlocklyChapters,
   loadPersistedGeneratedQuestions,
   persistGeneratedQuestions,
 } from './utils/examMixerAndGenerator';
+import { generateSubjectReflexExam } from './utils/subjectReflexGenerators';
 import {
   DEFAULT_PROFILE,
   DEFAULT_REMINDER_SETTINGS,
   SEED_LEADERBOARD,
 } from './data/seedData';
-import { auth, db, googleProvider } from './firebase';
+import {
+  auth,
+  db,
+  FirestoreHealthAlert,
+  googleProvider,
+  subscribeFirestoreHealthAlert,
+} from './firebase';
 import {
   clearActiveSessionFromCloud,
   deleteUserAttemptFromCloud,
@@ -75,11 +81,16 @@ import {
   updateUserPreferencesInCloud,
 } from './services/accountService';
 import {
+  subscribeKnowledgeResourcesForUser,
+  subscribeLearningRoadmapsForUser,
+} from './services/knowledgeResourceService';
+import {
   isConversationUnread,
   subscribeActorConversations,
 } from './services/messagingService';
 import {
   ActiveExamSession,
+  AiLearningRoadmap,
   ChatConversation,
   ClassGroup,
   ClassMember,
@@ -97,6 +108,7 @@ import {
   SUBJECT_INFO,
   SupportMessage,
   TeacherAccount,
+  TeacherKnowledgeResource,
   UserAccountDoc,
 } from './types/exam';
 import {
@@ -214,6 +226,15 @@ export default function App() {
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
   const [messagingLaunchTarget, setMessagingLaunchTarget] =
     useState<MessagingLaunchTarget | null>(null);
+  const [knowledgeResources, setKnowledgeResources] = useState<
+    TeacherKnowledgeResource[]
+  >([]);
+  const [learningRoadmaps, setLearningRoadmaps] = useState<AiLearningRoadmap[]>([]);
+  const [roadmapLaunchTarget, setRoadmapLaunchTarget] =
+    useState<RoadmapLaunchTarget | null>(null);
+  const [firestoreAlert, setFirestoreAlert] = useState<FirestoreHealthAlert | null>(
+    null
+  );
 
   // Contact Chatbot modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
@@ -233,9 +254,16 @@ export default function App() {
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
 
+  // Subscribe to global non-throwing Firestore health / quota alerts
+  useEffect(() => {
+    return subscribeFirestoreHealthAlert((alert) => {
+      setFirestoreAlert(alert);
+    });
+  }, []);
+
   const combinedQuestionsMap = useMemo(() => {
     const map = new Map<string, Question>(ALL_QUESTIONS_MAP);
-    for (const q of BLOCKLY_CURRICULUM_QUESTIONS) {
+    for (const q of ALL_EXTRA_CURRICULUM_QUESTIONS) {
       map.set(q.id, q);
     }
     for (const q of generatedQuestionsCache) {
@@ -262,6 +290,8 @@ export default function App() {
         setStudentSupportMessages([]);
         setAdminSupportMessages([]);
         setConversations([]);
+        setKnowledgeResources([]);
+        setLearningRoadmaps([]);
         setAuthPhase('signed_out');
         return;
       }
@@ -306,26 +336,34 @@ export default function App() {
     return () => unsubscribe();
   }, []);
 
-  // Attach Firestore realtime listeners ONLY when auth is ready and account is active
-  useEffect(() => {
-    if (authPhase !== 'ready' || !accountDoc) return;
+  // Primitive identity fields so editing profile/preferences NEVER tears down Firestore listeners!
+  const accountUid = accountDoc?.uid ?? '';
+  const accountRole = accountDoc?.role ?? '';
+  const accountClassId = accountDoc?.classId ?? '';
+  const accountTeacherId = accountDoc?.teacherId ?? '';
+  const accountEntityId = accountDoc?.accountId ?? '';
+  const accountEmail = accountDoc?.email ?? '';
 
-    const unsubAttempts = subscribeUserAttempts(accountDoc.uid, setCloudAttempts);
-    const unsubSession = subscribeActiveSession(accountDoc.uid, setCloudActiveSession);
+  // Attach Firestore realtime listeners ONLY when auth is ready and identity primitives change
+  useEffect(() => {
+    if (authPhase !== 'ready' || !accountUid || !accountRole) return;
+
+    const unsubAttempts = subscribeUserAttempts(accountUid, setCloudAttempts);
+    const unsubSession = subscribeActiveSession(accountUid, setCloudActiveSession);
     const unsubLeaderboard = subscribeLeaderboardFromCloud(
-      accountDoc.uid,
+      accountUid,
       setCloudLeaderboard
     );
 
     const unsubStudentMsgs = subscribeStudentSupportMessages(
-      accountDoc.uid,
+      accountUid,
       setStudentSupportMessages
     );
 
     let unsubMyClass: (() => void) | undefined;
-    if (accountDoc.classId) {
+    if (accountClassId) {
       unsubMyClass = subscribeMyClassDetails(
-        accountDoc.classId,
+        accountClassId,
         setMyClass,
         setMyClassmates
       );
@@ -339,19 +377,43 @@ export default function App() {
     let unsubAdminClasses: (() => void) | undefined;
     let unsubAdminMsgs: (() => void) | undefined;
     let unsubTeachers: (() => void) | undefined;
-    if (isSuperadminRole(accountDoc.role)) {
+    const isSup = isSuperadminRole(accountRole);
+    const tid = accountTeacherId || accountEntityId;
+
+    if (isSup) {
       unsubAdminAccounts = subscribeAllStudentAccounts(setAdminStudentAccounts);
       unsubAdminUsers = subscribeAllUserProfiles(setAdminUserProfiles);
       unsubAdminClasses = subscribeAllClasses(setAdminClasses);
       unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
-    } else if (accountDoc.role === 'teacher') {
-      const tid = accountDoc.teacherId || accountDoc.accountId;
-      unsubAdminClasses = subscribeTeacherClasses(tid, accountDoc.email, setAdminClasses);
+    } else if (accountRole === 'teacher') {
+      unsubAdminClasses = subscribeTeacherClasses(tid, accountEmail, setAdminClasses);
       unsubAdminAccounts = subscribeTeacherStudentAccounts(tid, setAdminStudentAccounts);
       unsubAdminUsers = subscribeTeacherUserProfiles(tid, setAdminUserProfiles);
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
     }
+
+    const scopedRole: 'superadmin' | 'teacher' | 'student' = isSup
+      ? 'superadmin'
+      : accountRole === 'teacher'
+      ? 'teacher'
+      : 'student';
+
+    const unsubResources = subscribeKnowledgeResourcesForUser({
+      role: scopedRole,
+      teacherId: tid,
+      studentClassId: accountClassId,
+      studentAccountId: accountEntityId,
+      onData: setKnowledgeResources,
+    });
+
+    const unsubRoadmaps = subscribeLearningRoadmapsForUser({
+      role: scopedRole,
+      teacherId: tid,
+      studentClassId: accountClassId,
+      studentAccountId: accountEntityId,
+      onData: setLearningRoadmaps,
+    });
 
     return () => {
       unsubAttempts();
@@ -364,21 +426,31 @@ export default function App() {
       unsubAdminClasses?.();
       unsubAdminMsgs?.();
       unsubTeachers?.();
+      unsubResources();
+      unsubRoadmaps();
     };
-  }, [authPhase, accountDoc]);
+  }, [
+    authPhase,
+    accountUid,
+    accountRole,
+    accountClassId,
+    accountTeacherId,
+    accountEntityId,
+    accountEmail,
+  ]);
 
   const isSuperadmin = authPhase === 'ready' && isSuperadminRole(accountDoc?.role);
   const isTeacher = authPhase === 'ready' && accountDoc?.role === 'teacher';
   const isAdmin = isSuperadmin || isTeacher;
 
   const actorId = useMemo(() => {
-    if (!accountDoc) return '';
-    if (isSuperadminRole(accountDoc.role)) return SUPERADMIN_ACTOR_ID;
-    if (accountDoc.role === 'teacher') {
-      return accountDoc.teacherId || accountDoc.accountId || accountDoc.uid;
+    if (!accountUid || !accountRole) return '';
+    if (isSuperadminRole(accountRole)) return SUPERADMIN_ACTOR_ID;
+    if (accountRole === 'teacher') {
+      return accountTeacherId || accountEntityId || accountUid;
     }
-    return accountDoc.accountId || accountDoc.uid;
-  }, [accountDoc]);
+    return accountEntityId || accountUid;
+  }, [accountUid, accountRole, accountTeacherId, accountEntityId]);
 
   const teacherActiveClassIdsKey = useMemo(
     () =>
@@ -391,14 +463,14 @@ export default function App() {
   );
 
   const messagingRole = useMemo<'superadmin' | 'teacher' | 'student'>(() => {
-    if (!accountDoc) return 'student';
-    if (isSuperadminRole(accountDoc.role)) return 'superadmin';
-    if (accountDoc.role === 'teacher') return 'teacher';
+    if (!accountRole) return 'student';
+    if (isSuperadminRole(accountRole)) return 'superadmin';
+    if (accountRole === 'teacher') return 'teacher';
     return 'student';
-  }, [accountDoc]);
+  }, [accountRole]);
 
   useEffect(() => {
-    if (authPhase !== 'ready' || !accountDoc || !actorId) {
+    if (authPhase !== 'ready' || !accountUid || !actorId) {
       setConversations([]);
       return;
     }
@@ -408,11 +480,18 @@ export default function App() {
     return subscribeActorConversations({
       actorId,
       role: messagingRole,
-      studentClassId: accountDoc.classId,
+      studentClassId: accountClassId,
       teacherClassIds,
       onData: setConversations,
     });
-  }, [authPhase, accountDoc, actorId, messagingRole, teacherActiveClassIdsKey]);
+  }, [
+    authPhase,
+    accountUid,
+    accountClassId,
+    actorId,
+    messagingRole,
+    teacherActiveClassIdsKey,
+  ]);
 
   const unreadMessagesCount = useMemo(
     () => conversations.filter((c) => isConversationUnread(c, actorId)).length,
@@ -724,6 +803,8 @@ export default function App() {
     setMyClassmates([]);
     setStudentSupportMessages([]);
     setAdminSupportMessages([]);
+    setKnowledgeResources([]);
+    setLearningRoadmaps([]);
     if (current) {
       await new Promise((resolve) => window.setTimeout(resolve, 60));
       if (current.isAnonymous) {
@@ -937,14 +1018,54 @@ export default function App() {
     []
   );
 
+  const handleOpenRoadmapStudio = useCallback(
+    (target: {
+      targetType: 'class' | 'student';
+      classId?: string;
+      studentAccountId?: string;
+      subject?: CourseSubject;
+    }) => {
+      if (target.subject && isSubjectAllowed(target.subject, allowedSubjects)) {
+        setSelectedSubject(target.subject);
+      }
+      setRoadmapLaunchTarget({
+        nonce: Date.now(),
+        targetType: target.targetType,
+        classId: target.classId,
+        studentAccountId: target.studentAccountId,
+        subject: target.subject,
+      });
+      setKnowledgeSubTab('resources_roadmap');
+      setView('knowledge');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [allowedSubjects]
+  );
+
   const handleGenerateSimilarReflex = useCallback(
     (attempt: ExamAttempt) => {
-      if (!isSubjectAllowed('blockly', allowedSubjects)) return;
-      const focusChapters = inferWeakBlocklyChapters([attempt]);
-      const generated = generateBlocklyReflexExam({
+      const attemptSubject: CourseSubject =
+        typeof attempt.examId === 'number'
+          ? getSubjectByExamId(attempt.examId)
+          : effectiveSubject;
+      const targetSubject = isSubjectAllowed(attemptSubject, allowedSubjects)
+        ? attemptSubject
+        : effectiveSubject;
+
+      const weakTopics = analyzeTopicPerformance([attempt])
+        .filter((tp) => tp.wrongCount > 0)
+        .sort((a, b) => b.wrongCount - a.wrongCount)
+        .slice(0, 3)
+        .map((tp) => tp.topic);
+
+      const generated = generateSubjectReflexExam({
+        subject: targetSubject,
         blueprintId: 'quick_reflex',
         difficultyPreset: 'standard',
-        focusChapters: focusChapters.length > 0 ? focusChapters : undefined,
+        focusTopics: weakTopics.length > 0 ? weakTopics : undefined,
+        sourceMode: 'hybrid_real_images',
+        officialExams: allowedExams,
+        attempts,
         seed: Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0),
         titleOverride: `Phản xạ tương tự (${attempt.examTitle.slice(0, 48)})`,
       });
@@ -956,7 +1077,7 @@ export default function App() {
         persistGenerated: true,
       });
     },
-    [allowedSubjects, handleStartCustomExam]
+    [allowedSubjects, effectiveSubject, allowedExams, attempts, handleStartCustomExam]
   );
 
   const handleStartWeakDrill = useCallback(
@@ -1371,6 +1492,30 @@ export default function App() {
       />
 
       <main id="main-content" className="flex-1 pb-14">
+        {firestoreAlert && (
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950 shadow-xs"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="h-4 w-4 text-amber-700 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>{firestoreAlert.messageVi}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFirestoreAlert(null)}
+                aria-label="Đóng thông báo"
+                className="rounded-lg p-1 text-amber-800 hover:bg-amber-100 cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
         <div key={resolvedViewKey} className="animate-view-fade-in">
         {view === 'exam' && activeSession && activeScoringConfig && (
           <ExamWorkspace
@@ -1386,12 +1531,22 @@ export default function App() {
           />
         )}
 
-        {view === 'knowledge' && (
+        {view === 'knowledge' && accountDoc && (
           <KnowledgeTrainingView
+            role={accountDoc.role}
+            currentUid={accountDoc.uid}
+            actorId={actorId}
+            actorName={profile.name}
             selectedSubject={effectiveSubject}
             allowedSubjects={allowedSubjects}
             exams={allowedExams}
             attempts={attempts}
+            classes={adminClasses}
+            studentAccounts={adminStudentAccounts}
+            knowledgeResources={knowledgeResources}
+            learningRoadmaps={learningRoadmaps}
+            roadmapLaunchTarget={roadmapLaunchTarget}
+            onClearRoadmapLaunchTarget={() => setRoadmapLaunchTarget(null)}
             onSelectSubject={handleSelectSubject}
             onStartCustomExam={handleStartCustomExam}
             initialSubTab={knowledgeSubTab}
@@ -1423,11 +1578,7 @@ export default function App() {
             onAskTeacherAboutQuestion={
               accountDoc?.role === 'student' ? handleAskTeacherAboutQuestion : undefined
             }
-            onGenerateSimilarReflex={
-              isSubjectAllowed('blockly', allowedSubjects)
-                ? handleGenerateSimilarReflex
-                : undefined
-            }
+            onGenerateSimilarReflex={handleGenerateSimilarReflex}
           />
         )}
 
@@ -1532,6 +1683,8 @@ export default function App() {
                     email: accountDoc.email,
                     teacherCode: accountDoc.studentCode,
                     allowedSubjects,
+                    canCreateClasses: accountDoc.canCreateClasses !== false,
+                    canManageStudents: accountDoc.canManageStudents !== false,
                   }
                 : undefined
             }
@@ -1543,6 +1696,7 @@ export default function App() {
             supportMessages={adminSupportMessages}
             conversations={conversations}
             onOpenMessaging={handleOpenMessaging}
+            onOpenRoadmapStudio={handleOpenRoadmapStudio}
           />
         )}
 

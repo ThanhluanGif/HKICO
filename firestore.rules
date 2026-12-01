@@ -142,6 +142,13 @@ service cloud.firestore {
       return isStudentMemberOfClass(classId, accountId);
     }
 
+    function activeStudentClassId() {
+      let accId = activeStudentAccountId();
+      let accPath = /databases/$(database)/documents/student_accounts/$(accId != '' ? accId : '_none_');
+      let acc = accId != '' && exists(accPath) ? get(accPath).data : null;
+      return acc != null && ('classId' in acc) && acc.classId is string ? acc.classId : '';
+    }
+
     function isTeacherOfStudentAccount(accData) {
       let tid = activeTeacherId();
       return tid != '' && (
@@ -771,12 +778,106 @@ service cloud.firestore {
             actorId != '' &&
             canAccessConversationForActor(existing(), actorId) &&
             incoming().participantIds == existing().participantIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText', 'lastMessageAt', 'lastSenderId', 'lastSenderName',
+              'lastReadAtByParticipant', 'requestStatus', 'requestCategory', 'updatedAt'
+            ]) &&
             (
               incoming().requestStatus == existing().requestStatus ||
               (existing().type == 'teacher_superadmin' && isTch && incoming().requestStatus == 'pending')
             )
           )
         );
+    }
+
+    function isValidResourceImageDataUrl(url) {
+      return url is string &&
+        url.size() <= 400000 && (
+          url == '' || (
+            url.size() >= 24 &&
+            (url.size() >= 96 ? url[0:96] : url)
+              .lower()
+              .matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[a-z0-9+/=]{4,}$')
+          )
+        );
+    }
+
+    function isValidKnowledgeResource(data, resourceId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'category', 'summary', 'contentText',
+          'diagramDataUrl', 'topics', 'scope', 'classId', 'classCode',
+          'studentAccountId', 'studentName', 'authorId', 'authorName',
+          'authorRole', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subject', 'category', 'summary', 'contentText',
+          'diagramDataUrl', 'topics', 'scope', 'classId', 'classCode',
+          'studentAccountId', 'studentName', 'authorId', 'authorName',
+          'authorRole', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == resourceId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subject in ['scratch', 'blockly', 'python'] &&
+        data.category in ['lesson_note', 'exam_tip', 'worked_example', 'practice_sheet', 'reference_doc'] &&
+        data.summary is string && data.summary.size() <= 400 &&
+        data.contentText is string && data.contentText.size() >= 10 && data.contentText.size() <= 12000 &&
+        isValidResourceImageDataUrl(data.diagramDataUrl) &&
+        data.topics is list && data.topics.size() <= 12 &&
+        data.scope in ['subject', 'class', 'student'] &&
+        data.classId is string && (data.classId == '' || isValidClassCode(data.classId)) &&
+        data.classCode is string && (data.classCode == '' || isValidClassCode(data.classCode)) &&
+        data.studentAccountId is string && (data.studentAccountId == '' || isValidId(data.studentAccountId)) &&
+        data.studentName is string && data.studentName.size() <= 120 &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorRole in ['superadmin', 'teacher'] &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLearningRoadmap(data, roadmapId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'targetType', 'classId', 'classCode', 'className',
+          'studentAccountId', 'studentName', 'goal', 'durationWeeks',
+          'sourceResourceIds', 'summaryVi', 'strengthsVi', 'focusGapsVi',
+          'weakTopics', 'weeks', 'teacherNotes', 'generatedByModel',
+          'authorId', 'authorName', 'authorRole', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subject', 'targetType', 'classId', 'classCode', 'className',
+          'studentAccountId', 'studentName', 'goal', 'durationWeeks',
+          'sourceResourceIds', 'summaryVi', 'strengthsVi', 'focusGapsVi',
+          'weakTopics', 'weeks', 'teacherNotes', 'generatedByModel',
+          'authorId', 'authorName', 'authorRole', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.id == roadmapId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.subject in ['scratch', 'blockly', 'python'] &&
+        data.targetType in ['class', 'student'] &&
+        data.classId is string && (data.classId == '' || isValidClassCode(data.classId)) &&
+        data.classCode is string && (data.classCode == '' || isValidClassCode(data.classCode)) &&
+        data.className is string && data.className.size() <= 120 &&
+        data.studentAccountId is string && (data.studentAccountId == '' || isValidId(data.studentAccountId)) &&
+        data.studentName is string && data.studentName.size() <= 120 &&
+        data.goal is string && data.goal.size() <= 200 &&
+        data.durationWeeks is number && data.durationWeeks >= 1 && data.durationWeeks <= 12 &&
+        data.sourceResourceIds is list && data.sourceResourceIds.size() <= 20 &&
+        data.summaryVi is string && data.summaryVi.size() <= 2000 &&
+        data.strengthsVi is list && data.strengthsVi.size() <= 12 &&
+        data.focusGapsVi is list && data.focusGapsVi.size() <= 12 &&
+        data.weakTopics is list && data.weakTopics.size() <= 12 &&
+        data.weeks is list && data.weeks.size() >= 1 && data.weeks.size() <= 12 &&
+        data.teacherNotes is string && data.teacherNotes.size() <= 2000 &&
+        data.generatedByModel is string && data.generatedByModel.size() <= 80 &&
+        isValidId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorRole in ['superadmin', 'teacher'] &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function canReadConversationMessages(conversationId) {
@@ -1449,6 +1550,154 @@ service cloud.firestore {
         allow update: if canUpdateChatMessageDoc(conversationId, messageId);
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isSuperadmin();
       }
+    }
+
+    match /knowledge_resources/{resourceId} {
+      allow get: if isValidId(resourceId) && (
+        isSuperadmin() ||
+        (
+          isActiveTeacher() && (
+            existing().authorId == currentTeacherId() ||
+            existing().scope == 'subject' ||
+            (
+              existing().classId != '' &&
+              exists(/databases/$(database)/documents/classes/$(existing().classId)) &&
+              isClassTeacher(get(/databases/$(database)/documents/classes/$(existing().classId)).data)
+            )
+          )
+        ) ||
+        (
+          hasAnyValidCodeSession() && (
+            existing().scope == 'subject' ||
+            (existing().scope == 'student' && existing().studentAccountId == activeStudentAccountId()) ||
+            (existing().scope == 'class' && existing().classId != '' && existing().classId == activeStudentClassId())
+          )
+        )
+      );
+
+      allow list: if isSuperadmin() || (
+        isActiveTeacher() && (
+          resource.data.authorId == currentTeacherId() ||
+          resource.data.scope == 'subject'
+        )
+      ) || (
+        hasAnyValidCodeSession() && (
+          resource.data.scope == 'subject' ||
+          (resource.data.scope == 'student' && resource.data.studentAccountId == activeStudentAccountId()) ||
+          (resource.data.scope == 'class' && resource.data.classId != '' && resource.data.classId == activeStudentClassId())
+        )
+      );
+
+      allow create: if isValidId(resourceId) &&
+        isValidKnowledgeResource(incoming(), resourceId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isSuperadmin() && incoming().authorRole == 'superadmin' && incoming().authorId == 'SUPERADMIN') ||
+          (
+            isActiveTeacher() &&
+            incoming().authorRole == 'teacher' &&
+            incoming().authorId == currentTeacherId() &&
+            incoming().subject in teacherAllowedSubjects()
+          )
+        );
+
+      allow update: if isValidId(resourceId) &&
+        isValidKnowledgeResource(incoming(), resourceId) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().authorRole == existing().authorRole &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            existing().authorId == currentTeacherId() &&
+            incoming().subject in teacherAllowedSubjects() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subject', 'category', 'summary', 'contentText', 'diagramDataUrl',
+              'topics', 'scope', 'classId', 'classCode', 'studentAccountId', 'studentName',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(resourceId) && (
+        isSuperadmin() ||
+        (isActiveTeacher() && existing().authorId == currentTeacherId())
+      );
+    }
+
+    match /learning_roadmaps/{roadmapId} {
+      allow get: if isValidId(roadmapId) && (
+        isSuperadmin() ||
+        (
+          isActiveTeacher() && (
+            existing().authorId == currentTeacherId() ||
+            (
+              existing().classId != '' &&
+              exists(/databases/$(database)/documents/classes/$(existing().classId)) &&
+              isClassTeacher(get(/databases/$(database)/documents/classes/$(existing().classId)).data)
+            )
+          )
+        ) ||
+        (
+          hasAnyValidCodeSession() && (
+            (existing().targetType == 'student' && existing().studentAccountId == activeStudentAccountId()) ||
+            (existing().targetType == 'class' && existing().classId != '' && existing().classId == activeStudentClassId())
+          )
+        )
+      );
+
+      allow list: if isSuperadmin() || (
+        isActiveTeacher() && resource.data.authorId == currentTeacherId()
+      ) || (
+        hasAnyValidCodeSession() && (
+          (resource.data.targetType == 'student' && resource.data.studentAccountId == activeStudentAccountId()) ||
+          (resource.data.targetType == 'class' && resource.data.classId != '' && resource.data.classId == activeStudentClassId())
+        )
+      );
+
+      allow create: if isValidId(roadmapId) &&
+        isValidLearningRoadmap(incoming(), roadmapId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (isSuperadmin() && incoming().authorRole == 'superadmin' && incoming().authorId == 'SUPERADMIN') ||
+          (
+            isActiveTeacher() &&
+            incoming().authorRole == 'teacher' &&
+            incoming().authorId == currentTeacherId() &&
+            incoming().subject in teacherAllowedSubjects()
+          )
+        );
+
+      allow update: if isValidId(roadmapId) &&
+        isValidLearningRoadmap(incoming(), roadmapId) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().authorRole == existing().authorRole &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            existing().authorId == currentTeacherId() &&
+            incoming().subject in teacherAllowedSubjects() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'goal', 'durationWeeks', 'sourceResourceIds', 'summaryVi',
+              'strengthsVi', 'focusGapsVi', 'weakTopics', 'weeks', 'teacherNotes',
+              'generatedByModel', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(roadmapId) && (
+        isSuperadmin() ||
+        (isActiveTeacher() && existing().authorId == currentTeacherId())
+      );
     }
   }
 }
