@@ -30,6 +30,7 @@ import {
   ensureClassGroupConversation,
   ensureDirectConversation,
   ensureTeachersLoungeConversation,
+  formatMessagingError,
   isConversationUnread,
   markConversationRead,
   sendChatMessage,
@@ -99,10 +100,12 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
 }) => {
   const [filterType, setFilterType] = useState<'all' | ChatConversation['type']>('all');
   const [selectedConvId, setSelectedConvId] = useState<string>('');
+  const [openedConvCache, setOpenedConvCache] = useState<ChatConversation | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Student question attachment
   const [attachedQuestion, setAttachedQuestion] = useState<{
@@ -153,6 +156,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               requestCategory: launchTarget.requestCategory ?? 'general',
             });
             if (!cancelled) {
+              setOpenedConvCache(conv);
               setSelectedConvId(conv.id);
               if (launchTarget.prefillText) setDraftText(launchTarget.prefillText);
             }
@@ -165,7 +169,10 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               peerLabel: launchTarget.peerLabel || 'Giáo viên',
               title: `Yêu cầu & Trao đổi · ${launchTarget.peerLabel || 'Giáo viên'}`,
             });
-            if (!cancelled) setSelectedConvId(conv.id);
+            if (!cancelled) {
+              setOpenedConvCache(conv);
+              setSelectedConvId(conv.id);
+            }
           }
         } else if (launchTarget.kind === 'student_teacher' && launchTarget.peerId) {
           const conv = await ensureDirectConversation({
@@ -181,6 +188,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
             classId: launchTarget.classId ?? '',
           });
           if (!cancelled) {
+            setOpenedConvCache(conv);
             setSelectedConvId(conv.id);
             if (launchTarget.prefillText) setDraftText(launchTarget.prefillText);
           }
@@ -191,9 +199,14 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               classGroup: cls,
               actorId,
             });
-            if (!cancelled) setSelectedConvId(conv.id);
+            if (!cancelled) {
+              setOpenedConvCache(conv);
+              setSelectedConvId(conv.id);
+            }
           }
         }
+      } catch (err) {
+        if (!cancelled) setActionError(formatMessagingError(err));
       } finally {
         if (!cancelled) onClearLaunchTarget?.();
       }
@@ -205,30 +218,40 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
     };
   }, [launchTarget, actorId, actorName, role, classesById, onClearLaunchTarget]);
 
+  const displayedConversations = useMemo(() => {
+    if (
+      openedConvCache &&
+      !conversations.some((c) => c.id === openedConvCache.id)
+    ) {
+      return [openedConvCache, ...conversations];
+    }
+    return conversations;
+  }, [conversations, openedConvCache]);
+
   const filteredConversations = useMemo(() => {
-    if (filterType === 'all') return conversations;
-    return conversations.filter((c) => c.type === filterType);
-  }, [conversations, filterType]);
+    if (filterType === 'all') return displayedConversations;
+    return displayedConversations.filter((c) => c.type === filterType);
+  }, [displayedConversations, filterType]);
 
   useEffect(() => {
     if (
       selectedConvId &&
-      conversations.some((c) => c.id === selectedConvId)
+      displayedConversations.some((c) => c.id === selectedConvId)
     ) {
       return;
     }
     if (filteredConversations.length > 0) {
       setSelectedConvId(filteredConversations[0].id);
-    } else if (conversations.length > 0) {
-      setSelectedConvId(conversations[0].id);
+    } else if (displayedConversations.length > 0) {
+      setSelectedConvId(displayedConversations[0].id);
     } else {
       setSelectedConvId('');
     }
-  }, [conversations, filteredConversations, selectedConvId]);
+  }, [displayedConversations, filteredConversations, selectedConvId]);
 
   const activeConv = useMemo(
-    () => conversations.find((c) => c.id === selectedConvId) ?? null,
-    [conversations, selectedConvId]
+    () => displayedConversations.find((c) => c.id === selectedConvId) ?? null,
+    [displayedConversations, selectedConvId]
   );
 
   useEffect(() => {
@@ -236,7 +259,12 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       setMessages([]);
       return;
     }
-    const unsub = subscribeConversationMessages(activeConv.id, setMessages);
+    setSendError(null);
+    const unsub = subscribeConversationMessages(
+      activeConv.id,
+      setMessages,
+      (errVi) => setSendError(errVi)
+    );
     if (isConversationUnread(activeConv, actorId)) {
       void markConversationRead(activeConv.id, actorId);
     }
@@ -301,44 +329,69 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       setDraftText('');
       setAttachedQuestion(null);
       setShowQuestionPicker(false);
+    } catch (err) {
+      setSendError(formatMessagingError(err));
     } finally {
       setSending(false);
     }
   };
 
+  const openAndSelectConversation = (conv: ChatConversation) => {
+    setActionError(null);
+    setOpenedConvCache(conv);
+    setFilterType('all');
+    setSelectedConvId(conv.id);
+  };
+
   const handleOpenMyTeacherChat = async () => {
+    setActionError(null);
     const peerId = myClass?.teacherId || SUPERADMIN_ACTOR_ID;
     const peerLabel =
       myClass?.teacherName || 'Giáo viên / Quản trị viên HKICO';
-    const conv = await ensureDirectConversation({
-      type: 'student_teacher',
-      actorId,
-      actorLabel: actorName,
-      peerId,
-      peerLabel,
-      title: `Hỏi bài · ${peerLabel}`,
-      classId: myClass?.id ?? '',
-      subject: myClass?.subject ?? '',
-    });
-    setSelectedConvId(conv.id);
+    try {
+      const conv = await ensureDirectConversation({
+        type: 'student_teacher',
+        actorId,
+        actorLabel: actorName,
+        peerId,
+        peerLabel,
+        title: `Hỏi bài · ${peerLabel}`,
+        classId: myClass?.id ?? '',
+        subject: myClass?.subject ?? '',
+      });
+      openAndSelectConversation(conv);
+    } catch (err) {
+      setActionError(formatMessagingError(err));
+    }
   };
 
   const handleOpenClassGroup = async (cls: ClassGroup) => {
-    const conv = await ensureClassGroupConversation({
-      classGroup: cls,
-      actorId,
-    });
-    setSelectedConvId(conv.id);
+    setActionError(null);
+    try {
+      const conv = await ensureClassGroupConversation({
+        classGroup: cls,
+        actorId,
+      });
+      openAndSelectConversation(conv);
+    } catch (err) {
+      setActionError(formatMessagingError(err));
+    }
   };
 
   const handleOpenTeachersLounge = async () => {
-    const conv = await ensureTeachersLoungeConversation(actorId);
-    setSelectedConvId(conv.id);
+    setActionError(null);
+    try {
+      const conv = await ensureTeachersLoungeConversation(actorId);
+      openAndSelectConversation(conv);
+    } catch (err) {
+      setActionError(formatMessagingError(err));
+    }
   };
 
   const handleSubmitPermissionRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reqText.trim()) return;
+    setActionError(null);
     setSending(true);
     try {
       const conv = await ensureDirectConversation({
@@ -350,7 +403,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
         title: `Yêu cầu & Trao đổi · ${actorName}`,
         requestCategory: reqCategory,
       });
-      await sendChatMessage({
+      const sent = await sendChatMessage({
         conversationId: conv.id,
         senderId: actorId,
         senderRole: role,
@@ -359,40 +412,56 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
         attachmentType: 'permission_request',
         attachmentLabel: REQUEST_CATEGORY_LABELS[reqCategory],
       });
+      if (!sent.ok) {
+        setActionError(sent.errorVi);
+        return;
+      }
       setReqText('');
       setShowRequestModal(false);
-      setSelectedConvId(conv.id);
+      openAndSelectConversation(conv);
+    } catch (err) {
+      setActionError(formatMessagingError(err));
     } finally {
       setSending(false);
     }
   };
 
   const handleStartTeacherPeerChat = async (peer: TeacherAccount) => {
-    const conv = await ensureDirectConversation({
-      type: 'teacher_teacher',
-      actorId,
-      actorLabel: actorName,
-      peerId: peer.id,
-      peerLabel: peer.fullName,
-      title: `${actorName} ↔ ${peer.fullName}`,
-    });
-    setShowDirectoryPicker(null);
-    setSelectedConvId(conv.id);
+    setActionError(null);
+    try {
+      const conv = await ensureDirectConversation({
+        type: 'teacher_teacher',
+        actorId,
+        actorLabel: actorName,
+        peerId: peer.id,
+        peerLabel: peer.fullName,
+        title: `${actorName} ↔ ${peer.fullName}`,
+      });
+      setShowDirectoryPicker(null);
+      openAndSelectConversation(conv);
+    } catch (err) {
+      setActionError(formatMessagingError(err));
+    }
   };
 
   const handleStartTeacherStudentChat = async (student: ProvisionedStudentAccount) => {
-    const conv = await ensureDirectConversation({
-      type: 'student_teacher',
-      actorId,
-      actorLabel: actorName,
-      peerId: student.id,
-      peerLabel: student.fullName,
-      title: `Hỏi bài · ${student.fullName} (${student.studentCode})`,
-      classId: student.classId ?? '',
-      subject: (student.preferredSubject ?? '') as '' | CourseSubject,
-    });
-    setShowDirectoryPicker(null);
-    setSelectedConvId(conv.id);
+    setActionError(null);
+    try {
+      const conv = await ensureDirectConversation({
+        type: 'student_teacher',
+        actorId,
+        actorLabel: actorName,
+        peerId: student.id,
+        peerLabel: student.fullName,
+        title: `Hỏi bài · ${student.fullName} (${student.studentCode})`,
+        classId: student.classId ?? '',
+        subject: (student.preferredSubject ?? '') as '' | CourseSubject,
+      });
+      setShowDirectoryPicker(null);
+      openAndSelectConversation(conv);
+    } catch (err) {
+      setActionError(formatMessagingError(err));
+    }
   };
 
   return (
@@ -486,6 +555,14 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setShowDirectoryPicker('student')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                Nhắn Học sinh
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleOpenTeachersLounge()}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-100 cursor-pointer"
               >
@@ -496,6 +573,23 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
           )}
         </div>
       </div>
+
+      {actionError && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="text-red-700 hover:text-red-900 font-bold cursor-pointer"
+          >
+            Đóng
+          </button>
+        </div>
+      )}
 
       {/* Main Split Inbox Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden min-h-[580px]">
@@ -530,11 +624,11 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
             ))}
           </div>
 
-          {/* Teacher Quick Class Group Shortcuts */}
-          {role === 'teacher' && activeClasses.length > 0 && (
+          {/* Staff Quick Class Group Shortcuts */}
+          {(role === 'teacher' || role === 'superadmin') && activeClasses.length > 0 && (
             <div className="px-3 py-2 border-b border-slate-200/80 bg-blue-50/40">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">
-                Mở nhanh nhóm lớp đang dạy
+              <div className="text-[11px] font-bold text-slate-600 mb-1.5">
+                Mở nhanh nhóm lớp hoạt động
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {activeClasses.map((cls) => (
@@ -1004,10 +1098,15 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                               peerId: t.id,
                               peerLabel: t.fullName,
                               title: `Yêu cầu & Trao đổi · ${t.fullName}`,
-                            }).then((c) => {
-                              setShowDirectoryPicker(null);
-                              setSelectedConvId(c.id);
-                            });
+                            })
+                              .then((c) => {
+                                setShowDirectoryPicker(null);
+                                openAndSelectConversation(c);
+                              })
+                              .catch((err) => {
+                                setShowDirectoryPicker(null);
+                                setActionError(formatMessagingError(err));
+                              });
                           } else {
                             void handleStartTeacherPeerChat(t);
                           }

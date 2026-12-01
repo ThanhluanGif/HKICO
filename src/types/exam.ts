@@ -401,7 +401,17 @@ export type AvatarId =
   | 'fox'
   | 'cat'
   | 'python'
-  | 'trophy';
+  | 'trophy'
+  | 'student_boy_3d'
+  | 'student_girl_3d'
+  | 'student_cap_3d'
+  | 'student_grad_3d'
+  | 'teacher_mentor_3d'
+  | 'teacher_tech_3d'
+  | 'teacher_glasses_3d'
+  | 'admin_director_3d'
+  | 'admin_leader_3d'
+  | 'admin_crown_3d';
 
 export interface TeacherAccount {
   id: string;

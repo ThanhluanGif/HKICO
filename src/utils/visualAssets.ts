@@ -1,40 +1,44 @@
-import heroHkicoArenaImg from '../assets/images/hero_hkico_arena_1796053778775.jpg';
-import courseScratchBannerImg from '../assets/images/course_scratch_banner_1796053779774.jpg';
-import courseBlocklyBannerImg from '../assets/images/course_blockly_banner_1796053779657.jpg';
-import coursePythonBannerImg from '../assets/images/course_python_banner_1796053781959.jpg';
-import classroomHubBannerImg from '../assets/images/classroom_hub_banner_1796053783313.jpg';
-import olympiadAwardsBannerImg from '../assets/images/olympiad_awards_banner_1796053782530.jpg';
+import heroArenaPhoto from '../assets/photos/hero-arena.jpg';
+import classroomHubPhoto from '../assets/photos/classroom-hub.jpg';
+import olympiadAwardsPhoto from '../assets/photos/olympiad-awards.jpg';
+import scratchOfficialLogo from '../assets/logos/scratch-logo.svg';
+import blocklyOfficialLogo from '../assets/logos/blockly-logo.svg';
+import pythonOfficialLogo from '../assets/logos/python-logo.svg';
 import type { CourseSubject } from '../types/exam';
 
+/** Verified real photographs and official open-source logos for Scratch, Blockly, and Python. */
 export const APP_VISUALS = {
   brandLogo: {
     src: '/assets/aistudio/image_d11e2313.png',
     alt: 'Logo SteamLab TL — Nguyễn Thành Luân',
   },
   heroArena: {
-    src: heroHkicoArenaImg,
-    alt: 'Phòng luyện thi Olympic Tin học Quốc tế HKICO hiện đại với học sinh đang giải thuật toán trên máy tính',
+    src: heroArenaPhoto,
+    alt: 'Lập trình viên và học sinh thực hành viết thuật toán trên máy tính xách tay',
   },
   classroomHub: {
-    src: classroomHubBannerImg,
-    alt: 'Giáo viên hướng dẫn học sinh thảo luận và luyện thi tin học theo lớp học',
+    src: classroomHubPhoto,
+    alt: 'Học sinh thảo luận lập trình và robot giáo dục cùng bạn học trên lớp',
   },
   olympiadAwards: {
-    src: olympiadAwardsBannerImg,
-    alt: 'Huy chương Vàng, Bạc, Đồng kỳ thi Olympic Tin học Quốc tế HKICO',
+    src: olympiadAwardsPhoto,
+    alt: 'Đội tuyển học sinh nâng cúp và huy chương vàng tại đấu trường tin học',
   },
   courses: {
     scratch: {
-      src: courseScratchBannerImg,
-      alt: 'Minh họa khóa học lập trình khối lệnh trực quan HKICO Scratch dành cho học sinh lớp 2 đến 4',
+      src: scratchOfficialLogo,
+      alt: 'Logo chính thức ngôn ngữ lập trình khối lệnh Scratch',
+      logoBgClass: 'bg-gradient-to-br from-[#4D97FF] to-[#3373CC]',
     },
     blockly: {
-      src: courseBlocklyBannerImg,
-      alt: 'Minh họa khóa học lập trình tư duy thuật toán HKICO Blockly dành cho học sinh lớp 5 đến 7',
+      src: blocklyOfficialLogo,
+      alt: 'Logo chính thức Google Blockly',
+      logoBgClass: 'bg-gradient-to-br from-sky-50 to-blue-100/90',
     },
     python: {
-      src: coursePythonBannerImg,
-      alt: 'Minh họa khóa học lập trình thuật toán và cấu trúc dữ liệu HKICO Python dành cho học sinh lớp 8 đến 12',
+      src: pythonOfficialLogo,
+      alt: 'Logo chính thức ngôn ngữ lập trình Python',
+      logoBgClass: 'bg-gradient-to-br from-slate-900 via-[#0B1528] to-emerald-950',
     },
-  } satisfies Record<CourseSubject, { src: string; alt: string }>,
+  } satisfies Record<CourseSubject, { src: string; alt: string; logoBgClass: string }>,
 } as const;

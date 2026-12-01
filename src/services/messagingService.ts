@@ -34,6 +34,34 @@ import {
 
 export const TEACHERS_LOUNGE_CONVERSATION_ID = 'TEACHERS_LOUNGE';
 
+/** Translates Firestore messaging exceptions into actionable Vietnamese messages. */
+export function formatMessagingError(error: unknown): string {
+  const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const lower = `${code} ${raw}`.toLowerCase();
+  if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
+    return 'Firestore chưa cấp quyền cho kênh Tin nhắn. Quản trị viên cần Publish file firestore.rules mới nhất lên Firebase Console.';
+  }
+  if (lower.includes('unavailable') || lower.includes('network')) {
+    return 'Không thể kết nối máy chủ tin nhắn. Vui lòng kiểm tra kết nối mạng và thử lại.';
+  }
+  return raw ? `Không thể gửi/tải tin nhắn: ${raw}` : 'Không thể thao tác với hệ thống tin nhắn.';
+}
+
+async function safeGetExistingConversation(
+  convRef: ReturnType<typeof doc>
+): Promise<ChatConversation | null> {
+  try {
+    const snap = await getDoc(convRef);
+    if (snap.exists()) {
+      return mapConversation(snap.id, snap.data() as Record<string, unknown>);
+    }
+  } catch {
+    // Proceed to creation if read check on non-existent document is blocked
+  }
+  return null;
+}
+
 export function getClassGroupConversationId(classId: string): string {
   return `CLASS_${normalizeClassCode(classId)}`;
 }
@@ -215,7 +243,7 @@ export function subscribeActorConversations(params: {
         emitSorted();
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'conversations');
+        console.error('subscribeActorConversations(all) error:', error);
       }
     );
     unsubs.push(unsubAll);
@@ -235,7 +263,7 @@ export function subscribeActorConversations(params: {
           emitSorted();
         },
         (error) => {
-          handleFirestoreError(error, OperationType.LIST, 'conversations(participant)');
+          console.error('subscribeActorConversations(participant) error:', error);
         }
       )
     );
@@ -318,7 +346,8 @@ export function subscribeActorConversations(params: {
 
 export function subscribeConversationMessages(
   conversationId: string,
-  onData: (messages: ChatMessage[]) => void
+  onData: (messages: ChatMessage[]) => void,
+  onError?: (errorVi: string) => void
 ): () => void {
   const safeId = sanitizeId(conversationId);
   if (!safeId) {
@@ -335,7 +364,8 @@ export function subscribeConversationMessages(
       );
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      console.error('subscribeConversationMessages error:', error);
+      onError?.(formatMessagingError(error));
     }
   );
 }
@@ -351,19 +381,22 @@ export async function ensureDirectConversation(params: {
   subject?: '' | CourseSubject;
   requestCategory?: PermissionRequestCategory;
 }): Promise<ChatConversation> {
-  const convId = getDirectConversationId(params.type, params.actorId, params.peerId);
+  const safeActorId = sanitizeId(params.actorId);
+  const safePeerId = sanitizeId(params.peerId);
+  if (!safeActorId || !safePeerId) {
+    throw new Error('Thiếu thông tin người gửi hoặc người nhận.');
+  }
+  const convId = getDirectConversationId(params.type, safeActorId, safePeerId);
   const convRef = doc(db, 'conversations', convId);
-  const snap = await getDoc(convRef);
-  if (snap.exists()) {
-    return mapConversation(snap.id, snap.data() as Record<string, unknown>);
+  const existing = await safeGetExistingConversation(convRef);
+  if (existing) {
+    return existing;
   }
 
-  const participantIds = Array.from(
-    new Set([sanitizeId(params.actorId), sanitizeId(params.peerId)])
-  );
+  const participantIds = Array.from(new Set([safeActorId, safePeerId]));
   const participantLabels: Record<string, string> = {
-    [sanitizeId(params.actorId)]: params.actorLabel.slice(0, 120),
-    [sanitizeId(params.peerId)]: params.peerLabel.slice(0, 120),
+    [safeActorId]: params.actorLabel.slice(0, 120),
+    [safePeerId]: params.peerLabel.slice(0, 120),
   };
 
   const payload = {
@@ -379,80 +412,121 @@ export async function ensureDirectConversation(params: {
     lastSenderId: '',
     lastSenderName: '',
     lastReadAtByParticipant: {
-      [sanitizeId(params.actorId)]: serverTimestamp(),
+      [safeActorId]: serverTimestamp(),
     },
     requestCategory: params.requestCategory ?? '',
-    requestStatus: params.requestCategory ? 'pending' : '',
-    createdByActorId: sanitizeId(params.actorId),
+    requestStatus: (params.requestCategory ? 'pending' : '') as PermissionRequestStatus,
+    createdByActorId: safeActorId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   await setDoc(convRef, payload);
-  const createdSnap = await getDoc(convRef);
-  return mapConversation(convId, (createdSnap.data() ?? payload) as Record<string, unknown>);
+  const nowIso = new Date().toISOString();
+  return {
+    id: convId,
+    type: params.type,
+    title: payload.title,
+    classId: payload.classId,
+    subject: payload.subject,
+    participantIds,
+    participantLabels,
+    lastMessageText: '',
+    lastMessageAt: null,
+    lastSenderId: '',
+    lastSenderName: '',
+    lastReadAtByParticipant: { [safeActorId]: nowIso },
+    requestCategory: payload.requestCategory,
+    requestStatus: payload.requestStatus,
+    createdByActorId: payload.createdByActorId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 }
 
 export async function ensureClassGroupConversation(params: {
   classGroup: ClassGroup;
   actorId: string;
 }): Promise<ChatConversation> {
+  const safeActorId = sanitizeId(params.actorId);
   const safeClassId = normalizeClassCode(params.classGroup.classCode || params.classGroup.id);
   const convId = getClassGroupConversationId(safeClassId);
   const convRef = doc(db, 'conversations', convId);
-  const snap = await getDoc(convRef);
-  if (snap.exists()) {
-    return mapConversation(snap.id, snap.data() as Record<string, unknown>);
+  const existing = await safeGetExistingConversation(convRef);
+  if (existing) {
+    return existing;
   }
+
+  const participantIds = params.classGroup.teacherId
+    ? [sanitizeId(params.classGroup.teacherId)]
+    : [];
+  const participantLabels: Record<string, string> = params.classGroup.teacherId
+    ? {
+        [sanitizeId(params.classGroup.teacherId)]: params.classGroup.teacherName.slice(0, 120),
+      }
+    : {};
 
   const payload = {
     id: convId,
-    type: 'class_group',
+    type: 'class_group' as const,
     title: `Nhóm lớp ${safeClassId} · ${params.classGroup.className}`.slice(0, 160),
     classId: safeClassId,
     subject: normalizeSubject(params.classGroup.subject),
-    participantIds: params.classGroup.teacherId
-      ? [sanitizeId(params.classGroup.teacherId)]
-      : [],
-    participantLabels: params.classGroup.teacherId
-      ? {
-          [sanitizeId(params.classGroup.teacherId)]: params.classGroup.teacherName.slice(0, 120),
-        }
-      : {},
+    participantIds,
+    participantLabels,
     lastMessageText: '',
     lastMessageAt: null,
     lastSenderId: '',
     lastSenderName: '',
     lastReadAtByParticipant: {
-      [sanitizeId(params.actorId)]: serverTimestamp(),
+      [safeActorId]: serverTimestamp(),
     },
-    requestCategory: '',
-    requestStatus: '',
-    createdByActorId: sanitizeId(params.actorId),
+    requestCategory: '' as const,
+    requestStatus: '' as PermissionRequestStatus,
+    createdByActorId: safeActorId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   await setDoc(convRef, payload);
-  const createdSnap = await getDoc(convRef);
-  return mapConversation(convId, (createdSnap.data() ?? payload) as Record<string, unknown>);
+  const nowIso = new Date().toISOString();
+  return {
+    id: convId,
+    type: 'class_group',
+    title: payload.title,
+    classId: safeClassId,
+    subject: payload.subject,
+    participantIds,
+    participantLabels,
+    lastMessageText: '',
+    lastMessageAt: null,
+    lastSenderId: '',
+    lastSenderName: '',
+    lastReadAtByParticipant: { [safeActorId]: nowIso },
+    requestCategory: '',
+    requestStatus: '',
+    createdByActorId: safeActorId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 }
 
 export async function ensureTeachersLoungeConversation(
   actorId: string
 ): Promise<ChatConversation> {
+  const safeActorId = sanitizeId(actorId);
   const convRef = doc(db, 'conversations', TEACHERS_LOUNGE_CONVERSATION_ID);
-  const snap = await getDoc(convRef);
-  if (snap.exists()) {
-    return mapConversation(snap.id, snap.data() as Record<string, unknown>);
+  const existing = await safeGetExistingConversation(convRef);
+  if (existing) {
+    return existing;
   }
 
   const payload = {
     id: TEACHERS_LOUNGE_CONVERSATION_ID,
-    type: 'teacher_lounge',
+    type: 'teacher_lounge' as const,
     title: 'Phòng Giáo viên · Trao đổi chuyên môn HKICO',
     classId: '',
-    subject: '',
+    subject: '' as const,
     participantIds: [SUPERADMIN_ACTOR_ID],
     participantLabels: {
       [SUPERADMIN_ACTOR_ID]: 'Superadmin HKICO',
@@ -462,21 +536,36 @@ export async function ensureTeachersLoungeConversation(
     lastSenderId: '',
     lastSenderName: '',
     lastReadAtByParticipant: {
-      [sanitizeId(actorId)]: serverTimestamp(),
+      [safeActorId]: serverTimestamp(),
     },
-    requestCategory: '',
-    requestStatus: '',
-    createdByActorId: sanitizeId(actorId),
+    requestCategory: '' as const,
+    requestStatus: '' as PermissionRequestStatus,
+    createdByActorId: safeActorId,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   await setDoc(convRef, payload);
-  const createdSnap = await getDoc(convRef);
-  return mapConversation(
-    TEACHERS_LOUNGE_CONVERSATION_ID,
-    (createdSnap.data() ?? payload) as Record<string, unknown>
-  );
+  const nowIso = new Date().toISOString();
+  return {
+    id: TEACHERS_LOUNGE_CONVERSATION_ID,
+    type: 'teacher_lounge',
+    title: payload.title,
+    classId: '',
+    subject: '',
+    participantIds: payload.participantIds,
+    participantLabels: payload.participantLabels,
+    lastMessageText: '',
+    lastMessageAt: null,
+    lastSenderId: '',
+    lastSenderName: '',
+    lastReadAtByParticipant: { [safeActorId]: nowIso },
+    requestCategory: '',
+    requestStatus: '',
+    createdByActorId: payload.createdByActorId,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
 }
 
 export async function sendChatMessage(params: {
@@ -496,6 +585,9 @@ export async function sendChatMessage(params: {
 
   const safeConvId = sanitizeId(params.conversationId);
   const safeSenderId = sanitizeId(params.senderId);
+  if (!safeConvId || !safeSenderId) {
+    return { ok: false, errorVi: 'Phiên trò chuyện chưa sẵn sàng. Vui lòng chọn lại cuộc trò chuyện.' };
+  }
   const cleanSenderName =
     params.senderName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) || 'Thành viên';
   const msgId = `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -528,7 +620,8 @@ export async function sendChatMessage(params: {
     await batch.commit();
     return { ok: true, messageId: msgId };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `conversations/${safeConvId}/messages`);
+    console.error('sendChatMessage error:', error);
+    return { ok: false, errorVi: formatMessagingError(error) };
   }
 }
 

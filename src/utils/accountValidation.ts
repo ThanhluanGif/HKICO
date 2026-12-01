@@ -234,6 +234,16 @@ export const AVATAR_IDS = [
   'cat',
   'python',
   'trophy',
+  'student_boy_3d',
+  'student_girl_3d',
+  'student_cap_3d',
+  'student_grad_3d',
+  'teacher_mentor_3d',
+  'teacher_tech_3d',
+  'teacher_glasses_3d',
+  'admin_director_3d',
+  'admin_leader_3d',
+  'admin_crown_3d',
 ] as const;
 
 export type ValidAvatarId = (typeof AVATAR_IDS)[number];

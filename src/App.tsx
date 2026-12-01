@@ -380,6 +380,11 @@ export default function App() {
     [conversations, actorId]
   );
 
+  const pendingApprovalsCount = useMemo(
+    () => adminClasses.filter((c) => c.status === 'pending_approval').length,
+    [adminClasses]
+  );
+
   // Periodically refresh current clock for reminder evaluation
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -1164,7 +1169,13 @@ export default function App() {
       : 'dashboard';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-[#F4F7FB] text-slate-900">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-blue-700 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Chuyển tới nội dung chính
+      </a>
       <TopNav
         activeTab={topNavTab}
         onSelectTab={handleSelectTab}
@@ -1173,13 +1184,14 @@ export default function App() {
         isAdmin={isAdmin}
         role={accountDoc?.role}
         unreadMessagesCount={unreadMessagesCount}
+        pendingApprovalsCount={pendingApprovalsCount}
         userLabel={profile.name}
         avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
         onSignOut={() => void handleSignOut()}
       />
 
-      <main className="flex-1 pb-14">
+      <main id="main-content" className="flex-1 pb-14">
         <div key={resolvedViewKey} className="animate-view-fade-in">
         {view === 'exam' && activeSession && activeScoringConfig && (
           <ExamWorkspace
@@ -1263,6 +1275,7 @@ export default function App() {
         {view === 'profile' && (
           <ProfileView
             profile={profile}
+            accountDoc={accountDoc}
             attempts={attempts}
             exams={allowedExams}
             topicPerformance={topicPerformance}
@@ -1270,6 +1283,10 @@ export default function App() {
             allowedSubjects={allowedSubjects}
             myClass={myClass}
             myClassmates={myClassmates}
+            teachers={adminTeachers}
+            classes={adminClasses}
+            studentAccounts={adminStudentAccounts}
+            conversations={conversations}
             achievementSummary={achievementSummary}
             onUpdateProfile={handleUpdateProfile}
             onSelectSubjectAndGo={(subj) => {
@@ -1281,6 +1298,8 @@ export default function App() {
             onOpenHistory={() => handleSelectTab('history')}
             onOpenLeaderboard={() => handleSelectTab('leaderboard')}
             onOpenChatbot={handleOpenChatbot}
+            onOpenAdminPanel={isAdmin ? () => handleSelectTab('admin') : undefined}
+            onOpenMessaging={handleOpenMessaging}
           />
         )}
 

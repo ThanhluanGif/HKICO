@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Code2,
+  Crown,
   Flame,
   GraduationCap,
   Layers,
@@ -14,27 +15,32 @@ import {
   MessageSquare,
   Phone,
   Save,
+  ShieldCheck,
   Sparkles,
   TrendingUp,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import {
   AvatarId,
+  ChatConversation,
   ClassGroup,
   ClassMember,
   CourseSubject,
   ExamAttempt,
   ExamPaper,
+  ProvisionedStudentAccount,
   StudentProfile,
   SUBJECT_INFO,
   SUBJECT_ORDER,
+  TeacherAccount,
   TopicPerformance,
+  UserAccountDoc,
+  UserRole,
 } from '../types/exam';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   formatSchoolYearLabel,
-  GRADE_OPTIONS,
-  isStaffRole,
   normalizeAvatarId,
   resolveCurrentGrade,
   validatePhone,
@@ -42,11 +48,18 @@ import {
 import { calculateStudyStreak, filterAttemptsBySubject } from '../utils/scoring';
 import { AchievementSummary } from '../utils/achievements';
 import { AchievementProfileSection } from './AchievementShowcase';
-import { AVATAR_CATALOG, StudentAvatar } from './StudentAvatar';
+import {
+  AVATAR_CATALOG,
+  getDefaultAvatarForRole,
+  getRecommendedAvatarsForRole,
+  StudentAvatar,
+} from './StudentAvatar';
 import { APP_VISUALS } from '../utils/visualAssets';
+import type { MessagingLaunchTarget } from './MessagingHub';
 
 interface ProfileViewProps {
   profile: StudentProfile;
+  accountDoc?: UserAccountDoc | null;
   attempts: ExamAttempt[];
   exams: ExamPaper[];
   topicPerformance: TopicPerformance[];
@@ -54,6 +67,10 @@ interface ProfileViewProps {
   allowedSubjects: CourseSubject[];
   myClass: ClassGroup | null;
   myClassmates: ClassMember[];
+  teachers?: TeacherAccount[];
+  classes?: ClassGroup[];
+  studentAccounts?: ProvisionedStudentAccount[];
+  conversations?: ChatConversation[];
   achievementSummary: AchievementSummary;
   onUpdateProfile: (next: StudentProfile) => void;
   onSelectSubjectAndGo: (subject: CourseSubject) => void;
@@ -61,10 +78,13 @@ interface ProfileViewProps {
   onOpenHistory: () => void;
   onOpenLeaderboard: () => void;
   onOpenChatbot: (initialTab?: 'chat' | 'message') => void;
+  onOpenAdminPanel?: () => void;
+  onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
+  accountDoc,
   attempts,
   exams,
   topicPerformance,
@@ -72,6 +92,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   allowedSubjects,
   myClass,
   myClassmates,
+  teachers = [],
+  classes = [],
+  studentAccounts = [],
+  conversations = [],
   achievementSummary,
   onUpdateProfile,
   onSelectSubjectAndGo,
@@ -79,17 +103,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenHistory,
   onOpenLeaderboard,
   onOpenChatbot,
+  onOpenAdminPanel,
+  onOpenMessaging,
 }) => {
-  const isAdmin = isStaffRole(profile.role);
-  const currentAvatar = normalizeAvatarId(profile.avatarId);
+  const role: UserRole = accountDoc?.role ?? profile.role ?? 'student';
+  const isSuperadmin = role === 'superadmin';
+  const isTeacher = role === 'teacher';
+  const isStudent = role === 'student';
+
+  const currentAvatar: AvatarId = profile.avatarId
+    ? normalizeAvatarId(profile.avatarId)
+    : getDefaultAvatarForRole(role);
+
   const [name, setName] = useState(profile.name);
   const [phone, setPhone] = useState(profile.phone ?? '');
   const [school, setSchool] = useState(profile.school);
-  const [grade, setGrade] = useState(profile.grade);
   const [targetAward, setTargetAward] = useState(profile.targetAward);
+  const [showAllAvatars, setShowAllAvatars] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const currentSchoolYearLabel = formatSchoolYearLabel();
+
+  useEffect(() => {
+    setName(profile.name);
+    setPhone(profile.phone ?? '');
+    setSchool(profile.school);
+    setTargetAward(profile.targetAward);
+  }, [profile.name, profile.phone, profile.school, profile.targetAward]);
+
+  const myTeacherRecord = isTeacher
+    ? teachers.find(
+        (t) =>
+          t.id === (accountDoc?.teacherId || accountDoc?.accountId) ||
+          (accountDoc?.email && t.email.toLowerCase() === accountDoc.email.toLowerCase())
+      )
+    : undefined;
 
   const streak = calculateStudyStreak(attempts);
   const uniqueExamsCompleted = new Set(
@@ -120,6 +168,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       ? [...attemptedTopics].sort((a, b) => b.accuracyPercent - a.accuracyPercent)[0]
       : null;
 
+  // Role-specific KPI metrics
+  const activeTeachersCount = teachers.filter((t) => t.status === 'active').length;
+  const activeClassesCount = classes.filter((c) => c.status === 'active').length;
+  const pendingClassesCount = classes.filter((c) => c.status === 'pending_approval').length;
+  const pendingPermissionReqs = conversations.filter(
+    (c) => c.type === 'teacher_superadmin' && c.requestStatus === 'pending'
+  ).length;
+
+  const recommendedAvatars = getRecommendedAvatarsForRole(role);
+  const rolePrimaryAvatars = recommendedAvatars.filter((a) => a.roles.includes(role));
+  const displayedAvatars = showAllAvatars ? recommendedAvatars : rolePrimaryAvatars;
+
   const handleSelectAvatar = (avatarId: AvatarId) => {
     onUpdateProfile({
       ...profile,
@@ -132,7 +192,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleSaveDetails = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !school.trim()) {
-      setFormError('Vui lòng nhập đầy đủ Họ và tên và Trường học.');
+      setFormError('Vui lòng nhập đầy đủ Họ và tên và Đơn vị / Trường học.');
       return;
     }
     const phoneCheck = validatePhone(phone);
@@ -146,8 +206,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       name: name.trim(),
       phone: phoneCheck.phone,
       school: school.trim(),
-      grade: isAdmin ? grade.trim() || profile.grade : profile.grade,
-      targetAward: targetAward.trim() || 'Huy chương Vàng HKICO',
+      grade: profile.grade,
+      targetAward:
+        targetAward.trim() ||
+        (isSuperadmin
+          ? 'Điều phối chuẩn HKICO Quốc tế'
+          : isTeacher
+          ? 'Đồng hành đội tuyển HKICO'
+          : 'Huy chương Vàng HKICO'),
       avatarId: currentAvatar,
     });
     setPhone(phoneCheck.phone);
@@ -165,30 +231,100 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     return <Layers className="h-4 w-4 text-blue-700" aria-hidden="true" />;
   };
 
+  const roleHeaderBadge = isSuperadmin
+    ? {
+        label: 'ROOT SUPERADMIN · Toàn quyền hệ thống',
+        className: 'bg-slate-900 text-amber-300 border-slate-800',
+        Icon: Crown,
+      }
+    : isTeacher
+    ? {
+        label: 'GIÁO VIÊN CHUYÊN MÔN HKICO',
+        className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        Icon: GraduationCap,
+      }
+    : {
+        label: 'HỒ SƠ THÍ SINH HKICO',
+        className: 'bg-blue-50 text-blue-800 border-blue-200',
+        Icon: UserCheck,
+      };
+
+  const HeaderBadgeIcon = roleHeaderBadge.Icon;
+  const activeAvatarMeta = AVATAR_CATALOG.find((a) => a.id === currentAvatar);
+
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      {/* Unified Identity Header + Integrated 4-KPI Bar */}
+      {/* Unified Role-Aware Identity Header + 4-KPI Bar */}
       <section className="surface-card rounded-2xl overflow-hidden">
         <div className="p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-            <StudentAvatar avatarId={currentAvatar} size="xl" />
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-mono font-bold text-blue-700">
-                  {profile.studentCode || 'TE-HOCSINH'}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-5 min-w-0">
+            <StudentAvatar avatarId={currentAvatar} role={role} size="xl" />
+            <div className="space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${roleHeaderBadge.className}`}
+                >
+                  <HeaderBadgeIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  {roleHeaderBadge.label}
                 </span>
-                {myClass && (
+                {activeAvatarMeta && (
+                  <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
+                    3D Model: {activeAvatarMeta.label}
+                  </span>
+                )}
+              </div>
+
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight truncate">
+                {profile.name}
+              </h1>
+
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500">
+                {isSuperadmin && (
                   <>
-                    <span aria-hidden="true" className="text-slate-300">·</span>
-                    <span className="font-mono font-semibold text-slate-700">
-                      Lớp {myClass.classCode}
+                    <span className="font-mono font-semibold text-slate-800">
+                      {accountDoc?.email || BOOTSTRAPPED_ADMIN_EMAIL}
                     </span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span>{profile.school}</span>
                   </>
                 )}
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>{profile.grade}</span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>{profile.school}</span>
+
+                {isTeacher && (
+                  <>
+                    <span className="font-mono font-bold text-emerald-700">
+                      {profile.studentCode || myTeacherRecord?.teacherCode || 'GV-HKICO'}
+                    </span>
+                    {accountDoc?.email && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-mono text-slate-700">{accountDoc.email}</span>
+                      </>
+                    )}
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span>{profile.school}</span>
+                  </>
+                )}
+
+                {isStudent && (
+                  <>
+                    <span className="font-mono font-bold text-blue-700">
+                      {profile.studentCode || 'TE-HOCSINH'}
+                    </span>
+                    {myClass && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="font-mono font-semibold text-slate-700">
+                          Lớp {myClass.classCode}
+                        </span>
+                      </>
+                    )}
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span>{profile.grade}</span>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span>{profile.school}</span>
+                  </>
+                )}
+
                 {profile.phone && (
                   <>
                     <span aria-hidden="true" className="text-slate-300">·</span>
@@ -196,249 +332,632 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </>
                 )}
               </div>
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-                Hồ sơ số: {profile.name}
-              </h1>
+
               <p className="text-sm text-slate-600">
-                Mục tiêu hiện tại:{' '}
-                <strong className="text-slate-900">{profile.targetAward}</strong>
-                <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
-                <span className="font-mono text-xs font-bold text-blue-700 tabular-nums">
-                  {achievementSummary.unlockedCount}/{achievementSummary.totalCount} huy hiệu số
-                </span>
+                {isSuperadmin ? (
+                  <>
+                    Phương châm điều hành:{' '}
+                    <strong className="text-slate-900">{profile.targetAward}</strong>
+                  </>
+                ) : isTeacher ? (
+                  <>
+                    Chuyên môn phụ trách:{' '}
+                    <strong className="text-slate-900">
+                      {allowedSubjects.map((s) => SUBJECT_INFO[s].label).join(' · ')}
+                    </strong>
+                    <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
+                    <span className="text-slate-700">{profile.targetAward}</span>
+                  </>
+                ) : (
+                  <>
+                    Mục tiêu hiện tại:{' '}
+                    <strong className="text-slate-900">{profile.targetAward}</strong>
+                    <span aria-hidden="true" className="mx-2 text-slate-300">·</span>
+                    <span className="font-mono text-xs font-bold text-blue-700 tabular-nums">
+                      {achievementSummary.unlockedCount}/{achievementSummary.totalCount} huy hiệu số
+                    </span>
+                  </>
+                )}
               </p>
             </div>
           </div>
 
+          {/* Primary Actions per Role */}
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={onGoToExams}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Vào luyện đề {SUBJECT_INFO[selectedSubject].label}
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenHistory}
-              className="rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
-            >
-              Lịch sử bài thi
-            </button>
-          </div>
-        </div>
-
-        {/* Integrated 4-KPI Divider Strip */}
-        <div
-          aria-label="Tổng quan thành tích hồ sơ số"
-          className="border-t border-slate-100 bg-slate-50/55 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
-        >
-          <div className="p-4 sm:px-6 sm:py-4.5">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Lượt bài đã hoàn thành</span>
-              <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
-            </div>
-            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
-              {attempts.length}{' '}
-              <span className="text-xs font-sans font-semibold text-slate-500">lượt</span>
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              Đã thử {uniqueExamsCompleted}/{exams.length} đề chuẩn
-            </p>
-          </div>
-
-          <div className="p-4 sm:px-6 sm:py-4.5 border-l border-slate-200/70 sm:border-l-0">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Điểm cao nhất</span>
-              <Award className="h-4 w-4 text-amber-500" aria-hidden="true" />
-            </div>
-            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
-              {bestAttempt
-                ? `${bestAttempt.score.finalScore}/${bestAttempt.score.maxScore}`
-                : '—'}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 truncate">
-              {bestAttempt ? bestAttempt.examTitle : 'Chưa có bài nộp'}
-            </p>
-          </div>
-
-          <div className="p-4 sm:px-6 sm:py-4.5 border-t border-slate-200/70 lg:border-t-0">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Độ chính xác trung bình</span>
-              <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-            </div>
-            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
-              {avgAccuracy}%
-            </p>
-            <p className="mt-1 text-xs text-slate-500 truncate">
-              {strongestTopic
-                ? `Mạnh nhất: ${strongestTopic.label}`
-                : 'Sẽ cập nhật sau bài đầu tiên'}
-            </p>
-          </div>
-
-          <div className="p-4 sm:px-6 sm:py-4.5 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Chuỗi ngày duy trì</span>
-              <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
-            </div>
-            <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
-              {streak}{' '}
-              <span className="text-xs font-sans font-semibold text-slate-500">ngày</span>
-            </p>
-            <p className="mt-1 text-xs text-slate-500">Rèn luyện đều mỗi ngày</p>
-          </div>
-        </div>
-      </section>
-
-      {/* Achievement & Digital Badges Cabinet */}
-      <AchievementProfileSection
-        summary={achievementSummary}
-        onGoToExams={onGoToExams}
-        onOpenLeaderboard={onOpenLeaderboard}
-      />
-
-      {/* My Classroom & Classmates Section */}
-      <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl overflow-hidden">
-        <div className="relative h-32 sm:h-36 w-full bg-slate-900 overflow-hidden">
-          <img
-            src={APP_VISUALS.classroomHub.src}
-            alt={APP_VISUALS.classroomHub.alt}
-            referrerPolicy="no-referrer"
-            className="h-full w-full object-cover object-center opacity-55"
-          />
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/70 to-slate-900/30"
-          />
-          <div className="absolute inset-0 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div className="space-y-1 text-white">
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-200">
-                <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                Lớp học của tôi
-              </div>
-              <h2 id="profile-classroom-heading" className="text-lg sm:text-xl font-extrabold text-white">
-                {myClass
-                  ? `${myClass.className} (${myClass.classCode})`
-                  : 'Chưa được gán vào lớp học'}
-              </h2>
-            </div>
-
-            {myClass && (
+            {isSuperadmin && onOpenAdminPanel && (
               <button
                 type="button"
-                onClick={() => onSelectSubjectAndGo(myClass.subject)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-white/95 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-white transition-colors whitespace-nowrap shrink-0 self-start sm:self-end cursor-pointer shadow-xs"
+                onClick={onOpenAdminPanel}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
               >
-                Vào đề {SUBJECT_INFO[myClass.subject].label} của lớp
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                <ShieldCheck className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                Mở Bảng điều hành Superadmin
+              </button>
+            )}
+
+            {isTeacher && onOpenAdminPanel && (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-800 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Users className="h-4 w-4" aria-hidden="true" />
+                Quản lý Lớp & Học sinh
+              </button>
+            )}
+
+            {isStudent && (
+              <button
+                type="button"
+                onClick={onGoToExams}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Vào luyện đề {SUBJECT_INFO[selectedSubject].label}
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+
+            {onOpenMessaging && (
+              <button
+                type="button"
+                onClick={() => onOpenMessaging()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <MessageSquare className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                Trung tâm Tin nhắn
+              </button>
+            )}
+
+            {isStudent && (
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                Lịch sử bài thi
               </button>
             )}
           </div>
         </div>
 
-        <div className="p-6 space-y-5">
-          <div className="border-b border-slate-100 pb-4">
-            {myClass ? (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600">
-                <span>
-                  Môn học:{' '}
-                  <strong className="text-slate-900">
-                    {SUBJECT_INFO[myClass.subject].shortTitle}
-                  </strong>
-                </span>
-                <span aria-hidden="true" className="text-slate-300">·</span>
-                <span>
-                  Giáo viên: <strong className="text-slate-900">{myClass.teacherName}</strong>
-                </span>
-                {myClass.schedule && (
-                  <>
-                    <span aria-hidden="true" className="text-slate-300">·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                      {myClass.schedule}
+        {/* Role-Specific 4-KPI Strip */}
+        {isSuperadmin ? (
+          <div
+            aria-label="Chỉ số điều hành hệ thống Superadmin"
+            className="border-t border-slate-100 bg-slate-50/60 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
+          >
+            <div className="p-4 sm:px-6">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Giáo viên hệ thống</span>
+                <GraduationCap className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {activeTeachersCount}
+                <span className="text-sm font-semibold text-slate-400">/{teachers.length}</span>
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Tài khoản giáo viên đang mở</p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Lớp học & Duyệt lớp</span>
+                <Layers className="h-4 w-4 text-blue-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {activeClassesCount}
+                <span className="text-sm font-semibold text-slate-400">/{classes.length}</span>
+              </p>
+              <p className={`mt-1 text-xs font-semibold ${pendingClassesCount > 0 ? 'text-amber-700' : 'text-slate-500'}`}>
+                {pendingClassesCount > 0
+                  ? `${pendingClassesCount} lớp đang chờ phê duyệt`
+                  : 'Không có lớp chờ duyệt'}
+              </p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-t border-slate-200/70 lg:border-t-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Tổng thí sinh ghi danh</span>
+                <Users className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {studentAccounts.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Tài khoản học sinh toàn học viện</p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Đề xuất cấp quyền từ GV</span>
+                <MessageSquare className="h-4 w-4 text-rose-500" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {pendingPermissionReqs}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Yêu cầu đang chờ xử lý</p>
+            </div>
+          </div>
+        ) : isTeacher ? (
+          <div
+            aria-label="Chỉ số chuyên môn Giáo viên"
+            className="border-t border-slate-100 bg-slate-50/60 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
+          >
+            <div className="p-4 sm:px-6">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Lớp đang phụ trách</span>
+                <Users className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {activeClassesCount}
+                <span className="text-sm font-semibold text-slate-400">/{classes.length}</span>
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {pendingClassesCount > 0
+                  ? `${pendingClassesCount} lớp chờ Superadmin duyệt`
+                  : 'Tất cả lớp đã được duyệt'}
+              </p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Học sinh đang giảng dạy</span>
+                <GraduationCap className="h-4 w-4 text-blue-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {studentAccounts.length}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Thí sinh thuộc lớp phụ trách</p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-t border-slate-200/70 lg:border-t-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Môn được phân công</span>
+                <Code2 className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {allowedSubjects.length}
+                <span className="text-xs font-sans font-semibold text-slate-500"> môn</span>
+              </p>
+              <p className="mt-1 text-xs text-slate-500 truncate">
+                {allowedSubjects.map((s) => SUBJECT_INFO[s].label).join(', ')}
+              </p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Quyền nghiệp vụ</span>
+                <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 text-sm font-bold text-slate-900">
+                {(myTeacherRecord?.canCreateClasses ?? true) ? 'Mở lớp (cần duyệt)' : 'Chỉ xem lớp'}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {(myTeacherRecord?.canManageStudents ?? true)
+                  ? 'Được tạo & xếp lớp học sinh'
+                  : 'Chưa mở quyền tạo HS'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div
+            aria-label="Tổng quan thành tích hồ sơ số"
+            className="border-t border-slate-100 bg-slate-50/55 grid grid-cols-2 lg:grid-cols-4 divide-x-0 sm:divide-x divide-slate-200/70"
+          >
+            <div className="p-4 sm:px-6">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Lượt bài đã hoàn thành</span>
+                <BookOpen className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {attempts.length}{' '}
+                <span className="text-xs font-sans font-semibold text-slate-500">lượt</span>
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Đã thử {uniqueExamsCompleted}/{exams.length} đề chuẩn
+              </p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-l border-slate-200/70 sm:border-l-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Điểm cao nhất</span>
+                <Award className="h-4 w-4 text-amber-500" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {bestAttempt
+                  ? `${bestAttempt.score.finalScore}/${bestAttempt.score.maxScore}`
+                  : '—'}
+              </p>
+              <p className="mt-1 text-xs text-slate-500 truncate">
+                {bestAttempt ? bestAttempt.examTitle : 'Chưa có bài nộp'}
+              </p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-t border-slate-200/70 lg:border-t-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Độ chính xác trung bình</span>
+                <TrendingUp className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {avgAccuracy}%
+              </p>
+              <p className="mt-1 text-xs text-slate-500 truncate">
+                {strongestTopic
+                  ? `Mạnh nhất: ${strongestTopic.label}`
+                  : 'Sẽ cập nhật sau bài đầu tiên'}
+              </p>
+            </div>
+
+            <div className="p-4 sm:px-6 border-t border-l border-slate-200/70 lg:border-t-0 lg:border-l-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Chuỗi ngày duy trì</span>
+                <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
+              </div>
+              <p className="mt-1.5 font-mono text-2xl font-extrabold text-slate-900 tabular-nums">
+                {streak}{' '}
+                <span className="text-xs font-sans font-semibold text-slate-500">ngày</span>
+              </p>
+              <p className="mt-1 text-xs text-slate-500">Rèn luyện đều mỗi ngày</p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Role-Specific Context Section */}
+      {isStudent && (
+        <>
+          <AchievementProfileSection
+            summary={achievementSummary}
+            onGoToExams={onGoToExams}
+            onOpenLeaderboard={onOpenLeaderboard}
+          />
+
+          <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl overflow-hidden">
+            <div className="relative h-32 sm:h-36 w-full bg-slate-900 overflow-hidden">
+              <img
+                src={APP_VISUALS.classroomHub.src}
+                alt={APP_VISUALS.classroomHub.alt}
+                width={1280}
+                height={853}
+                loading="lazy"
+                className="h-full w-full object-cover object-center opacity-55"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-900/70 to-slate-900/30"
+              />
+              <div className="absolute inset-0 p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div className="space-y-1 text-white">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-200">
+                    <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                    Lớp học của tôi
+                  </div>
+                  <h2 id="profile-classroom-heading" className="text-lg sm:text-xl font-extrabold text-white">
+                    {myClass
+                      ? `${myClass.className} (${myClass.classCode})`
+                      : 'Chưa được gán vào lớp học'}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {myClass && myClass.teacherId && onOpenMessaging && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenMessaging({
+                          nonce: Date.now(),
+                          kind: 'student_teacher',
+                          peerId: myClass.teacherId,
+                          peerLabel: myClass.teacherName,
+                          classId: myClass.classCode,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition-colors whitespace-nowrap cursor-pointer shadow-xs"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                      Nhắn Giáo viên
+                    </button>
+                  )}
+                  {myClass && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSubjectAndGo(myClass.subject)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-white/95 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                    >
+                      Vào đề {SUBJECT_INFO[myClass.subject].label}
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-5">
+              <div className="border-b border-slate-100 pb-4">
+                {myClass ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:text-sm text-slate-600">
+                    <span>
+                      Môn học:{' '}
+                      <strong className="text-slate-900">
+                        {SUBJECT_INFO[myClass.subject].shortTitle}
+                      </strong>
                     </span>
-                  </>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span>
+                      Giáo viên: <strong className="text-slate-900">{myClass.teacherName}</strong>
+                    </span>
+                    {myClass.schedule && (
+                      <>
+                        <span aria-hidden="true" className="text-slate-300">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Calendar className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                          {myClass.schedule}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs sm:text-sm text-slate-500">
+                    Giáo viên hoặc Quản trị viên sẽ thêm mã học sinh của bạn vào đúng lớp học để bạn xem danh sách bạn cùng lớp và lịch học tại đây.
+                  </p>
+                )}
+                {myClass?.description && (
+                  <p className="text-xs text-slate-500 pt-1">{myClass.description}</p>
                 )}
               </div>
-            ) : (
-              <p className="text-xs sm:text-sm text-slate-500">
-                Giáo viên hoặc Quản trị viên sẽ thêm mã học sinh của bạn vào đúng lớp học để bạn xem danh sách bạn cùng lớp và lịch học tại đây.
+
+              {myClass &&
+                (myClassmates.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    Chưa có học sinh nào trong lớp {myClass.classCode}.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-xs font-semibold text-slate-500">
+                      Danh sách học sinh trong lớp ({myClassmates.length} bạn)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {myClassmates.map((member) => {
+                        const isSelf =
+                          Boolean(profile.studentCode) &&
+                          member.studentCode === profile.studentCode;
+                        return (
+                          <div
+                            key={member.accountId}
+                            className={`flex items-center gap-3 rounded-xl px-3.5 py-3 text-xs transition-colors ${
+                              isSelf
+                                ? 'bg-blue-50/80 ring-1 ring-blue-200/90'
+                                : 'bg-slate-50/85 hover:bg-slate-100/75'
+                            }`}
+                          >
+                            <StudentAvatar avatarId={member.avatarId} role="student" size="sm" />
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold text-slate-900 truncate">
+                                {member.fullName}
+                                {isSelf && (
+                                  <span className="ml-1.5 font-bold text-blue-700">(Bạn)</span>
+                                )}
+                              </div>
+                              <div className="text-slate-500 truncate mt-0.5">
+                                <span className="font-mono font-medium text-slate-700">
+                                  {member.studentCode}
+                                </span>
+                                {' · '}
+                                {resolveCurrentGrade(member.grade, member.gradeBaseYear, member.joinedAt)}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {member.school}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </section>
+        </>
+      )}
+
+      {isTeacher && (
+        <section aria-labelledby="teacher-overview-heading" className="surface-card rounded-2xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 id="teacher-overview-heading" className="text-lg font-extrabold text-slate-900">
+                Hồ sơ Nghiệp vụ Giáo viên & Lớp học phụ trách
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Quyền giảng dạy do Superadmin cấp phép. Mọi lớp học mới tạo cần Superadmin phê duyệt trước khi mở hoạt động.
               </p>
-            )}
-            {myClass?.description && (
-              <p className="text-xs text-slate-500 pt-1">{myClass.description}</p>
+            </div>
+            {onOpenMessaging && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenMessaging({
+                    nonce: Date.now(),
+                    kind: 'teacher_superadmin',
+                    peerId: 'SUPERADMIN',
+                    peerLabel: 'Superadmin HKICO',
+                    requestCategory: 'subject_access',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              >
+                <MessageSquare className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                Nhắn Superadmin xin cấp quyền
+              </button>
             )}
           </div>
 
-        {myClass &&
-          (myClassmates.length === 0 ? (
-            <p className="text-xs text-slate-500">
-              Chưa có học sinh nào trong lớp {myClass.classCode}.
-            </p>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-xs font-semibold text-slate-500">
-                Danh sách học sinh trong lớp ({myClassmates.length} bạn)
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {myClassmates.map((member) => {
-                  const isSelf =
-                    Boolean(profile.studentCode) &&
-                    member.studentCode === profile.studentCode;
-                  return (
-                    <div
-                      key={member.accountId}
-                      className={`flex items-center gap-3 rounded-xl px-3.5 py-3 text-xs transition-colors ${
-                        isSelf
-                          ? 'bg-blue-50/80 ring-1 ring-blue-200/90'
-                          : 'bg-slate-50/85 hover:bg-slate-100/75'
-                      }`}
-                    >
-                      <StudentAvatar avatarId={member.avatarId} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <div className="font-semibold text-slate-900 truncate">
-                          {member.fullName}
-                          {isSelf && (
-                            <span className="ml-1.5 font-bold text-blue-700">(Bạn)</span>
-                          )}
-                        </div>
-                        <div className="text-slate-500 truncate mt-0.5">
-                          <span className="font-mono font-medium text-slate-700">
-                            {member.studentCode}
-                          </span>
-                          {' · '}
-                          {resolveCurrentGrade(member.grade, member.gradeBaseYear, member.joinedAt)}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {member.school}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200/85 bg-slate-50/70 p-4 space-y-2.5">
+              <p className="text-xs font-bold text-slate-700">Phạm vi môn & quyền hạn được cấp</p>
+              <div className="flex flex-wrap gap-1.5">
+                {allowedSubjects.map((s) => (
+                  <span
+                    key={s}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800"
+                  >
+                    {renderCourseIcon(s)}
+                    {SUBJECT_INFO[s].shortTitle}
+                  </span>
+                ))}
+              </div>
+              <div className="pt-1 space-y-1 text-xs text-slate-600">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                  <span>
+                    Quyền tạo lớp học:{' '}
+                    <strong className="text-slate-900">
+                      {(myTeacherRecord?.canCreateClasses ?? true) ? 'Đã mở (chờ Superadmin duyệt)' : 'Chưa bật'}
+                    </strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                  <span>
+                    Quyền tạo & xếp lớp học sinh:{' '}
+                    <strong className="text-slate-900">
+                      {(myTeacherRecord?.canManageStudents ?? true) ? 'Đã mở' : 'Chưa bật'}
+                    </strong>
+                  </span>
+                </div>
               </div>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* Avatar Picker & Editable Profile Details */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Avatar Selector */}
-        <div className="lg:col-span-6 surface-card rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between">
+            <div className="rounded-xl border border-slate-200/85 bg-slate-50/70 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-slate-700">
+                  Danh sách lớp đang giảng dạy ({classes.length})
+                </p>
+                {onOpenAdminPanel && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdminPanel}
+                    className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    Xem chi tiết
+                  </button>
+                )}
+              </div>
+              {classes.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Bạn chưa tạo lớp học nào. Vào mục Quản lý Lớp & HS để đề xuất mở lớp mới.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                  {classes.map((cls) => (
+                    <div
+                      key={cls.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 truncate">
+                          {cls.className}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500">
+                          {cls.classCode} · {SUBJECT_INFO[cls.subject].label}
+                        </div>
+                      </div>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                          cls.status === 'active'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : cls.status === 'pending_approval'
+                            ? 'bg-amber-50 text-amber-700'
+                            : 'bg-rose-50 text-rose-700'
+                        }`}
+                      >
+                        {cls.status === 'active'
+                          ? 'Đang hoạt động'
+                          : cls.status === 'pending_approval'
+                          ? 'Chờ duyệt'
+                          : 'Từ chối'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {isSuperadmin && (
+        <section aria-labelledby="superadmin-control-heading" className="surface-card rounded-2xl p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
-              <h2 className="text-base font-extrabold text-slate-900">
-                Chọn Avatar cá nhân hóa
+              <h2 id="superadmin-control-heading" className="text-lg font-extrabold text-slate-900">
+                Hồ sơ Điều hành Root Superadmin
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Avatar sẽ hiển thị trên Hồ sơ số, Danh sách lớp học và Bảng xếp hạng.
+                Tài khoản quản trị tối cao điều phối giáo viên, phê duyệt lớp học và giám sát toàn bộ dữ liệu học tập HKICO.
+              </p>
+            </div>
+            {onOpenAdminPanel && (
+              <button
+                type="button"
+                onClick={onOpenAdminPanel}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 transition-colors cursor-pointer shrink-0"
+              >
+                Vào Quản trị Hệ thống
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="rounded-xl border border-slate-200/85 bg-slate-50/80 p-4 space-y-1.5">
+              <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                <GraduationCap className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                Cấp tài khoản Giáo viên
+              </div>
+              <p className="text-slate-600 leading-relaxed">
+                Khởi tạo tài khoản Google cho giáo viên mới, gán môn giảng dạy (`Scratch`, `Blockly`, `Python`) và kiểm soát quyền tạo lớp.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/85 bg-slate-50/80 p-4 space-y-1.5">
+              <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4 text-blue-600" aria-hidden="true" />
+                Phê duyệt Lớp học
+              </div>
+              <p className="text-slate-600 leading-relaxed">
+                Kiểm duyệt các lớp học do giáo viên gửi lên. Hiện có{' '}
+                <strong className="text-slate-900">{pendingClassesCount} lớp</strong> đang chờ duyệt.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/85 bg-slate-50/80 p-4 space-y-1.5">
+              <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                <MessageSquare className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                Kênh Giáo viên & Học sinh
+              </div>
+              <p className="text-slate-600 leading-relaxed">
+                Tiếp nhận yêu cầu mở khóa môn học / cấp quyền từ giáo viên và theo dõi Phòng Giáo viên.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 3D Model Avatar Studio & Editable Role Profile Form */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-6 surface-card rounded-2xl p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-slate-900">
+                Bộ Avatar Mô hình 3D ({isSuperadmin ? 'Superadmin' : isTeacher ? 'Giáo viên' : 'Học sinh'})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Chọn nhân vật mô hình 3D hiển thị trên Thanh menu, Hồ sơ và Trung tâm Tin nhắn.
               </p>
             </div>
             {savedNotice && (
-              <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+              <span
+                aria-live="polite"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0"
+              >
                 <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 Đã lưu
               </span>
@@ -446,7 +965,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {AVATAR_CATALOG.map((item) => {
+            {displayedAvatars.map((item) => {
               const selected = currentAvatar === item.id;
               return (
                 <button
@@ -454,34 +973,55 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="button"
                   aria-pressed={selected}
                   onClick={() => handleSelectAvatar(item.id)}
-                  className={`flex flex-col items-center text-center gap-2 rounded-xl border p-3 transition-all cursor-pointer ${
+                  className={`flex flex-col items-center text-center gap-2 rounded-xl border p-3 transition-colors cursor-pointer ${
                     selected
                       ? 'border-blue-600 bg-blue-50/75 ring-2 ring-blue-600/20'
                       : 'border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300'
                   }`}
                 >
-                  <StudentAvatar avatarId={item.id} size="lg" />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">{item.label}</div>
-                    <div className="text-[11px] text-slate-500">{item.tagline}</div>
+                  <StudentAvatar avatarId={item.id} role={role} size="lg" />
+                  <div className="min-w-0 w-full">
+                    <div className="text-xs font-bold text-slate-900 truncate">{item.label}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{item.tagline}</div>
                   </div>
                 </button>
               );
             })}
           </div>
+
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] text-slate-400">
+              Hiển thị {displayedAvatars.length}/{AVATAR_CATALOG.length} mẫu mô hình 3D
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAllAvatars((v) => !v)}
+              className="text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
+            >
+              {showAllAvatars ? 'Thu gọn theo vai trò' : 'Xem toàn bộ mẫu 3D'}
+            </button>
+          </div>
         </div>
 
-        {/* Profile Form */}
+        {/* Role-Aware Editable Profile Form */}
         <form
           onSubmit={handleSaveDetails}
           className="lg:col-span-6 surface-card rounded-2xl p-6 space-y-4"
         >
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Thông tin học sinh & Phụ huynh theo dõi
+              {isSuperadmin
+                ? 'Thông tin tài khoản Superadmin'
+                : isTeacher
+                ? 'Thông tin hồ sơ Giáo viên'
+                : 'Thông tin học sinh & Phụ huynh theo dõi'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-              Học sinh có thể cập nhật Họ và tên, Số điện thoại và Trường học. Khối lớp tự động tăng theo từng năm học mới và gắn với môn học nên không tự chỉnh sửa.
+              {isSuperadmin
+                ? 'Cập nhật tên hiển thị quản trị, số điện thoại liên hệ và đơn vị chủ quản.'
+                : isTeacher
+                ? 'Cập nhật tên hiển thị giảng viên, số điện thoại liên lạc và đơn vị công tác.'
+                : 'Học sinh có thể cập nhật Họ và tên, Số điện thoại và Trường học. Khối lớp tự động tăng theo từng năm học mới.'}
             </p>
           </div>
 
@@ -497,7 +1037,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 htmlFor="digital-profile-name"
                 className="text-xs font-semibold text-slate-700 block"
               >
-                Họ và tên học sinh
+                {isSuperadmin ? 'Tên quản trị viên' : isTeacher ? 'Họ và tên giáo viên' : 'Họ và tên học sinh'}
               </label>
               <input
                 id="digital-profile-name"
@@ -525,7 +1065,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   type="tel"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Ví dụ: 0912 345 678"
+                  placeholder="Ví dụ: 0912 345 678…"
                   className="w-full h-10 rounded-xl border border-slate-300/90 pl-10 pr-3.5 text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
                 />
               </div>
@@ -536,7 +1076,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 htmlFor="digital-profile-school"
                 className="text-xs font-semibold text-slate-700 block"
               >
-                Trường học
+                {isStudent ? 'Trường học' : 'Đơn vị / Học viện'}
               </label>
               <input
                 id="digital-profile-school"
@@ -552,67 +1092,63 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 htmlFor="digital-profile-code"
                 className="text-xs font-semibold text-slate-700 block"
               >
-                Mã học sinh & Mã lớp (cấp bởi Admin)
+                {isSuperadmin
+                  ? 'Email Google Root'
+                  : isTeacher
+                  ? 'Mã Giáo viên & Email liên kết'
+                  : 'Mã học sinh & Mã lớp'}
               </label>
               <input
                 id="digital-profile-code"
                 type="text"
                 readOnly
                 value={
-                  myClass
-                    ? `${profile.studentCode || 'ADMIN'} · Lớp ${myClass.classCode}`
-                    : profile.studentCode || 'ADMIN'
+                  isSuperadmin
+                    ? accountDoc?.email || BOOTSTRAPPED_ADMIN_EMAIL
+                    : isTeacher
+                    ? `${profile.studentCode || 'GV'} · ${accountDoc?.email || ''}`
+                    : myClass
+                    ? `${profile.studentCode || 'TE'} · Lớp ${myClass.classCode}`
+                    : profile.studentCode || 'TE'
                 }
-                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3.5 font-mono text-sm font-semibold text-slate-600"
+                className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3.5 font-mono text-xs sm:text-sm font-semibold text-slate-600"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="digital-profile-grade"
-                className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"
-              >
-                <span>Khối lớp (Năm học {currentSchoolYearLabel})</span>
-                {!isAdmin && <Lock className="h-3 w-3 text-slate-400" aria-hidden="true" />}
-              </label>
-              {isAdmin ? (
-                <select
-                  id="digital-profile-grade"
-                  value={grade}
-                  onChange={(e) => setGrade(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-slate-300/90 px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            {isStudent && (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="digital-profile-grade"
+                  className="text-xs font-semibold text-slate-700 flex items-center gap-1.5"
                 >
-                  {GRADE_OPTIONS.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                  <option value="Quản trị viên">Quản trị viên</option>
-                </select>
-              ) : (
-                <>
-                  <input
-                    id="digital-profile-grade"
-                    type="text"
-                    readOnly
-                    value={profile.grade}
-                    className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-700 cursor-not-allowed"
-                  />
-                  <p className="text-[11px] text-slate-500">
-                    Tự động lên lớp mỗi năm học mới (tháng 8). Liên hệ giáo viên nếu cần điều chỉnh.
-                  </p>
-                </>
-              )}
-            </div>
+                  <span>Khối lớp (Năm học {currentSchoolYearLabel})</span>
+                  <Lock className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                </label>
+                <input
+                  id="digital-profile-grade"
+                  type="text"
+                  readOnly
+                  value={profile.grade}
+                  className="w-full h-10 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-700 cursor-not-allowed"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Tự động lên lớp mỗi năm học mới (tháng 8). Liên hệ giáo viên nếu cần điều chỉnh.
+                </p>
+              </div>
+            )}
 
-            <div className="space-y-1.5">
+            <div className={`space-y-1.5 ${!isStudent ? 'sm:col-span-2' : ''}`}>
               <label
                 htmlFor="digital-profile-target"
                 className="text-xs font-semibold text-slate-700 block"
               >
-                Mục tiêu giải thưởng HKICO
+                {isSuperadmin
+                  ? 'Phương châm điều hành học viện'
+                  : isTeacher
+                  ? 'Mục tiêu & Ghi chú giảng dạy'
+                  : 'Mục tiêu giải thưởng HKICO'}
               </label>
               <input
                 id="digital-profile-target"
@@ -640,14 +1176,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <section aria-labelledby="course-roadmap-heading" className="space-y-4">
         <div>
           <h2 id="course-roadmap-heading" className="text-xl font-extrabold text-slate-900">
-            {allowedSubjects.length === 1
+            {isSuperadmin
+              ? 'Toàn cảnh 3 bộ đề chuẩn HKICO trên hệ thống'
+              : isTeacher
+              ? 'Bộ đề 3 phân hệ HKICO phục vụ giảng dạy'
+              : allowedSubjects.length === 1
               ? `Khóa học HKICO được cấp quyền (${SUBJECT_INFO[allowedSubjects[0]].label})`
               : 'Tiến độ 3 nhóm môn học lập trình HKICO'}
           </h2>
           <p className="text-sm text-slate-600 mt-0.5">
-            {allowedSubjects.length === 1
+            {isStudent && allowedSubjects.length === 1
               ? 'Tài khoản học sinh chỉ mở đúng khóa học đã được giáo viên gán. Các khóa khác sẽ được mở khi đăng ký lớp tương ứng.'
-              : 'Theo dõi số đề đã thử và lượt làm bài trên cả 3 môn Scratch (Lớp 2–4), Blockly (Lớp 5–7) và Python (Lớp 8–12).'}
+              : 'Theo dõi ngân hàng đề chuẩn Scratch (Lớp 2–4), Blockly (Lớp 5–7) và Python (Lớp 8–12).'}
           </p>
         </div>
 
@@ -671,12 +1211,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   className="rounded-2xl border border-slate-200/80 bg-slate-100/60 overflow-hidden flex flex-col justify-between"
                 >
                   <div>
-                    <div className="relative h-32 w-full bg-slate-200 overflow-hidden">
+                    <div className={`relative h-32 w-full flex items-center justify-center p-5 overflow-hidden ${APP_VISUALS.courses[subj].logoBgClass}`}>
                       <img
                         src={APP_VISUALS.courses[subj].src}
                         alt={APP_VISUALS.courses[subj].alt}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover grayscale opacity-60"
+                        width={160}
+                        height={88}
+                        loading="lazy"
+                        className="h-18 w-auto max-w-full object-contain grayscale opacity-55"
                       />
                       <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
                         <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-white">
@@ -698,7 +1240,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       <div>
                         <h3 className="text-lg font-bold text-slate-700">{info.title}</h3>
                         <p className="text-sm text-slate-500 mt-1 leading-relaxed">
-                          Khóa học này chưa được gán cho tài khoản của bạn. Vui lòng liên hệ giáo viên nếu cần mở thêm khóa học.
+                          {isTeacher
+                            ? 'Môn học này chưa được Superadmin phân quyền. Bạn có thể nhắn Superadmin xin mở thêm.'
+                            : 'Khóa học này chưa được gán cho tài khoản của bạn. Vui lòng liên hệ giáo viên nếu cần mở thêm.'}
                         </p>
                       </div>
                     </div>
@@ -727,12 +1271,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 }`}
               >
                 <div>
-                  <div className="relative h-32 w-full bg-slate-100 overflow-hidden border-b border-slate-100">
+                  <div className={`relative h-32 w-full flex items-center justify-center p-5 overflow-hidden border-b border-slate-100 ${APP_VISUALS.courses[subj].logoBgClass}`}>
                     <img
                       src={APP_VISUALS.courses[subj].src}
                       alt={APP_VISUALS.courses[subj].alt}
-                      referrerPolicy="no-referrer"
-                      className="h-full w-full object-cover"
+                      width={160}
+                      height={88}
+                      loading="lazy"
+                      className="h-20 w-auto max-w-full object-contain"
                     />
                   </div>
 
@@ -783,7 +1329,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         : 'border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
                     }`}
                   >
-                    Vào luyện {info.label}
+                    Vào luyện / xem đề {info.label}
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
@@ -793,7 +1339,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </section>
 
-      {/* Admin Contact Card (No email copy button) */}
+      {/* Contact / Escalation Footer Card */}
       <section className="surface-card rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-blue-700 shrink-0">
@@ -801,10 +1347,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
           <div>
             <h2 className="text-base font-extrabold text-slate-900">
-              Liên hệ Giáo viên / Quản trị viên hỗ trợ
+              {isSuperadmin
+                ? 'Kênh hỗ trợ & Email quản trị viên'
+                : isTeacher
+                ? 'Liên hệ Superadmin hỗ trợ phân quyền'
+                : 'Liên hệ Giáo viên / Quản trị viên hỗ trợ'}
             </h2>
             <p className="text-sm text-slate-600 mt-0.5 leading-relaxed">
-              Phụ huynh và học sinh cần hỗ trợ về tài khoản, mật khẩu, xếp lớp hoặc lộ trình ôn thi vui lòng liên hệ qua email:{' '}
+              {isTeacher
+                ? 'Khi cần duyệt lớp học gấp, mở thêm môn giảng dạy hoặc xử lý tài khoản học sinh, liên hệ trực tiếp Root Superadmin:'
+                : 'Cần hỗ trợ tài khoản, mật khẩu, xếp lớp hoặc lộ trình ôn thi vui lòng liên hệ:'}{' '}
               <a
                 href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
                 className="font-semibold text-blue-700 hover:underline"
@@ -816,14 +1368,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onOpenChatbot('chat')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            Nhắn qua Chatbot
-          </button>
+          {onOpenMessaging ? (
+            <button
+              type="button"
+              onClick={() => onOpenMessaging()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              Mở Trung tâm Tin nhắn
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onOpenChatbot('chat')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+              Nhắn qua Chatbot
+            </button>
+          )}
           <a
             href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"

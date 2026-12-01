@@ -312,15 +312,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={APP_VISUALS.courses[subj].src}
-                      alt=""
-                      aria-hidden="true"
-                      referrerPolicy="no-referrer"
-                      className={`h-11 w-16 rounded-lg object-cover shrink-0 border ${
-                        isSelected ? 'border-white/20' : 'border-slate-200/80'
-                      }`}
-                    />
+                    <div
+                      className={`h-11 w-16 rounded-lg flex items-center justify-center p-1.5 shrink-0 border ${
+                        APP_VISUALS.courses[subj].logoBgClass
+                      } ${isSelected ? 'border-white/25' : 'border-slate-200/80'}`}
+                    >
+                      <img
+                        src={APP_VISUALS.courses[subj].src}
+                        alt=""
+                        width={52}
+                        height={32}
+                        aria-hidden="true"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-sm font-bold whitespace-nowrap">
                         <span>{info.label}</span>
@@ -386,7 +391,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center gap-3">
-                  <StudentAvatar avatarId={profile.avatarId} size="md" />
+                  <StudentAvatar avatarId={profile.avatarId} role={profile.role} size="md" />
                   <div className="text-xs text-slate-600 space-y-0.5">
                     <div className="font-semibold text-slate-900">
                       {profile.name} · {profile.grade} · {profile.school}
@@ -446,20 +451,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             {/* Right Course Visual Showcase */}
-            <div className="lg:col-span-5 relative min-h-[200px] lg:min-h-[260px] bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-200/80 overflow-hidden">
+            <div
+              className={`lg:col-span-5 relative min-h-[210px] lg:min-h-[260px] flex items-center justify-center p-8 pb-16 border-t lg:border-t-0 lg:border-l border-slate-200/80 overflow-hidden ${APP_VISUALS.courses[selectedSubject].logoBgClass}`}
+            >
               <img
                 src={APP_VISUALS.courses[selectedSubject].src}
                 alt={APP_VISUALS.courses[selectedSubject].alt}
-                referrerPolicy="no-referrer"
-                className="h-full w-full object-cover"
+                width={200}
+                height={140}
+                className="h-28 sm:h-32 w-auto max-w-full object-contain drop-shadow-sm"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/15 to-transparent"
+                className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950/80 via-slate-950/35 to-transparent"
               />
               <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3 text-white">
                 <div>
-                  <p className="font-mono text-[11px] font-semibold uppercase tracking-wider text-blue-200">
+                  <p className="font-mono text-[11px] font-semibold tracking-wide text-blue-200">
                     {subjectMeta.shortTitle} · {subjectMeta.gradeRange}
                   </p>
                   <p className="text-sm font-bold text-white mt-0.5">
@@ -515,7 +523,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={onOpenReminders}
                 className="mt-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
               >
-                Nhắc giờ {reminderSettings.timeOfDay} →
+                Nhắc giờ {reminderSettings.timeOfDay}
               </button>
             </div>
 
@@ -533,7 +541,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={onOpenHistory}
                 className="mt-1 text-xs font-semibold text-blue-700 hover:underline cursor-pointer"
               >
-                Lịch sử & lỗi sai →
+                Lịch sử & lỗi sai
               </button>
             </div>
           </div>

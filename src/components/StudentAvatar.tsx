@@ -1,233 +1,303 @@
-import React from 'react';
-import { AvatarId } from '../types/exam';
+import React, { useEffect, useState } from 'react';
+import { Award, Cpu, ShieldCheck, UserRound } from 'lucide-react';
+import { AvatarId, UserRole } from '../types/exam';
 import { normalizeAvatarId } from '../utils/accountValidation';
 
 export interface AvatarCatalogItem {
   id: AvatarId;
   label: string;
   tagline: string;
+  modelUrl: string;
+  roles: UserRole[];
   bgClass: string;
   borderClass: string;
   textClass: string;
+  badgeText: string;
 }
 
+const FLUENT_3D = 'https://cdn.jsdelivr.net/gh/microsoft/fluentui-emoji@latest/assets';
+const MEMO_3D = 'https://cdn.jsdelivr.net/gh/alohe/avatars/png';
+
+/** Curated 3D character models and Fluent 3D collectibles sourced from open web CDNs. */
 export const AVATAR_CATALOG: AvatarCatalogItem[] = [
   {
-    id: 'owl',
-    label: 'Cú Thông Thái',
-    tagline: 'Tư duy logic',
-    bgClass: 'bg-blue-50',
+    id: 'student_grad_3d',
+    label: 'Thí sinh 3D',
+    tagline: 'Sẵn sàng chinh phục HKICO',
+    modelUrl: `${FLUENT_3D}/Student/Default/3D/student_3d_default.png`,
+    roles: ['student'],
+    bgClass: 'bg-gradient-to-b from-blue-50 to-indigo-100/80',
     borderClass: 'border-blue-200',
     textClass: 'text-blue-700',
+    badgeText: 'Học sinh',
+  },
+  {
+    id: 'student_boy_3d',
+    label: 'Nam sinh Năng động 3D',
+    tagline: 'Tư duy nhanh nhạy',
+    modelUrl: `${MEMO_3D}/memo_8.png`,
+    roles: ['student'],
+    bgClass: 'bg-gradient-to-b from-amber-50 to-orange-100/70',
+    borderClass: 'border-amber-200',
+    textClass: 'text-amber-700',
+    badgeText: 'Học sinh',
+  },
+  {
+    id: 'student_girl_3d',
+    label: 'Nữ sinh Sáng tạo 3D',
+    tagline: 'Đam mê lập trình',
+    modelUrl: `${MEMO_3D}/memo_2.png`,
+    roles: ['student'],
+    bgClass: 'bg-gradient-to-b from-rose-50 to-pink-100/70',
+    borderClass: 'border-rose-200',
+    textClass: 'text-rose-700',
+    badgeText: 'Học sinh',
+  },
+  {
+    id: 'student_cap_3d',
+    label: 'Coder Cá tính 3D',
+    tagline: 'Giải thuật chuẩn xác',
+    modelUrl: `${MEMO_3D}/memo_4.png`,
+    roles: ['student'],
+    bgClass: 'bg-gradient-to-b from-sky-50 to-blue-100/70',
+    borderClass: 'border-sky-200',
+    textClass: 'text-sky-700',
+    badgeText: 'Học sinh',
+  },
+  {
+    id: 'teacher_mentor_3d',
+    label: 'Giảng viên 3D',
+    tagline: 'Dẫn dắt đội tuyển',
+    modelUrl: `${FLUENT_3D}/Teacher/Default/3D/teacher_3d_default.png`,
+    roles: ['teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-b from-emerald-50 to-teal-100/80',
+    borderClass: 'border-emerald-200',
+    textClass: 'text-emerald-700',
+    badgeText: 'Giáo viên',
+  },
+  {
+    id: 'teacher_tech_3d',
+    label: 'Mentor Công nghệ 3D',
+    tagline: 'Chuyên gia thuật toán',
+    modelUrl: `${FLUENT_3D}/Technologist/Default/3D/technologist_3d_default.png`,
+    roles: ['teacher', 'student'],
+    bgClass: 'bg-gradient-to-b from-violet-50 to-indigo-100/80',
+    borderClass: 'border-violet-200',
+    textClass: 'text-violet-700',
+    badgeText: 'Chuyên gia',
+  },
+  {
+    id: 'teacher_glasses_3d',
+    label: 'Cô giáo Mentor 3D',
+    tagline: 'Đồng hành cùng lớp học',
+    modelUrl: `${MEMO_3D}/memo_7.png`,
+    roles: ['teacher'],
+    bgClass: 'bg-gradient-to-b from-teal-50 to-emerald-100/70',
+    borderClass: 'border-teal-200',
+    textClass: 'text-teal-700',
+    badgeText: 'Giáo viên',
+  },
+  {
+    id: 'admin_director_3d',
+    label: 'Giám đốc Điều hành 3D',
+    tagline: 'Điều phối học viện',
+    modelUrl: `${MEMO_3D}/memo_1.png`,
+    roles: ['superadmin', 'teacher'],
+    bgClass: 'bg-gradient-to-b from-slate-100 to-indigo-100/80',
+    borderClass: 'border-indigo-200',
+    textClass: 'text-indigo-800',
+    badgeText: 'Superadmin',
+  },
+  {
+    id: 'admin_leader_3d',
+    label: 'Quản trị Chiến lược 3D',
+    tagline: 'Kiểm soát chất lượng',
+    modelUrl: `${MEMO_3D}/memo_5.png`,
+    roles: ['superadmin', 'teacher'],
+    bgClass: 'bg-gradient-to-b from-indigo-50 to-blue-100/80',
+    borderClass: 'border-indigo-200',
+    textClass: 'text-indigo-700',
+    badgeText: 'Superadmin',
+  },
+  {
+    id: 'admin_crown_3d',
+    label: 'Vương miện Root 3D',
+    tagline: 'Toàn quyền hệ thống',
+    modelUrl: `${FLUENT_3D}/Crown/3D/crown_3d.png`,
+    roles: ['superadmin'],
+    bgClass: 'bg-gradient-to-b from-amber-50 to-yellow-100/80',
+    borderClass: 'border-amber-300',
+    textClass: 'text-amber-700',
+    badgeText: 'Root Admin',
+  },
+  {
+    id: 'owl',
+    label: 'Cú Thông Thái 3D',
+    tagline: 'Tư duy logic',
+    modelUrl: `${FLUENT_3D}/Owl/3D/owl_3d.png`,
+    roles: ['student', 'teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-b from-blue-50 to-sky-100/70',
+    borderClass: 'border-blue-200',
+    textClass: 'text-blue-700',
+    badgeText: 'Linh vật 3D',
   },
   {
     id: 'rocket',
-    label: 'Tên Lửa Số',
+    label: 'Tên Lửa Số 3D',
     tagline: 'Bứt phá tốc độ',
-    bgClass: 'bg-indigo-50',
+    modelUrl: `${FLUENT_3D}/Rocket/3D/rocket_3d.png`,
+    roles: ['student', 'teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-b from-indigo-50 to-sky-100/70',
     borderClass: 'border-indigo-200',
     textClass: 'text-indigo-700',
+    badgeText: 'Linh vật 3D',
   },
   {
     id: 'robot',
-    label: 'Robot Blockly',
+    label: 'Robot Blockly 3D',
     tagline: 'Lắp ghép chuẩn xác',
-    bgClass: 'bg-emerald-50',
+    modelUrl: `${FLUENT_3D}/Robot/3D/robot_3d.png`,
+    roles: ['student', 'teacher'],
+    bgClass: 'bg-gradient-to-b from-emerald-50 to-cyan-100/70',
     borderClass: 'border-emerald-200',
     textClass: 'text-emerald-700',
+    badgeText: 'Blockly 3D',
   },
   {
     id: 'astronaut',
-    label: 'Phi Hành Gia',
+    label: 'Phi Hành Gia 3D',
     tagline: 'Khám phá thuật toán',
-    bgClass: 'bg-sky-50',
+    modelUrl: `${FLUENT_3D}/Astronaut/Default/3D/astronaut_3d_default.png`,
+    roles: ['student', 'teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-b from-sky-50 to-indigo-100/70',
     borderClass: 'border-sky-200',
     textClass: 'text-sky-700',
+    badgeText: 'Linh vật 3D',
   },
   {
     id: 'fox',
-    label: 'Cáo Nhanh Nhẹn',
+    label: 'Cáo Nhanh Nhẹn 3D',
     tagline: 'Phản xạ nhạy bén',
-    bgClass: 'bg-amber-50',
+    modelUrl: `${FLUENT_3D}/Fox/3D/fox_3d.png`,
+    roles: ['student'],
+    bgClass: 'bg-gradient-to-b from-amber-50 to-orange-100/70',
     borderClass: 'border-amber-200',
     textClass: 'text-amber-700',
+    badgeText: 'Linh vật 3D',
   },
   {
     id: 'cat',
-    label: 'Mèo Scratch',
+    label: 'Mèo Scratch 3D',
     tagline: 'Sáng tạo không giới hạn',
-    bgClass: 'bg-orange-50',
+    modelUrl: `${FLUENT_3D}/Cat%20face/3D/cat_face_3d.png`,
+    roles: ['student'],
+    bgClass: 'bg-gradient-to-b from-orange-50 to-amber-100/70',
     borderClass: 'border-orange-200',
     textClass: 'text-orange-700',
+    badgeText: 'Scratch 3D',
   },
   {
     id: 'python',
-    label: 'Rắn Python',
+    label: 'Rắn Python 3D',
     tagline: 'Chinh phục code',
-    bgClass: 'bg-teal-50',
+    modelUrl: `${FLUENT_3D}/Snake/3D/snake_3d.png`,
+    roles: ['student', 'teacher'],
+    bgClass: 'bg-gradient-to-b from-teal-50 to-emerald-100/70',
     borderClass: 'border-teal-200',
     textClass: 'text-teal-700',
+    badgeText: 'Python 3D',
   },
   {
     id: 'trophy',
-    label: 'Cúp Vô Địch',
+    label: 'Cúp Vô Địch 3D',
     tagline: 'Mục tiêu Huy chương Vàng',
-    bgClass: 'bg-yellow-50',
+    modelUrl: `${FLUENT_3D}/Trophy/3D/trophy_3d.png`,
+    roles: ['student', 'teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-b from-yellow-50 to-amber-100/80',
     borderClass: 'border-yellow-200',
     textClass: 'text-yellow-700',
+    badgeText: 'Thành tích 3D',
   },
 ];
 
-const SIZE_CLASSES: Record<'xs' | 'sm' | 'md' | 'lg' | 'xl', { box: string; icon: string }> = {
-  xs: { box: 'h-6 w-6 rounded-md', icon: 'h-4 w-4' },
-  sm: { box: 'h-8 w-8 rounded-lg', icon: 'h-5 w-5' },
-  md: { box: 'h-10 w-10 rounded-xl', icon: 'h-6 w-6' },
-  lg: { box: 'h-14 w-14 rounded-2xl', icon: 'h-8 w-8' },
-  xl: { box: 'h-20 w-20 rounded-2xl', icon: 'h-12 w-12' },
-};
-
-function renderAvatarSvg(id: AvatarId, className: string) {
-  switch (id) {
-    case 'owl':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M8 10L11 7L16 9L21 7L24 10V19C24 23.4183 20.4183 27 16 27C11.5817 27 8 23.4183 8 19V10Z"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <circle cx="12.5" cy="14.5" r="2.5" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="19.5" cy="14.5" r="2.5" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="12.5" cy="14.5" r="0.8" fill="currentColor" />
-          <circle cx="19.5" cy="14.5" r="0.8" fill="currentColor" />
-          <path d="M14.5 18.5L16 20.5L17.5 18.5Z" fill="currentColor" />
-          <path d="M12 23.5C13.3 22.5 18.7 22.5 20 23.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
-      );
-    case 'rocket':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M16 5C20 8.5 22 13 22 18L19 22H13L10 18C10 13 12 8.5 16 5Z"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <circle cx="16" cy="14" r="2.2" stroke="currentColor" strokeWidth="1.8" />
-          <path d="M10 16.5L7 20L10.5 20.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M22 16.5L25 20L21.5 20.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M14 24.5L16 27.5L18 24.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'robot':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path d="M16 5V9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <circle cx="16" cy="5" r="1.5" fill="currentColor" />
-          <rect x="7" y="9" width="18" height="15" rx="4" stroke="currentColor" strokeWidth="2" />
-          <circle cx="12.5" cy="15.5" r="1.6" fill="currentColor" />
-          <circle cx="19.5" cy="15.5" r="1.6" fill="currentColor" />
-          <path d="M12 20H20" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M5 14V18M27 14V18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'astronaut':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <circle cx="16" cy="14" r="7.5" stroke="currentColor" strokeWidth="2" />
-          <rect x="11" y="11" width="10" height="6" rx="3" stroke="currentColor" strokeWidth="1.8" />
-          <path d="M9.5 26C10.5 22.8 13 21.5 16 21.5C19 21.5 21.5 22.8 22.5 26" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          <path d="M6.5 13V16M25.5 13V16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
-    case 'fox':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M7 8L12.5 12H19.5L25 8L24 18.5L16 25.5L8 18.5L7 8Z"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <circle cx="12.5" cy="16.5" r="1.3" fill="currentColor" />
-          <circle cx="19.5" cy="16.5" r="1.3" fill="currentColor" />
-          <circle cx="16" cy="21" r="1.5" fill="currentColor" />
-        </svg>
-      );
-    case 'cat':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M8 9L12.5 11.5H19.5L24 9V18.5C24 22.6421 20.4183 25.5 16 25.5C11.5817 25.5 8 22.6421 8 18.5V9Z"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <circle cx="12.5" cy="16" r="1.3" fill="currentColor" />
-          <circle cx="19.5" cy="16" r="1.3" fill="currentColor" />
-          <path d="M14.5 19.5L16 20.8L17.5 19.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M5.5 17.5H9M23 17.5H26.5M5.5 20.5H9M23 20.5H26.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-      );
-    case 'python':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M16 6C11.5 6 11 8.5 11 10.5V13H17V14H9.5C7.5 14 6 15.8 6 18.5C6 21.2 7.5 23 9.5 23H12V20.5C12 18.5 13.5 17 15.5 17H20.5C22.2 17 23.5 15.6 23.5 13.8V10.5C23.5 8 21 6 16 6Z"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M16 26C20.5 26 21 23.5 21 21.5V19H15V18H22.5C24.5 18 26 16.2 26 13.5C26 11.2 24.8 9.6 23.2 9.1"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle cx="13.5" cy="9.5" r="1" fill="currentColor" />
-          <circle cx="18.5" cy="22.5" r="1" fill="currentColor" />
-        </svg>
-      );
-    case 'trophy':
-      return (
-        <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-          <path
-            d="M10 7H22V14C22 17.3137 19.3137 20 16 20C12.6863 20 10 17.3137 10 14V7Z"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinejoin="round"
-          />
-          <path d="M10 9H6.5V12C6.5 14 8 15.2 10 15.2" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M22 9H25.5V12C25.5 14 24 15.2 22 15.2" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-          <path d="M16 20V25M11.5 25H20.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      );
-  }
+export function getDefaultAvatarForRole(role?: UserRole): AvatarId {
+  if (role === 'superadmin') return 'admin_director_3d';
+  if (role === 'teacher') return 'teacher_mentor_3d';
+  return 'student_grad_3d';
 }
+
+export function getRecommendedAvatarsForRole(role?: UserRole): AvatarCatalogItem[] {
+  const target: UserRole = role ?? 'student';
+  const primary = AVATAR_CATALOG.filter((a) => a.roles.includes(target));
+  const secondary = AVATAR_CATALOG.filter((a) => !a.roles.includes(target));
+  return [...primary, ...secondary];
+}
+
+const SIZE_CLASSES: Record<
+  'xs' | 'sm' | 'md' | 'lg' | 'xl',
+  { box: string; img: string; px: number }
+> = {
+  xs: { box: 'h-7 w-7 rounded-lg p-0.5', img: 'h-5.5 w-5.5', px: 22 },
+  sm: { box: 'h-9 w-9 rounded-xl p-0.5', img: 'h-7.5 w-7.5', px: 30 },
+  md: { box: 'h-11 w-11 rounded-xl p-1', img: 'h-9 w-9', px: 36 },
+  lg: { box: 'h-16 w-16 rounded-2xl p-1.5', img: 'h-13 w-13', px: 52 },
+  xl: { box: 'h-24 w-24 rounded-3xl p-2', img: 'h-20 w-20', px: 80 },
+};
 
 interface StudentAvatarProps {
   avatarId?: string | null;
+  role?: UserRole;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
 }
 
 export const StudentAvatar: React.FC<StudentAvatarProps> = ({
   avatarId,
+  role,
   size = 'md',
   className = '',
 }) => {
-  const safeId = normalizeAvatarId(avatarId);
-  const item = AVATAR_CATALOG.find((a) => a.id === safeId) ?? AVATAR_CATALOG[0];
+  const [imgFailed, setImgFailed] = useState(false);
+  const resolvedId = avatarId ? normalizeAvatarId(avatarId) : getDefaultAvatarForRole(role);
+  const item = AVATAR_CATALOG.find((a) => a.id === resolvedId) ?? AVATAR_CATALOG[0];
   const dims = SIZE_CLASSES[size];
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [item.modelUrl]);
+
+  const renderFallbackIcon = () => {
+    if (role === 'superadmin') {
+      return <ShieldCheck className={dims.img} aria-hidden="true" />;
+    }
+    if (resolvedId === 'robot' || resolvedId === 'python') {
+      return <Cpu className={dims.img} aria-hidden="true" />;
+    }
+    if (resolvedId === 'trophy' || resolvedId === 'admin_crown_3d') {
+      return <Award className={dims.img} aria-hidden="true" />;
+    }
+    return <UserRound className={dims.img} aria-hidden="true" />;
+  };
 
   return (
     <span
       title={item.label}
-      className={`inline-flex items-center justify-center border shrink-0 ${dims.box} ${item.bgClass} ${item.borderClass} ${item.textClass} ${className}`}
+      className={`inline-flex items-center justify-center border shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] shrink-0 overflow-hidden ${dims.box} ${item.bgClass} ${item.borderClass} ${item.textClass} ${className}`}
     >
-      {renderAvatarSvg(safeId, dims.icon)}
+      {!imgFailed ? (
+        <img
+          src={item.modelUrl}
+          alt={item.label}
+          width={dims.px}
+          height={dims.px}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          className={`${dims.img} object-contain drop-shadow-xs select-none pointer-events-none`}
+        />
+      ) : (
+        renderFallbackIcon()
+      )}
     </span>
   );
 };

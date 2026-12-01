@@ -1152,7 +1152,10 @@ service cloud.firestore {
     }
 
     match /conversations/{conversationId} {
-      allow get: if isValidId(conversationId) && canAccessConversation(existing());
+      allow get: if isValidId(conversationId) && (
+        (resource == null && (isSuperadmin() || isActiveTeacher() || hasAnyValidCodeSession())) ||
+        (resource != null && canAccessConversation(existing()))
+      );
       allow list: if isSuperadmin() || (
         (isActiveTeacher() || hasAnyValidCodeSession()) && (
           (resource.data.type == 'teacher_lounge' && isActiveTeacher()) ||

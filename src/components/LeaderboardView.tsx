@@ -101,7 +101,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             onClick={onOpenProfile}
             className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/95 px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-white transition-colors self-start md:self-auto cursor-pointer shadow-xs shrink-0"
           >
-            <StudentAvatar avatarId={profile.avatarId} size="xs" />
+            <StudentAvatar avatarId={profile.avatarId} role={profile.role} size="xs" />
             <UserCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
             <span>
               {profile.name} · {profile.grade}

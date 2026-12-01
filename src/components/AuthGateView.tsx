@@ -143,7 +143,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <img
                 src={APP_VISUALS.heroArena.src}
                 alt={APP_VISUALS.heroArena.alt}
-                referrerPolicy="no-referrer"
+                width={1024}
+                height={683}
                 className="h-40 sm:h-42 w-full object-cover object-center"
               />
               <div
@@ -195,12 +196,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             {/* Visual 3-Subject Academic Matrix */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
-                <div className="h-18 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-slate-100 ${APP_VISUALS.courses.scratch.logoBgClass}`}>
                   <img
                     src={APP_VISUALS.courses.scratch.src}
                     alt={APP_VISUALS.courses.scratch.alt}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
+                    width={132}
+                    height={50}
+                    className="h-full max-h-12 w-auto object-contain"
                   />
                 </div>
                 <div className="p-3 space-y-0.5">
@@ -213,12 +215,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </div>
 
               <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
-                <div className="h-18 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                <div className={`h-20 w-full flex items-center justify-center p-2.5 border-b border-slate-100 ${APP_VISUALS.courses.blockly.logoBgClass}`}>
                   <img
                     src={APP_VISUALS.courses.blockly.src}
                     alt={APP_VISUALS.courses.blockly.alt}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
+                    width={104}
+                    height={87}
+                    className="h-full max-h-14 w-auto object-contain"
                   />
                 </div>
                 <div className="p-3 space-y-0.5">
@@ -231,12 +234,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </div>
 
               <div className="surface-card rounded-2xl overflow-hidden flex flex-col">
-                <div className="h-18 w-full overflow-hidden bg-slate-100 border-b border-slate-100">
+                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-slate-100 ${APP_VISUALS.courses.python.logoBgClass}`}>
                   <img
                     src={APP_VISUALS.courses.python.src}
                     alt={APP_VISUALS.courses.python.alt}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
+                    width={56}
+                    height={56}
+                    className="h-full max-h-13 w-auto object-contain"
                   />
                 </div>
                 <div className="p-3 space-y-0.5">
