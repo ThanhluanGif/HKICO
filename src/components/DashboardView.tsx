@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
   Bell,
   BookOpen,
@@ -694,7 +693,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={onOpenHistory}
             className="text-sm font-semibold text-blue-700 hover:underline whitespace-nowrap cursor-pointer self-start sm:self-auto"
           >
-            Xem toàn bộ phân tích lỗi sai →
+            Xem toàn bộ phân tích lỗi sai
           </button>
         </div>
 
@@ -707,12 +706,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span
-                    className={`inline-flex items-center gap-1.5 font-semibold ${
-                      rec.priority === 'high' ? 'text-red-700' : 'text-amber-700'
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      rec.priority === 'high'
+                        ? 'border-indigo-200/90 bg-indigo-50 text-indigo-800'
+                        : 'border-amber-200/90 bg-amber-50 text-amber-800'
                     }`}
                   >
-                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    {rec.priority === 'high' ? 'Ưu tiên cao' : 'Cần củng cố'}
+                    <Target className="h-3.5 w-3.5" aria-hidden="true" />
+                    {rec.priority === 'high' ? 'Trọng tâm ôn luyện' : 'Cần củng cố'}
                   </span>
                   <span className="font-mono tabular-nums text-slate-500">
                     {rec.totalAttempted > 0

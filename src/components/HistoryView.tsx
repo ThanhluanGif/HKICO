@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   Bot,
   CheckCircle2,
   Clock,
   Eye,
   Play,
+  RotateCcw,
   Trash2,
 } from 'lucide-react';
 import {
@@ -219,16 +219,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           {topicPerformance.map((tp) => {
             const barColor =
               tp.status === 'weak'
-                ? 'bg-red-600'
+                ? 'bg-orange-500'
                 : tp.status === 'developing'
-                ? 'bg-amber-500'
+                ? 'bg-amber-400'
                 : tp.status === 'strong'
                 ? 'bg-emerald-600'
                 : 'bg-slate-300';
 
             const statusText =
               tp.status === 'weak'
-                ? 'Yếu — Cần ôn gấp'
+                ? 'Cần tập trung ôn'
                 : tp.status === 'developing'
                 ? 'Trung bình'
                 : tp.status === 'strong'
@@ -380,7 +380,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                           {att.score.correctCount}
                         </span>
                         {' / '}
-                        <span className="text-red-700 font-bold">
+                        <span className="text-amber-700 font-semibold">
                           {att.score.wrongCount}
                         </span>
                         {' / '}
@@ -453,9 +453,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                         {SUBJECT_INFO[qSubj].label} · Đề {qDisplayNum} · Câu {question.number} ·{' '}
                         {getTopicLabelForSubject(question.topic, qSubj)}
                       </span>
-                      <span className="inline-flex items-center gap-1 font-bold text-red-700 shrink-0">
-                        <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                        Sai {wrongCount} lần
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
+                          wrongCount >= 2
+                            ? 'border-amber-200 bg-amber-50 text-amber-800'
+                            : 'border-slate-200 bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        Cần xem lại · {wrongCount} lần
                       </span>
                     </div>
                     <p className="text-sm font-semibold text-slate-900 line-clamp-2 leading-relaxed">
