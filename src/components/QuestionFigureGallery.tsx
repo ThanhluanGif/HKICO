@@ -6,17 +6,23 @@ import { QuestionVisualRenderer } from './BlockVisual';
 
 interface QuestionFigureGalleryProps {
   questionId: string;
+  figureUrls?: string[];
+  sourceLabel?: string;
   fallbackVisual?: QuestionVisual;
   compact?: boolean;
 }
 
 export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
   questionId,
+  figureUrls,
+  sourceLabel,
   fallbackVisual,
   compact = false,
 }) => {
   const pdfEntry = getQuestionPdfFigures(questionId);
-  const pdfFigures = pdfEntry?.figures ?? [];
+  const manifestFigures = pdfEntry?.figures ?? [];
+  const pdfFigures =
+    figureUrls && figureUrls.length > 0 ? figureUrls : manifestFigures;
 
   const [viewMode, setViewMode] = useState<'pdf' | 'interactive'>('pdf');
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
@@ -42,6 +48,8 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
     return fallbackVisual ? <QuestionVisualRenderer visual={fallbackVisual} /> : null;
   }
 
+  const labelBase = sourceLabel || 'Hình chuẩn từ tài liệu HKICO';
+
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -49,8 +57,8 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
           <ImageIcon className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
           {viewMode === 'pdf'
             ? validPdfFigures.length > 1
-              ? `Hình đề gốc chuẩn HKICO (${validPdfFigures.length} hình · bấm vào hình để phóng to)`
-              : 'Hình đề gốc chuẩn HKICO (bấm vào hình để phóng to)'
+              ? `${labelBase} (${validPdfFigures.length} hình · bấm vào hình để phóng to)`
+              : `${labelBase} (bấm vào hình để phóng to)`
             : 'Chế độ hiển thị mã / khối tương tác'}
         </span>
 

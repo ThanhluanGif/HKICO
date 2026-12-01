@@ -13,7 +13,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import {
   ChatConversation,
   ChatMediaType,
@@ -27,6 +27,7 @@ import {
 } from '../types/exam';
 import {
   BLUEPRINT_LIMITS,
+  isSuperadminRole,
   normalizeClassCode,
   normalizeSubject,
   sanitizeId,
@@ -47,18 +48,37 @@ import {
 
 export const TEACHERS_LOUNGE_CONVERSATION_ID = 'TEACHERS_LOUNGE';
 
+function normalizeMessagingRole(role: UserRole | 'admin' | string): UserRole {
+  if (isSuperadminRole(role as UserRole | 'admin')) return 'superadmin';
+  if (role === 'teacher') return 'teacher';
+  return 'student';
+}
+
 /** Translates Firestore messaging exceptions into actionable Vietnamese messages. */
-export function formatMessagingError(error: unknown): string {
+export function formatMessagingError(error: unknown, actionLabel?: string): string {
   const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
   const raw = error instanceof Error ? error.message : String(error ?? '');
   const lower = `${code} ${raw}`.toLowerCase();
+  const actionPrefix = actionLabel ? `Không thể ${actionLabel}` : 'Không thể thao tác với kênh Tin nhắn';
+
   if (lower.includes('permission-denied') || lower.includes('insufficient permissions')) {
-    return 'Firestore chưa cấp quyền cho kênh Tin nhắn. Quản trị viên cần Publish file firestore.rules mới nhất lên Firebase Console.';
+    console.error('Messaging permission-denied details:', {
+      action: actionLabel ?? 'messaging',
+      code,
+      message: raw,
+      authUid: auth.currentUser?.uid ?? null,
+      authEmail: auth.currentUser?.email ?? null,
+      isAnonymous: auth.currentUser?.isAnonymous ?? null,
+    });
+    return `${actionPrefix}: tài khoản hiện tại chưa được cấp quyền hoặc dữ liệu đính kèm không đúng chuẩn bảo mật. Vui lòng thử tải lại trang hoặc đăng nhập lại.`;
   }
   if (lower.includes('unavailable') || lower.includes('network')) {
     return 'Không thể kết nối máy chủ tin nhắn. Vui lòng kiểm tra kết nối mạng và thử lại.';
   }
-  return raw ? `Không thể gửi/tải tin nhắn: ${raw}` : 'Không thể thao tác với hệ thống tin nhắn.';
+  if (lower.includes('resource-exhausted') || lower.includes('quota')) {
+    return 'Hệ thống tin nhắn tạm thời quá tải hạn mức trong ngày. Vui lòng thử lại sau.';
+  }
+  return raw ? `${actionPrefix}: ${raw}` : `${actionPrefix}.`;
 }
 
 async function safeGetExistingConversation(
@@ -69,10 +89,15 @@ async function safeGetExistingConversation(
     if (snap.exists()) {
       return mapConversation(snap.id, snap.data() as Record<string, unknown>);
     }
-  } catch {
-    // Proceed to creation if read check on non-existent document is blocked
+    return null;
+  } catch (error) {
+    const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+    const msg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (code.includes('permission-denied') || msg.includes('insufficient permissions')) {
+      throw error;
+    }
+    return null;
   }
-  return null;
 }
 
 export function getClassGroupConversationId(classId: string): string {
@@ -250,7 +275,8 @@ export function subscribeActorConversations(params: {
   teacherClassIds?: string[];
   onData: (conversations: ChatConversation[]) => void;
 }): () => void {
-  const { actorId, role, studentClassId, teacherClassIds, onData } = params;
+  const { actorId, studentClassId, teacherClassIds, onData } = params;
+  const role = normalizeMessagingRole(params.role);
   if (!actorId) {
     onData([]);
     return () => {};
@@ -284,6 +310,7 @@ export function subscribeActorConversations(params: {
         emitSorted();
       },
       (error) => {
+        if (!auth.currentUser) return;
         console.error('subscribeActorConversations(all) error:', error);
       }
     );
@@ -304,6 +331,7 @@ export function subscribeActorConversations(params: {
           emitSorted();
         },
         (error) => {
+          if (!auth.currentUser) return;
           console.error('subscribeActorConversations(participant) error:', error);
         }
       )
@@ -405,8 +433,9 @@ export function subscribeConversationMessages(
       );
     },
     (error) => {
-      console.error('subscribeConversationMessages error:', error);
-      onError?.(formatMessagingError(error));
+      if (!auth.currentUser) return;
+      console.error('subscribeConversationMessages error:', { conversationId: safeId, error });
+      onError?.(formatMessagingError(error, 'tải lịch sử tin nhắn'));
     }
   );
 }
@@ -429,7 +458,19 @@ export async function ensureDirectConversation(params: {
   }
   const convId = getDirectConversationId(params.type, safeActorId, safePeerId);
   const convRef = doc(db, 'conversations', convId);
-  const existing = await safeGetExistingConversation(convRef);
+  let existing: ChatConversation | null = null;
+  try {
+    existing = await safeGetExistingConversation(convRef);
+  } catch (error) {
+    console.error('ensureDirectConversation(getDoc) error:', {
+      convId,
+      type: params.type,
+      actorId: safeActorId,
+      peerId: safePeerId,
+      error,
+    });
+    throw error;
+  }
   if (existing) {
     return existing;
   }
@@ -440,12 +481,23 @@ export async function ensureDirectConversation(params: {
     [safePeerId]: params.peerLabel.slice(0, 120),
   };
 
+  const normalizedClassId = params.classId ? normalizeClassCode(params.classId) : '';
+  const safeClassId = BLUEPRINT_LIMITS.classCodePattern.test(normalizedClassId)
+    ? normalizedClassId
+    : '';
+  const safeSubject: '' | CourseSubject =
+    params.subject === 'scratch' ||
+    params.subject === 'blockly' ||
+    params.subject === 'python'
+      ? params.subject
+      : '';
+
   const payload = {
     id: convId,
     type: params.type,
     title: params.title.trim().slice(0, 160) || 'Cuộc trò chuyện',
-    classId: params.classId ? normalizeClassCode(params.classId) : '',
-    subject: params.subject ?? '',
+    classId: safeClassId,
+    subject: safeSubject,
     participantIds,
     participantLabels,
     lastMessageText: '',
@@ -462,7 +514,20 @@ export async function ensureDirectConversation(params: {
     updatedAt: serverTimestamp(),
   };
 
-  await setDoc(convRef, payload);
+  try {
+    await setDoc(convRef, payload);
+  } catch (error) {
+    console.error('ensureDirectConversation(setDoc) error:', {
+      convId,
+      type: params.type,
+      actorId: safeActorId,
+      peerId: safePeerId,
+      classId: safeClassId,
+      subject: safeSubject,
+      error,
+    });
+    throw error;
+  }
   const nowIso = new Date().toISOString();
   return {
     id: convId,
@@ -493,7 +558,18 @@ export async function ensureClassGroupConversation(params: {
   const safeClassId = normalizeClassCode(params.classGroup.classCode || params.classGroup.id);
   const convId = getClassGroupConversationId(safeClassId);
   const convRef = doc(db, 'conversations', convId);
-  const existing = await safeGetExistingConversation(convRef);
+  let existing: ChatConversation | null = null;
+  try {
+    existing = await safeGetExistingConversation(convRef);
+  } catch (error) {
+    console.error('ensureClassGroupConversation(getDoc) error:', {
+      convId,
+      classId: safeClassId,
+      actorId: safeActorId,
+      error,
+    });
+    throw error;
+  }
   if (existing) {
     return existing;
   }
@@ -529,7 +605,17 @@ export async function ensureClassGroupConversation(params: {
     updatedAt: serverTimestamp(),
   };
 
-  await setDoc(convRef, payload);
+  try {
+    await setDoc(convRef, payload);
+  } catch (error) {
+    console.error('ensureClassGroupConversation(setDoc) error:', {
+      convId,
+      classId: safeClassId,
+      actorId: safeActorId,
+      error,
+    });
+    throw error;
+  }
   const nowIso = new Date().toISOString();
   return {
     id: convId,
@@ -557,7 +643,16 @@ export async function ensureTeachersLoungeConversation(
 ): Promise<ChatConversation> {
   const safeActorId = sanitizeId(actorId);
   const convRef = doc(db, 'conversations', TEACHERS_LOUNGE_CONVERSATION_ID);
-  const existing = await safeGetExistingConversation(convRef);
+  let existing: ChatConversation | null = null;
+  try {
+    existing = await safeGetExistingConversation(convRef);
+  } catch (error) {
+    console.error('ensureTeachersLoungeConversation(getDoc) error:', {
+      actorId: safeActorId,
+      error,
+    });
+    throw error;
+  }
   if (existing) {
     return existing;
   }
@@ -586,7 +681,15 @@ export async function ensureTeachersLoungeConversation(
     updatedAt: serverTimestamp(),
   };
 
-  await setDoc(convRef, payload);
+  try {
+    await setDoc(convRef, payload);
+  } catch (error) {
+    console.error('ensureTeachersLoungeConversation(setDoc) error:', {
+      actorId: safeActorId,
+      error,
+    });
+    throw error;
+  }
   const nowIso = new Date().toISOString();
   return {
     id: TEACHERS_LOUNGE_CONVERSATION_ID,
@@ -666,13 +769,15 @@ export async function sendChatMessage(params: {
     attachmentLabel: cleanAttachmentLabel,
   });
 
+  const safeSenderRole = normalizeMessagingRole(params.senderRole);
+
   try {
     const batch = writeBatch(db);
     batch.set(msgRef, {
       id: msgId,
       conversationId: safeConvId,
       senderId: safeSenderId,
-      senderRole: params.senderRole,
+      senderRole: safeSenderRole,
       senderName: cleanSenderName,
       text: check.text,
       attachmentType: cleanAttachmentType,
@@ -710,8 +815,16 @@ export async function sendChatMessage(params: {
     await batch.commit();
     return { ok: true, messageId: msgId };
   } catch (error) {
-    console.error('sendChatMessage error:', error);
-    return { ok: false, errorVi: formatMessagingError(error) };
+    console.error('sendChatMessage error:', {
+      conversationId: safeConvId,
+      senderId: safeSenderId,
+      senderRole: safeSenderRole,
+      hasMedia,
+      mediaType: cleanMedia.mediaType,
+      mediaLength: cleanMedia.mediaDataUrl.length,
+      error,
+    });
+    return { ok: false, errorVi: formatMessagingError(error, 'gửi tin nhắn') };
   }
 }
 
@@ -779,7 +892,7 @@ export async function recallChatMessageForEveryone(params: {
           'Không thể thu hồi tin nhắn với mọi người (tin nhắn có thể đã quá 24 giờ kể từ lúc gửi hoặc không thuộc quyền gửi của bạn).',
       };
     }
-    return { ok: false, errorVi: formatMessagingError(error) };
+    return { ok: false, errorVi: formatMessagingError(error, 'thu hồi tin nhắn') };
   }
 }
 
@@ -807,7 +920,7 @@ export async function deleteChatMessageForMe(params: {
     return { ok: true };
   } catch (error) {
     console.error('deleteChatMessageForMe error:', error);
-    return { ok: false, errorVi: formatMessagingError(error) };
+    return { ok: false, errorVi: formatMessagingError(error, 'xóa tin nhắn ở phía bạn') };
   }
 }
 

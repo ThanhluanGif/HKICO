@@ -314,9 +314,14 @@ describe('HKICO Trained 528-Question Knowledge Base & Unattempted Lock', () => {
     }
 
     const aistudioDir = path.join(rootDir, 'public', 'assets', 'aistudio');
-    const aistudioPdfs = fs
+    const allowedCurriculumPdfs = new Set(['GI_O__N_CHU_N_BLOCKLY_HKICO__048f446b.pdf']);
+    const legacyAnswerPdfs = fs
       .readdirSync(aistudioDir)
-      .filter((name) => name.toLowerCase().endsWith('.pdf'));
-    assert.deepEqual(aistudioPdfs, [], 'Old answer-containing PDFs must be removed from public/assets/aistudio');
+      .filter((name) => name.toLowerCase().endsWith('.pdf') && !allowedCurriculumPdfs.has(name));
+    assert.deepEqual(
+      legacyAnswerPdfs,
+      [],
+      'Old answer-containing exam PDFs must be removed from public/assets/aistudio'
+    );
   });
 });

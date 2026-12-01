@@ -24,6 +24,11 @@ import {
 import { DashboardView } from './components/DashboardView';
 import { ExamWorkspace } from './components/ExamWorkspace';
 import { HistoryView } from './components/HistoryView';
+import {
+  CustomExamLaunchPayload,
+  KnowledgeSubTab,
+  KnowledgeTrainingView,
+} from './components/KnowledgeTrainingView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { MessagingHub, MessagingLaunchTarget } from './components/MessagingHub';
 import { ProfileView } from './components/ProfileView';
@@ -32,7 +37,15 @@ import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { AppTab, TopNav } from './components/TopNav';
 import { APP_VISUALS } from './utils/visualAssets';
 import { buildCompletedQuestionLookup } from './utils/chatbotKnowledge';
+import { BLOCKLY_CURRICULUM_QUESTIONS } from './data/blocklyCurriculum';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
+import {
+  CustomExamScoringConfig,
+  generateBlocklyReflexExam,
+  inferWeakBlocklyChapters,
+  loadPersistedGeneratedQuestions,
+  persistGeneratedQuestions,
+} from './utils/examMixerAndGenerator';
 import {
   DEFAULT_PROFILE,
   DEFAULT_REMINDER_SETTINGS,
@@ -209,8 +222,27 @@ export default function App() {
     useState<PendingChatbotQuestionSeed | null>(null);
 
   const [view, setView] = useState<AppView>('dashboard');
+  const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>('curriculum');
+  const [generatedQuestionsCache, setGeneratedQuestionsCache] = useState<Question[]>(() =>
+    loadPersistedGeneratedQuestions()
+  );
+  const [customSessionScoring, setCustomSessionScoring] = useState<{
+    startedAt: string;
+    config: CustomExamScoringConfig;
+  } | null>(null);
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
+
+  const combinedQuestionsMap = useMemo(() => {
+    const map = new Map<string, Question>(ALL_QUESTIONS_MAP);
+    for (const q of BLOCKLY_CURRICULUM_QUESTIONS) {
+      map.set(q.id, q);
+    }
+    for (const q of generatedQuestionsCache) {
+      map.set(q.id, q);
+    }
+    return map;
+  }, [generatedQuestionsCache]);
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -358,6 +390,13 @@ export default function App() {
     [adminClasses]
   );
 
+  const messagingRole = useMemo<'superadmin' | 'teacher' | 'student'>(() => {
+    if (!accountDoc) return 'student';
+    if (isSuperadminRole(accountDoc.role)) return 'superadmin';
+    if (accountDoc.role === 'teacher') return 'teacher';
+    return 'student';
+  }, [accountDoc]);
+
   useEffect(() => {
     if (authPhase !== 'ready' || !accountDoc || !actorId) {
       setConversations([]);
@@ -368,12 +407,12 @@ export default function App() {
       : [];
     return subscribeActorConversations({
       actorId,
-      role: accountDoc.role,
+      role: messagingRole,
       studentClassId: accountDoc.classId,
       teacherClassIds,
       onData: setConversations,
     });
-  }, [authPhase, accountDoc, actorId, teacherActiveClassIdsKey]);
+  }, [authPhase, accountDoc, actorId, messagingRole, teacherActiveClassIdsKey]);
 
   const unreadMessagesCount = useMemo(
     () => conversations.filter((c) => isConversationUnread(c, actorId)).length,
@@ -675,7 +714,18 @@ export default function App() {
   const handleSignOut = useCallback(async () => {
     skipNextAuthResolveRef.current = false;
     const current = auth.currentUser;
+    // Unmount all active Firestore realtime listeners before revoking auth
+    setView('dashboard');
+    setAuthPhase('signed_out');
+    setAccountDoc(null);
+    setConversations([]);
+    setAdminClasses([]);
+    setMyClass(null);
+    setMyClassmates([]);
+    setStudentSupportMessages([]);
+    setAdminSupportMessages([]);
     if (current) {
+      await new Promise((resolve) => window.setTimeout(resolve, 60));
       if (current.isAnonymous) {
         try {
           await deleteDoc(doc(db, 'student_sessions', current.uid));
@@ -685,12 +735,6 @@ export default function App() {
       }
       await signOut(auth);
     }
-    setAccountDoc(null);
-    setAdminClasses([]);
-    setMyClass(null);
-    setMyClassmates([]);
-    setAuthPhase('signed_out');
-    setView('dashboard');
   }, []);
 
   const handleSelectSubject = useCallback(
@@ -820,11 +864,13 @@ export default function App() {
 
   const handleStartDrillByIds = useCallback(
     (questionIds: string[], label: string) => {
-      const validIds = questionIds.filter((id) => {
-        const q = ALL_QUESTIONS_MAP.get(id);
-        if (!q) return false;
-        return isSubjectAllowed(getSubjectByExamId(q.examId), allowedSubjects);
-      });
+      const validIds = questionIds
+        .filter((id) => {
+          const q = combinedQuestionsMap.get(id);
+          if (!q) return false;
+          return isSubjectAllowed(getSubjectByExamId(q.examId), allowedSubjects);
+        })
+        .slice(0, 30);
       if (validIds.length === 0) return;
       const nextSession: ActiveExamSession = {
         examId: 'weak_drill',
@@ -839,11 +885,78 @@ export default function App() {
         remainingSeconds: null,
         totalLimitSeconds: null,
       };
+      setCustomSessionScoring(null);
       updateActiveSession(nextSession);
       setView('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [allowedSubjects, updateActiveSession]
+    [allowedSubjects, combinedQuestionsMap, updateActiveSession]
+  );
+
+  const handleStartCustomExam = useCallback(
+    (payload: CustomExamLaunchPayload) => {
+      const cappedQuestions = payload.questions.slice(0, 30);
+      if (cappedQuestions.length === 0) return;
+      if (payload.persistGenerated) {
+        const merged = persistGeneratedQuestions(cappedQuestions);
+        setGeneratedQuestionsCache(merged);
+      }
+      const startedAt = new Date().toISOString();
+      const limitSeconds =
+        payload.mode === 'mock' ? payload.scoringConfig.durationMinutes * 60 : null;
+      const nextSession: ActiveExamSession = {
+        examId: 'weak_drill',
+        examTitle: payload.title.slice(0, 140),
+        mode: payload.mode,
+        questionIds: cappedQuestions.map((q) => q.id),
+        currentIndex: 0,
+        answers: {},
+        checkedInPractice: {},
+        flaggedIds: [],
+        startedAt,
+        remainingSeconds: limitSeconds,
+        totalLimitSeconds: limitSeconds,
+      };
+      setCustomSessionScoring({
+        startedAt,
+        config: payload.scoringConfig,
+      });
+      updateActiveSession(nextSession);
+      setView('exam');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [updateActiveSession]
+  );
+
+  const handleOpenKnowledge = useCallback(
+    (subTab: KnowledgeSubTab = 'curriculum') => {
+      setKnowledgeSubTab(subTab);
+      setView('knowledge');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
+  const handleGenerateSimilarReflex = useCallback(
+    (attempt: ExamAttempt) => {
+      if (!isSubjectAllowed('blockly', allowedSubjects)) return;
+      const focusChapters = inferWeakBlocklyChapters([attempt]);
+      const generated = generateBlocklyReflexExam({
+        blueprintId: 'quick_reflex',
+        difficultyPreset: 'standard',
+        focusChapters: focusChapters.length > 0 ? focusChapters : undefined,
+        seed: Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0),
+        titleOverride: `Phản xạ tương tự (${attempt.examTitle.slice(0, 48)})`,
+      });
+      handleStartCustomExam({
+        title: generated.title,
+        mode: 'practice',
+        questions: generated.questions,
+        scoringConfig: generated.scoringConfig,
+        persistGenerated: true,
+      });
+    },
+    [allowedSubjects, handleStartCustomExam]
   );
 
   const handleStartWeakDrill = useCallback(
@@ -865,34 +978,56 @@ export default function App() {
     }
   }, [activeSession, handleStartExam, effectiveSubject]);
 
-  const getScoringConfigForSession = useCallback((session: ActiveExamSession) => {
-    if (typeof session.examId === 'number') {
-      const exam = getExamById(session.examId);
-      if (exam) {
+  const getScoringConfigForSession = useCallback(
+    (session: ActiveExamSession) => {
+      if (typeof session.examId === 'number') {
+        const exam = getExamById(session.examId);
+        if (exam) {
+          return {
+            correctPoints: exam.correctPoints,
+            wrongPenalty: exam.wrongPenalty,
+            basePoints: exam.basePoints,
+            roundType: exam.roundType,
+            maxScore: exam.maxScore,
+          };
+        }
+      }
+      if (customSessionScoring && customSessionScoring.startedAt === session.startedAt) {
+        const cfg = customSessionScoring.config;
         return {
-          correctPoints: exam.correctPoints,
-          wrongPenalty: exam.wrongPenalty,
-          basePoints: exam.basePoints,
-          roundType: exam.roundType,
-          maxScore: exam.maxScore,
+          correctPoints: cfg.correctPoints,
+          wrongPenalty: cfg.wrongPenalty,
+          basePoints: cfg.basePoints,
+          roundType: cfg.roundType,
+          maxScore: cfg.maxScore,
         };
       }
-    }
-    const qCount = session.questionIds.length;
-    return {
-      correctPoints: 4,
-      wrongPenalty: 1,
-      basePoints: qCount,
-      roundType: 'national_final' as const,
-      maxScore: qCount * 5,
-    };
-  }, []);
+      const qCount = session.questionIds.length;
+      if (qCount === 16 && session.examTitle.includes('Vòng loại')) {
+        return {
+          correctPoints: 2,
+          wrongPenalty: 1,
+          basePoints: 16,
+          roundType: 'preliminary' as const,
+          maxScore: 48,
+        };
+      }
+      return {
+        correctPoints: 4,
+        wrongPenalty: 1,
+        basePoints: qCount,
+        roundType: 'national_final' as const,
+        maxScore: qCount * 5,
+      };
+    },
+    [customSessionScoring]
+  );
 
   const handleSubmitExam = useCallback(
     (finalSession: ActiveExamSession, timedOut: boolean) => {
       if (!accountDoc) return;
       const questions: Question[] = finalSession.questionIds
-        .map((id) => ALL_QUESTIONS_MAP.get(id))
+        .map((id) => combinedQuestionsMap.get(id))
         .filter((q): q is Question => Boolean(q));
 
       const cfg = getScoringConfigForSession(finalSession);
@@ -938,7 +1073,14 @@ export default function App() {
       setView('result');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [getScoringConfigForSession, profile.name, profile.school, profile.avatarId, accountDoc]
+    [
+      getScoringConfigForSession,
+      combinedQuestionsMap,
+      profile.name,
+      profile.school,
+      profile.avatarId,
+      accountDoc,
+    ]
   );
 
   const handleDismissReminder = useCallback(() => {
@@ -959,9 +1101,9 @@ export default function App() {
   const activeQuestions: Question[] = useMemo(() => {
     if (!activeSession) return [];
     return activeSession.questionIds
-      .map((id) => ALL_QUESTIONS_MAP.get(id))
+      .map((id) => combinedQuestionsMap.get(id))
       .filter((q): q is Question => Boolean(q));
-  }, [activeSession]);
+  }, [activeSession, combinedQuestionsMap]);
 
   const activeScoringConfig = useMemo(
     () => (activeSession ? getScoringConfigForSession(activeSession) : null),
@@ -1107,7 +1249,7 @@ export default function App() {
       if (wrongItems.length === 0) return;
 
       const summaryLines = wrongItems.slice(0, 6).map((ans) => {
-        const q = ALL_QUESTIONS_MAP.get(ans.questionId);
+        const q = combinedQuestionsMap.get(ans.questionId);
         const topicLabel = getTopicLabelForSubject(
           ans.topic,
           q ? getSubjectByExamId(q.examId) : effectiveSubject
@@ -1126,7 +1268,7 @@ export default function App() {
       setChatbotTab('chat');
       setChatbotOpen(true);
     },
-    [effectiveSubject]
+    [effectiveSubject, combinedQuestionsMap]
   );
 
   if (
@@ -1168,7 +1310,9 @@ export default function App() {
   }
 
   const topNavTab: AppTab =
-    view === 'history' || view === 'result'
+    view === 'knowledge'
+      ? 'knowledge'
+      : view === 'history' || view === 'result'
       ? 'history'
       : view === 'leaderboard'
       ? 'leaderboard'
@@ -1187,6 +1331,8 @@ export default function App() {
       ? `exam-${activeSession.examId}-${activeSession.startedAt}`
       : view === 'result' && inspectedAttempt
       ? `result-${inspectedAttempt.id}`
+      : view === 'knowledge'
+      ? `knowledge-${knowledgeSubTab}`
       : view === 'history'
       ? 'history'
       : view === 'leaderboard'
@@ -1240,10 +1386,22 @@ export default function App() {
           />
         )}
 
+        {view === 'knowledge' && (
+          <KnowledgeTrainingView
+            selectedSubject={effectiveSubject}
+            allowedSubjects={allowedSubjects}
+            exams={allowedExams}
+            attempts={attempts}
+            onSelectSubject={handleSelectSubject}
+            onStartCustomExam={handleStartCustomExam}
+            initialSubTab={knowledgeSubTab}
+          />
+        )}
+
         {view === 'result' && inspectedAttempt && (
           <ResultAnalysisView
             attempt={inspectedAttempt}
-            questionsMap={ALL_QUESTIONS_MAP}
+            questionsMap={combinedQuestionsMap}
             onBackToDashboard={() => setView('dashboard')}
             onRetryExam={() => {
               if (typeof inspectedAttempt.examId === 'number') {
@@ -1265,6 +1423,11 @@ export default function App() {
             onAskTeacherAboutQuestion={
               accountDoc?.role === 'student' ? handleAskTeacherAboutQuestion : undefined
             }
+            onGenerateSimilarReflex={
+              isSubjectAllowed('blockly', allowedSubjects)
+                ? handleGenerateSimilarReflex
+                : undefined
+            }
           />
         )}
 
@@ -1272,7 +1435,7 @@ export default function App() {
           <HistoryView
             attempts={attempts}
             exams={allowedExams}
-            questionsMap={ALL_QUESTIONS_MAP}
+            questionsMap={combinedQuestionsMap}
             allowedSubjects={allowedSubjects}
             initialSubject={effectiveSubject}
             onInspectAttempt={(att) => {
@@ -1343,7 +1506,7 @@ export default function App() {
           <MessagingHub
             actorId={actorId}
             actorName={profile.name}
-            role={accountDoc.role}
+            role={messagingRole}
             conversations={conversations}
             classes={adminClasses}
             myClass={myClass}
@@ -1405,6 +1568,7 @@ export default function App() {
             onDiscardSession={() => updateActiveSession(null)}
             onStartWeakDrill={handleStartWeakDrill}
             onOpenHistory={() => setView('history')}
+            onOpenKnowledge={handleOpenKnowledge}
             onOpenReminders={() => setView('reminders')}
             onOpenProfile={() => handleSelectTab('profile')}
             onOpenLeaderboard={() => handleSelectTab('leaderboard')}

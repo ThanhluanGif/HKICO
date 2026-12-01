@@ -12,10 +12,12 @@ import {
   GraduationCap,
   Lock,
   Play,
+  Shuffle,
   Target,
   TrendingUp,
   Trophy,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   ActiveExamSession,
@@ -64,6 +66,7 @@ interface DashboardViewProps {
   onDiscardSession: () => void;
   onStartWeakDrill: (rec: SmartRecommendation) => void;
   onOpenHistory: () => void;
+  onOpenKnowledge: (subTab?: 'curriculum' | 'mixer' | 'generator') => void;
   onOpenReminders: () => void;
   onOpenProfile: () => void;
   onOpenLeaderboard: () => void;
@@ -101,6 +104,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onDiscardSession,
   onStartWeakDrill,
   onOpenHistory,
+  onOpenKnowledge,
   onOpenReminders,
   onOpenProfile,
   onOpenLeaderboard,
@@ -756,6 +760,85 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </button>
             </article>
           ))}
+        </div>
+      </section>
+
+      {/* Hardcore Knowledge Studio, HKICO Exam Mixer & Auto Reflex Generator */}
+      <section aria-labelledby="hardcore-studio-heading" className="surface-card rounded-2xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-orange-700">
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+              Mở rộng Ôn luyện Hardcore · {subjectMeta.label}
+            </div>
+            <h2 id="hardcore-studio-heading" className="text-lg sm:text-xl font-extrabold text-slate-900">
+              Ôn luyện Kiến thức, Trộn đề chuẩn HKICO & Tự động sinh đề phản xạ
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600">
+              Học theo 6 chương Giáo án chuẩn với hình cắt trực tiếp từ tài liệu, trộn đề giữ nguyên khung Dễ – Trung bình – Khó hoặc sinh đề mới liên tục để tăng phản xạ giải đề.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenKnowledge(selectedSubject === 'blockly' ? 'curriculum' : 'mixer')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2545] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+          >
+            Mở Trung tâm Ôn luyện
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={() => onOpenKnowledge('curriculum')}
+            className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-4 text-left hover:border-blue-300 hover:bg-blue-50/40 transition-colors space-y-2 cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-blue-700">
+              <span className="inline-flex items-center gap-1.5">
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+                Giáo trình 6 Chương Blockly
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">36 câu PDF</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Ôn bài bản từ Biến, Logic, Vòng lặp, Hàm, Chuỗi, Danh sách đến Maze & Turtle với hình cắt chuẩn giáo án TEKY.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenKnowledge('mixer')}
+            className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-4 text-left hover:border-blue-300 hover:bg-blue-50/40 transition-colors space-y-2 cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-orange-700">
+              <span className="inline-flex items-center gap-1.5">
+                <Shuffle className="h-4 w-4" aria-hidden="true" />
+                Trộn đề chuẩn HKICO
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">16 / 20 câu</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Trộn câu hỏi từ nhiều đề thi thật và kho giáo án nhưng vẫn khóa chặt tỷ lệ Dễ – Trung bình – Khó chuẩn kỳ thi.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenKnowledge('generator')}
+            className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-4 text-left hover:border-blue-300 hover:bg-blue-50/40 transition-colors space-y-2 cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-emerald-700">
+              <span className="inline-flex items-center gap-1.5">
+                <Zap className="h-4 w-4" aria-hidden="true" />
+                Tự động sinh đề phản xạ
+              </span>
+              <span className="font-mono text-[11px] text-slate-500">18 dạng toán</span>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Tự sinh bộ câu hỏi Blockly mới với số liệu, chuỗi, danh sách & góc vẽ biến thiên bám sát điểm yếu của em.
+            </p>
+          </button>
         </div>
       </section>
 

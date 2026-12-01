@@ -1373,6 +1373,13 @@ export async function adminSaveClassGroup(
   try {
     existingSnap = await getDoc(classRef);
   } catch (error) {
+    const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+    if (options?.isTeacherActor && !options?.isEdit && code.includes('permission-denied')) {
+      return {
+        ok: false,
+        errorVi: `Mã lớp "${clean.classCode}" đã được giáo viên khác sử dụng. Vui lòng chọn mã lớp khác.`,
+      };
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 
@@ -2745,6 +2752,10 @@ export function subscribeStudentSupportMessages(
   profileId: string,
   onData: (messages: SupportMessage[]) => void
 ): () => void {
+  if (!profileId) {
+    onData([]);
+    return () => {};
+  }
   const path = 'support_messages';
   const q = query(collection(db, path), where('profileId', '==', profileId));
   return onSnapshot(
@@ -2756,6 +2767,7 @@ export function subscribeStudentSupportMessages(
       onData(items);
     },
     (error) => {
+      if (!auth.currentUser) return;
       handleFirestoreError(error, OperationType.LIST, path);
     }
   );

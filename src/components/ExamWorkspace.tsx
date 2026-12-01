@@ -8,7 +8,9 @@ import {
   Clock,
   Eraser,
   Flag,
+  Maximize2,
   Send,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -56,6 +58,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   onAskChatbotAboutQuestion,
 }) => {
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
+  const [zoomedOptionImg, setZoomedOptionImg] = useState<{
+    letter: OptionLetter;
+    url: string;
+  } | null>(null);
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const onUpdateRef = useRef(onUpdateSession);
@@ -106,7 +112,12 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
       ) {
         return;
       }
-      if (confirmSubmitOpen) return;
+      if (e.key === 'Escape' && zoomedOptionImg) {
+        e.preventDefault();
+        setZoomedOptionImg(null);
+        return;
+      }
+      if (confirmSubmitOpen || zoomedOptionImg) return;
 
       const isChecked = latest.mode !== 'mock' && Boolean(latest.checkedInPractice[q.id]);
       const keyUpper = e.key.toUpperCase();
@@ -144,7 +155,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [questions, total, confirmSubmitOpen]);
+  }, [questions, total, confirmSubmitOpen, zoomedOptionImg]);
 
   if (!currentQuestion) {
     return null;
@@ -156,7 +167,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     (opt) =>
       Boolean(opt.code) ||
       Boolean(opt.blocks && opt.blocks.length > 0) ||
-      Boolean(optionImages[opt.letter]) ||
+      Boolean(opt.imageUrl || optionImages[opt.letter]) ||
       (opt.text ? opt.text.length > 42 || opt.text.includes('\n') : false)
   );
 
@@ -406,6 +417,8 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               </p>
               <QuestionFigureGallery
                 questionId={currentQuestion.id}
+                figureUrls={currentQuestion.figureUrls}
+                sourceLabel={currentQuestion.sourceRef}
                 fallbackVisual={currentQuestion.visual}
               />
             </div>
@@ -431,7 +444,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 {currentQuestion.options.map((opt) => {
                   const isSelected = selectedOption === opt.letter;
                   const isCorrectOpt = opt.letter === currentQuestion.correctAnswer;
-                  const optionPdfImage = optionImages[opt.letter];
+                  const optionPdfImage = opt.imageUrl || optionImages[opt.letter];
 
                   let stateClasses =
                     'border-slate-200 bg-white hover:border-blue-400 hover:bg-blue-50/40 text-slate-900 shadow-[0_2px_0_0_rgba(15,23,42,0.06)] active:translate-y-[1px] active:shadow-none';
@@ -452,75 +465,96 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                   }
 
                   return (
-                    <button
+                    <div
                       key={opt.letter}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected}
-                      disabled={isCheckedInPractice}
-                      onClick={() => handleSelectOption(opt.letter)}
-                      className={`group w-full min-h-[58px] text-left rounded-xl border-2 px-4 py-3.5 transition-all duration-150 flex items-start gap-3.5 cursor-pointer disabled:cursor-default ${stateClasses}`}
+                      className={`group relative w-full min-h-[58px] rounded-xl border-2 transition-all duration-150 flex items-start gap-2 ${stateClasses}`}
                     >
-                      <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-sm font-extrabold border transition-colors ${
-                          isCheckedInPractice && isCorrectOpt
-                            ? 'border-emerald-600 bg-emerald-600 text-white'
-                            : isCheckedInPractice && isSelected && !isCorrectOpt
-                            ? 'border-red-600 bg-red-600 text-white'
-                            : isSelected
-                            ? 'border-blue-700 bg-blue-700 text-white shadow-xs'
-                            : 'border-slate-300 bg-slate-100 text-slate-800 group-hover:border-blue-400 group-hover:bg-blue-600 group-hover:text-white'
-                        }`}
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        disabled={isCheckedInPractice}
+                        onClick={() => handleSelectOption(opt.letter)}
+                        className="flex-1 min-w-0 text-left px-4 py-3.5 flex items-start gap-3.5 cursor-pointer disabled:cursor-default focus:outline-none"
                       >
-                        {opt.letter}
-                      </span>
+                        <span
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-sm font-extrabold border transition-colors ${
+                            isCheckedInPractice && isCorrectOpt
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : isCheckedInPractice && isSelected && !isCorrectOpt
+                              ? 'border-red-600 bg-red-600 text-white'
+                              : isSelected
+                              ? 'border-blue-700 bg-blue-700 text-white shadow-xs'
+                              : 'border-slate-300 bg-slate-100 text-slate-800 group-hover:border-blue-400 group-hover:bg-blue-600 group-hover:text-white'
+                          }`}
+                        >
+                          {opt.letter}
+                        </span>
 
-                      <div className="flex-1 min-w-0 space-y-2 pt-0.5">
-                        {opt.text && (
-                          <span className="block text-sm sm:text-[15px] font-semibold leading-snug whitespace-pre-line">
-                            {opt.text}
+                        <div className="flex-1 min-w-0 space-y-2 pt-0.5">
+                          {opt.text && (
+                            <span className="block text-sm sm:text-[15px] font-semibold leading-snug whitespace-pre-line">
+                              {opt.text}
+                            </span>
+                          )}
+                          {optionPdfImage ? (
+                            <div className="rounded-lg border border-slate-200/90 bg-white p-2 inline-block max-w-full">
+                              <img
+                                src={optionPdfImage}
+                                alt={`Hình đáp án ${opt.letter} chuẩn tài liệu`}
+                                referrerPolicy="no-referrer"
+                                className="max-h-44 w-auto max-w-full object-contain rounded"
+                              />
+                            </div>
+                          ) : (
+                            <>
+                              {opt.code && (
+                                <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
+                                  <code>{opt.code}</code>
+                                </pre>
+                              )}
+                              {opt.blocks && (
+                                <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
+                                  {opt.blocks.map((b, bIdx) => (
+                                    <BlockNodeView key={bIdx} node={b} />
+                                  ))}
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        {isCheckedInPractice && isCorrectOpt && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 shrink-0 pt-1">
+                            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                            Đúng
                           </span>
                         )}
-                        {optionPdfImage ? (
-                          <div className="rounded-lg border border-slate-200/90 bg-white p-2 inline-block max-w-full">
-                            <img
-                              src={optionPdfImage}
-                              alt={`Đáp án ${opt.letter}`}
-                              referrerPolicy="no-referrer"
-                              className="max-h-40 w-auto max-w-full object-contain rounded"
-                            />
-                          </div>
-                        ) : (
-                          <>
-                            {opt.code && (
-                              <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
-                                <code>{opt.code}</code>
-                              </pre>
-                            )}
-                            {opt.blocks && (
-                              <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
-                                {opt.blocks.map((b, bIdx) => (
-                                  <BlockNodeView key={bIdx} node={b} />
-                                ))}
-                              </div>
-                            )}
-                          </>
+                        {isCheckedInPractice && isSelected && !isCorrectOpt && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 shrink-0 pt-1">
+                            <XCircle className="h-4 w-4" aria-hidden="true" />
+                            Sai
+                          </span>
                         )}
-                      </div>
+                      </button>
 
-                      {isCheckedInPractice && isCorrectOpt && (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 shrink-0 pt-1">
-                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                          Đúng
-                        </span>
+                      {optionPdfImage && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setZoomedOptionImg({
+                              letter: opt.letter,
+                              url: optionPdfImage,
+                            })
+                          }
+                          aria-label={`Phóng to hình đáp án ${opt.letter}`}
+                          title="Phóng to hình đáp án"
+                          className="mt-3 mr-3 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white/95 text-slate-600 hover:border-blue-300 hover:text-blue-700 transition-colors cursor-pointer"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
                       )}
-                      {isCheckedInPractice && isSelected && !isCorrectOpt && (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 shrink-0 pt-1">
-                          <XCircle className="h-4 w-4" aria-hidden="true" />
-                          Sai
-                        </span>
-                      )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -798,6 +832,44 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
               >
                 Nộp bài & Chấm điểm
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Option Figure Lightbox Modal */}
+      {zoomedOptionImg && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Phóng to hình đáp án ${zoomedOptionImg.letter}`}
+          onClick={() => setZoomedOptionImg(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4 sm:p-8"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-4xl w-full max-h-[90vh] flex flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-200"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 bg-slate-50">
+              <div className="text-sm font-bold text-slate-900">
+                Hình đáp án {zoomedOptionImg.letter} — Phóng to chuẩn tài liệu
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedOptionImg(null)}
+                aria-label="Đóng phóng to hình đáp án"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto p-6 flex items-center justify-center bg-slate-100/70">
+              <img
+                src={zoomedOptionImg.url}
+                alt={`Hình đáp án ${zoomedOptionImg.letter} phóng to`}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[74vh] w-auto object-contain rounded-xl bg-white border border-slate-200 p-3 shadow-sm"
+              />
             </div>
           </div>
         </div>

@@ -37,6 +37,30 @@ describe('chatMedia validation & question attachment resolution', () => {
     assert.equal(audioRes.sanitized?.mediaType, 'audio');
     assert.equal(audioRes.sanitized?.mediaDurationSec, 15);
 
+    const quotedAudio = validateChatMediaPayload({
+      mediaType: 'audio',
+      mediaDataUrl: 'data:audio/mp4;codecs="mp4a.40.2";base64,GkXfo59ChoEBQveBAULygQ==',
+      mediaMimeType: 'audio/mp4;codecs="mp4a.40.2"',
+      mediaDurationSec: 5,
+    });
+    assert.equal(quotedAudio.valid, true);
+
+    const mp3Audio = validateChatMediaPayload({
+      mediaType: 'audio',
+      mediaDataUrl: 'data:audio/mp3;base64,SUQzAwAAAAAAFlRJVDIAAA==',
+      mediaMimeType: 'audio/mp3',
+      mediaDurationSec: 3,
+    });
+    assert.equal(mp3Audio.valid, true);
+
+    // Accept large compressed JPEG (~300KB) within Firestore cap
+    const largeJpeg = validateChatMediaPayload({
+      mediaType: 'image',
+      mediaDataUrl: `data:image/jpeg;base64,${'A'.repeat(290_000)}`,
+      mediaMimeType: 'image/jpeg',
+    });
+    assert.equal(largeJpeg.valid, true);
+
     // Reject script / SVG data URL disguised as image
     const svgRes = validateChatMediaPayload({
       mediaType: 'image',

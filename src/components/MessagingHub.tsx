@@ -278,7 +278,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
           }
         }
       } catch (err) {
-        if (!cancelled) setActionError(formatMessagingError(err));
+        if (!cancelled) setActionError(formatMessagingError(err, 'mở cuộc trò chuyện'));
       } finally {
         if (!cancelled) onClearLaunchTarget?.();
       }
@@ -679,7 +679,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       setPendingMedia(null);
       setShowQuestionPicker(false);
     } catch (err) {
-      setSendError(formatMessagingError(err));
+      setSendError(formatMessagingError(err, 'gửi tin nhắn'));
     } finally {
       setSending(false);
     }
@@ -710,7 +710,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       });
       openAndSelectConversation(conv);
     } catch (err) {
-      setActionError(formatMessagingError(err));
+      setActionError(formatMessagingError(err, 'mở hội thoại với Giáo viên'));
     }
   };
 
@@ -723,7 +723,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       });
       openAndSelectConversation(conv);
     } catch (err) {
-      setActionError(formatMessagingError(err));
+      setActionError(formatMessagingError(err, `mở nhóm lớp ${cls.classCode}`));
     }
   };
 
@@ -733,7 +733,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       const conv = await ensureTeachersLoungeConversation(actorId);
       openAndSelectConversation(conv);
     } catch (err) {
-      setActionError(formatMessagingError(err));
+      setActionError(formatMessagingError(err, 'mở Phòng chung Giáo viên'));
     }
   };
 
@@ -769,7 +769,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       setShowRequestModal(false);
       openAndSelectConversation(conv);
     } catch (err) {
-      setActionError(formatMessagingError(err));
+      setActionError(formatMessagingError(err, 'gửi yêu cầu cấp quyền'));
     } finally {
       setSending(false);
     }
@@ -789,7 +789,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       setShowDirectoryPicker(null);
       openAndSelectConversation(conv);
     } catch (err) {
-      setActionError(formatMessagingError(err));
+      setActionError(formatMessagingError(err, `mở hội thoại với ${peer.fullName}`));
     }
   };
 
@@ -809,7 +809,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       setShowDirectoryPicker(null);
       openAndSelectConversation(conv);
     } catch (err) {
-      setActionError(formatMessagingError(err));
+      setActionError(formatMessagingError(err, `mở hội thoại với ${student.fullName}`));
     }
   };
 
@@ -1752,7 +1752,9 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                               })
                               .catch((err) => {
                                 setShowDirectoryPicker(null);
-                                setActionError(formatMessagingError(err));
+                                setActionError(
+                                  formatMessagingError(err, `mở hội thoại với ${t.fullName}`)
+                                );
                               });
                           } else {
                             void handleStartTeacherPeerChat(t);

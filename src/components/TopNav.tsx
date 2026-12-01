@@ -3,6 +3,7 @@ import {
   Bell,
   BookOpen,
   Crown,
+  Flame,
   GraduationCap,
   History,
   LogOut,
@@ -19,6 +20,7 @@ import { APP_VISUALS } from '../utils/visualAssets';
 
 export type AppTab =
   | 'dashboard'
+  | 'knowledge'
   | 'history'
   | 'leaderboard'
   | 'messages'
@@ -102,6 +104,13 @@ export const TopNav: React.FC<TopNavProps> = ({
       compactLabel: 'Kho đề',
       icon: BookOpen,
       iconChipClass: 'bg-blue-100 text-blue-700',
+    },
+    {
+      id: 'knowledge',
+      label: 'Ôn luyện kiến thức',
+      compactLabel: 'Ôn kiến thức',
+      icon: Flame,
+      iconChipClass: 'bg-orange-100 text-orange-700',
     },
     {
       id: 'history',

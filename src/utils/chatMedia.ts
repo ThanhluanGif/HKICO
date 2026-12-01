@@ -1,4 +1,10 @@
+import {
+  BLOCKLY_CURRICULUM_EXAM_ID,
+  BLOCKLY_CURRICULUM_MAP,
+  BLOCKLY_CURRICULUM_QUESTIONS,
+} from '../data/blocklyCurriculum';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP } from '../data/exams';
+import { loadPersistedGeneratedQuestions } from './examMixerAndGenerator';
 import {
   ChatMediaType,
   CourseSubject,
@@ -28,7 +34,7 @@ export const ALLOWED_IMAGE_DATA_URL_PREFIX =
   /^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i;
 
 export const ALLOWED_AUDIO_DATA_URL_PREFIX =
-  /^data:audio\/(webm|ogg|mp4|mpeg|wav|aac|x-m4a)(;[a-zA-Z0-9=._-]+)*;base64,[A-Za-z0-9+/=]+$/i;
+  /^data:audio\/(webm|ogg|mp4|mpeg|wav|aac|x-m4a|mp3)(;[a-zA-Z0-9=._"-]+){0,4};base64,[A-Za-z0-9+/=]+$/i;
 
 export interface ChatMediaPayload {
   mediaType: ChatMediaType;
@@ -180,6 +186,23 @@ for (const exam of ALL_EXAMS) {
   }
 }
 
+const VIRTUAL_CURRICULUM_EXAM: ExamPaper = {
+  id: BLOCKLY_CURRICULUM_EXAM_ID,
+  subject: 'blockly',
+  title: 'Giáo án Chuẩn Blockly HKICO (6 Chương)',
+  subtitle: 'Bộ câu hỏi chuẩn hình ảnh từ Giáo án TEKY 84 trang',
+  yearLabel: 'Giáo án TEKY',
+  roundType: 'national_final',
+  questionCount: BLOCKLY_CURRICULUM_QUESTIONS.length,
+  durationMinutes: 60,
+  correctPoints: 4,
+  wrongPenalty: 1,
+  basePoints: BLOCKLY_CURRICULUM_QUESTIONS.length,
+  maxScore: BLOCKLY_CURRICULUM_QUESTIONS.length * 5,
+  pdfStartPage: 1,
+  questions: BLOCKLY_CURRICULUM_QUESTIONS,
+};
+
 export function resolveAttachedQuestionRecord(
   questionId: string
 ): ResolvedAttachedQuestion | null {
@@ -187,15 +210,43 @@ export function resolveAttachedQuestionRecord(
   if (!cleanId) return null;
   const question = ALL_QUESTIONS_MAP.get(cleanId);
   const exam = EXAM_BY_QUESTION_ID.get(cleanId);
-  if (!question || !exam) return null;
-  const subject = exam.subject;
-  return {
-    question,
-    exam,
-    subject,
-    subjectLabel: SUBJECT_INFO[subject].label,
-    shortLabel: `${exam.title} · Câu ${question.number}`,
-  };
+  if (question && exam) {
+    const subject = exam.subject;
+    return {
+      question,
+      exam,
+      subject,
+      subjectLabel: SUBJECT_INFO[subject].label,
+      shortLabel: `${exam.title} · Câu ${question.number}`,
+    };
+  }
+
+  const curriculumQ = BLOCKLY_CURRICULUM_MAP.get(cleanId);
+  if (curriculumQ) {
+    return {
+      question: curriculumQ,
+      exam: VIRTUAL_CURRICULUM_EXAM,
+      subject: 'blockly',
+      subjectLabel: SUBJECT_INFO.blockly.label,
+      shortLabel: `Giáo án Blockly · Câu ${curriculumQ.number}`,
+    };
+  }
+
+  const generatedQ = loadPersistedGeneratedQuestions().find((q) => q.id === cleanId);
+  if (generatedQ) {
+    return {
+      question: generatedQ,
+      exam: {
+        ...VIRTUAL_CURRICULUM_EXAM,
+        title: 'Đề sinh phản xạ Blockly HKICO',
+      },
+      subject: 'blockly',
+      subjectLabel: SUBJECT_INFO.blockly.label,
+      shortLabel: `Đề sinh Blockly · Câu ${generatedQ.number}`,
+    };
+  }
+
+  return null;
 }
 
 /**

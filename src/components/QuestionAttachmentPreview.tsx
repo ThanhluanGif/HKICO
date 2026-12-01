@@ -226,6 +226,8 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
 
               <QuestionFigureGallery
                 questionId={record.question.id}
+                figureUrls={record.question.figureUrls}
+                sourceLabel={record.question.sourceRef}
                 fallbackVisual={record.question.visual}
                 compact
               />
@@ -240,7 +242,7 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                       showSolution &&
                       canReveal &&
                       record.question.correctAnswer === opt.letter;
-                    const optFigureUrl = pdfEntry?.optionImages?.[opt.letter];
+                    const optFigureUrl = opt.imageUrl || pdfEntry?.optionImages?.[opt.letter];
                     return (
                       <div
                         key={opt.letter}

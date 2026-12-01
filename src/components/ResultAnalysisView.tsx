@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Sparkles,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   ExamAttempt,
@@ -46,6 +47,7 @@ interface ResultAnalysisViewProps {
     examTitle: string;
     selectedOption: OptionLetter | null;
   }) => void;
+  onGenerateSimilarReflex?: (attempt: ExamAttempt) => void;
 }
 
 export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
@@ -58,6 +60,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
   onAskChatbotAboutQuestion,
   onAskChatbotAboutExamMistakes,
   onAskTeacherAboutQuestion,
+  onGenerateSimilarReflex,
 }) => {
   const [filter, setFilter] = useState<'wrong_only' | 'skipped_only' | 'all'>(
     attempt.score.wrongCount > 0 ? 'wrong_only' : 'all'
@@ -140,6 +143,16 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               Luyện lại {wrongOrSkippedIds.length} câu chưa đúng
+            </button>
+          )}
+          {onGenerateSimilarReflex && getAttemptSubject(attempt) === 'blockly' && (
+            <button
+              type="button"
+              onClick={() => onGenerateSimilarReflex(attempt)}
+              className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2 text-xs sm:text-sm font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors cursor-pointer"
+            >
+              <Zap className="h-4 w-4" aria-hidden="true" />
+              Sinh đề phản xạ tương tự
             </button>
           )}
           <button
@@ -413,14 +426,19 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
 
                   <QuestionFigureGallery
                     questionId={q.id}
+                    figureUrls={q.figureUrls}
+                    sourceLabel={q.sourceRef}
                     fallbackVisual={q.visual}
                     compact
                   />
 
                   {(() => {
                     const optImgs = getQuestionPdfFigures(q.id)?.optionImages ?? {};
-                    const selectedImg = ans.selectedOption ? optImgs[ans.selectedOption] : undefined;
-                    const correctImg = optImgs[ans.correctOption];
+                    const selectedImg =
+                      selectedObj?.imageUrl ||
+                      (ans.selectedOption ? optImgs[ans.selectedOption] : undefined);
+                    const correctImg =
+                      correctObj?.imageUrl || optImgs[ans.correctOption];
                     return (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
                         <div

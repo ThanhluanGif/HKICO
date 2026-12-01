@@ -242,6 +242,7 @@ export interface ExamOption {
   code?: string;
   codeLanguage?: 'python' | 'javascript' | 'xml';
   blocks?: BlockVisualNode[];
+  imageUrl?: string;
 }
 
 export interface Question {
@@ -252,6 +253,8 @@ export interface Question {
   difficulty: 'basic' | 'intermediate' | 'advanced';
   prompt: string;
   visual?: QuestionVisual;
+  figureUrls?: string[];
+  sourceRef?: string;
   options: ExamOption[];
   correctAnswer: OptionLetter;
   explanationVi: string;

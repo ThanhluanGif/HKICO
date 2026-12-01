@@ -58,93 +58,121 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash()));
     }
 
+    function activeTeacherId() {
+      let emailHash = isVerifiedUser() && request.auth.token.email.lower() != 'nluan5517@gmail.com'
+        ? teacherEmailHash()
+        : '';
+      let invitePath = /databases/$(database)/documents/teacher_invites/$(emailHash != '' ? emailHash : '_none_');
+      let invite = emailHash != '' && exists(invitePath) ? get(invitePath).data : null;
+      let validInvite = invite != null &&
+        invite.status == 'active' &&
+        invite.email.lower() == request.auth.token.email.lower();
+      let tid = validInvite ? invite.teacherId : '_none_';
+      let accPath = /databases/$(database)/documents/teacher_accounts/$(tid);
+      let acc = validInvite && exists(accPath) ? get(accPath).data : null;
+      return acc != null && acc.status == 'active' ? tid : '';
+    }
+
     function isActiveTeacher() {
-      return hasTeacherInviteDoc() &&
-        get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.status == 'active' &&
-        get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.email == request.auth.token.email.lower() &&
-        exists(/databases/$(database)/documents/teacher_accounts/$(get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId)) &&
-        get(/databases/$(database)/documents/teacher_accounts/$(get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId)).data.status == 'active';
+      return activeTeacherId() != '';
     }
 
     function currentTeacherId() {
-      return get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId;
+      return activeTeacherId();
     }
 
     function currentTeacherAccount() {
-      return get(/databases/$(database)/documents/teacher_accounts/$(currentTeacherId())).data;
+      return get(/databases/$(database)/documents/teacher_accounts/$(activeTeacherId())).data;
     }
 
     function teacherAllowedSubjects() {
       return currentTeacherAccount().allowedSubjects;
     }
 
-    function isClassTeacher(classData) {
-      return isActiveTeacher() && (
-        (('teacherId' in classData) && classData.teacherId == currentTeacherId()) ||
-        (('teacherEmail' in classData) && classData.teacherEmail == request.auth.token.email.lower()) ||
+    function isClassTeacherWithId(classData, tid) {
+      return tid != '' && (
+        (('teacherId' in classData) && classData.teacherId == tid) ||
+        (('teacherEmail' in classData) && classData.teacherEmail is string && classData.teacherEmail.lower() == request.auth.token.email.lower()) ||
         (('createdByUid' in classData) && classData.createdByUid == request.auth.uid)
       );
     }
 
+    function isClassTeacher(classData) {
+      return isClassTeacherWithId(classData, activeTeacherId());
+    }
+
+    function activeStudentAccountId() {
+      let sessPath = /databases/$(database)/documents/student_sessions/$(request.auth.uid);
+      let sess = isSignedIn() && exists(sessPath) ? get(sessPath).data : null;
+      let validSess = sess != null &&
+        sess.authUid == request.auth.uid &&
+        sess.status == 'active';
+      let accId = validSess ? sess.accountId : '_none_';
+      let accPath = /databases/$(database)/documents/student_accounts/$(accId);
+      let acc = validSess && exists(accPath) ? get(accPath).data : null;
+      let validAcc = acc != null && acc.status == 'active';
+      let sCode = validAcc ? sess.studentCode : '_none_';
+      let credPath = /databases/$(database)/documents/student_credentials/$(sCode);
+      let cred = validAcc && exists(credPath) ? get(credPath).data : null;
+      return cred != null && cred.credentialVersion == sess.credentialVersion ? accId : '';
+    }
+
     function hasValidCodeSessionForAccount(accountId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.authUid == request.auth.uid &&
-        get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId == accountId &&
-        get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.status == 'active' &&
-        exists(/databases/$(database)/documents/student_accounts/$(accountId)) &&
-        get(/databases/$(database)/documents/student_accounts/$(accountId)).data.status == 'active' &&
-        exists(/databases/$(database)/documents/student_credentials/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.studentCode)) &&
-        get(/databases/$(database)/documents/student_credentials/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.studentCode)).data.credentialVersion ==
-          get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.credentialVersion;
+      return accountId != '' && activeStudentAccountId() == accountId;
     }
 
     function hasAnyValidCodeSession() {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid)) &&
-        hasValidCodeSessionForAccount(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId);
+      return activeStudentAccountId() != '';
+    }
+
+    function isStudentMemberOfClass(classId, accountId) {
+      let accPath = /databases/$(database)/documents/student_accounts/$(accountId);
+      return accountId != '' && (
+        exists(/databases/$(database)/documents/classes/$(classId)/members/$(accountId)) ||
+        (
+          exists(accPath) &&
+          'classId' in get(accPath).data &&
+          get(accPath).data.classId == classId
+        )
+      );
     }
 
     function isMemberOfClass(classId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/student_sessions/$(request.auth.uid)) &&
-        hasValidCodeSessionForAccount(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId) &&
-        (
-          exists(/databases/$(database)/documents/classes/$(classId)/members/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId)) ||
-          (
-            'classId' in get(/databases/$(database)/documents/student_accounts/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId)).data &&
-            get(/databases/$(database)/documents/student_accounts/$(get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId)).data.classId == classId
-          )
-        );
+      let accountId = activeStudentAccountId();
+      return isStudentMemberOfClass(classId, accountId);
     }
 
     function isTeacherOfStudentAccount(accData) {
-      return isActiveTeacher() && (
-        (('teacherId' in accData) && accData.teacherId == currentTeacherId()) ||
+      let tid = activeTeacherId();
+      return tid != '' && (
+        (('teacherId' in accData) && accData.teacherId == tid) ||
         (('createdByUid' in accData) && accData.createdByUid == request.auth.uid) ||
         (
           ('classId' in accData) &&
           accData.classId != '' &&
           exists(/databases/$(database)/documents/classes/$(accData.classId)) &&
-          isClassTeacher(get(/databases/$(database)/documents/classes/$(accData.classId)).data)
+          isClassTeacherWithId(get(/databases/$(database)/documents/classes/$(accData.classId)).data, tid)
         )
       );
     }
 
     function isTeacherOfProfile(profileId) {
-      return isActiveTeacher() && (
+      let tid = activeTeacherId();
+      let userPath = /databases/$(database)/documents/users/$(profileId);
+      let userData = tid != '' && exists(userPath) ? get(userPath).data : null;
+      let stuPath = /databases/$(database)/documents/student_accounts/$(profileId);
+      return tid != '' && (
         (
-          exists(/databases/$(database)/documents/users/$(profileId)) && (
-            (('teacherId' in get(/databases/$(database)/documents/users/$(profileId)).data) &&
-              get(/databases/$(database)/documents/users/$(profileId)).data.teacherId == currentTeacherId()) ||
-            (('classId' in get(/databases/$(database)/documents/users/$(profileId)).data) &&
-              get(/databases/$(database)/documents/users/$(profileId)).data.classId != '' &&
-              exists(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/users/$(profileId)).data.classId)) &&
-              isClassTeacher(get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/users/$(profileId)).data.classId)).data))
+          userData != null && (
+            (('teacherId' in userData) && userData.teacherId == tid) ||
+            (('classId' in userData) &&
+              userData.classId != '' &&
+              exists(/databases/$(database)/documents/classes/$(userData.classId)) &&
+              isClassTeacherWithId(get(/databases/$(database)/documents/classes/$(userData.classId)).data, tid))
           )
         ) || (
-          exists(/databases/$(database)/documents/student_accounts/$(profileId)) &&
-          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(profileId)).data)
+          exists(stuPath) &&
+          isTeacherOfStudentAccount(get(stuPath).data)
         )
       );
     }
@@ -167,12 +195,16 @@ service cloud.firestore {
       );
     }
 
-    function currentActorId() {
+    function resolveActorId() {
       return isSuperadmin()
         ? 'SUPERADMIN'
-        : isActiveTeacher()
-          ? currentTeacherId()
-          : get(/databases/$(database)/documents/student_sessions/$(request.auth.uid)).data.accountId;
+        : isVerifiedUser()
+          ? activeTeacherId()
+          : activeStudentAccountId();
+    }
+
+    function currentActorId() {
+      return resolveActorId();
     }
 
     function currentActorRole() {
@@ -583,6 +615,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMediaDataUrl(data) {
+      return data.mediaDataUrl is string &&
+        data.mediaDataUrl.size() <= 450000 &&
+        (
+          data.mediaDataUrl == '' ||
+          (
+            data.mediaDataUrl.size() >= 24 &&
+            (
+              (
+                ('mediaType' in data) &&
+                data.mediaType == 'image' &&
+                (data.mediaDataUrl.size() >= 96 ? data.mediaDataUrl[0:96] : data.mediaDataUrl)
+                  .lower()
+                  .matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[a-z0-9+/=]{4,}$')
+              ) ||
+              (
+                ('mediaType' in data) &&
+                data.mediaType == 'audio' &&
+                (data.mediaDataUrl.size() >= 96 ? data.mediaDataUrl[0:96] : data.mediaDataUrl)
+                  .lower()
+                  .matches('^data:audio/(webm|ogg|mp4|mpeg|wav|aac|x-m4a|mp3)(;[a-z0-9=._"\\-]+){0,4};base64,[a-z0-9+/=]{4,}$')
+              )
+            )
+          )
+        );
+    }
+
     function isValidChatMessage(data, msgId, convId) {
       return data.keys().hasAll([
           'id', 'conversationId', 'senderId', 'senderRole', 'senderName',
@@ -606,23 +665,7 @@ service cloud.firestore {
         data.attachmentLabel is string && data.attachmentLabel.size() <= 200 &&
         data.attachmentQuestionId is string && data.attachmentQuestionId.size() <= 128 &&
         (!('mediaType' in data) || (data.mediaType is string && data.mediaType in ['', 'image', 'audio'])) &&
-        (!('mediaDataUrl' in data) || (
-          data.mediaDataUrl is string &&
-          data.mediaDataUrl.size() <= 450000 &&
-          (
-            data.mediaDataUrl == '' ||
-            (
-              data.mediaDataUrl.split(';base64,').size() == 2 &&
-              data.mediaDataUrl.split(';base64,')[1].size() >= 4 &&
-              (
-                (('mediaType' in data) && data.mediaType == 'image' &&
-                  data.mediaDataUrl.split(';base64,')[0].matches('^data:image/(jpeg|jpg|png|webp|gif)$')) ||
-                (('mediaType' in data) && data.mediaType == 'audio' &&
-                  data.mediaDataUrl.split(';base64,')[0].matches('^data:audio/(webm|ogg|mp4|mpeg|wav|aac|x-m4a)(;[a-zA-Z0-9=._-]+){0,3}$'))
-              )
-            )
-          )
-        )) &&
+        (!('mediaDataUrl' in data) || isValidMediaDataUrl(data)) &&
         (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 80)) &&
         (!('mediaDurationSec' in data) || (data.mediaDurationSec is number && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 120)) &&
         (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() <= 120)) &&
@@ -642,25 +685,206 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function canAccessConversation(convData) {
-      return isSuperadmin() ||
-        (convData.type == 'teacher_lounge' && isActiveTeacher()) ||
-        (
-          convData.type == 'class_group' &&
-          convData.classId != '' &&
-          exists(/databases/$(database)/documents/classes/$(convData.classId)) &&
+    function canAccessConversationForActor(convData, actorId) {
+      let isTch = isVerifiedUser() && actorId != '' && actorId != 'SUPERADMIN';
+      let isStu = !isVerifiedUser() && actorId != '';
+      let clsId = ('classId' in convData) && convData.classId is string ? convData.classId : '';
+      let clsPath = /databases/$(database)/documents/classes/$(clsId != '' ? clsId : '_none_');
+      return actorId == 'SUPERADMIN' || (
+        actorId != '' && (
+          (('type' in convData) && convData.type == 'teacher_lounge' && isTch) ||
           (
-            isClassTeacher(get(/databases/$(database)/documents/classes/$(convData.classId)).data) ||
+            ('type' in convData) &&
+            convData.type == 'class_group' && (
+              (
+                isTch &&
+                ('participantIds' in convData) &&
+                convData.participantIds is list &&
+                actorId in convData.participantIds
+              ) || (
+                clsId != '' &&
+                exists(clsPath) &&
+                (
+                  (isTch && isClassTeacherWithId(get(clsPath).data, actorId)) ||
+                  (isStu && get(clsPath).data.status == 'active' && isStudentMemberOfClass(clsId, actorId))
+                )
+              )
+            )
+          ) ||
+          (
+            ('type' in convData) &&
+            convData.type in ['student_teacher', 'teacher_superadmin', 'teacher_teacher'] &&
+            ('participantIds' in convData) &&
+            convData.participantIds is list &&
+            actorId in convData.participantIds
+          )
+        )
+      );
+    }
+
+    function canGetConversationDoc(conversationId) {
+      let actorId = resolveActorId();
+      return isValidId(conversationId) && (
+        actorId == 'SUPERADMIN' ||
+        (resource == null && actorId != '') ||
+        (resource != null && canAccessConversationForActor(existing(), actorId))
+      );
+    }
+
+    function canListConversationDocs() {
+      let actorId = resolveActorId();
+      return actorId == 'SUPERADMIN' || (
+        actorId != '' &&
+        actorId in resource.data.participantIds
+      );
+    }
+
+    function canCreateConversationDoc(conversationId) {
+      let actorId = resolveActorId();
+      return isValidId(conversationId) &&
+        isValidConversation(incoming(), conversationId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          actorId == 'SUPERADMIN' ||
+          (
+            actorId != '' &&
+            canAccessConversationForActor(incoming(), actorId) &&
+            incoming().createdByActorId == actorId &&
+            incoming().requestStatus in ['', 'pending']
+          )
+        );
+    }
+
+    function canUpdateConversationDoc(conversationId) {
+      let actorId = resolveActorId();
+      let isTch = isVerifiedUser() && actorId != '' && actorId != 'SUPERADMIN';
+      return isValidId(conversationId) &&
+        isValidConversation(incoming(), conversationId) &&
+        incoming().id == existing().id &&
+        incoming().type == existing().type &&
+        incoming().classId == existing().classId &&
+        incoming().createdByActorId == existing().createdByActorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          actorId == 'SUPERADMIN' ||
+          (
+            actorId != '' &&
+            canAccessConversationForActor(existing(), actorId) &&
+            incoming().participantIds == existing().participantIds &&
             (
-              get(/databases/$(database)/documents/classes/$(convData.classId)).data.status == 'active' &&
-              isMemberOfClass(convData.classId)
+              incoming().requestStatus == existing().requestStatus ||
+              (existing().type == 'teacher_superadmin' && isTch && incoming().requestStatus == 'pending')
             )
           )
-        ) ||
-        (
-          convData.type in ['student_teacher', 'teacher_superadmin', 'teacher_teacher'] &&
-          (isActiveTeacher() || hasAnyValidCodeSession()) &&
-          currentActorId() in convData.participantIds
+        );
+    }
+
+    function canReadConversationMessages(conversationId) {
+      let actorId = resolveActorId();
+      let convPath = /databases/$(database)/documents/conversations/$(conversationId);
+      return isValidId(conversationId) && (
+        actorId == 'SUPERADMIN' || (
+          actorId != '' &&
+          exists(convPath) &&
+          canAccessConversationForActor(get(convPath).data, actorId)
+        )
+      );
+    }
+
+    function canCreateChatMessageDoc(conversationId, messageId) {
+      let actorId = resolveActorId();
+      let actorRole = actorId == 'SUPERADMIN'
+        ? 'superadmin'
+        : isVerifiedUser()
+          ? 'teacher'
+          : 'student';
+      let convPath = /databases/$(database)/documents/conversations/$(conversationId);
+      let conv = actorId != '' && exists(convPath) ? get(convPath).data : null;
+      let clsId = conv != null && ('classId' in conv) && conv.classId is string && conv.classId != '' ? conv.classId : '_none_';
+      let clsPath = /databases/$(database)/documents/classes/$(clsId);
+      return isValidId(conversationId) &&
+        isValidId(messageId) &&
+        conv != null &&
+        canAccessConversationForActor(conv, actorId) &&
+        isValidChatMessage(incoming(), messageId, conversationId) &&
+        incoming().senderId == actorId &&
+        incoming().senderRole == actorRole &&
+        (!('isRecalled' in incoming()) || incoming().isRecalled == false) &&
+        !('recalledAt' in incoming()) &&
+        !('recalledById' in incoming()) &&
+        !('recalledByName' in incoming()) &&
+        (!('deletedForActorIds' in incoming()) || incoming().deletedForActorIds.size() == 0) &&
+        incoming().createdAt == request.time && (
+          conv.type != 'class_group' ||
+          actorRole != 'student' ||
+          !('chatEnabled' in get(clsPath).data) ||
+          get(clsPath).data.chatEnabled == true
+        );
+    }
+
+    function canUpdateChatMessageDoc(conversationId, messageId) {
+      let actorId = resolveActorId();
+      let convPath = /databases/$(database)/documents/conversations/$(conversationId);
+      let conv = actorId != '' && exists(convPath) ? get(convPath).data : null;
+      return isValidId(conversationId) &&
+        isValidId(messageId) &&
+        conv != null &&
+        canAccessConversationForActor(conv, actorId) &&
+        isValidChatMessage(incoming(), messageId, conversationId) &&
+        incoming().id == existing().id &&
+        incoming().conversationId == existing().conversationId &&
+        incoming().senderId == existing().senderId &&
+        incoming().senderRole == existing().senderRole &&
+        incoming().senderName == existing().senderName &&
+        incoming().createdAt == existing().createdAt && (
+          // Path A: Sender recalls their own message for everyone (strictly within 24 hours)
+          (
+            existing().senderId == actorId &&
+            (!('isRecalled' in existing()) || existing().isRecalled == false) &&
+            request.time <= existing().createdAt + duration.value(24, 'h') &&
+            incoming().isRecalled == true &&
+            incoming().recalledAt == request.time &&
+            incoming().recalledById == actorId &&
+            incoming().recalledByName is string &&
+            incoming().recalledByName.size() >= 1 &&
+            incoming().recalledByName.size() <= 120 &&
+            incoming().text == '' &&
+            incoming().attachmentType == '' &&
+            incoming().attachmentLabel == '' &&
+            incoming().attachmentQuestionId == '' &&
+            (!('mediaType' in incoming()) || incoming().mediaType == '') &&
+            (!('mediaDataUrl' in incoming()) || incoming().mediaDataUrl == '') &&
+            (!('mediaMimeType' in incoming()) || incoming().mediaMimeType == '') &&
+            (!('mediaDurationSec' in incoming()) || incoming().mediaDurationSec == 0) &&
+            (!('mediaFileName' in incoming()) || incoming().mediaFileName == '') &&
+            (
+              (!('deletedForActorIds' in existing()) && !('deletedForActorIds' in incoming())) ||
+              (('deletedForActorIds' in existing()) && ('deletedForActorIds' in incoming()) && incoming().deletedForActorIds == existing().deletedForActorIds)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId',
+              'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaDurationSec', 'mediaFileName',
+              'isRecalled', 'recalledAt', 'recalledById', 'recalledByName'
+            ])
+          ) ||
+          // Path B: Any authorized participant deletes a message for themselves only (any time)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['deletedForActorIds']) &&
+            ('deletedForActorIds' in incoming()) &&
+            incoming().deletedForActorIds is list &&
+            incoming().deletedForActorIds.size() <= 200 &&
+            actorId in incoming().deletedForActorIds && (
+              (!('deletedForActorIds' in existing()) && incoming().deletedForActorIds == [actorId]) ||
+              (
+                ('deletedForActorIds' in existing()) &&
+                existing().deletedForActorIds is list &&
+                incoming().deletedForActorIds.hasAll(existing().deletedForActorIds) && (
+                  (actorId in existing().deletedForActorIds && incoming().deletedForActorIds.size() == existing().deletedForActorIds.size()) ||
+                  (!(actorId in existing().deletedForActorIds) && incoming().deletedForActorIds.size() == existing().deletedForActorIds.size() + 1)
+                )
+              )
+            )
+          )
         );
     }
 
@@ -733,8 +957,13 @@ service cloud.firestore {
     match /classes/{classId} {
       allow get: if isValidClassCode(classId) && (
         isSuperadmin() ||
-        isClassTeacher(existing()) ||
-        (existing().status == 'active' && isMemberOfClass(classId))
+        (resource == null && isActiveTeacher()) ||
+        (
+          resource != null && (
+            isClassTeacher(existing()) ||
+            (existing().status == 'active' && isMemberOfClass(classId))
+          )
+        )
       );
       allow list: if isSuperadmin() || (
         isActiveTeacher() && (
@@ -755,7 +984,7 @@ service cloud.firestore {
             currentTeacherAccount().canCreateClasses == true &&
             incoming().status == 'pending_approval' &&
             incoming().teacherId == currentTeacherId() &&
-            incoming().teacherEmail == request.auth.token.email.lower() &&
+            incoming().teacherEmail.lower() == request.auth.token.email.lower() &&
             incoming().subject in teacherAllowedSubjects()
           )
         );
@@ -839,7 +1068,8 @@ service cloud.firestore {
       allow get: if isValidId(accountId) && (
         hasValidCodeSessionForAccount(accountId) ||
         isSuperadmin() ||
-        isTeacherOfStudentAccount(existing())
+        (resource == null && isActiveTeacher()) ||
+        (resource != null && isTeacherOfStudentAccount(existing()))
       );
       allow list: if isSuperadmin() || (
         isActiveTeacher() && (
@@ -940,7 +1170,9 @@ service cloud.firestore {
     match /student_credentials/{code} {
       allow get: if isValidCode(code) && (
         isSuperadmin() ||
+        (resource == null && isActiveTeacher()) ||
         (
+          resource != null &&
           isActiveTeacher() &&
           exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
           isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
@@ -1166,8 +1398,13 @@ service cloud.firestore {
     }
 
     match /support_messages/{messageId} {
-      allow get: if isValidId(messageId) && canAccessProfile(existing().profileId);
-      allow list: if isSuperadmin() || hasValidCodeSessionForAccount(existing().profileId);
+      allow get: if isValidId(messageId) && (
+        isSuperadmin() ||
+        (resource != null && canAccessProfile(existing().profileId))
+      );
+      allow list: if isSuperadmin() ||
+        hasValidCodeSessionForAccount(existing().profileId) ||
+        (isActiveTeacher() && existing().profileId == request.auth.uid);
       allow create: if isValidId(messageId) &&
         isValidSupportMessage(incoming(), messageId) &&
         incoming().status == 'open' &&
@@ -1177,6 +1414,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           isSuperadmin() ||
+          (isActiveTeacher() && incoming().profileId == request.auth.uid && isActiveUser(incoming().profileId)) ||
           (hasValidCodeSessionForAccount(incoming().profileId) && isActiveUser(incoming().profileId))
         );
       allow update: if isValidId(messageId) &&
@@ -1198,145 +1436,17 @@ service cloud.firestore {
     }
 
     match /conversations/{conversationId} {
-      allow get: if isValidId(conversationId) && (
-        isSuperadmin() ||
-        (resource == null && (isActiveTeacher() || hasAnyValidCodeSession())) ||
-        (resource != null && canAccessConversation(existing()))
-      );
-      allow list: if isSuperadmin() || (
-        (isActiveTeacher() || hasAnyValidCodeSession()) &&
-        currentActorId() in resource.data.participantIds
-      );
-
-      allow create: if isValidId(conversationId) &&
-        isValidConversation(incoming(), conversationId) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isSuperadmin() ||
-          (
-            (isActiveTeacher() || hasAnyValidCodeSession()) &&
-            canAccessConversation(incoming()) &&
-            incoming().createdByActorId == currentActorId() &&
-            incoming().requestStatus in ['', 'pending']
-          )
-        );
-
-      allow update: if isValidId(conversationId) &&
-        isValidConversation(incoming(), conversationId) &&
-        incoming().id == existing().id &&
-        incoming().type == existing().type &&
-        incoming().classId == existing().classId &&
-        incoming().createdByActorId == existing().createdByActorId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isSuperadmin() ||
-          (
-            canAccessConversation(existing()) &&
-            incoming().participantIds == existing().participantIds &&
-            (
-              incoming().requestStatus == existing().requestStatus ||
-              (existing().type == 'teacher_superadmin' && isActiveTeacher() && incoming().requestStatus == 'pending')
-            )
-          )
-        );
-
+      allow get: if canGetConversationDoc(conversationId);
+      allow list: if canListConversationDocs();
+      allow create: if canCreateConversationDoc(conversationId);
+      allow update: if canUpdateConversationDoc(conversationId);
       allow delete: if isValidId(conversationId) && isSuperadmin();
 
       match /messages/{messageId} {
-        allow get: if isValidId(conversationId) &&
-          isValidId(messageId) && (
-            isSuperadmin() || (
-              exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-              canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
-            )
-          );
-
-        allow list: if isValidId(conversationId) && (
-          isSuperadmin() || (
-            exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-            canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
-          )
-        );
-
-        allow create: if isValidId(conversationId) &&
-          isValidId(messageId) &&
-          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
-          isValidChatMessage(incoming(), messageId, conversationId) &&
-          incoming().senderId == currentActorId() &&
-          incoming().senderRole == currentActorRole() &&
-          (!('isRecalled' in incoming()) || incoming().isRecalled == false) &&
-          !('recalledAt' in incoming()) &&
-          !('recalledById' in incoming()) &&
-          !('recalledByName' in incoming()) &&
-          (!('deletedForActorIds' in incoming()) || incoming().deletedForActorIds.size() == 0) &&
-          incoming().createdAt == request.time && (
-            get(/databases/$(database)/documents/conversations/$(conversationId)).data.type != 'class_group' ||
-            currentActorRole() != 'student' ||
-            !('chatEnabled' in get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/conversations/$(conversationId)).data.classId)).data) ||
-            get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/conversations/$(conversationId)).data.classId)).data.chatEnabled == true
-          );
-
-        allow update: if isValidId(conversationId) &&
-          isValidId(messageId) &&
-          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
-          isValidChatMessage(incoming(), messageId, conversationId) &&
-          incoming().id == existing().id &&
-          incoming().conversationId == existing().conversationId &&
-          incoming().senderId == existing().senderId &&
-          incoming().senderRole == existing().senderRole &&
-          incoming().senderName == existing().senderName &&
-          incoming().createdAt == existing().createdAt && (
-            // Path A: Sender recalls their own message for everyone (strictly within 24 hours)
-            (
-              existing().senderId == currentActorId() &&
-              (!('isRecalled' in existing()) || existing().isRecalled == false) &&
-              request.time <= existing().createdAt + duration.value(24, 'h') &&
-              incoming().isRecalled == true &&
-              incoming().recalledAt == request.time &&
-              incoming().recalledById == currentActorId() &&
-              incoming().recalledByName is string &&
-              incoming().recalledByName.size() >= 1 &&
-              incoming().recalledByName.size() <= 120 &&
-              incoming().text == '' &&
-              incoming().attachmentType == '' &&
-              incoming().attachmentLabel == '' &&
-              incoming().attachmentQuestionId == '' &&
-              (!('mediaType' in incoming()) || incoming().mediaType == '') &&
-              (!('mediaDataUrl' in incoming()) || incoming().mediaDataUrl == '') &&
-              (!('mediaMimeType' in incoming()) || incoming().mediaMimeType == '') &&
-              (!('mediaDurationSec' in incoming()) || incoming().mediaDurationSec == 0) &&
-              (!('mediaFileName' in incoming()) || incoming().mediaFileName == '') &&
-              (
-                (!('deletedForActorIds' in existing()) && !('deletedForActorIds' in incoming())) ||
-                (('deletedForActorIds' in existing()) && ('deletedForActorIds' in incoming()) && incoming().deletedForActorIds == existing().deletedForActorIds)
-              ) &&
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId',
-                'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaDurationSec', 'mediaFileName',
-                'isRecalled', 'recalledAt', 'recalledById', 'recalledByName'
-              ])
-            ) ||
-            // Path B: Any authorized participant deletes a message for themselves only (any time)
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly(['deletedForActorIds']) &&
-              ('deletedForActorIds' in incoming()) &&
-              incoming().deletedForActorIds is list &&
-              incoming().deletedForActorIds.size() <= 200 &&
-              currentActorId() in incoming().deletedForActorIds && (
-                (!('deletedForActorIds' in existing()) && incoming().deletedForActorIds == [currentActorId()]) ||
-                (
-                  ('deletedForActorIds' in existing()) &&
-                  existing().deletedForActorIds is list &&
-                  incoming().deletedForActorIds.hasAll(existing().deletedForActorIds) && (
-                    (currentActorId() in existing().deletedForActorIds && incoming().deletedForActorIds.size() == existing().deletedForActorIds.size()) ||
-                    (!(currentActorId() in existing().deletedForActorIds) && incoming().deletedForActorIds.size() == existing().deletedForActorIds.size() + 1)
-                  )
-                )
-              )
-            )
-          );
+        allow get: if isValidId(messageId) && canReadConversationMessages(conversationId);
+        allow list: if canReadConversationMessages(conversationId);
+        allow create: if canCreateChatMessageDoc(conversationId, messageId);
+        allow update: if canUpdateChatMessageDoc(conversationId, messageId);
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isSuperadmin();
       }
     }
