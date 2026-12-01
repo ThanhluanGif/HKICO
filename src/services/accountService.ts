@@ -1,4 +1,4 @@
-import { signInAnonymously, User } from 'firebase/auth';
+import { signInAnonymously, signOut, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -25,6 +25,10 @@ import {
   reportFirestoreListenerError,
 } from '../firebase';
 import {
+  DEFAULT_WELCOME_AI_CREDITS,
+  DEFAULT_WELCOME_COINS,
+} from '../utils/monetization';
+import {
   AccountStatus,
   ActiveExamSession,
   AvatarId,
@@ -43,6 +47,7 @@ import {
   UserRole,
 } from '../types/exam';
 import {
+  AVATAR_IDS,
   BLUEPRINT_LIMITS,
   buildFirestoreAttemptFields,
   buildFirestoreSessionFields,
@@ -235,6 +240,26 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
   const rawAllowedSubjects = Array.isArray(data.allowedSubjects)
     ? Array.from(new Set(data.allowedSubjects.map((s) => normalizeSubject(s))))
     : undefined;
+  const rawUnlockedSubjects = Array.isArray(data.unlockedSubjects)
+    ? Array.from(new Set(data.unlockedSubjects.map((s) => normalizeSubject(s)))).slice(0, 3)
+    : [];
+  const rawUnlockedAvatars = Array.isArray(data.unlockedAvatars)
+    ? Array.from(
+        new Set(
+          data.unlockedAvatars
+            .map((a) => String(a ?? '').trim().toLowerCase())
+            .filter((a): a is AvatarId => (AVATAR_IDS as readonly string[]).includes(a))
+        )
+      ).slice(0, 40)
+    : [];
+  const coinBalance =
+    typeof data.coinBalance === 'number' && Number.isFinite(data.coinBalance)
+      ? Math.max(0, Math.min(1_000_000, Math.round(data.coinBalance)))
+      : DEFAULT_WELCOME_COINS;
+  const aiProCredits =
+    typeof data.aiProCredits === 'number' && Number.isFinite(data.aiProCredits)
+      ? Math.max(0, Math.min(10_000, Math.round(data.aiProCredits)))
+      : DEFAULT_WELCOME_AI_CREDITS;
 
   return {
     uid: profileId,
@@ -256,6 +281,10 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
       ? normalizeSubject(data.preferredSubject)
       : getSubjectByGrade(grade),
     ...(rawAllowedSubjects ? { allowedSubjects: rawAllowedSubjects } : {}),
+    unlockedSubjects: rawUnlockedSubjects,
+    unlockedAvatars: rawUnlockedAvatars,
+    coinBalance,
+    aiProCredits,
     avatarId: normalizeAvatarId(
       data.avatarId ?? pickDefaultAvatarId(studentCode || profileId)
     ),
@@ -338,6 +367,10 @@ async function ensureStudentUserProfile(
     classId: acc.classId ?? '',
     classCode: acc.classCode ?? '',
     preferredSubject: acc.preferredSubject ?? getSubjectByGrade(acc.grade),
+    unlockedSubjects: [],
+    unlockedAvatars: [],
+    coinBalance: DEFAULT_WELCOME_COINS,
+    aiProCredits: DEFAULT_WELCOME_AI_CREDITS,
     avatarId: normalizeAvatarId(acc.avatarId ?? pickDefaultAvatarId(acc.studentCode)),
     role: 'student',
     status: 'active',
@@ -476,9 +509,20 @@ export async function resolveAuthenticatedAccount(
       classCode: '',
       preferredSubject: 'blockly',
       allowedSubjects: ['scratch', 'blockly', 'python'],
+      unlockedSubjects: ['scratch', 'blockly', 'python'],
+      unlockedAvatars: [
+        'mecha_fox_3d',
+        'cyber_owl_3d',
+        'astro_panda_3d',
+        'quantum_bot_3d',
+        'dragon_coder_3d',
+        'holo_champion_3d',
+      ],
+      coinBalance: 999999,
+      aiProCredits: 9999,
       canCreateClasses: true,
       canManageStudents: true,
-      avatarId: 'trophy',
+      avatarId: 'admin_crown_3d',
       role: 'superadmin',
       status: 'active',
       reminderSettings: DEFAULT_REMINDER_SETTINGS,
@@ -502,10 +546,22 @@ export async function resolveAuthenticatedAccount(
   let inviteSnap;
   try {
     inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
-  } catch {
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    if (
+      code === 'unavailable' ||
+      code === 'network-request-failed' ||
+      code === 'deadline-exceeded'
+    ) {
+      return {
+        state: 'signed_out',
+        reasonVi:
+          'Không thể kết nối máy chủ xác thực quyền Giáo viên. Vui lòng kiểm tra kết nối mạng và thử lại.',
+      };
+    }
     return {
       state: 'signed_out',
-      reasonVi: `Tài khoản Google "${email}" chưa được Superadmin cấp quyền Giáo viên. Vui lòng liên hệ Superadmin (${'nluan5517@gmail.com'}).`,
+      reasonVi: `Tài khoản Google "${email}" chưa được Superadmin cấp quyền Giáo viên. Nếu bạn là học sinh, vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`,
     };
   }
 
@@ -584,6 +640,9 @@ export async function resolveAuthenticatedAccount(
       uid,
       teacherUserSnap.data() as Record<string, unknown>
     );
+    if (mapped.status === 'suspended') {
+      return { state: 'suspended' };
+    }
     return {
       state: 'ready',
       userDoc: {
@@ -603,7 +662,7 @@ export async function resolveAuthenticatedAccount(
             ? mapped.preferredSubject
             : teacher.allowedSubjects[0] ?? 'blockly',
         role: 'teacher',
-        status: 'active',
+        status: teacher.status,
       },
     };
   }
@@ -627,9 +686,13 @@ export async function resolveAuthenticatedAccount(
     classCode: '',
     preferredSubject: teacher.allowedSubjects[0] ?? 'blockly',
     allowedSubjects: teacher.allowedSubjects,
+    unlockedSubjects: teacher.allowedSubjects,
+    unlockedAvatars: [],
+    coinBalance: 500,
+    aiProCredits: 50,
     canCreateClasses: teacher.canCreateClasses,
     canManageStudents: teacher.canManageStudents,
-    avatarId: 'owl',
+    avatarId: 'teacher_mentor_3d',
     role: 'teacher',
     status: 'active',
     reminderSettings: DEFAULT_REMINDER_SETTINGS,
@@ -669,10 +732,12 @@ export async function signInWithStudentCodeAndPassword(
   }
 
   let currentUser = auth.currentUser;
+  let createdAnonSession = false;
   if (!currentUser || !currentUser.isAnonymous) {
     try {
       const cred = await signInAnonymously(auth);
       currentUser = cred.user;
+      createdAnonSession = true;
     } catch (error) {
       const errCode = (error as { code?: string })?.code ?? '';
       if (
@@ -696,14 +761,22 @@ export async function signInWithStudentCodeAndPassword(
     }
   }
 
+  const cleanupOrphanAnon = async () => {
+    if (createdAnonSession) {
+      await signOut(auth).catch(() => {});
+    }
+  };
+
   let codeSnap;
   try {
     codeSnap = await getDoc(doc(db, 'account_codes', code));
   } catch (error) {
+    await cleanupOrphanAnon();
     handleFirestoreError(error, OperationType.GET, `account_codes/${code}`);
   }
 
   if (!codeSnap.exists()) {
+    await cleanupOrphanAnon();
     return {
       ok: false,
       errorVi: `Không tìm thấy mã học sinh "${code}". Vui lòng kiểm tra lại với giáo viên.`,
@@ -712,6 +785,7 @@ export async function signInWithStudentCodeAndPassword(
 
   const codeData = codeSnap.data() as Record<string, unknown>;
   if (codeData.status === 'suspended') {
+    await cleanupOrphanAnon();
     return {
       ok: false,
       errorVi: 'Tài khoản này hiện đang bị Quản trị viên tạm khóa.',
@@ -724,6 +798,7 @@ export async function signInWithStudentCodeAndPassword(
       ? codeData.credentialVersion
       : 1;
   if (!accountId) {
+    await cleanupOrphanAnon();
     return { ok: false, errorVi: 'Dữ liệu tài khoản không hợp lệ.' };
   }
 
@@ -750,6 +825,7 @@ export async function signInWithStudentCodeAndPassword(
       updatedAt: serverTimestamp(),
     });
   } catch {
+    await cleanupOrphanAnon();
     return {
       ok: false,
       errorVi:
@@ -761,10 +837,12 @@ export async function signInWithStudentCodeAndPassword(
   try {
     accSnap = await getDoc(doc(db, 'student_accounts', accountId));
   } catch (error) {
+    await cleanupOrphanAnon();
     handleFirestoreError(error, OperationType.GET, `student_accounts/${accountId}`);
   }
 
   if (!accSnap.exists()) {
+    await cleanupOrphanAnon();
     return { ok: false, errorVi: 'Không tìm thấy hồ sơ học sinh.' };
   }
 
@@ -772,6 +850,13 @@ export async function signInWithStudentCodeAndPassword(
     accSnap.id,
     accSnap.data() as Record<string, unknown>
   );
+  if (acc.status === 'suspended') {
+    await signOut(auth).catch(() => {});
+    return {
+      ok: false,
+      errorVi: 'Tài khoản này hiện đang bị Quản trị viên tạm khóa.',
+    };
+  }
 
   try {
     const userDoc = await ensureStudentUserProfile(acc.id, acc, acc.email);
@@ -979,6 +1064,79 @@ export async function updateUserPreferencesInCloud(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function updateUserWalletInCloud(
+  profileId: string,
+  patch: {
+    coinBalance?: number;
+    unlockedSubjects?: CourseSubject[];
+    unlockedAvatars?: AvatarId[];
+    aiProCredits?: number;
+    avatarId?: AvatarId;
+  }
+): Promise<void> {
+  const path = `users/${profileId}`;
+  try {
+    await updateDoc(doc(db, 'users', profileId), {
+      ...(patch.coinBalance !== undefined
+        ? {
+            coinBalance: Math.max(
+              0,
+              Math.min(1_000_000, Math.round(patch.coinBalance))
+            ),
+          }
+        : {}),
+      ...(patch.unlockedSubjects !== undefined
+        ? {
+            unlockedSubjects: Array.from(
+              new Set(patch.unlockedSubjects.map((s) => normalizeSubject(s)))
+            ).slice(0, 3),
+          }
+        : {}),
+      ...(patch.unlockedAvatars !== undefined
+        ? {
+            unlockedAvatars: Array.from(
+              new Set(patch.unlockedAvatars.map((a) => normalizeAvatarId(a)))
+            ).slice(0, 40),
+          }
+        : {}),
+      ...(patch.aiProCredits !== undefined
+        ? {
+            aiProCredits: Math.max(
+              0,
+              Math.min(10_000, Math.round(patch.aiProCredits))
+            ),
+          }
+        : {}),
+      ...(patch.avatarId !== undefined
+        ? { avatarId: normalizeAvatarId(patch.avatarId) }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserProfileDoc(
+  profileId: string,
+  onData: (userDoc: UserAccountDoc | null) => void
+): () => void {
+  const path = `users/${profileId}`;
+  return onSnapshot(
+    doc(db, 'users', profileId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapUserProfile(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      reportFirestoreListenerError(error, OperationType.GET, path);
+    }
+  );
 }
 
 export function subscribeLeaderboardFromCloud(
@@ -2535,6 +2693,8 @@ export interface ChatbotQuestionContext {
   topicLabel?: string;
   prompt?: string;
   visualSummary?: string;
+  figureUrls?: string[];
+  optionImageUrls?: Partial<Record<string, string>>;
   optionsSummary?: string[];
   selectedOption?: string | null;
   correctOption?: string;
@@ -2554,6 +2714,7 @@ export interface ChatbotStudentContext {
   activeSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
   isAdmin?: boolean;
+  isGuestTrial?: boolean;
   totalAttempts?: number;
   weakTopics?: string[];
   recentExamSummary?: string;

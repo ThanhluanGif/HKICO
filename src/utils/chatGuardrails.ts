@@ -30,6 +30,8 @@ export interface SerializedQuestionContext {
   topicLabel?: string;
   prompt?: string;
   visualSummary?: string;
+  figureUrls?: string[];
+  optionImageUrls?: Partial<Record<OptionLetter, string>>;
   optionsSummary?: string[];
   selectedOption?: string | null;
   correctOption?: string;
@@ -310,6 +312,10 @@ export function summarizeExamOption(opt: ExamOption): string {
     const blockSummary = opt.blocks.map((b) => summarizeBlockNode(b)).join(' ; ');
     if (blockSummary) parts.push(`Khối: ${blockSummary}`);
   }
+  if (opt.imageUrl) {
+    const fileLabel = opt.imageUrl.split('/').pop() || 'hinh-minh-hoa';
+    parts.push(`[Ảnh minh họa phương án ${opt.letter}: ${fileLabel}]`);
+  }
   const body = parts.join(' | ').replace(/\s+/g, ' ').trim();
   return `${opt.letter}. ${body || '(Lựa chọn trực quan)'}`.slice(0, 220);
 }
@@ -322,6 +328,21 @@ export function buildQuestionContextPayload(params: {
   selectedOption: OptionLetter | null;
 }): SerializedQuestionContext {
   const { question, examTitle, topicLabel, subject, selectedOption } = params;
+  const figureUrls = Array.isArray(question.figureUrls)
+    ? question.figureUrls
+        .filter((u): u is string => typeof u === 'string' && u.startsWith('/assets/'))
+        .slice(0, 3)
+    : undefined;
+
+  const optionImageMap: Partial<Record<OptionLetter, string>> = {};
+  let hasOptionImages = false;
+  for (const opt of question.options) {
+    if (typeof opt.imageUrl === 'string' && opt.imageUrl.startsWith('/assets/')) {
+      optionImageMap[opt.letter] = opt.imageUrl;
+      hasOptionImages = true;
+    }
+  }
+
   return {
     questionId: question.id,
     examTitle,
@@ -330,6 +351,8 @@ export function buildQuestionContextPayload(params: {
     topicLabel,
     prompt: question.prompt,
     visualSummary: summarizeQuestionVisual(question.visual) || undefined,
+    ...(figureUrls && figureUrls.length > 0 ? { figureUrls } : {}),
+    ...(hasOptionImages ? { optionImageUrls: optionImageMap } : {}),
     optionsSummary: question.options.map(summarizeExamOption),
     selectedOption,
     correctOption: question.correctAnswer,

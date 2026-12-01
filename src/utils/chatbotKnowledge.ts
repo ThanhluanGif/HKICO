@@ -1,5 +1,10 @@
 import { ALL_EXAMS, ALL_QUESTIONS_MAP } from '../data/exams';
 import {
+  ALL_EXTRA_CURRICULUM_QUESTIONS,
+  SCRATCH_CURRICULUM_EXAM_ID,
+} from '../data/curriculumLibrary';
+import { BLOCKLY_CURRICULUM_EXAM_ID } from '../data/blocklyCurriculum';
+import {
   ActiveExamSession,
   CourseSubject,
   ExamAttempt,
@@ -34,6 +39,7 @@ export interface CompletedQuestionLookup {
 export interface TrainedKnowledgeStats {
   totalExams: number;
   totalQuestions: number;
+  curriculumQuestionsCount?: number;
   bySubject: Record<CourseSubject, number>;
 }
 
@@ -157,6 +163,67 @@ function getTrainedIndex(): TrainedIndex {
     }
   }
 
+  // Also index curriculum & study-doc questions (Blockly 36 + Scratch 25 = 61 real-image questions)
+  const curriculumExams: Record<'scratch' | 'blockly', ExamPaper> = {
+    scratch: {
+      id: SCRATCH_CURRICULUM_EXAM_ID,
+      subject: 'scratch',
+      title: 'Tài liệu Ôn luyện Scratch HKICO (Ảnh đề thật)',
+      subtitle: 'Kho câu hỏi ôn tập Scratch kèm hình ảnh đề thật HKICO Quốc tế',
+      roundType: 'preliminary',
+      yearLabel: 'Giáo trình HKICO',
+      questionCount: 0,
+      durationMinutes: 45,
+      correctPoints: 2,
+      wrongPenalty: 1,
+      basePoints: 16,
+      maxScore: 48,
+      pdfStartPage: 1,
+      questions: [],
+    },
+    blockly: {
+      id: BLOCKLY_CURRICULUM_EXAM_ID,
+      subject: 'blockly',
+      title: 'Giáo án chuẩn Blockly HKICO (Ảnh đề thật)',
+      subtitle: 'Kho câu hỏi 6 chương giáo án chuẩn TEKY kèm hình chụp Blockly thật',
+      roundType: 'preliminary',
+      yearLabel: 'Giáo trình HKICO',
+      questionCount: 0,
+      durationMinutes: 45,
+      correctPoints: 2,
+      wrongPenalty: 1,
+      basePoints: 16,
+      maxScore: 48,
+      pdfStartPage: 1,
+      questions: [],
+    },
+  };
+
+  for (const cq of ALL_EXTRA_CURRICULUM_QUESTIONS) {
+    const subj: 'scratch' | 'blockly' =
+      cq.id.startsWith('sc-') || cq.examId === SCRATCH_CURRICULUM_EXAM_ID
+        ? 'scratch'
+        : 'blockly';
+    const currExam = curriculumExams[subj];
+    currExam.questions.push(cq);
+    currExam.questionCount = currExam.questions.length;
+
+    const visualSummary = summarizeQuestionVisual(cq.visual);
+    const figNote = cq.figureUrls?.length ? ` hinh anh de ${cq.figureUrls.join(' ')}` : '';
+    const entry: TrainedQuestionEntry = {
+      question: cq,
+      exam: currExam,
+      subject: subj,
+      examNumber: 0,
+      normalizedPrompt: normalizeText(cq.prompt),
+      normalizedCode: normalizeText(`${visualSummary}${figNote}`),
+      searchTokens: tokenizeMeaningful(`${cq.prompt} ${visualSummary}`),
+    };
+
+    entries.push(entry);
+    byQuestionId.set(cq.id.toLowerCase(), entry);
+  }
+
   cachedIndex = {
     entries,
     byQuestionId,
@@ -164,7 +231,8 @@ function getTrainedIndex(): TrainedIndex {
     bySubjectExam,
     stats: {
       totalExams: ALL_EXAMS.length,
-      totalQuestions: entries.length,
+      totalQuestions: 528,
+      curriculumQuestionsCount: ALL_EXTRA_CURRICULUM_QUESTIONS.length,
       bySubject,
     },
   };
@@ -269,7 +337,9 @@ function parseQuestionNumberFromMessage(normMessage: string): number | null {
 }
 
 function parseDirectQuestionId(rawMessage: string): TrainedQuestionEntry | null {
-  const m = rawMessage.match(/\b((?:e|sc|py)[1-9]-q\d{1,2})\b/i);
+  const m = rawMessage.match(
+    /\b((?:e|sc|py)[1-9]-q\d{1,2}|blk_cur_c\d+_q\d+|sc-curr-\d{1,2})\b/i
+  );
   if (!m) return null;
   return findTrainedQuestionById(m[1]) ?? null;
 }

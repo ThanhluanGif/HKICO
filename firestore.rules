@@ -456,6 +456,7 @@ service cloud.firestore {
           'uid', 'email', 'phone', 'displayName', 'school', 'grade', 'gradeBaseYear', 'targetAward',
           'studentCode', 'accountId', 'teacherId', 'classId', 'classCode', 'preferredSubject',
           'allowedSubjects', 'avatarId', 'role', 'status', 'reminderSettings',
+          'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits',
           'createdAt', 'updatedAt'
         ]) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
@@ -466,6 +467,10 @@ service cloud.firestore {
         (!('classCode' in data) || (data.classCode is string && (data.classCode == '' || isValidClassCode(data.classCode)))) &&
         (!('preferredSubject' in data) || (data.preferredSubject is string && data.preferredSubject in ['scratch', 'blockly', 'python'])) &&
         (!('allowedSubjects' in data) || (data.allowedSubjects is list && data.allowedSubjects.size() <= 3)) &&
+        (!('coinBalance' in data) || (data.coinBalance is int && data.coinBalance >= 0 && data.coinBalance <= 1000000)) &&
+        (!('unlockedSubjects' in data) || (data.unlockedSubjects is list && data.unlockedSubjects.size() <= 3)) &&
+        (!('unlockedAvatars' in data) || (data.unlockedAvatars is list && data.unlockedAvatars.size() <= 40)) &&
+        (!('aiProCredits' in data) || (data.aiProCredits is int && data.aiProCredits >= 0 && data.aiProCredits <= 10000)) &&
         data.uid == profileId && isValidId(data.uid) &&
         data.email is string && data.email.size() <= 200 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
@@ -707,33 +712,64 @@ service cloud.firestore {
       let isStu = !isVerifiedUser() && actorId != '';
       let clsId = ('classId' in convData) && convData.classId is string ? convData.classId : '';
       let clsPath = /databases/$(database)/documents/classes/$(clsId != '' ? clsId : '_none_');
+      let stuPath = /databases/$(database)/documents/student_accounts/$(isStu ? actorId : '_none_');
+      let stuAcc = isStu && exists(stuPath) ? get(stuPath).data : null;
+      let stuTeacherId = stuAcc != null && ('teacherId' in stuAcc) && stuAcc.teacherId is string ? stuAcc.teacherId : '';
       return actorId == 'SUPERADMIN' || (
-        actorId != '' && (
-          (('type' in convData) && convData.type == 'teacher_lounge' && isTch) ||
+        isTch && (
+          (('type' in convData) && convData.type == 'teacher_lounge') ||
           (
             ('type' in convData) &&
             convData.type == 'class_group' && (
               (
-                isTch &&
                 ('participantIds' in convData) &&
                 convData.participantIds is list &&
                 actorId in convData.participantIds
               ) || (
                 clsId != '' &&
                 exists(clsPath) &&
-                (
-                  (isTch && isClassTeacherWithId(get(clsPath).data, actorId)) ||
-                  (isStu && get(clsPath).data.status == 'active' && isStudentMemberOfClass(clsId, actorId))
-                )
+                isClassTeacherWithId(get(clsPath).data, actorId)
               )
             )
           ) ||
           (
             ('type' in convData) &&
-            convData.type in ['student_teacher', 'teacher_superadmin', 'teacher_teacher'] &&
+            convData.type == 'teacher_superadmin' &&
             ('participantIds' in convData) &&
             convData.participantIds is list &&
+            convData.participantIds.size() == 2 &&
+            actorId in convData.participantIds &&
+            'SUPERADMIN' in convData.participantIds
+          ) ||
+          (
+            ('type' in convData) &&
+            convData.type in ['teacher_teacher', 'student_teacher'] &&
+            ('participantIds' in convData) &&
+            convData.participantIds is list &&
+            convData.participantIds.size() == 2 &&
             actorId in convData.participantIds
+          )
+        )
+      ) || (
+        isStu && (
+          (
+            ('type' in convData) &&
+            convData.type == 'class_group' &&
+            clsId != '' &&
+            exists(clsPath) &&
+            get(clsPath).data.status == 'active' &&
+            isStudentMemberOfClass(clsId, actorId)
+          ) ||
+          (
+            ('type' in convData) &&
+            convData.type == 'student_teacher' &&
+            ('participantIds' in convData) &&
+            convData.participantIds is list &&
+            convData.participantIds.size() == 2 &&
+            actorId in convData.participantIds && (
+              'SUPERADMIN' in convData.participantIds ||
+              (stuTeacherId != '' && stuTeacherId in convData.participantIds)
+            )
           )
         )
       );
@@ -1420,8 +1456,11 @@ service cloud.firestore {
             incoming().accountId == existing().accountId &&
             incoming().studentCode == existing().studentCode &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'phone', 'school', 'grade', 'targetAward', 'preferredSubject', 'avatarId', 'reminderSettings', 'updatedAt'
-            ])
+              'displayName', 'phone', 'school', 'grade', 'targetAward', 'preferredSubject', 'avatarId', 'reminderSettings',
+              'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
+            ]) &&
+            (!('coinBalance' in incoming()) || incoming().coinBalance <= (('coinBalance' in existing()) ? existing().coinBalance : 0) + 10000) &&
+            (!('aiProCredits' in incoming()) || incoming().aiProCredits <= (('aiProCredits' in existing()) ? existing().aiProCredits : 0) + 200)
           ) ||
           (
             isActiveTeacher() &&
@@ -1433,7 +1472,8 @@ service cloud.firestore {
             incoming().studentCode == existing().studentCode &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'grade', 'gradeBaseYear', 'targetAward',
-              'classId', 'classCode', 'teacherId', 'preferredSubject', 'status', 'updatedAt'
+              'classId', 'classCode', 'teacherId', 'preferredSubject', 'status',
+              'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ])
           ) ||
           (
@@ -1446,8 +1486,11 @@ service cloud.firestore {
             incoming().studentCode == existing().studentCode &&
             incoming().grade == existing().grade &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'phone', 'school', 'targetAward', 'avatarId', 'reminderSettings', 'updatedAt'
-            ])
+              'displayName', 'phone', 'school', 'targetAward', 'avatarId', 'reminderSettings',
+              'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
+            ]) &&
+            (!('coinBalance' in incoming()) || incoming().coinBalance <= (('coinBalance' in existing()) ? existing().coinBalance : 0) + 10000) &&
+            (!('aiProCredits' in incoming()) || incoming().aiProCredits <= (('aiProCredits' in existing()) ? existing().aiProCredits : 0) + 200)
           )
         );
 

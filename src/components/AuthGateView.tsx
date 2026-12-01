@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Compass,
   Eye,
   EyeOff,
   GraduationCap,
@@ -13,11 +14,13 @@ import {
   MessageSquare,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Target,
   Trophy,
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { GUEST_QUOTAS } from '../utils/monetization';
 
 interface AuthGateViewProps {
   mode: 'signed_out' | 'loading' | 'suspended';
@@ -30,6 +33,8 @@ interface AuthGateViewProps {
   ) => Promise<{ ok: boolean; errorVi?: string; providerDisabled?: boolean }>;
   onSignOut: () => Promise<void>;
   onOpenChatbot: (initialTab?: 'chat' | 'message') => void;
+  onEnterGuestMode?: () => void;
+  guestExamsRemaining?: number;
 }
 
 export const AuthGateView: React.FC<AuthGateViewProps> = ({
@@ -40,6 +45,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   onCodePasswordSignIn,
   onSignOut,
   onOpenChatbot,
+  onEnterGuestMode,
+  guestExamsRemaining = GUEST_QUOTAS.MAX_EXAM_TRIALS,
 }) => {
   const [loginCode, setLoginCode] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -47,6 +54,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [loginError, setLoginError] = useState<string | null>(null);
   const [providerDisabled, setProviderDisabled] = useState(false);
   const [loggingInByCode, setLoggingInByCode] = useState(false);
+  const [loggingInByGoogle, setLoggingInByGoogle] = useState(false);
+
+  const handleGoogleLoginClick = async () => {
+    if (loggingInByGoogle || loggingInByCode) return;
+    setLoginError(null);
+    setProviderDisabled(false);
+    setLoggingInByGoogle(true);
+    try {
+      await onGoogleSignIn();
+    } finally {
+      setLoggingInByGoogle(false);
+    }
+  };
 
   const handleCodeLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -360,7 +380,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           type="text"
                           autoComplete="username"
                           value={loginCode}
-                          onChange={(e) => setLoginCode(e.target.value.toUpperCase())}
+                          onChange={(e) => {
+                            setLoginCode(e.target.value.toUpperCase());
+                            if (loginError) setLoginError(null);
+                          }}
                           placeholder="Nhập Mã học sinh..."
                           className="w-full h-11 rounded-xl border border-slate-300/90 bg-slate-50/40 pl-10 pr-3.5 font-mono text-sm uppercase placeholder:normal-case placeholder:font-sans text-slate-900 transition-colors focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
                         />
@@ -384,7 +407,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                           type={showPassword ? 'text' : 'password'}
                           autoComplete="current-password"
                           value={loginPassword}
-                          onChange={(e) => setLoginPassword(e.target.value)}
+                          onChange={(e) => {
+                            setLoginPassword(e.target.value);
+                            if (loginError) setLoginError(null);
+                          }}
                           placeholder="Nhập mật khẩu được cấp..."
                           className="w-full h-11 rounded-xl border border-slate-300/90 bg-slate-50/40 pl-10 pr-10 text-sm text-slate-900 transition-colors focus:bg-white focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none"
                         />
@@ -418,35 +444,72 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       <div className="w-full border-t border-slate-200/90" />
                     </div>
                     <div className="relative flex justify-center text-xs">
-                      <span className="bg-white px-3 text-slate-400 font-medium">hoặc</span>
+                      <span className="bg-white px-3 text-slate-400 font-medium">
+                        Dành cho Giáo viên & Superadmin
+                      </span>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void onGoogleSignIn()}
-                    className="w-full h-11 inline-flex items-center justify-center gap-2.5 rounded-xl border border-slate-200/90 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 transition-colors cursor-pointer"
-                  >
-                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.86c2.26-2.08 3.58-5.15 3.58-8.85z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.86-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.26v3.09A12 12 0 0 0 12 24z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.25 14.27a7.2 7.2 0 0 1 0-4.54V6.64H1.26a12 12 0 0 0 0 10.72l3.99-3.09z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.26 6.64l3.99 3.09C6.2 6.88 8.86 4.76 12 4.76z"
-                      />
-                    </svg>
-                    <span>Đăng nhập bằng Google</span>
-                  </button>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      disabled={loggingInByGoogle || loggingInByCode}
+                      onClick={() => void handleGoogleLoginClick()}
+                      className="w-full h-11 inline-flex items-center justify-center gap-2.5 rounded-xl border border-slate-200/90 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-55 transition-colors cursor-pointer"
+                    >
+                      <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.86c2.26-2.08 3.58-5.15 3.58-8.85z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.86-3c-1.07.72-2.44 1.15-4.08 1.15-3.14 0-5.8-2.12-6.75-4.97H1.26v3.09A12 12 0 0 0 12 24z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.25 14.27a7.2 7.2 0 0 1 0-4.54V6.64H1.26a12 12 0 0 0 0 10.72l3.99-3.09z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.76c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.26 6.64l3.99 3.09C6.2 6.88 8.86 4.76 12 4.76z"
+                        />
+                      </svg>
+                      <span>
+                        {loggingInByGoogle
+                          ? 'Đang xác thực Google...'
+                          : 'Google (Superadmin & Giáo viên được cấp quyền)'}
+                      </span>
+                    </button>
+                    <p className="text-[11px] text-slate-500 text-center leading-relaxed">
+                      Đăng nhập Google chỉ mở cho tài khoản được Superadmin phân quyền. Học sinh vui lòng dùng Mã học sinh hoặc Trải nghiệm Khách.
+                    </p>
+                  </div>
+
+                  {onEnterGuestMode && (
+                    <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/85 via-white to-sky-50/60 p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-900">
+                          <Sparkles className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                          Khám phá HKICO miễn phí (Chế độ Khách)
+                        </span>
+                        <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[10px] font-bold text-amber-950">
+                          Còn {guestExamsRemaining}/{GUEST_QUOTAS.MAX_EXAM_TRIALS} bài thử
+                        </span>
+                      </div>
+                      <p className="text-[11.5px] text-slate-600 leading-relaxed">
+                        Trải nghiệm giao diện ôn luyện ảnh thật, <strong>{GUEST_QUOTAS.MAX_CURRICULUM_LESSONS} chuyên đề</strong> mẫu, <strong>{GUEST_QUOTAS.MAX_AI_MESSAGES} lượt hỏi AI Bot 3D</strong> và xem trước Cửa hàng Xu & Avatar 3D mà chưa cần đăng nhập.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={onEnterGuestMode}
+                        className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-400/90 px-4 text-xs sm:text-sm font-extrabold text-slate-950 hover:bg-amber-400 transition-colors cursor-pointer"
+                      >
+                        <Compass className="h-4 w-4" aria-hidden="true" />
+                        Vào học thử với Vai trò Khách
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -463,7 +526,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       <p className="text-sm text-slate-600 leading-relaxed">
                         Tài khoản{' '}
                         <strong className="text-slate-900">
-                          {userEmail || 'học sinh của bạn'}
+                          {userEmail ? `${userEmail} (Giáo viên / Quản trị)` : 'của bạn'}
                         </strong>{' '}
                         hiện đang ở trạng thái tạm khóa. Vui lòng liên hệ{' '}
                         <a

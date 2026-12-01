@@ -329,7 +329,11 @@ export const ReminderView: React.FC<ReminderViewProps> = ({
                 aria-label="Tùy chỉnh số câu mục tiêu mỗi ngày"
                 value={settings.dailyQuestionGoal}
                 onChange={(e) => {
-                  const val = Math.max(5, Math.min(100, Number(e.target.value) || 20));
+                  const raw = e.target.value;
+                  if (raw === '') return;
+                  const parsed = Number(raw);
+                  if (!Number.isFinite(parsed)) return;
+                  const val = Math.max(5, Math.min(100, Math.round(parsed)));
                   onSaveSettings({ ...settings, dailyQuestionGoal: val });
                   setSavedBanner(true);
                 }}

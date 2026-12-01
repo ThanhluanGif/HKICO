@@ -414,7 +414,13 @@ export type AvatarId =
   | 'teacher_glasses_3d'
   | 'admin_director_3d'
   | 'admin_leader_3d'
-  | 'admin_crown_3d';
+  | 'admin_crown_3d'
+  | 'mecha_fox_3d'
+  | 'cyber_owl_3d'
+  | 'astro_panda_3d'
+  | 'quantum_bot_3d'
+  | 'dragon_coder_3d'
+  | 'holo_champion_3d';
 
 export interface TeacherAccount {
   id: string;
@@ -483,7 +489,12 @@ export interface StudentProfile {
   classCode?: string;
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
+  unlockedSubjects?: CourseSubject[];
+  unlockedAvatars?: AvatarId[];
+  coinBalance?: number;
+  aiProCredits?: number;
   role?: UserRole;
+  isGuest?: boolean;
   status?: AccountStatus;
 }
 
@@ -528,12 +539,23 @@ export interface UserAccountDoc {
   classCode?: string;
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
+  unlockedSubjects?: CourseSubject[];
+  unlockedAvatars?: AvatarId[];
+  coinBalance?: number;
+  aiProCredits?: number;
   canCreateClasses?: boolean;
   canManageStudents?: boolean;
   avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
   reminderSettings: ReminderSettings;
+}
+
+export interface GuestUsageState {
+  examsUsed: number;
+  aiMessagesUsed: number;
+  curriculumLessonsOpened: string[];
+  lastUpdatedAt: string;
 }
 
 export type KnowledgeResourceCategory =

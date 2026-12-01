@@ -145,7 +145,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               Luyện lại {wrongOrSkippedIds.length} câu chưa đúng
             </button>
           )}
-          {onGenerateSimilarReflex && getAttemptSubject(attempt) === 'blockly' && (
+          {onGenerateSimilarReflex && (
             <button
               type="button"
               onClick={() => onGenerateSimilarReflex(attempt)}
@@ -209,7 +209,15 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
         <div className="p-6 sm:px-8 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <span className="text-xs font-semibold text-slate-500 block">
-              Tổng điểm chuẩn HKICO (+4 đúng · -1 sai · 0 bỏ trống)
+              Tổng điểm chuẩn HKICO (+
+              {attempt.score.correctCount > 0
+                ? Math.round(
+                    attempt.score.correctPointsTotal / attempt.score.correctCount
+                  )
+                : attempt.score.maxScore <= 50
+                  ? 2
+                  : 4}{' '}
+              đúng · -1 sai · 0 bỏ trống)
             </span>
             <p className="text-sm text-slate-600">
               Độ chính xác đạt{' '}

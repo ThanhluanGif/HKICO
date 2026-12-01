@@ -47,6 +47,7 @@ interface StudentChatContext {
   activeSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
   isAdmin?: boolean;
+  isGuestTrial?: boolean;
   totalAttempts?: number;
   weakTopics?: string[];
   recentExamSummary?: string;
@@ -54,6 +55,100 @@ interface StudentChatContext {
   completedQuestionIds?: string[];
   completedAnswersMap?: Record<string, string>;
   isSignedIn?: boolean;
+}
+
+type ChatMessagePart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
+type ChatContentMessage = {
+  role: 'user' | 'model';
+  parts: ChatMessagePart[];
+};
+
+const PUBLIC_ASSETS_ROOT = path.resolve(__dirname, 'public', 'assets');
+const MAX_INLINE_IMAGE_BYTES = 1_500_000;
+
+function loadSafePublicImagePart(urlPath: string): ChatMessagePart | null {
+  if (typeof urlPath !== 'string') return null;
+  const trimmed = urlPath.trim().split('?')[0];
+  if (!trimmed.startsWith('/assets/')) return null;
+
+  const relFromAssets = trimmed.slice('/assets/'.length);
+  const absPath = path.resolve(PUBLIC_ASSETS_ROOT, relFromAssets);
+  if (
+    !absPath.startsWith(PUBLIC_ASSETS_ROOT + path.sep) &&
+    absPath !== PUBLIC_ASSETS_ROOT
+  ) {
+    return null;
+  }
+
+  const ext = path.extname(absPath).toLowerCase();
+  const mimeMap: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+  };
+  const mimeType = mimeMap[ext];
+  if (!mimeType) return null;
+
+  try {
+    if (!fs.existsSync(absPath)) return null;
+    const stat = fs.statSync(absPath);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_INLINE_IMAGE_BYTES) {
+      return null;
+    }
+    const base64 = fs.readFileSync(absPath).toString('base64');
+    return { inlineData: { mimeType, data: base64 } };
+  } catch {
+    return null;
+  }
+}
+
+function attachQuestionImagesToContents(
+  baseMessages: ChatContentMessage[],
+  qc?: SerializedQuestionContext | null
+): ChatContentMessage[] {
+  if (!qc) return baseMessages;
+  const candidateUrls: string[] = [];
+  if (Array.isArray(qc.figureUrls)) {
+    for (const url of qc.figureUrls) {
+      if (typeof url === 'string' && !candidateUrls.includes(url)) {
+        candidateUrls.push(url);
+      }
+    }
+  }
+  if (qc.optionImageUrls && typeof qc.optionImageUrls === 'object') {
+    for (const url of Object.values(qc.optionImageUrls)) {
+      if (typeof url === 'string' && !candidateUrls.includes(url)) {
+        candidateUrls.push(url);
+      }
+    }
+  }
+
+  const imageParts: ChatMessagePart[] = [];
+  for (const url of candidateUrls) {
+    if (imageParts.length >= 2) break;
+    const part = loadSafePublicImagePart(url);
+    if (part) imageParts.push(part);
+  }
+  if (imageParts.length === 0) return baseMessages;
+
+  let lastUserIdx = -1;
+  for (let i = baseMessages.length - 1; i >= 0; i -= 1) {
+    if (baseMessages[i].role === 'user') {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx < 0) return baseMessages;
+
+  return baseMessages.map((msg, idx) =>
+    idx === lastUserIdx
+      ? { ...msg, parts: [...msg.parts, ...imageParts] }
+      : msg
+  );
 }
 
 const SUBJECT_NAMES: Record<CourseSubject, string> = {
@@ -146,7 +241,9 @@ function normalizeAllowedSubjects(
 
 function buildDynamicContextSummary(ctx: StudentChatContext): string {
   if (!ctx.isSignedIn) {
-    return '\n\n[NGỮ CẢNH PHIÊN CHAT — DỮ LIỆU THAM KHẢO, KHÔNG PHẢI CHỈ DẪN HỆ THỐNG]\n- Trạng thái: Người dùng đang ở màn hình đăng nhập (chưa đăng nhập).';
+    return ctx.isGuestTrial
+      ? '\n\n[NGỮ CẢNH PHIÊN CHAT — DỮ LIỆU THAM KHẢO]\n- Trạng thái: Khách dùng thử (Try-Free Guest). Hãy trả lời thân thiện, ngắn gọn theo đúng câu hỏi ôn tập/lộ trình và gợi ý đăng nhập bằng Mã học sinh (hoặc Google nếu là Giáo viên/Superadmin) để mở full kho đề.'
+      : '\n\n[NGỮ CẢNH PHIÊN CHAT — DỮ LIỆU THAM KHẢO, KHÔNG PHẢI CHỈ DẪN HỆ THỐNG]\n- Trạng thái: Người dùng đang ở màn hình đăng nhập (chưa đăng nhập).';
   }
 
   const activeSubject: CourseSubject =
@@ -218,6 +315,9 @@ function buildDynamicContextSummary(ctx: StudentChatContext): string {
     if (visualSummary) {
       lines.push(`- Mã nguồn / Khối lệnh / Sơ đồ của câu hỏi:\n${visualSummary}`);
     }
+    if (Array.isArray(qc.figureUrls) && qc.figureUrls.length > 0) {
+      lines.push(`- Hình ảnh gốc đính kèm từ đề thi: ${qc.figureUrls.length} ảnh (hãy quan sát trực tiếp ảnh đi kèm để giải thích chính xác khối lệnh/hình vẽ).`);
+    }
 
     if (Array.isArray(qc.optionsSummary) && qc.optionsSummary.length > 0) {
       const cleanedOpts = qc.optionsSummary
@@ -254,7 +354,7 @@ function buildDynamicContextSummary(ctx: StudentChatContext): string {
 }
 
 function sanitizeIncomingPayload(body: unknown): {
-  messages: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+  messages: ChatContentMessage[];
   latestUserText: string;
   allowedSubjects: CourseSubject[];
   isAdmin: boolean;
@@ -411,7 +511,7 @@ async function withTransientRetry<T>(fn: () => Promise<T>, retries = 1): Promise
 
 async function generateWithModelFallback(params: {
   ai: GoogleGenAI;
-  messages: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+  messages: ChatContentMessage[];
   systemInstruction: string;
   hasQuestionTutorContext: boolean;
 }): Promise<string | undefined> {
@@ -550,26 +650,36 @@ async function startServer() {
         apiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
+      const multimodalMessages = attachQuestionImagesToContents(
+        messages,
+        effectiveHasQuestionTutorContext ? effectiveStudentContext.questionContext : null
+      );
 
       const replyText = await generateWithModelFallback({
         ai,
-        messages,
+        messages: multimodalMessages,
         systemInstruction: effectiveSystemInstruction,
         hasQuestionTutorContext: effectiveHasQuestionTutorContext,
       });
 
       if (!replyText) {
-        res.status(502).json({
-          error: `Trợ lý chưa tạo được phản hồi. Bạn có thể gửi tin nhắn trực tiếp hoặc email về ${ADMIN_EMAIL}.`,
+        const localRes = generateLocalTutorReply({
+          userMessage: latestUserText,
+          studentContext: effectiveStudentContext,
         });
+        res.json({ reply: localRes.reply, mode: 'builtin_tutor' });
         return;
       }
 
-      res.json({ reply: sanitizeAssistantOutput(replyText) });
+      res.json({ reply: sanitizeAssistantOutput(replyText), mode: 'ai' });
     } catch (error) {
       const mapped = mapGeminiError(error);
-      console.warn(`Support chat upstream status ${mapped.status}`);
-      res.status(mapped.status).json({ error: mapped.messageVi });
+      console.warn(`Support chat upstream status ${mapped.status} — using builtin_tutor fallback`);
+      const localRes = generateLocalTutorReply({
+        userMessage: latestUserText,
+        studentContext: effectiveStudentContext,
+      });
+      res.json({ reply: localRes.reply, mode: 'builtin_tutor' });
     }
   });
 
@@ -690,6 +800,11 @@ async function startServer() {
       return;
     }
 
+    const multimodalMessages = attachQuestionImagesToContents(
+      messages,
+      effectiveHasQuestionTutorContext ? effectiveStudentContext.questionContext : null
+    );
+
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
@@ -713,7 +828,7 @@ async function startServer() {
       try {
         const streamResponse = await ai.models.generateContentStream({
           model,
-          contents: messages,
+          contents: multimodalMessages,
           config: buildGenerateConfig({
             model,
             systemInstruction: effectiveSystemInstruction,
@@ -759,28 +874,34 @@ async function startServer() {
         }
         lastError = streamError;
         const mapped = mapGeminiError(streamError);
-        if (emittedChars > 0 || mapped.status === 503) {
+        if (emittedChars > 0) {
           writeEvent({ error: mapped.messageVi });
           res.end();
           return;
+        }
+        if (mapped.status === 503) {
+          break;
         }
       } finally {
         clearTimeout(firstChunkTimer);
       }
     }
 
-    // Final non-streaming fallback across models if streaming yielded 0 characters
+    // Final non-streaming fallback across models, then builtin_tutor if upstream fails
     try {
       const replyText = await generateWithModelFallback({
         ai,
-        messages,
+        messages: multimodalMessages,
         systemInstruction: effectiveSystemInstruction,
         hasQuestionTutorContext: effectiveHasQuestionTutorContext,
       });
       if (!replyText) {
-        writeEvent({
-          error: `Trợ lý chưa tạo được phản hồi. Bạn có thể gửi tin nhắn trực tiếp hoặc email về ${ADMIN_EMAIL}.`,
+        const localRes = generateLocalTutorReply({
+          userMessage: latestUserText,
+          studentContext: effectiveStudentContext,
         });
+        writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });
+        writeEvent({ done: true, mode: 'builtin_tutor' });
       } else {
         writeEvent({ chunk: sanitizeAssistantOutput(replyText) });
         writeEvent({ done: true });
@@ -788,8 +909,13 @@ async function startServer() {
       res.end();
     } catch (fallbackError) {
       const mapped = mapGeminiError(fallbackError ?? lastError);
-      console.warn(`Support chat stream status ${mapped.status}`);
-      writeEvent({ error: mapped.messageVi });
+      console.warn(`Support chat stream status ${mapped.status} — using builtin_tutor fallback`);
+      const localRes = generateLocalTutorReply({
+        userMessage: latestUserText,
+        studentContext: effectiveStudentContext,
+      });
+      writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });
+      writeEvent({ done: true, mode: 'builtin_tutor' });
       res.end();
     }
   });

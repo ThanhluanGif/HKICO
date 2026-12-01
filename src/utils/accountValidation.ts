@@ -142,6 +142,7 @@ export function isStaffRole(role: UserRole | 'admin' | null | undefined): boolea
 export function getAllowedSubjectsForAccount(params: {
   role: UserRole | 'admin';
   teacherAllowedSubjects?: readonly CourseSubject[] | null;
+  unlockedSubjects?: readonly CourseSubject[] | null;
   classSubject?: CourseSubject | null;
   preferredSubject?: CourseSubject | null;
   grade?: string;
@@ -149,22 +150,25 @@ export function getAllowedSubjectsForAccount(params: {
   if (isSuperadminRole(params.role)) {
     return [...SUBJECT_ORDER];
   }
+  const unlocked = Array.isArray(params.unlockedSubjects)
+    ? params.unlockedSubjects.map((s) => normalizeSubject(s))
+    : [];
+
   if (params.role === 'teacher') {
-    if (params.teacherAllowedSubjects && params.teacherAllowedSubjects.length > 0) {
-      const normalized = Array.from(
-        new Set(params.teacherAllowedSubjects.map((s) => normalizeSubject(s)))
-      );
-      if (normalized.length > 0) return normalized;
-    }
-    return [...SUBJECT_ORDER];
+    const baseTeacher =
+      params.teacherAllowedSubjects && params.teacherAllowedSubjects.length > 0
+        ? params.teacherAllowedSubjects.map((s) => normalizeSubject(s))
+        : [...SUBJECT_ORDER];
+    return Array.from(new Set([...baseTeacher, ...unlocked]));
   }
-  if (params.classSubject) {
-    return [normalizeSubject(params.classSubject)];
-  }
-  if (params.preferredSubject) {
-    return [normalizeSubject(params.preferredSubject)];
-  }
-  return [getSubjectByGrade(params.grade ?? 'Lớp 6')];
+
+  const baseStudent: CourseSubject[] = params.classSubject
+    ? [normalizeSubject(params.classSubject)]
+    : params.preferredSubject
+      ? [normalizeSubject(params.preferredSubject)]
+      : [getSubjectByGrade(params.grade ?? 'Lớp 6')];
+
+  return Array.from(new Set([...baseStudent, ...unlocked]));
 }
 
 export function isSubjectAllowed(
@@ -244,6 +248,12 @@ export const AVATAR_IDS = [
   'admin_director_3d',
   'admin_leader_3d',
   'admin_crown_3d',
+  'mecha_fox_3d',
+  'cyber_owl_3d',
+  'astro_panda_3d',
+  'quantum_bot_3d',
+  'dragon_coder_3d',
+  'holo_champion_3d',
 ] as const;
 
 export type ValidAvatarId = (typeof AVATAR_IDS)[number];

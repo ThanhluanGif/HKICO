@@ -797,12 +797,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between text-xs font-bold text-blue-700">
               <span className="inline-flex items-center gap-1.5">
                 <BookOpen className="h-4 w-4" aria-hidden="true" />
-                Giáo trình 6 Chương Blockly
+                {selectedSubject === 'scratch'
+                  ? 'Giáo trình & Tài liệu Scratch'
+                  : selectedSubject === 'python'
+                  ? 'Chuyên đề Thực chiến Python'
+                  : 'Giáo trình 6 Chương Blockly'}
               </span>
-              <span className="font-mono text-[11px] text-slate-500">36 câu PDF</span>
+              <span className="font-mono text-[11px] text-slate-500">Ảnh đề thật</span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Ôn bài bản từ Biến, Logic, Vòng lặp, Hàm, Chuỗi, Danh sách đến Maze & Turtle với hình cắt chuẩn giáo án TEKY.
+              {selectedSubject === 'scratch'
+                ? 'Ôn luyện từng dạng bài Scratch Sân khấu, Clone, Pen, Vòng lặp kèm ảnh đề gốc từ tài liệu HKICO Quốc tế.'
+                : selectedSubject === 'python'
+                ? 'Chinh phục 5 chuyên đề trọng tâm Python: Chuỗi, List, Rẽ nhánh, Vòng lặp & Đệ quy với đề thi ảnh thật.'
+                : 'Ôn bài bản từ Biến, Logic, Vòng lặp, Hàm, Chuỗi, Danh sách đến Maze & Turtle với hình cắt chuẩn giáo án TEKY.'}
             </p>
           </button>
 
@@ -814,7 +822,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between text-xs font-bold text-orange-700">
               <span className="inline-flex items-center gap-1.5">
                 <Shuffle className="h-4 w-4" aria-hidden="true" />
-                Trộn đề chuẩn HKICO
+                Trộn đề chuẩn HKICO {subjectMeta.shortTitle}
               </span>
               <span className="font-mono text-[11px] text-slate-500">16 / 20 câu</span>
             </div>
@@ -831,12 +839,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center justify-between text-xs font-bold text-emerald-700">
               <span className="inline-flex items-center gap-1.5">
                 <Zap className="h-4 w-4" aria-hidden="true" />
-                Tự động sinh đề phản xạ
+                Phản xạ ảnh thật {subjectMeta.shortTitle}
               </span>
-              <span className="font-mono text-[11px] text-slate-500">18 dạng toán</span>
+              <span className="font-mono text-[11px] text-slate-500">Theo điểm yếu</span>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Tự sinh bộ câu hỏi Blockly mới với số liệu, chuỗi, danh sách & góc vẽ biến thiên bám sát điểm yếu của em.
+              Sinh đề phản xạ {subjectMeta.shortTitle} ưu tiên câu hỏi có ảnh chụp thật và các chuyên đề bạn hay làm sai.
             </p>
           </button>
         </div>

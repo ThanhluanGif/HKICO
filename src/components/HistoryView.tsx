@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
@@ -48,6 +48,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   exams,
   questionsMap,
   allowedSubjects,
+  initialSubject,
   onInspectAttempt,
   onDeleteAttempt,
   onDrillMistakes,
@@ -57,10 +58,18 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
   const isSingleCourseLocked = allowedSubjects.length === 1;
   const lockedSubject = allowedSubjects[0];
   const [subjectFilter, setSubjectFilter] = useState<'all' | CourseSubject>(
-    isSingleCourseLocked ? lockedSubject : 'all'
+    isSingleCourseLocked ? lockedSubject : initialSubject ?? 'all'
   );
   const [modeFilter, setModeFilter] = useState<'all' | 'mock' | 'practice' | 'weak_drill'>('all');
   const [examFilter, setExamFilter] = useState<string>('all');
+
+  useEffect(() => {
+    if (isSingleCourseLocked) {
+      setSubjectFilter(lockedSubject);
+    } else if (initialSubject) {
+      setSubjectFilter(initialSubject);
+    }
+  }, [isSingleCourseLocked, lockedSubject, initialSubject]);
 
   const effectiveSubjectFilter: 'all' | CourseSubject = isSingleCourseLocked
     ? lockedSubject
@@ -436,12 +445,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {mistakeList.slice(0, 8).map(({ question, wrongCount, lastSelectedOption }) => {
               const qSubj = getSubjectByExamId(question.examId);
-              const qDisplayNum =
-                question.examId >= 200
-                  ? question.examId - 200
-                  : question.examId >= 100
-                  ? question.examId - 100
-                  : question.examId;
+              const qExamLabel =
+                question.examId === 191 || question.examId === 991
+                  ? 'Giáo án ảnh thật'
+                  : `Đề ${
+                      question.examId >= 200
+                        ? question.examId - 200
+                        : question.examId >= 100
+                          ? question.examId - 100
+                          : question.examId
+                    }`;
               return (
                 <div
                   key={question.id}
@@ -450,7 +463,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                       <span className="truncate font-medium">
-                        {SUBJECT_INFO[qSubj].label} · Đề {qDisplayNum} · Câu {question.number} ·{' '}
+                        {SUBJECT_INFO[qSubj].label} · {qExamLabel} · Câu {question.number} ·{' '}
                         {getTopicLabelForSubject(question.topic, qSubj)}
                       </span>
                       <span

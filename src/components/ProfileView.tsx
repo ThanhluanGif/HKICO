@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Code2,
+  Coins,
   Crown,
   Flame,
   GraduationCap,
@@ -56,6 +57,8 @@ import {
 } from './StudentAvatar';
 import { APP_VISUALS } from '../utils/visualAssets';
 import type { MessagingLaunchTarget } from './MessagingHub';
+import type { StoreTabId } from './ArenaStoreModal';
+import { isAvatarUnlocked } from '../utils/monetization';
 
 interface ProfileViewProps {
   profile: StudentProfile;
@@ -80,6 +83,7 @@ interface ProfileViewProps {
   onOpenChatbot: (initialTab?: 'chat' | 'message') => void;
   onOpenAdminPanel?: () => void;
   onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
+  onOpenStore?: (tab?: StoreTabId) => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -105,6 +109,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenChatbot,
   onOpenAdminPanel,
   onOpenMessaging,
+  onOpenStore,
 }) => {
   const role: UserRole = accountDoc?.role ?? profile.role ?? 'student';
   const isSuperadmin = role === 'superadmin';
@@ -179,8 +184,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const recommendedAvatars = getRecommendedAvatarsForRole(role);
   const rolePrimaryAvatars = recommendedAvatars.filter((a) => a.roles.includes(role));
   const displayedAvatars = showAllAvatars ? recommendedAvatars : rolePrimaryAvatars;
+  const unlockedAvatars = accountDoc?.unlockedAvatars ?? profile.unlockedAvatars ?? [];
+  const coinBalance = accountDoc?.coinBalance ?? profile.coinBalance ?? 0;
 
   const handleSelectAvatar = (avatarId: AvatarId) => {
+    if (!isAvatarUnlocked(avatarId, unlockedAvatars, role)) {
+      if (onOpenStore) {
+        onOpenStore('avatars');
+      }
+      return;
+    }
     onUpdateProfile({
       ...profile,
       avatarId,
@@ -984,23 +997,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Bộ Avatar Mô hình 3D ({isSuperadmin ? 'Superadmin' : isTeacher ? 'Giáo viên' : 'Học sinh'})
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Chọn nhân vật mô hình 3D hiển thị trên Thanh menu, Hồ sơ và Trung tâm Tin nhắn.
+                Chọn nhân vật mô hình 3D hoặc dùng Xu HKICO để sưu tầm Avatar 3D độc quyền.
               </p>
             </div>
-            {savedNotice && (
-              <span
-                aria-live="polite"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Đã lưu
-              </span>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenStore && (
+                <button
+                  type="button"
+                  onClick={() => onOpenStore('avatars')}
+                  className="inline-flex items-center gap-1 rounded-xl bg-amber-100 border border-amber-300/80 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 hover:bg-amber-200/75 cursor-pointer"
+                >
+                  <Coins className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                  {coinBalance.toLocaleString('vi-VN')} Xu
+                </button>
+              )}
+              {savedNotice && (
+                <span
+                  aria-live="polite"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Đã lưu
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {displayedAvatars.map((item) => {
               const selected = currentAvatar === item.id;
+              const unlocked = isAvatarUnlocked(item.id, unlockedAvatars, role);
               return (
                 <button
                   key={item.id}
@@ -1010,13 +1036,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   className={`flex flex-col items-center text-center gap-2 rounded-xl border p-3 transition-colors cursor-pointer ${
                     selected
                       ? 'border-blue-600 bg-blue-50/75 ring-2 ring-blue-600/20'
+                      : !unlocked
+                      ? 'border-amber-200/80 bg-amber-50/35 hover:bg-amber-50/70'
                       : 'border-slate-200/90 bg-white hover:bg-slate-50 hover:border-slate-300'
                   }`}
                 >
-                  <StudentAvatar avatarId={item.id} role={role} size="lg" />
+                  <StudentAvatar
+                    avatarId={item.id}
+                    role={role}
+                    size="lg"
+                    interactive3D={unlocked}
+                    locked={!unlocked}
+                  />
                   <div className="min-w-0 w-full">
                     <div className="text-xs font-bold text-slate-900 truncate">{item.label}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{item.tagline}</div>
+                    <div className="text-[11px] text-slate-500 truncate">
+                      {!unlocked && item.priceCoins ? `${item.priceCoins} Xu · Mở khóa` : item.tagline}
+                    </div>
                   </div>
                 </button>
               );
@@ -1283,15 +1319,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
 
                   <div className="px-5 pb-5">
-                    <button
-                      type="button"
-                      disabled
-                      aria-disabled="true"
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
-                    >
-                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Chưa được cấp quyền
-                    </button>
+                    {onOpenStore ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenStore('courses')}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors cursor-pointer"
+                      >
+                        <Coins className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                        Mở khóa bằng Xu HKICO
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        aria-disabled="true"
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
+                      >
+                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                        Chưa được cấp quyền
+                      </button>
+                    )}
                   </div>
                 </article>
               );

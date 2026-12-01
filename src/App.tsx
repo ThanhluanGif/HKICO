@@ -12,10 +12,13 @@ import {
   User,
 } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
-import { AlertTriangle, Bot, MessageSquare, X } from 'lucide-react';
+import { MotionConfig } from 'motion/react';
+import { AlertTriangle, Coins, MessageSquare, Sparkles, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
+import { ArenaStoreModal, StoreTabId } from './components/ArenaStoreModal';
 import { AuthGateView } from './components/AuthGateView';
+import { BotMascot3D } from './components/BotMascot3D';
 import {
   ChatbotInitialTab,
   ContactChatbotModal,
@@ -78,8 +81,23 @@ import {
   subscribeTeacherStudentAccounts,
   subscribeTeacherUserProfiles,
   subscribeUserAttempts,
+  subscribeUserProfileDoc,
   updateUserPreferencesInCloud,
+  updateUserWalletInCloud,
 } from './services/accountService';
+import {
+  applyCoinTopUpPackage,
+  buyAiProPackWithCoins,
+  calculateExamCoinReward,
+  DEFAULT_WELCOME_AI_CREDITS,
+  DEFAULT_WELCOME_COINS,
+  getGuestRemainingQuotas,
+  GUEST_QUOTAS,
+  loadGuestUsage,
+  saveGuestUsage,
+  unlockAvatarWithCoins,
+  unlockSubjectWithCoins,
+} from './utils/monetization';
 import {
   subscribeKnowledgeResourcesForUser,
   subscribeLearningRoadmapsForUser,
@@ -91,6 +109,7 @@ import {
 import {
   ActiveExamSession,
   AiLearningRoadmap,
+  AvatarId,
   ChatConversation,
   ClassGroup,
   ClassMember,
@@ -196,6 +215,16 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [accountDoc, setAccountDoc] = useState<UserAccountDoc | null>(null);
   const skipNextAuthResolveRef = useRef(false);
+
+  // Guest Try-Free & Arena Coin Store state
+  const [guestMode, setGuestMode] = useState(false);
+  const [guestUsage, setGuestUsage] = useState(() => loadGuestUsage());
+  const [guestAttempts, setGuestAttempts] = useState<ExamAttempt[]>([]);
+  const [guestActiveSession, setGuestActiveSession] =
+    useState<ActiveExamSession | null>(null);
+  const [storeOpen, setStoreOpen] = useState(false);
+  const [storeTab, setStoreTab] = useState<StoreTabId>('courses');
+  const [coinRewardBanner, setCoinRewardBanner] = useState<string | null>(null);
 
   // Active course subject ('scratch' | 'blockly' | 'python')
   const [selectedSubject, setSelectedSubject] = useState<CourseSubject>('blockly');
@@ -306,6 +335,7 @@ export default function App() {
       try {
         const res = await resolveAuthenticatedAccount(user);
         if (res.state === 'ready') {
+          setGuestMode(false);
           setAccountDoc(res.userDoc);
           setSelectedSubject(
             res.userDoc.preferredSubject
@@ -314,6 +344,7 @@ export default function App() {
           );
           setAuthPhase('ready');
         } else if (res.state === 'suspended') {
+          setGuestMode(false);
           setAccountDoc(null);
           setAuthPhase('suspended');
         } else {
@@ -331,6 +362,9 @@ export default function App() {
             : 'Không thể kết nối hồ sơ tài khoản.'
         );
         setAuthPhase('signed_out');
+        if (!user.isAnonymous) {
+          void signOut(auth);
+        }
       }
     });
     return () => unsubscribe();
@@ -439,6 +473,32 @@ export default function App() {
     accountEmail,
   ]);
 
+  // Live profile sync for revocation & wallet updates
+  useEffect(() => {
+    if (authPhase !== 'ready' || !accountUid) return;
+    return subscribeUserProfileDoc(accountUid, (latest) => {
+      if (!latest) return;
+      if (latest.status === 'suspended') {
+        setAuthPhase('suspended');
+        setAccountDoc(null);
+        return;
+      }
+      setAccountDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: latest.status,
+              coinBalance: latest.coinBalance,
+              unlockedSubjects: latest.unlockedSubjects,
+              unlockedAvatars: latest.unlockedAvatars,
+              aiProCredits: latest.aiProCredits,
+              avatarId: latest.avatarId,
+            }
+          : prev
+      );
+    });
+  }, [authPhase, accountUid]);
+
   const isSuperadmin = authPhase === 'ready' && isSuperadminRole(accountDoc?.role);
   const isTeacher = authPhase === 'ready' && accountDoc?.role === 'teacher';
   const isAdmin = isSuperadmin || isTeacher;
@@ -519,16 +579,24 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  const isGuest = authPhase === 'signed_out' && guestMode;
+  const guestRemainingQuotas = useMemo(
+    () => getGuestRemainingQuotas(guestUsage),
+    [guestUsage]
+  );
+
   const allowedSubjects = useMemo<CourseSubject[]>(() => {
+    if (isGuest) return ['scratch', 'blockly', 'python'];
     if (!accountDoc) return ['blockly'];
     return getAllowedSubjectsForAccount({
       role: accountDoc.role,
       teacherAllowedSubjects: accountDoc.allowedSubjects ?? null,
+      unlockedSubjects: accountDoc.unlockedSubjects ?? null,
       classSubject: myClass?.subject ?? null,
       preferredSubject: accountDoc.preferredSubject ?? null,
       grade: accountDoc.grade,
     });
-  }, [accountDoc, myClass]);
+  }, [accountDoc, myClass, isGuest]);
 
   const effectiveSubject: CourseSubject = isSubjectAllowed(
     selectedSubject,
@@ -549,37 +617,54 @@ export default function App() {
   );
 
   const attempts = useMemo(() => {
-    if (isAdmin) return cloudAttempts;
-    return cloudAttempts.filter((att) => {
+    const source = isGuest ? guestAttempts : cloudAttempts;
+    if (isAdmin || isGuest) return source;
+    return source.filter((att) => {
       if (typeof att.examId === 'number') {
         return isSubjectAllowed(getSubjectByExamId(att.examId), allowedSubjects);
       }
       if (att.answers.length > 0) {
-        const firstQ = ALL_QUESTIONS_MAP.get(att.answers[0].questionId);
+        const firstQ = combinedQuestionsMap.get(att.answers[0].questionId);
         if (firstQ) {
           return isSubjectAllowed(getSubjectByExamId(firstQ.examId), allowedSubjects);
         }
       }
       return true;
     });
-  }, [cloudAttempts, isAdmin, allowedSubjects]);
+  }, [isGuest, guestAttempts, cloudAttempts, isAdmin, allowedSubjects, combinedQuestionsMap]);
 
   const activeSession = useMemo(() => {
-    if (!cloudActiveSession) return null;
-    if (isAdmin) return cloudActiveSession;
-    if (typeof cloudActiveSession.examId === 'number') {
-      const subj = getSubjectByExamId(cloudActiveSession.examId);
+    const source = isGuest ? guestActiveSession : cloudActiveSession;
+    if (!source) return null;
+    if (isAdmin || isGuest) return source;
+    if (typeof source.examId === 'number') {
+      const subj = getSubjectByExamId(source.examId);
       if (!isSubjectAllowed(subj, allowedSubjects)) return null;
-    } else if (cloudActiveSession.questionIds.length > 0) {
-      const firstQ = ALL_QUESTIONS_MAP.get(cloudActiveSession.questionIds[0]);
+    } else if (source.questionIds.length > 0) {
+      const firstQ = combinedQuestionsMap.get(source.questionIds[0]);
       if (firstQ && !isSubjectAllowed(getSubjectByExamId(firstQ.examId), allowedSubjects)) {
         return null;
       }
     }
-    return cloudActiveSession;
-  }, [cloudActiveSession, isAdmin, allowedSubjects]);
+    return source;
+  }, [isGuest, guestActiveSession, cloudActiveSession, isAdmin, allowedSubjects, combinedQuestionsMap]);
 
   const profile: StudentProfile = useMemo(() => {
+    if (isGuest) {
+      return {
+        ...DEFAULT_PROFILE,
+        name: 'Khách dùng thử',
+        school: 'Trải nghiệm miễn phí HKICO',
+        grade: 'Chế độ Khách',
+        targetAward: 'Dùng thử 5 câu · 2 lượt đề · 5 lượt AI 3D',
+        avatarId: 'robot',
+        coinBalance: 0,
+        aiProCredits: guestRemainingQuotas.aiMessagesRemaining,
+        role: 'student',
+        isGuest: true,
+        status: 'active',
+      };
+    }
     if (!accountDoc) return DEFAULT_PROFILE;
     const effectiveGrade = resolveCurrentGrade(
       accountDoc.grade,
@@ -598,10 +683,15 @@ export default function App() {
       classId: accountDoc.classId,
       classCode: accountDoc.classCode,
       preferredSubject: effectiveSubject,
+      allowedSubjects,
+      unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+      unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+      coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+      aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
       role: accountDoc.role,
       status: accountDoc.status,
     };
-  }, [accountDoc, effectiveSubject]);
+  }, [isGuest, guestRemainingQuotas.aiMessagesRemaining, accountDoc, effectiveSubject, allowedSubjects]);
 
   const reminderSettings: ReminderSettings = useMemo(() => {
     if (!accountDoc) return DEFAULT_REMINDER_SETTINGS;
@@ -818,11 +908,154 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenStore = useCallback((tab: StoreTabId = 'courses') => {
+    setStoreTab(tab);
+    setStoreOpen(true);
+  }, []);
+
+  const handleRequestSignInFromGuest = useCallback((reason?: string) => {
+    setGuestMode(false);
+    setStoreOpen(false);
+    setChatbotOpen(false);
+    if (reason) setAuthError(reason);
+  }, []);
+
+  const handleConsumeGuestMessage = useCallback(() => {
+    const remaining = getGuestRemainingQuotas(guestUsage).aiMessagesRemaining;
+    if (remaining <= 0) return false;
+    const next = saveGuestUsage({
+      ...guestUsage,
+      aiMessagesUsed: guestUsage.aiMessagesUsed + 1,
+    });
+    setGuestUsage(next);
+    return true;
+  }, [guestUsage]);
+
+  const applyWalletMutation = useCallback(
+    async (
+      result:
+        | {
+            ok: true;
+            coinBalance: number;
+            unlockedSubjects: CourseSubject[];
+            unlockedAvatars: AvatarId[];
+            aiProCredits: number;
+            messageVi: string;
+          }
+        | { ok: false; errorVi: string }
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (!result.ok) {
+        return { ok: false, message: result.errorVi };
+      }
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để lưu giao dịch.' };
+      }
+      setAccountDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              coinBalance: result.coinBalance,
+              unlockedSubjects: result.unlockedSubjects,
+              unlockedAvatars: result.unlockedAvatars,
+              aiProCredits: result.aiProCredits,
+            }
+          : prev
+      );
+      await updateUserWalletInCloud(accountDoc.uid, {
+        coinBalance: result.coinBalance,
+        unlockedSubjects: result.unlockedSubjects,
+        unlockedAvatars: result.unlockedAvatars,
+        aiProCredits: result.aiProCredits,
+      });
+      return { ok: true, message: result.messageVi };
+    },
+    [accountDoc]
+  );
+
+  const handleUnlockSubject = useCallback(
+    async (subject: CourseSubject) => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để mở khóa môn học.' };
+      }
+      const res = unlockSubjectWithCoins({
+        subject,
+        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+        currentAllowedSubjects: allowedSubjects,
+        unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+        aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+      });
+      return applyWalletMutation(res);
+    },
+    [accountDoc, allowedSubjects, applyWalletMutation]
+  );
+
+  const handleUnlockAvatar = useCallback(
+    async (avatarId: AvatarId) => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để mở khóa Avatar 3D.' };
+      }
+      const res = unlockAvatarWithCoins({
+        avatarId,
+        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+        unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+        unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+      });
+      return applyWalletMutation(res);
+    },
+    [accountDoc, applyWalletMutation]
+  );
+
+  const handleEquipAvatar = useCallback(
+    async (avatarId: AvatarId) => {
+      if (!accountDoc) return;
+      setAccountDoc((prev) => (prev ? { ...prev, avatarId } : prev));
+      await updateUserWalletInCloud(accountDoc.uid, { avatarId });
+    },
+    [accountDoc]
+  );
+
+  const handleBuyAiProPack = useCallback(
+    async (packId: string) => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để đổi AI Tutor Pro.' };
+      }
+      const res = buyAiProPackWithCoins({
+        packId,
+        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+        unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+        aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+      });
+      return applyWalletMutation(res);
+    },
+    [accountDoc, applyWalletMutation]
+  );
+
+  const handleTopUpPackage = useCallback(
+    async (packageId: string) => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để nạp Xu HKICO.' };
+      }
+      const res = applyCoinTopUpPackage({
+        packageId,
+        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+        unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+        aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+      });
+      return applyWalletMutation(res);
+    },
+    [accountDoc, applyWalletMutation]
+  );
+
   const handleSelectSubject = useCallback(
     (subject: CourseSubject) => {
       if (!isSubjectAllowed(subject, allowedSubjects)) return;
       setSelectedSubject(subject);
-      if (!accountDoc || !isAdmin) return;
+      if (!accountDoc || isGuest) return;
+      if (!isAdmin && allowedSubjects.length <= 1) return;
       setAccountDoc((prev) =>
         prev ? { ...prev, preferredSubject: subject } : prev
       );
@@ -836,11 +1069,15 @@ export default function App() {
         reminderSettings: accountDoc.reminderSettings,
       });
     },
-    [accountDoc, allowedSubjects, isAdmin]
+    [accountDoc, allowedSubjects, isAdmin, isGuest]
   );
 
   const updateActiveSession = useCallback(
     (next: ActiveExamSession | null) => {
+      if (isGuest) {
+        setGuestActiveSession(next);
+        return;
+      }
       if (!accountDoc) return;
       setCloudActiveSession(next);
       if (next) {
@@ -849,7 +1086,7 @@ export default function App() {
         void clearActiveSessionFromCloud(accountDoc.uid);
       }
     },
-    [accountDoc]
+    [accountDoc, isGuest]
   );
 
   const handleUpdateProfile = useCallback(
@@ -906,10 +1143,29 @@ export default function App() {
     [accountDoc, effectiveSubject, isAdmin]
   );
 
-  const handleSelectTab = useCallback((tab: AppTab) => {
-    setView(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleSelectTab = useCallback(
+    (tab: AppTab) => {
+      if (
+        view === 'exam' &&
+        activeSession?.mode === 'mock' &&
+        typeof window !== 'undefined' &&
+        !window.confirm(
+          'Bạn đang trong phiên Thi thử tính giờ. Thoát ra ngoài bây giờ vẫn giữ tiến độ tạm thời. Bạn có chắc muốn rời màn hình thi?'
+        )
+      ) {
+        return;
+      }
+      if (isGuest && (tab === 'messages' || tab === 'reminders' || tab === 'profile' || tab === 'admin')) {
+        handleRequestSignInFromGuest(
+          'Tính năng Tin nhắn, Nhắc nhở và Hồ sơ cá nhân yêu cầu đăng nhập tài khoản Học sinh hoặc Giáo viên.'
+        );
+        return;
+      }
+      setView(tab);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [view, activeSession?.mode, isGuest, handleRequestSignInFromGuest]
+  );
 
   const handleOpenAchievements = useCallback(() => {
     setView('profile');
@@ -934,13 +1190,50 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
+      if (isGuest) {
+        if (guestRemainingQuotas.examsRemaining <= 0) {
+          handleRequestSignInFromGuest(
+            'Bạn đã dùng hết 2 lượt làm đề thử miễn phí của vai trò Khách. Hãy đăng nhập bằng Mã học sinh hoặc mở khóa tài khoản để luyện toàn bộ 27+ đề!'
+          );
+          return;
+        }
+        const rawSession = createExamSession(examId, mode);
+        if (!rawSession) return;
+        const guestQuestionIds = rawSession.questionIds.slice(
+          0,
+          GUEST_QUOTAS.MAX_QUESTIONS_PER_EXAM
+        );
+        const guestSeconds = mode === 'mock' ? 8 * 60 : null;
+        const nextGuestSession: ActiveExamSession = {
+          ...rawSession,
+          examTitle: `${rawSession.examTitle} (Khách dùng thử ${guestQuestionIds.length} câu)`,
+          questionIds: guestQuestionIds,
+          remainingSeconds: guestSeconds,
+          totalLimitSeconds: guestSeconds,
+        };
+        setGuestUsage(
+          saveGuestUsage({ ...guestUsage, examsUsed: guestUsage.examsUsed + 1 })
+        );
+        updateActiveSession(nextGuestSession);
+        setView('exam');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
       const nextSession = createExamSession(examId, mode);
       if (!nextSession) return;
       updateActiveSession(nextSession);
       setView('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [activeSession, allowedSubjects, updateActiveSession]
+    [
+      activeSession,
+      allowedSubjects,
+      updateActiveSession,
+      isGuest,
+      guestRemainingQuotas.examsRemaining,
+      guestUsage,
+      handleRequestSignInFromGuest,
+    ]
   );
 
   const handleStartDrillByIds = useCallback(
@@ -976,18 +1269,36 @@ export default function App() {
 
   const handleStartCustomExam = useCallback(
     (payload: CustomExamLaunchPayload) => {
-      const cappedQuestions = payload.questions.slice(0, 30);
+      if (isGuest && guestRemainingQuotas.examsRemaining <= 0) {
+        handleRequestSignInFromGuest(
+          'Bạn đã dùng hết 2 lượt làm đề thử miễn phí của vai trò Khách. Hãy đăng nhập bằng Mã học sinh để luyện thêm!'
+        );
+        return;
+      }
+      const maxLen = isGuest ? GUEST_QUOTAS.MAX_QUESTIONS_PER_EXAM : 30;
+      const cappedQuestions = payload.questions.slice(0, maxLen);
       if (cappedQuestions.length === 0) return;
       if (payload.persistGenerated) {
         const merged = persistGeneratedQuestions(cappedQuestions);
         setGeneratedQuestionsCache(merged);
       }
+      if (isGuest) {
+        setGuestUsage(
+          saveGuestUsage({ ...guestUsage, examsUsed: guestUsage.examsUsed + 1 })
+        );
+      }
       const startedAt = new Date().toISOString();
       const limitSeconds =
-        payload.mode === 'mock' ? payload.scoringConfig.durationMinutes * 60 : null;
+        payload.mode === 'mock'
+          ? isGuest
+            ? 8 * 60
+            : payload.scoringConfig.durationMinutes * 60
+          : null;
       const nextSession: ActiveExamSession = {
         examId: 'weak_drill',
-        examTitle: payload.title.slice(0, 140),
+        examTitle: isGuest
+          ? `${payload.title.slice(0, 110)} (Khách · ${cappedQuestions.length} câu)`
+          : payload.title.slice(0, 140),
         mode: payload.mode,
         questionIds: cappedQuestions.map((q) => q.id),
         currentIndex: 0,
@@ -1006,7 +1317,13 @@ export default function App() {
       setView('exam');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [updateActiveSession]
+    [
+      updateActiveSession,
+      isGuest,
+      guestRemainingQuotas.examsRemaining,
+      guestUsage,
+      handleRequestSignInFromGuest,
+    ]
   );
 
   const handleOpenKnowledge = useCallback(
@@ -1146,7 +1463,7 @@ export default function App() {
 
   const handleSubmitExam = useCallback(
     (finalSession: ActiveExamSession, timedOut: boolean) => {
-      if (!accountDoc) return;
+      if (!accountDoc && !isGuest) return;
       const questions: Question[] = finalSession.questionIds
         .map((id) => combinedQuestionsMap.get(id))
         .filter((q): q is Question => Boolean(q));
@@ -1186,9 +1503,36 @@ export default function App() {
         answers,
       };
 
-      setCloudAttempts((prev) => [newAttempt, ...prev]);
-      setCloudActiveSession(null);
-      void saveCompletedAttemptToCloud(accountDoc.uid, newAttempt, profile.avatarId);
+      if (isGuest) {
+        setGuestAttempts((prev) => [newAttempt, ...prev]);
+        setGuestActiveSession(null);
+      } else if (accountDoc) {
+        setCloudAttempts((prev) => [newAttempt, ...prev]);
+        setCloudActiveSession(null);
+        void saveCompletedAttemptToCloud(
+          accountDoc.uid,
+          newAttempt,
+          profile.avatarId
+        );
+
+        const answeredCount = answers.filter((a) => !a.isSkipped).length;
+        const earnedCoins = calculateExamCoinReward({
+          accuracyPercent: score.accuracyPercent,
+          answeredCount,
+          mode: finalSession.mode,
+        });
+        if (earnedCoins > 0) {
+          const currentCoins = accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS;
+          const nextCoins = Math.min(1_000_000, currentCoins + earnedCoins);
+          setAccountDoc((prev) =>
+            prev ? { ...prev, coinBalance: nextCoins } : prev
+          );
+          void updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+          setCoinRewardBanner(
+            `Chúc mừng ${profile.name}! Bạn vừa nhận +${earnedCoins} Xu HKICO từ bài làm này (${nextCoins.toLocaleString('vi-VN')} Xu).`
+          );
+        }
+      }
 
       setSelectedAttemptId(newAttempt.id);
       setView('result');
@@ -1201,6 +1545,7 @@ export default function App() {
       profile.school,
       profile.avatarId,
       accountDoc,
+      isGuest,
     ]
   );
 
@@ -1211,12 +1556,17 @@ export default function App() {
 
   const handleDeleteAttempt = useCallback(
     (attemptId: string) => {
+      if (isGuest) {
+        setGuestAttempts((prev) => prev.filter((a) => a.id !== attemptId));
+        setSelectedAttemptId((curr) => (curr === attemptId ? null : curr));
+        return;
+      }
       if (!accountDoc) return;
       setCloudAttempts((prev) => prev.filter((a) => a.id !== attemptId));
       void deleteUserAttemptFromCloud(accountDoc.uid, attemptId);
       setSelectedAttemptId((curr) => (curr === attemptId ? null : curr));
     },
-    [accountDoc]
+    [accountDoc, isGuest]
   );
 
   const activeQuestions: Question[] = useMemo(() => {
@@ -1394,11 +1744,11 @@ export default function App() {
 
   if (
     authPhase === 'loading' ||
-    authPhase === 'signed_out' ||
+    (authPhase === 'signed_out' && !guestMode) ||
     authPhase === 'suspended'
   ) {
     return (
-      <>
+      <MotionConfig reducedMotion="user">
         <AuthGateView
           mode={authPhase}
           userEmail={firebaseUser?.email}
@@ -1407,16 +1757,22 @@ export default function App() {
           onCodePasswordSignIn={handleCodePasswordSignIn}
           onSignOut={handleSignOut}
           onOpenChatbot={handleOpenChatbot}
+          onEnterGuestMode={() => {
+            setAuthError(null);
+            setGuestMode(true);
+            setView('dashboard');
+          }}
+          guestExamsRemaining={guestRemainingQuotas.examsRemaining}
         />
         {!chatbotOpen && (
           <button
             type="button"
             onClick={() => handleOpenChatbot('chat')}
-            aria-label="Mở Trợ lý Chatbot HKICO"
-            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(15,23,42,0.35)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label="Mở Trợ lý Chatbot HKICO 3D"
+            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 pl-2 pr-4 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(15,23,42,0.35)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Bot className="h-4 w-4" aria-hidden="true" />
-            <span>Hỏi Chatbot hỗ trợ</span>
+            <BotMascot3D size="xs" />
+            <span>Hỏi Chatbot 3D</span>
           </button>
         )}
         <ContactChatbotModal
@@ -1425,8 +1781,11 @@ export default function App() {
           onClose={() => setChatbotOpen(false)}
           isSignedIn={false}
           studentEmail={firebaseUser?.email ?? ''}
+          isGuest
+          guestRemainingMessages={guestRemainingQuotas.aiMessagesRemaining}
+          onConsumeGuestMessage={handleConsumeGuestMessage}
         />
-      </>
+      </MotionConfig>
     );
   }
 
@@ -1469,6 +1828,7 @@ export default function App() {
       : 'dashboard';
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col bg-[#F4F7FB] text-slate-900">
       <a
         href="#main-content"
@@ -1482,16 +1842,72 @@ export default function App() {
         hasActiveSession={Boolean(activeSession)}
         isInExam={view === 'exam'}
         isAdmin={isAdmin}
+        isGuest={isGuest}
+        guestExamsRemaining={guestRemainingQuotas.examsRemaining}
+        coinBalance={profile.coinBalance ?? 0}
         role={accountDoc?.role}
         unreadMessagesCount={unreadMessagesCount}
         pendingApprovalsCount={pendingApprovalsCount}
         userLabel={profile.name}
         avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
+        onOpenStore={() => handleOpenStore('courses')}
+        onRequestSignIn={() => handleRequestSignInFromGuest()}
         onSignOut={() => void handleSignOut()}
       />
 
       <main id="main-content" className="flex-1 pb-14">
+        {isGuest && (
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
+            <div className="rounded-2xl border border-amber-300/90 bg-gradient-to-r from-amber-50 via-white to-sky-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-slate-800 shadow-xs">
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
+                <span>
+                  <strong>Chế độ Khách dùng thử:</strong> Còn{' '}
+                  <strong>{guestRemainingQuotas.examsRemaining}/{GUEST_QUOTAS.MAX_EXAM_TRIALS}</strong> lượt đề (tối đa {GUEST_QUOTAS.MAX_QUESTIONS_PER_EXAM} câu/lượt) và{' '}
+                  <strong>{guestRemainingQuotas.aiMessagesRemaining}/{GUEST_QUOTAS.MAX_AI_MESSAGES}</strong> lượt AI 3D.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleOpenStore('avatars')}
+                  className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-50 cursor-pointer"
+                >
+                  Xem Cửa hàng Xu & 3D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRequestSignInFromGuest()}
+                  className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  Đăng nhập mở khóa
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {coinRewardBanner && (
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
+            <div
+              role="status"
+              className="flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-950 shadow-xs"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Coins className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
+                {coinRewardBanner}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCoinRewardBanner(null)}
+                aria-label="Đóng thông báo thưởng Xu"
+                className="rounded-lg p-1 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
         {firestoreAlert && (
           <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
             <div
@@ -1531,11 +1947,11 @@ export default function App() {
           />
         )}
 
-        {view === 'knowledge' && accountDoc && (
+        {view === 'knowledge' && (accountDoc || isGuest) && (
           <KnowledgeTrainingView
-            role={accountDoc.role}
-            currentUid={accountDoc.uid}
-            actorId={actorId}
+            role={accountDoc?.role ?? 'student'}
+            currentUid={accountDoc?.uid ?? 'guest'}
+            actorId={actorId || 'guest'}
             actorName={profile.name}
             selectedSubject={effectiveSubject}
             allowedSubjects={allowedSubjects}
@@ -1650,6 +2066,7 @@ export default function App() {
             onOpenChatbot={handleOpenChatbot}
             onOpenAdminPanel={isAdmin ? () => handleSelectTab('admin') : undefined}
             onOpenMessaging={handleOpenMessaging}
+            onOpenStore={(tab = 'avatars') => handleOpenStore(tab)}
           />
         )}
 
@@ -1777,11 +2194,14 @@ export default function App() {
         <button
           type="button"
           onClick={() => handleOpenChatbot('chat')}
-          aria-label="Mở Trợ lý Chatbot HKICO"
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(15,23,42,0.35)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          aria-label="Mở Trợ lý Chatbot HKICO 3D"
+          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 pl-2 pr-4 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-[0_12px_30px_-6px_rgba(15,23,42,0.4)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
-          <Bot className="h-4 w-4" aria-hidden="true" />
-          <span>Trợ lý Chatbot</span>
+          <BotMascot3D
+            size="xs"
+            mood={isGuest && guestRemainingQuotas.aiMessagesRemaining <= 0 ? 'locked' : 'idle'}
+          />
+          <span>Gia sư AI 3D</span>
           {repliedSupportCount > 0 && (
             <span className="ml-0.5 rounded-md bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
               {repliedSupportCount}
@@ -1812,7 +2232,32 @@ export default function App() {
         pendingQuestionSeed={pendingQuestionSeed}
         onClearPendingQuestionSeed={() => setPendingQuestionSeed(null)}
         studentMessages={studentSupportMessages}
+        isGuest={isGuest}
+        guestRemainingMessages={guestRemainingQuotas.aiMessagesRemaining}
+        onConsumeGuestMessage={handleConsumeGuestMessage}
+        onRequestSignIn={() => handleRequestSignInFromGuest()}
+      />
+
+      <ArenaStoreModal
+        isOpen={storeOpen}
+        initialTab={storeTab}
+        onClose={() => setStoreOpen(false)}
+        isGuest={isGuest}
+        role={accountDoc?.role ?? 'student'}
+        coinBalance={profile.coinBalance ?? 0}
+        aiProCredits={profile.aiProCredits ?? 0}
+        currentAvatarId={profile.avatarId}
+        allowedSubjects={allowedSubjects}
+        unlockedSubjects={accountDoc?.unlockedSubjects ?? []}
+        unlockedAvatars={accountDoc?.unlockedAvatars ?? []}
+        onUnlockSubject={handleUnlockSubject}
+        onUnlockAvatar={handleUnlockAvatar}
+        onEquipAvatar={handleEquipAvatar}
+        onBuyAiProPack={handleBuyAiProPack}
+        onTopUpPackage={handleTopUpPackage}
+        onRequestSignIn={() => handleRequestSignInFromGuest()}
       />
     </div>
+    </MotionConfig>
   );
 }

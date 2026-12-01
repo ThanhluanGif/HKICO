@@ -6,7 +6,9 @@ import {
   Copy,
   ExternalLink,
   HelpCircle,
+  Image as ImageIcon,
   Lightbulb,
+  Lock,
   Mail,
   MessageSquare,
   RefreshCw,
@@ -18,6 +20,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { BotMascot3D } from './BotMascot3D';
 import {
   ChatbotQuestionContext,
   ChatbotRuntimeMode,
@@ -78,6 +81,10 @@ interface ContactChatbotModalProps {
   pendingQuestionSeed?: PendingChatbotQuestionSeed | null;
   onClearPendingQuestionSeed?: () => void;
   studentMessages?: SupportMessage[];
+  isGuest?: boolean;
+  guestRemainingMessages?: number;
+  onConsumeGuestMessage?: () => boolean;
+  onRequestSignIn?: () => void;
 }
 
 const MAX_CHAT_INPUT_LENGTH = 1200;
@@ -238,6 +245,10 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   pendingQuestionSeed = null,
   onClearPendingQuestionSeed,
   studentMessages = [],
+  isGuest = false,
+  guestRemainingMessages = 5,
+  onConsumeGuestMessage,
+  onRequestSignIn,
 }) => {
   const storageKey = getStorageKey(isSignedIn, studentCode);
 
@@ -339,6 +350,16 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       const trimmed = promptText.trim().slice(0, MAX_CHAT_INPUT_LENGTH);
       if (!trimmed || chatLoading) return;
 
+      if (isGuest && !isSignedIn && onConsumeGuestMessage) {
+        const allowed = onConsumeGuestMessage();
+        if (!allowed) {
+          setChatError(
+            'Bạn đã sử dụng hết 5 lượt hỏi thử AI Bot ở chế độ Khách. Vui lòng đăng nhập bằng Mã học sinh hoặc tài khoản Giáo viên để hỏi không giới hạn!'
+          );
+          return;
+        }
+      }
+
       const effectiveQuestionCtx =
         explicitQuestionContext !== undefined
           ? explicitQuestionContext
@@ -389,6 +410,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             activeSubject,
             allowedSubjects,
             isAdmin,
+            isGuestTrial: Boolean(isGuest && !isSignedIn),
             totalAttempts: studyStats?.totalAttempts,
             weakTopics: studyStats?.weakTopics,
             recentExamSummary: studyStats?.recentExamSummary,
@@ -707,21 +729,45 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
         <header className="border-b border-slate-200/85 bg-white px-4 sm:px-5 pt-4 pb-3.5 space-y-3.5">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-700 to-slate-900 text-white shrink-0 shadow-xs">
-                <Bot className="h-5 w-5" aria-hidden="true" />
+              <div className="shrink-0">
+                <BotMascot3D
+                  size="sm"
+                  mood={
+                    chatLoading
+                      ? 'thinking'
+                      : isGuest && !isSignedIn && guestRemainingMessages <= 0
+                        ? 'locked'
+                        : 'idle'
+                  }
+                />
               </div>
               <div className="min-w-0">
-                <h2
-                  id="contact-chatbot-title"
-                  className="text-base sm:text-lg font-extrabold text-slate-900 truncate tracking-tight"
-                >
-                  Chatbot Gia sư & Hỗ trợ HKICO
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2
+                    id="contact-chatbot-title"
+                    className="text-base sm:text-lg font-extrabold text-slate-900 truncate tracking-tight"
+                  >
+                    Chatbot Gia sư 3D & Hỗ trợ HKICO
+                  </h2>
+                  {isGuest && !isSignedIn && (
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        guestRemainingMessages > 0
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      Khách thử · Còn {guestRemainingMessages}/5 lượt
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500 truncate">
                   {isSignedIn
                     ? `${SUBJECT_INFO[activeSubject].shortTitle}${
                         myClass ? ` · Lớp ${myClass.classCode} (GV ${myClass.teacherName})` : ''
                       }${chatbotMode === 'builtin_tutor' ? ' · Gia sư HKICO tích hợp' : ''}`
+                    : isGuest
+                    ? `Chế độ Khách Try-Free · Có khả năng đọc ảnh đề thi HKICO`
                     : `Kết nối trực tiếp tới Admin (${BOOTSTRAPPED_ADMIN_EMAIL})${
                         chatbotMode === 'builtin_tutor' ? ' · Gia sư HKICO tích hợp' : ''
                       }`}
@@ -897,6 +943,16 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                         </span>
                       </>
                     )}
+                    {activeQuestionContext.figureUrls &&
+                      activeQuestionContext.figureUrls.length > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                            <ImageIcon className="h-3 w-3" aria-hidden="true" />
+                            AI đang xem {activeQuestionContext.figureUrls.length} ảnh đề thật
+                          </span>
+                        </>
+                      )}
                   </div>
                 </div>
                 <button
@@ -1089,6 +1145,27 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                 }}
                 className="flex items-end gap-2"
               >
+                {isGuest && !isSignedIn && guestRemainingMessages <= 0 ? (
+                  <div className="flex-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+                    <span className="inline-flex items-center gap-1.5 font-semibold">
+                      <Lock className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
+                      Hết 5/5 lượt hỏi thử miễn phí chế độ Khách.
+                    </span>
+                    {onRequestSignIn && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onRequestSignIn();
+                        }}
+                        className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-800 cursor-pointer"
+                      >
+                        Đăng nhập mở khóa không giới hạn
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
                 <label htmlFor="chatbot-message-input" className="sr-only">
                   Nhập câu hỏi cho trợ lý chatbot
                 </label>
@@ -1142,6 +1219,8 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                     <Send className="h-4 w-4" aria-hidden="true" />
                     Gửi
                   </button>
+                )}
+                  </>
                 )}
               </form>
 

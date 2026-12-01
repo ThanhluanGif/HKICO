@@ -324,4 +324,35 @@ describe('HKICO Trained 528-Question Knowledge Base & Unattempted Lock', () => {
       'Old answer-containing exam PDFs must be removed from public/assets/aistudio'
     );
   });
+
+  it('indexes all 61 real-image curriculum questions and preserves figureUrls in matched questionContext', () => {
+    const stats = getTrainedKnowledgeStats();
+    assert.equal(stats.curriculumQuestionsCount, 61);
+
+    const scratchCurr = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: 'Giải thích bài sc-curr-16 giúp em',
+      activeSubject: 'scratch',
+      allowedSubjects: ['scratch'],
+      isSignedIn: true,
+      completedQuestionIds: ['sc-curr-16'],
+      completedAnswersMap: { 'sc-curr-16': 'A' },
+    });
+    assert.equal(scratchCurr.status, 'matched_completed');
+    if (scratchCurr.status === 'matched_completed') {
+      assert.ok(
+        Array.isArray(scratchCurr.questionContext.figureUrls) &&
+          scratchCurr.questionContext.figureUrls.length > 0
+      );
+    }
+
+    const lockedBlocklyCurr = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: 'Giải thích bài blk_cur_c1_q1 giúp em',
+      activeSubject: 'blockly',
+      allowedSubjects: ['blockly'],
+      isSignedIn: true,
+      completedQuestionIds: [],
+      completedAnswersMap: {},
+    });
+    assert.equal(lockedBlocklyCurr.status, 'unattempted_locked');
+  });
 });

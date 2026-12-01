@@ -2,10 +2,12 @@ import React from 'react';
 import {
   Bell,
   BookOpen,
+  Coins,
   Crown,
   Flame,
   GraduationCap,
   History,
+  LogIn,
   LogOut,
   MessageSquare,
   Play,
@@ -34,12 +36,17 @@ interface TopNavProps {
   hasActiveSession: boolean;
   isInExam: boolean;
   isAdmin: boolean;
+  isGuest?: boolean;
+  guestExamsRemaining?: number;
+  coinBalance?: number;
   role?: UserRole;
   unreadMessagesCount?: number;
   pendingApprovalsCount?: number;
   userLabel: string;
   avatarId?: string;
   onPrimaryAction: () => void;
+  onOpenStore?: () => void;
+  onRequestSignIn?: () => void;
   onSignOut: () => void;
 }
 
@@ -82,12 +89,17 @@ export const TopNav: React.FC<TopNavProps> = ({
   hasActiveSession,
   isInExam,
   isAdmin,
+  isGuest = false,
+  guestExamsRemaining = 2,
+  coinBalance = 0,
   role = 'student',
   unreadMessagesCount = 0,
   pendingApprovalsCount = 0,
   userLabel,
   avatarId,
   onPrimaryAction,
+  onOpenStore,
+  onRequestSignIn,
   onSignOut,
 }) => {
   const profileLabel =
@@ -200,22 +212,41 @@ export const TopNav: React.FC<TopNavProps> = ({
         </button>
 
         <div className="flex items-center gap-2 shrink-0">
-          <span
-            className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shadow-2xs ${roleMeta.className}`}
-          >
-            <RoleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
-            <span>{roleMeta.label}</span>
-          </span>
+          {isGuest ? (
+            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 whitespace-nowrap shadow-2xs">
+              <Sparkles className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden={true} />
+              <span>Khách thử ({guestExamsRemaining} bài còn lại)</span>
+            </span>
+          ) : (
+            <span
+              className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shadow-2xs ${roleMeta.className}`}
+            >
+              <RoleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
+              <span>{roleMeta.label}</span>
+            </span>
+          )}
+
+          {onOpenStore && (
+            <button
+              type="button"
+              onClick={onOpenStore}
+              title="Mở Cửa hàng Xu HKICO · Mở khóa Môn học & Avatar 3D"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300/90 bg-gradient-to-b from-amber-50 to-amber-100/70 px-2.5 text-xs font-extrabold text-amber-900 hover:border-amber-400 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+            >
+              <Coins className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+              <span className="tabular-nums">{coinBalance.toLocaleString('vi-VN')} Xu</span>
+            </button>
+          )}
 
           <button
             type="button"
-            onClick={() => onSelectTab('profile')}
+            onClick={() => (isGuest && onRequestSignIn ? onRequestSignIn() : onSelectTab('profile'))}
             title={`${profileLabel}: ${userLabel}`}
             aria-label={`Mở ${profileLabel} của ${userLabel}`}
             className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/90 pl-1.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-blue-50/70 hover:border-blue-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <StudentAvatar avatarId={avatarId} role={role} size="xs" />
-            <span className="hidden sm:inline max-w-[135px] truncate font-semibold text-slate-800">
+            <span className="hidden sm:inline max-w-[125px] truncate font-semibold text-slate-800">
               {userLabel}
             </span>
           </button>
@@ -227,20 +258,31 @@ export const TopNav: React.FC<TopNavProps> = ({
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-700 to-sky-600 px-3 sm:px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:from-blue-800 hover:to-sky-700 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-              <span>{hasActiveSession ? 'Tiếp tục làm bài' : 'Thi thử ngay'}</span>
+              <span>{hasActiveSession ? 'Tiếp tục làm bài' : isGuest ? 'Thi thử (5 câu)' : 'Thi thử ngay'}</span>
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onSignOut}
-            title={`Đăng xuất (${userLabel})`}
-            aria-label={`Đăng xuất ${userLabel}`}
-            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3 text-xs font-medium text-slate-600 hover:text-rose-700 hover:bg-rose-50/60 hover:border-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Đăng xuất</span>
-          </button>
+          {isGuest && onRequestSignIn ? (
+            <button
+              type="button"
+              onClick={onRequestSignIn}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Đăng nhập</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={`Đăng xuất (${userLabel})`}
+              aria-label={`Đăng xuất ${userLabel}`}
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-2.5 sm:px-3 text-xs font-medium text-slate-600 hover:text-rose-700 hover:bg-rose-50/60 hover:border-rose-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Đăng xuất</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -260,6 +260,23 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               setAttachedQuestion(launchTarget.attachedQuestion);
             }
           }
+        } else if (launchTarget.kind === 'teacher_teacher' && launchTarget.peerId) {
+          const conv = await ensureDirectConversation({
+            type: 'teacher_teacher',
+            actorId,
+            actorLabel: actorName,
+            peerId: launchTarget.peerId,
+            peerLabel: launchTarget.peerLabel || 'Giáo viên',
+            title: `Trao đổi GV · ${launchTarget.peerLabel || 'Giáo viên'}`,
+          });
+          if (!cancelled) {
+            setOpenedConvCache(conv);
+            setSelectedConvId(conv.id);
+            if (launchTarget.prefillText) setDraftText(launchTarget.prefillText);
+            if (launchTarget.attachedQuestion) {
+              setAttachedQuestion(launchTarget.attachedQuestion);
+            }
+          }
         } else if (launchTarget.kind === 'class_group' && launchTarget.classId) {
           const cls = classesById.get(launchTarget.classId);
           if (cls) {
@@ -348,6 +365,16 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
     );
     return () => unsub();
   }, [activeConvId, actorId]);
+
+  const prevConvIdRef = useRef<string>('');
+  useEffect(() => {
+    if (prevConvIdRef.current && prevConvIdRef.current !== activeConvId) {
+      setDraftText('');
+      setAttachedQuestion(null);
+      setPendingMedia(null);
+    }
+    prevConvIdRef.current = activeConvId;
+  }, [activeConvId]);
 
   useEffect(() => {
     if (!activeConv || !actorId) return;

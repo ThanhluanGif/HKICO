@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bot,
@@ -68,31 +69,73 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   onUpdateRef.current = onUpdateSession;
   const onSubmitRef = useRef(onSubmitExam);
   onSubmitRef.current = onSubmitExam;
+  const submittedRef = useRef(false);
 
   const currentQuestion = questions[session.currentIndex];
   const total = questions.length;
   const isMock = session.mode === 'mock';
   const hasTimer = isMock && session.remainingSeconds !== null;
 
-  // Live countdown timer for Mock Exam mode without resetting interval on answer clicks
+  const [displayRemainingSeconds, setDisplayRemainingSeconds] = useState<number>(
+    () => session.remainingSeconds ?? 0
+  );
+  const endsAtMsRef = useRef<number>(
+    Date.now() + Math.max(0, session.remainingSeconds ?? 0) * 1000
+  );
+  const lastCloudSyncMsRef = useRef<number>(Date.now());
+
+  const triggerSubmitOnce = (finalSession: ActiveExamSession, timedOut: boolean) => {
+    if (submittedRef.current) return;
+    submittedRef.current = true;
+    onSubmitRef.current(finalSession, timedOut);
+  };
+
+  // Anchor wall-clock countdown on exam start/resume; throttle cloud writes to every 20s
+  useEffect(() => {
+    submittedRef.current = false;
+    const initialSec = Math.max(0, sessionRef.current.remainingSeconds ?? 0);
+    setDisplayRemainingSeconds(initialSec);
+    endsAtMsRef.current = Date.now() + initialSec * 1000;
+    lastCloudSyncMsRef.current = Date.now();
+  }, [session.examId, session.startedAt]);
+
   useEffect(() => {
     if (!hasTimer) return;
 
-    const timer = window.setInterval(() => {
+    const tick = () => {
       const latest = sessionRef.current;
-      if (latest.remainingSeconds === null) return;
-      if (latest.remainingSeconds <= 1) {
-        window.clearInterval(timer);
-        onSubmitRef.current({ ...latest, remainingSeconds: 0 }, true);
-      } else {
-        onUpdateRef.current({
-          ...latest,
-          remainingSeconds: latest.remainingSeconds - 1,
-        });
-      }
-    }, 1000);
+      if (latest.remainingSeconds === null || submittedRef.current) return;
+      const now = Date.now();
+      const remaining = Math.max(0, Math.ceil((endsAtMsRef.current - now) / 1000));
+      setDisplayRemainingSeconds(remaining);
 
-    return () => window.clearInterval(timer);
+      if (remaining <= 0) {
+        triggerSubmitOnce({ ...latest, remainingSeconds: 0 }, true);
+        return;
+      }
+
+      if (now - lastCloudSyncMsRef.current >= 20_000) {
+        lastCloudSyncMsRef.current = now;
+        onUpdateRef.current({ ...latest, remainingSeconds: remaining });
+      }
+    };
+
+    const timer = window.setInterval(tick, 1000);
+    const flushBeforeHide = () => {
+      const latest = sessionRef.current;
+      if (!submittedRef.current && latest.remainingSeconds !== null) {
+        const remaining = Math.max(
+          0,
+          Math.ceil((endsAtMsRef.current - Date.now()) / 1000)
+        );
+        onUpdateRef.current({ ...latest, remainingSeconds: remaining });
+      }
+    };
+    window.addEventListener('pagehide', flushBeforeHide);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', flushBeforeHide);
+    };
   }, [hasTimer, session.examId, session.startedAt]);
 
   // Keyboard shortcuts for crisp button-driven exam flow (A-E / 1-5 to select, Left/Right arrows to navigate)
@@ -137,8 +180,14 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
         const opt = q.options[idxMap[keyUpper]];
         if (opt) {
           e.preventDefault();
+          const syncedRemaining =
+            hasTimer && !submittedRef.current
+              ? Math.max(0, Math.ceil((endsAtMsRef.current - Date.now()) / 1000))
+              : latest.remainingSeconds;
+          lastCloudSyncMsRef.current = Date.now();
           onUpdateRef.current({
             ...latest,
+            remainingSeconds: syncedRemaining,
             answers: {
               ...latest.answers,
               [q.id]: opt.letter,
@@ -155,10 +204,30 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [questions, total, confirmSubmitOpen, zoomedOptionImg]);
+  }, [questions, total, confirmSubmitOpen, zoomedOptionImg, hasTimer]);
 
   if (!currentQuestion) {
-    return null;
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16">
+        <div className="surface-card rounded-2xl p-8 text-center space-y-4">
+          <AlertTriangle className="h-10 w-10 text-amber-600 mx-auto" aria-hidden="true" />
+          <h2 className="text-lg font-extrabold text-slate-900">
+            Không tìm thấy dữ liệu câu hỏi trong phiên làm bài này
+          </h2>
+          <p className="text-sm text-slate-600">
+            Có thể bộ câu hỏi đã được cập nhật hoặc phiên làm bài trước không còn khớp. Bạn có thể quay về Kho đề để bắt đầu lượt thi mới.
+          </p>
+          <button
+            type="button"
+            onClick={onExitToDashboard}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Quay về Kho đề
+          </button>
+        </div>
+      </div>
+    );
   }
 
   const pdfFigureEntry = getQuestionPdfFigures(currentQuestion.id);
@@ -237,7 +306,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     onUpdateSession({ ...session, currentIndex: idx });
   };
 
-  const remaining = session.remainingSeconds ?? 0;
+  const remaining = hasTimer ? displayRemainingSeconds : 0;
   const totalLimit = session.totalLimitSeconds ?? 1;
   const timePercent = isMock ? Math.max(0, Math.round((remaining / totalLimit) * 100)) : 100;
   const isTimeWarning = isMock && remaining <= 300 && remaining > 60;
@@ -251,7 +320,12 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={onExitToDashboard}
+              onClick={() => {
+                if (hasTimer) {
+                  onUpdateSession({ ...session, remainingSeconds: remaining });
+                }
+                onExitToDashboard();
+              }}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -317,7 +391,7 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                     Thời gian còn lại
                   </span>
                   <span className="font-mono text-base font-bold tabular-nums leading-tight">
-                    {formatDuration(session.remainingSeconds)}
+                    {formatDuration(remaining)}
                   </span>
                 </div>
               </div>
@@ -826,7 +900,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 type="button"
                 onClick={() => {
                   setConfirmSubmitOpen(false);
-                  onSubmitExam(session, false);
+                  triggerSubmitOnce(
+                    hasTimer ? { ...session, remainingSeconds: remaining } : session,
+                    false
+                  );
                 }}
                 className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-emerald-800 transition-colors cursor-pointer"
               >
