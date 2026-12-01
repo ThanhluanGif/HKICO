@@ -64,6 +64,7 @@ import {
   VALID_RESOURCE_CATEGORIES,
 } from '../utils/knowledgeRoadmapUtils';
 import { generateSubjectReflexExam } from '../utils/subjectReflexGenerators';
+import { extractPdfStudyContent } from '../utils/pdfDocumentImport';
 import type { CustomExamLaunchPayload } from './KnowledgeTrainingView';
 
 export interface RoadmapLaunchTarget {
@@ -177,6 +178,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   const [resContent, setResContent] = useState('');
   const [resDiagramUrl, setResDiagramUrl] = useState('');
   const [resSaving, setResSaving] = useState(false);
+  const [importingFile, setImportingFile] = useState(false);
   const [resSearch, setResSearch] = useState('');
   const [expandedResourceId, setExpandedResourceId] = useState<string | null>(null);
   const textFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -239,14 +241,46 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 1_000_000) {
+
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    const maxBytes = isPdf ? 15_000_000 : 1_000_000;
+    if (file.size > maxBytes) {
       setStatusNotice({
         type: 'error',
-        text: 'Tệp văn bản quá lớn (tối đa 1MB). Vui lòng trích gọn phần kiến thức trọng tâm.',
+        text: isPdf
+          ? 'Tệp PDF quá lớn (tối đa 15MB). Hãy tách chương trọng tâm rồi tải lên.'
+          : 'Tệp văn bản quá lớn (tối đa 1MB). Vui lòng trích gọn phần kiến thức trọng tâm.',
       });
       return;
     }
+
+    setImportingFile(true);
+    setStatusNotice(null);
     try {
+      if (isPdf) {
+        const extracted = await extractPdfStudyContent(file, 11_800);
+        if (!extracted.text) {
+          setStatusNotice({
+            type: 'error',
+            text: 'Không trích xuất được chữ từ tệp PDF này (có thể PDF chỉ chứa ảnh scan). Thầy/Cô hãy chụp ảnh trang đề rồi bấm "Tải ảnh lên" ở bên dưới và nhập tóm tắt.',
+          });
+          return;
+        }
+        setResContent(extracted.text);
+        if (!resTitle.trim()) {
+          setResTitle(file.name.replace(/\.[^.]+$/, '').slice(0, 120));
+        }
+        if (extracted.previewDataUrl && !resDiagramUrl) {
+          setResDiagramUrl(extracted.previewDataUrl);
+        }
+        setStatusNotice({
+          type: 'success',
+          text: `Đã đọc PDF "${file.name}" (${extracted.pageCount} trang · ${extracted.text.length} ký tự${extracted.previewDataUrl ? ' + ảnh bìa trang 1' : ''}).`,
+        });
+        return;
+      }
+
       const text = await file.text();
       const cleaned = text.trim().slice(0, 11800);
       if (!cleaned) {
@@ -262,7 +296,14 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
         text: `Đã nhập nội dung từ tệp "${file.name}" (${cleaned.length} ký tự).`,
       });
     } catch {
-      setStatusNotice({ type: 'error', text: 'Không thể đọc tệp văn bản này.' });
+      setStatusNotice({
+        type: 'error',
+        text: isPdf
+          ? 'Không thể giải mã tệp PDF này. Vui lòng kiểm tra tệp không bị đặt mật khẩu.'
+          : 'Không thể đọc tệp văn bản này.',
+      });
+    } finally {
+      setImportingFile(false);
     }
   };
 
@@ -538,7 +579,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
 
   const toggleSelectStudioResource = (id: string) => {
     setSelectedResourceIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].slice(0, 8)
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id].slice(0, 10)
     );
   };
 
@@ -599,7 +640,9 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
     setDraftRoadmap(res.draft);
     setStatusNotice({
       type: 'success',
-      text: `AI Gemini đã thiết kế xong lộ trình ${res.draft.weeks.length} tuần. Thầy/Cô có thể rà soát, thêm ghi chú rồi bấm "Lưu & Giao lộ trình".`,
+      text: res.usedFallback
+        ? `Hệ thống đã tổng hợp xong lộ trình ${res.draft.weeks.length} tuần từ Kho tài liệu tự build & kết quả làm bài. Thầy/Cô có thể chỉnh sửa tiêu đề, lời dặn rồi bấm "Lưu & Giao lộ trình ngay".`
+        : `AI Gemini đã thiết kế xong lộ trình ${res.draft.weeks.length} tuần. Thầy/Cô có thể rà soát, thêm ghi chú rồi bấm "Lưu & Giao lộ trình".`,
     });
   };
 
@@ -671,7 +714,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
           : week.focusTopics.length > 0
           ? week.focusTopics
           : undefined,
-      sourceMode: 'hybrid_real_images',
+      sourceMode: 'real_images_only',
       officialExams: exams,
       attempts: studentOwnAttempts,
       seed: Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0),
@@ -1265,16 +1308,26 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                 </label>
                 <button
                   type="button"
+                  disabled={importingFile}
                   onClick={() => textFileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline disabled:opacity-50 cursor-pointer"
                 >
-                  <Upload className="h-3 w-3" />
-                  Nhập file .txt / .md
+                  {importingFile ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      Đang trích xuất tài liệu...
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-3 w-3" />
+                      Nhập file .pdf / .txt / .md
+                    </>
+                  )}
                 </button>
                 <input
                   ref={textFileInputRef}
                   type="file"
-                  accept=".txt,.md,.csv,text/plain,text/markdown"
+                  accept=".pdf,.txt,.md,.csv,.json,application/pdf,text/plain,text/markdown"
                   className="hidden"
                   onChange={handleImportTextFile}
                 />
@@ -1677,17 +1730,38 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
 
               {/* Select Teacher Knowledge Resources to feed Gemini */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-bold text-slate-800">
-                    Tài liệu riêng nạp cho AI ({selectedResourceIds.length}/8)
+                    Tài liệu riêng nạp cho AI ({selectedResourceIds.length}/10)
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setStaffTab('library')}
-                    className="font-semibold text-blue-700 hover:underline cursor-pointer"
-                  >
-                    + Thêm tài liệu
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    {studioMatchingResources.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allIds = studioMatchingResources.slice(0, 10).map((r) => r.id);
+                          const allChecked = allIds.every((id) =>
+                            selectedResourceIds.includes(id)
+                          );
+                          setSelectedResourceIds(allChecked ? [] : allIds);
+                        }}
+                        className="font-semibold text-slate-600 hover:text-blue-700 hover:underline cursor-pointer"
+                      >
+                        {studioMatchingResources
+                          .slice(0, 10)
+                          .every((r) => selectedResourceIds.includes(r.id))
+                          ? 'Bỏ chọn'
+                          : `Chọn tất cả (${Math.min(10, studioMatchingResources.length)})`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setStaffTab('library')}
+                      className="font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      + Thêm tài liệu
+                    </button>
+                  </div>
                 </div>
                 {studioMatchingResources.length === 0 ? (
                   <p className="text-xs text-slate-500 rounded-xl border border-dashed border-slate-300 p-3">

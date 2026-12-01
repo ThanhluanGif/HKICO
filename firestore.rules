@@ -89,6 +89,16 @@ service cloud.firestore {
       return currentTeacherAccount().allowedSubjects;
     }
 
+    function teacherCanCreateClasses() {
+      let acct = currentTeacherAccount();
+      return !('canCreateClasses' in acct) || acct.canCreateClasses == true;
+    }
+
+    function teacherCanManageStudents() {
+      let acct = currentTeacherAccount();
+      return !('canManageStudents' in acct) || acct.canManageStudents == true;
+    }
+
     function isClassTeacherWithId(classData, tid) {
       return tid != '' && (
         (('teacherId' in classData) && classData.teacherId == tid) ||
@@ -1069,7 +1079,7 @@ service cloud.firestore {
       allow list: if isSuperadmin() || (
         isActiveTeacher() && (
           (('teacherId' in resource.data) && resource.data.teacherId == currentTeacherId()) ||
-          resource.data.teacherEmail == request.auth.token.email.lower() ||
+          (('teacherEmail' in resource.data) && resource.data.teacherEmail is string && resource.data.teacherEmail.lower() == request.auth.token.email.lower()) ||
           resource.data.createdByUid == request.auth.uid
         )
       );
@@ -1082,7 +1092,7 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             isActiveTeacher() &&
-            currentTeacherAccount().canCreateClasses == true &&
+            teacherCanCreateClasses() &&
             incoming().status == 'pending_approval' &&
             incoming().teacherId == currentTeacherId() &&
             incoming().teacherEmail.lower() == request.auth.token.email.lower() &&
@@ -1151,7 +1161,7 @@ service cloud.firestore {
             isSuperadmin() ||
             (
               isActiveTeacher() &&
-              currentTeacherAccount().canManageStudents == true &&
+              teacherCanManageStudents() &&
               getAfter(/databases/$(database)/documents/classes/$(classId)).data.status == 'active' &&
               isClassTeacher(getAfter(/databases/$(database)/documents/classes/$(classId)).data)
             )
@@ -1187,13 +1197,17 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             isActiveTeacher() &&
-            currentTeacherAccount().canManageStudents == true &&
+            teacherCanManageStudents() &&
             incoming().teacherId == currentTeacherId() &&
-            ('classId' in incoming()) &&
-            incoming().classId != '' &&
-            exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
-            get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'active' &&
-            isClassTeacher(get(/databases/$(database)/documents/classes/$(incoming().classId)).data)
+            (
+              !('classId' in incoming()) ||
+              incoming().classId == '' ||
+              (
+                exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
+                get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'active' &&
+                isClassTeacher(get(/databases/$(database)/documents/classes/$(incoming().classId)).data)
+              )
+            )
           )
         );
 
@@ -1206,7 +1220,7 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             isActiveTeacher() &&
-            currentTeacherAccount().canManageStudents == true &&
+            teacherCanManageStudents() &&
             isTeacherOfStudentAccount(existing()) &&
             (
               !('classId' in incoming()) ||
@@ -1222,7 +1236,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(accountId) && (
         isSuperadmin() ||
-        (isActiveTeacher() && currentTeacherAccount().canManageStudents == true && isTeacherOfStudentAccount(existing()))
+        (isActiveTeacher() && teacherCanManageStudents() && isTeacherOfStudentAccount(existing()))
       );
     }
 
@@ -1237,7 +1251,7 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             isActiveTeacher() &&
-            currentTeacherAccount().canManageStudents == true &&
+            teacherCanManageStudents() &&
             isTeacherOfStudentAccount(getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data)
           )
         );
@@ -1251,7 +1265,7 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             isActiveTeacher() &&
-            currentTeacherAccount().canManageStudents == true &&
+            teacherCanManageStudents() &&
             exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
             isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
           )
@@ -1261,7 +1275,7 @@ service cloud.firestore {
         isSuperadmin() ||
         (
           isActiveTeacher() &&
-          currentTeacherAccount().canManageStudents == true &&
+          teacherCanManageStudents() &&
           exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
           isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
         )
@@ -1287,7 +1301,7 @@ service cloud.firestore {
           isSuperadmin() ||
           (
             isActiveTeacher() &&
-            currentTeacherAccount().canManageStudents == true &&
+            teacherCanManageStudents() &&
             existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
             isTeacherOfStudentAccount(getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data)
           )
@@ -1296,7 +1310,7 @@ service cloud.firestore {
         isSuperadmin() ||
         (
           isActiveTeacher() &&
-          currentTeacherAccount().canManageStudents == true &&
+          teacherCanManageStudents() &&
           exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
           isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
         )

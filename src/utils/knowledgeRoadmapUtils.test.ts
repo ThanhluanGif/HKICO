@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ExamAttempt } from '../types/exam';
 import {
+  buildDeterministicFallbackRoadmap,
   buildTelemetrySummaryForRoadmap,
   sanitizeRoadmapDraft,
   validateKnowledgeResourceInput,
@@ -205,4 +206,43 @@ test('sanitizeRoadmapDraft normalizes malformed AI output into firestore-safe st
     weeks: sanitized.weeks,
   });
   assert.equal(metaCheck.ok, false);
+});
+
+test('buildDeterministicFallbackRoadmap integrates teacher resources and telemetry for class & student targets', () => {
+  const draft = buildDeterministicFallbackRoadmap({
+    subject: 'scratch',
+    targetType: 'student',
+    targetName: 'Nguyễn Minh An (HS001)',
+    goal: 'Huy chương Vàng Chung kết',
+    durationWeeks: 4,
+    customInstructions: 'Ôn kỹ bài tập chuỗi và repeat until',
+    telemetry: {
+      totalAttempts: 3,
+      studentCountAnalyzed: 1,
+      averageAccuracyPercent: 68,
+      averageScorePercent: 64,
+      weakTopics: ['text', 'loops'],
+      weakTopicDetails: [
+        { topic: 'text', label: 'Chuỗi & Ký tự', accuracyPercent: 50, attempted: 6, wrong: 3 },
+      ],
+      strongTopicDetails: [
+        { topic: 'variables', label: 'Biến số', accuracyPercent: 90, attempted: 10 },
+      ],
+      recentAttemptsBrief: [],
+    },
+    selectedResources: [
+      {
+        id: 'res_1',
+        title: 'Giáo án Chuỗi & Repeat Until HKICO',
+        topics: ['text', 'loops'],
+        summary: 'Tổng hợp bẫy letter of và length of trong Scratch 3.',
+      },
+    ],
+  });
+
+  assert.equal(draft.weeks.length, 4);
+  assert.equal(draft.generatedByModel, 'hkico-resource-synthesizer');
+  assert.ok(draft.summaryVi.includes('Giáo án Chuỗi & Repeat Until HKICO'));
+  assert.ok(draft.weeks[0].recommendedResources.includes('Giáo án Chuỗi & Repeat Until HKICO'));
+  assert.equal(draft.weeks[3].practiceDrill.difficultyPreset, 'hardcore');
 });

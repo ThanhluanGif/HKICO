@@ -79,7 +79,7 @@ test('generateSubjectReflexExam produces image-backed verified questions for Scr
   const subjects: CourseSubject[] = ['scratch', 'blockly', 'python'];
 
   for (const subject of subjects) {
-    for (const sourceMode of ['hybrid_real_images', 'pure_variants'] as const) {
+    for (const sourceMode of ['real_images_only', 'hybrid_real_images', 'pure_variants'] as const) {
       const result = generateSubjectReflexExam({
         subject,
         blueprintId: 'quick_reflex',
@@ -111,10 +111,10 @@ test('generateSubjectReflexExam produces image-backed verified questions for Scr
         const hasAuthenticVisual =
           (Array.isArray(q.figureUrls) && q.figureUrls.length > 0) ||
           Boolean(q.visual) ||
-          q.options.some((o) => Boolean(o.blocks && o.blocks.length > 0));
+          q.options.some((o) => Boolean(o.imageUrl || (o.blocks && o.blocks.length > 0)));
         assert.ok(
           hasAuthenticVisual,
-          `Question ${q.id} (${subject}/${sourceMode}) must carry figureUrls or authentic visual`
+          `Question ${q.id} (${subject}/${sourceMode}) must carry figureUrls, option imageUrl, or authentic visual`
         );
         assert.ok(
           q.options.length >= 4,

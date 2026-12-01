@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ClassGroup, SUBJECT_INFO } from '../types/exam';
+import { formatFriendlyFirestoreError } from '../firebase';
 import {
   superadminApproveClassGroup,
   superadminRejectClassGroup,
@@ -35,6 +36,7 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<ClassGroup | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
 
   if (pendingClasses.length === 0 && rejectedClasses.length === 0) {
     return null;
@@ -42,8 +44,13 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
 
   const handleApprove = async (cls: ClassGroup) => {
     setBusyId(cls.id);
+    setActionError(null);
     try {
       await superadminApproveClassGroup(superadminUid, cls.id);
+    } catch (err) {
+      setActionError(
+        formatFriendlyFirestoreError(err, `phê duyệt lớp ${cls.classCode}`)
+      );
     } finally {
       setBusyId(null);
     }
@@ -53,10 +60,15 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
     e.preventDefault();
     if (!rejectTarget) return;
     setBusyId(rejectTarget.id);
+    setActionError(null);
     try {
       await superadminRejectClassGroup(superadminUid, rejectTarget.id, rejectReason);
       setRejectTarget(null);
       setRejectReason('');
+    } catch (err) {
+      setActionError(
+        formatFriendlyFirestoreError(err, `từ chối lớp ${rejectTarget.classCode}`)
+      );
     } finally {
       setBusyId(null);
     }
@@ -64,6 +76,15 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
 
   return (
     <div className="space-y-4">
+      {actionError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" aria-hidden="true" />
+          <span className="font-medium">{actionError}</span>
+        </div>
+      )}
       {pendingClasses.length > 0 && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">

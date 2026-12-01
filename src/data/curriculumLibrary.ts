@@ -219,6 +219,146 @@ export const SCRATCH_CURRICULUM_QUESTIONS: Question[] = [
       'Tổng góc quay là 360 × 1° = 360° (đúng 1 vòng tròn khép kín), với mỗi bước đi rất nhỏ (1 step) tạo thành một đường tròn mượt.',
     commonMistakeVi: 'Nhầm 360 bước là độ dài đoạn thẳng mà quên lệnh turn 1 degrees xoay dần hướng đi.',
   },
+  {
+    id: 'sc-curr-9',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 9,
+    topic: 'math',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát khối lệnh say trong tài liệu HKICO Quốc Tế 2. Giá trị nào sẽ hiển thị trên màn hình khi khối lệnh chạy?',
+    figureUrls: [SC_FIG('s2_p2_05.png')],
+    options: [
+      { letter: 'A', text: '0' },
+      { letter: 'B', text: '2' },
+      { letter: 'C', text: 'Infinity' },
+      { letter: 'D', text: '10' },
+    ],
+    correctAnswer: 'C',
+    explanationVi:
+      'Tính từ khối trong cùng ra ngoài: 5 × 4 = 20, tiếp đến 20 - 20 = 0, cuối cùng 10 / 0 trong Scratch trả về Infinity (vô cực).',
+    commonMistakeVi: 'Tính sai thứ tự lồng khối ((10 / 20) - 5) * 4 hoặc nghĩ phép chia cho 0 báo kết quả 0.',
+  },
+  {
+    id: 'sc-curr-10',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 10,
+    topic: 'logic',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát đoạn lệnh Hỏi – Đáp (ask & if-else) trong ảnh thật HKICO Quốc Tế 2. Nếu người dùng nhập câu trả lời là 25 rồi nhấn Enter, nhân vật sẽ nói gì?',
+    figureUrls: [SC_FIG('s2_p4_12.jpg')],
+    options: [
+      { letter: 'A', text: 'Correct!' },
+      { letter: 'B', text: 'Incorrect!' },
+      { letter: 'C', text: '26' },
+      { letter: 'D', text: 'Không nói gì cả' },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Khối điều kiện kiểm tra answer = 26. Vì người dùng nhập 25 nên điều kiện sai, chương trình đi vào nhánh else và nói "Incorrect!" trong 2 giây.',
+    commonMistakeVi: 'Tưởng 12 + 14 = 25 nên chọn nhầm nhánh if "Correct!".',
+  },
+  {
+    id: 'sc-curr-11',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 11,
+    topic: 'text',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát khối xử lý chuỗi trong ảnh thật HKICO Quốc Tế 2 (letter 3 of ap#ple). Kết quả trả về của khối này là gì?',
+    figureUrls: [SC_FIG('s2_p4_14.jpg')],
+    options: [
+      { letter: 'A', text: 'p' },
+      { letter: 'B', text: '#' },
+      { letter: 'C', text: 'l' },
+      { letter: 'D', text: 'a' },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Trong Scratch, chỉ số ký tự bắt đầu từ 1 và mọi ký tự đặc biệt đều được tính: vị trí 1 là a, 2 là p, vị trí 3 là #.',
+    commonMistakeVi: 'Đếm từ chỉ số 0 như Python (nhầm ra ký tự p) hoặc bỏ qua ký tự #.',
+  },
+  {
+    id: 'sc-curr-12',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 12,
+    topic: 'text',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát khối chuỗi lồng nhau trong ảnh thật HKICO Quốc Tế 2: letter (length of apple) of apple. Giá trị khối trả về là ký tự nào?',
+    figureUrls: [SC_FIG('s2_p5_16.jpg')],
+    options: [
+      { letter: 'A', text: 'a' },
+      { letter: 'B', text: 'l' },
+      { letter: 'C', text: 'e' },
+      { letter: 'D', text: '5' },
+    ],
+    correctAnswer: 'C',
+    explanationVi:
+      'Khối bên trong length of "apple" = 5. Do đó khối ngoài trở thành letter 5 of "apple", tức ký tự cuối cùng là "e".',
+    commonMistakeVi: 'Chọn nhầm độ dài 5 thay vì ký tự thứ 5 của từ "apple".',
+  },
+  {
+    id: 'sc-curr-13',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 13,
+    topic: 'text',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát khối letter 1 of (length of apple) trong tài liệu HKICO Quốc Tế 2. Giá trị trả về là gì?',
+    figureUrls: [SC_FIG('s2_p5_18.jpg')],
+    options: [
+      { letter: 'A', text: 'a' },
+      { letter: 'B', text: 'e' },
+      { letter: 'C', text: '5' },
+      { letter: 'D', text: '1' },
+    ],
+    correctAnswer: 'C',
+    explanationVi:
+      'Khối bên trong length of "apple" trả về số 5. Sau đó letter 1 of "5" lấy ký tự đầu tiên là "5".',
+    commonMistakeVi: 'Nhìn chữ "apple" ở đầu khối rồi chọn nhầm ký tự đầu tiên "a".',
+  },
+  {
+    id: 'sc-curr-14',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 14,
+    topic: 'text',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát khối điều kiện lục giác <apple5 contains (length of apple)?> trong ảnh thật HKICO Quốc Tế 2. Giá trị chân trị trả về là gì?',
+    figureUrls: [SC_FIG('s2_p5_20.jpg')],
+    options: [
+      { letter: 'A', text: 'true (Đúng)' },
+      { letter: 'B', text: 'false (Sai)' },
+      { letter: 'C', text: '5' },
+      { letter: 'D', text: 'apple' },
+    ],
+    correctAnswer: 'A',
+    explanationVi:
+      'length of "apple" cho kết quả là 5. Vì chuỗi "apple5" có chứa ký tự "5" nên khối contains trả về true.',
+    commonMistakeVi: 'Tưởng chuỗi "apple5" chỉ chứa chữ "apple" và không khớp với "length of apple".',
+  },
+  {
+    id: 'sc-curr-15',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 15,
+    topic: 'loops',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát chương trình repeat until trong ảnh thật HKICO Quốc Tế 2 (khởi tạo x = 0, điều kiện 5 * x = 10). Khi bấm Cờ xanh, nhân vật sẽ nói giá trị nào?',
+    figureUrls: [SC_FIG('s2_p7_23.jpg')],
+    options: [
+      { letter: 'A', text: '1' },
+      { letter: 'B', text: '2' },
+      { letter: 'C', text: '5' },
+      { letter: 'D', text: '10' },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Ban đầu x = 0 (5×0 = 0 ≠ 10) -> tăng x lên 1 (5×1 = 5 ≠ 10) -> tăng x lên 2 (5×2 = 10, điều kiện đúng nên dừng). Cuối cùng say x hiển thị 2.',
+    commonMistakeVi: 'Nhầm giá trị của biểu thức điều kiện 10 thay vì giá trị của biến x.',
+  },
 ];
 
 const SCRATCH_CHAPTERS: UnifiedCurriculumChapter[] = [

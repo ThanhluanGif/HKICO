@@ -24,6 +24,7 @@ import {
   TeacherKnowledgeResource,
 } from '../types/exam';
 import {
+  buildDeterministicFallbackRoadmap,
   GeneratedRoadmapDraft,
   KnowledgeResourceInput,
   RoadmapTelemetrySummary,
@@ -483,8 +484,21 @@ export async function requestAiLearningRoadmap(params: {
     contentText: string;
   }>;
 }): Promise<
-  { ok: true; draft: GeneratedRoadmapDraft } | { ok: false; errorVi: string }
+  | { ok: true; draft: GeneratedRoadmapDraft; usedFallback?: boolean }
+  | { ok: false; errorVi: string }
 > {
+  const buildLocalFallback = () =>
+    buildDeterministicFallbackRoadmap({
+      subject: params.subject,
+      targetType: params.targetType,
+      targetName: params.targetName,
+      goal: params.goal,
+      durationWeeks: params.durationWeeks,
+      customInstructions: params.customInstructions,
+      telemetry: params.telemetry,
+      selectedResources: params.selectedResources,
+    });
+
   try {
     const resp = await fetch('/api/ai/learning-roadmap', {
       method: 'POST',
@@ -495,10 +509,14 @@ export async function requestAiLearningRoadmap(params: {
     const data = (await resp.json().catch(() => ({}))) as {
       roadmap?: unknown;
       model?: string;
+      fallbackUsed?: boolean;
       error?: string;
     };
 
     if (!resp.ok || !data.roadmap) {
+      if (resp.status >= 400 && resp.status !== 400) {
+        return { ok: true, draft: buildLocalFallback(), usedFallback: true };
+      }
       return {
         ok: false,
         errorVi:
@@ -515,11 +533,13 @@ export async function requestAiLearningRoadmap(params: {
       modelName: data.model || 'gemini-4-hydrogen',
     });
 
-    return { ok: true, draft };
-  } catch {
     return {
-      ok: false,
-      errorVi: 'Không thể kết nối máy chủ AI để tạo lộ trình. Vui lòng kiểm tra kết nối mạng.',
+      ok: true,
+      draft,
+      usedFallback:
+        Boolean(data.fallbackUsed) || draft.generatedByModel === 'hkico-resource-synthesizer',
     };
+  } catch {
+    return { ok: true, draft: buildLocalFallback(), usedFallback: true };
   }
 }

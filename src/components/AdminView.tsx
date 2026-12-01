@@ -196,6 +196,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [clsTeacherEmail, setClsTeacherEmail] = useState(() =>
     isTeacher ? teacherProfile?.email ?? '' : ''
   );
+
+  useEffect(() => {
+    if (!isTeacher || editingClass) return;
+    if (teacherId && !clsTeacherId) setClsTeacherId(teacherId);
+    if (adminUid && !clsTeacherUid) setClsTeacherUid(adminUid);
+    if (teacherProfile?.fullName && !clsTeacherName) setClsTeacherName(teacherProfile.fullName);
+    if (teacherProfile?.email && !clsTeacherEmail) setClsTeacherEmail(teacherProfile.email);
+    if (allowedTeacherSubjects.length > 0 && !allowedTeacherSubjects.includes(clsSubject)) {
+      setClsSubject(allowedTeacherSubjects[0]);
+    }
+  }, [
+    isTeacher,
+    editingClass,
+    teacherId,
+    adminUid,
+    teacherProfile,
+    clsTeacherId,
+    clsTeacherUid,
+    clsTeacherName,
+    clsTeacherEmail,
+    clsSubject,
+    allowedTeacherSubjects,
+  ]);
   const [clsSchedule, setClsSchedule] = useState('');
   const [clsDescription, setClsDescription] = useState('');
   const [clsSaving, setClsSaving] = useState(false);
@@ -1074,8 +1097,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         })}
       </nav>
 
-      {/* Global Pending Class Approval Alert for Superadmin (visible from every tab) */}
-      {isSuperadmin && pendingApprovalClasses.length > 0 && activeSection !== 'classes' && activeSection !== 'overview' && (
+      {/* Global Pending Class Approval Alert for Superadmin (visible from every tab including overview) */}
+      {isSuperadmin && pendingApprovalClasses.length > 0 && activeSection !== 'classes' && (
         <div
           role="status"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
@@ -2231,7 +2254,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </label>
               <select
                 id="admin-class-code"
-                required={isTeacher}
                 value={singleClassCode}
                 onChange={(e) => {
                   const nextCode = e.target.value;
@@ -2245,7 +2267,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               >
                 <option value="">
                   {isTeacher
-                    ? '— Chọn lớp học đã duyệt của bạn —'
+                    ? '— Chưa xếp lớp (lưu vào danh sách HS của tôi) —'
                     : 'Chưa xếp lớp (chọn khóa học riêng)'}
                 </option>
                 {activeClasses.map((cls) => (

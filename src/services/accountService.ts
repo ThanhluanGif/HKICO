@@ -1217,15 +1217,25 @@ export function subscribeAllClasses(
   onData: (classes: ClassGroup[]) => void
 ): () => void {
   const path = 'classes';
-  const q = query(collection(db, path), orderBy('classCode', 'asc'), limit(200));
+  const q = query(collection(db, path), limit(250));
   return onSnapshot(
     q,
     (snap) => {
-      onData(
-        snap.docs.map((d) =>
-          mapClassGroup(d.id, d.data() as Record<string, unknown>)
-        )
-      );
+      const statusWeight: Record<ClassApprovalStatus, number> = {
+        pending_approval: 0,
+        active: 1,
+        rejected: 2,
+        archived: 3,
+      };
+      const items = snap.docs
+        .map((d) => mapClassGroup(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => {
+          const wa = statusWeight[a.status ?? 'active'] ?? 1;
+          const wb = statusWeight[b.status ?? 'active'] ?? 1;
+          if (wa !== wb) return wa - wb;
+          return a.classCode.localeCompare(b.classCode);
+        });
+      onData(items);
     },
     (error) => {
       reportFirestoreListenerError(error, OperationType.LIST, path);
@@ -1236,14 +1246,17 @@ export function subscribeAllClasses(
 export function subscribeTeacherClasses(
   teacherId: string,
   teacherEmail: string,
-  onData: (classes: ClassGroup[]) => void
+  onData: (classes: ClassGroup[]) => void,
+  teacherUid?: string
 ): () => void {
   const cleanEmail = normalizeEmail(teacherEmail);
   const byIdMap = new Map<string, ClassGroup>();
   const byEmailMap = new Map<string, ClassGroup>();
+  const byCreatorMap = new Map<string, ClassGroup>();
 
   const emitMerged = () => {
     const merged = new Map<string, ClassGroup>();
+    for (const [k, v] of byCreatorMap.entries()) merged.set(k, v);
     for (const [k, v] of byEmailMap.entries()) merged.set(k, v);
     for (const [k, v] of byIdMap.entries()) merged.set(k, v);
     onData(
@@ -1285,9 +1298,26 @@ export function subscribeTeacherClasses(
       )
     : () => {};
 
+  const unsubByCreator = teacherUid
+    ? onSnapshot(
+        query(collection(db, 'classes'), where('createdByUid', '==', teacherUid)),
+        (snap) => {
+          byCreatorMap.clear();
+          for (const d of snap.docs) {
+            byCreatorMap.set(d.id, mapClassGroup(d.id, d.data() as Record<string, unknown>));
+          }
+          emitMerged();
+        },
+        (error) => {
+          reportFirestoreListenerError(error, OperationType.LIST, 'classes(createdByUid)');
+        }
+      )
+    : () => {};
+
   return () => {
     unsubById();
     unsubByEmail();
+    unsubByCreator();
   };
 }
 
@@ -1871,10 +1901,10 @@ export async function adminProvisionStudentAccount(
   const clean = validation.sanitized;
   const finalPassword = clean.password ?? passwordInput;
 
-  if (options?.isTeacherActor && !clean.classId) {
+  if (options?.isTeacherActor && !options.teacherId) {
     return {
       ok: false,
-      errorVi: 'Giáo viên vui lòng chọn một lớp học đang hoạt động của mình để thêm học sinh.',
+      errorVi: 'Tài khoản Giáo viên chưa đồng bộ mã định danh. Vui lòng tải lại trang rồi thử lại.',
     };
   }
 
@@ -2118,13 +2148,13 @@ export async function adminBatchProvisionStudentAccounts(
         });
         continue;
       }
-      if (options?.isTeacherActor && (!targetClass || targetClass.status !== 'active')) {
+      if (options?.isTeacherActor && clean.classId && (!targetClass || targetClass.status !== 'active')) {
         skipped.push({
           studentCode: clean.studentCode,
           fullName: clean.fullName,
           reasonVi: targetClass
             ? `Lớp "${clean.classCode}" chưa được Superadmin duyệt.`
-            : 'Giáo viên cần chọn mã lớp đã duyệt để nhập học sinh.',
+            : `Không tìm thấy lớp "${clean.classCode}" thuộc quyền quản lý của bạn.`,
         });
         continue;
       }

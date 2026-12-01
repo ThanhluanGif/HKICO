@@ -6,7 +6,9 @@ import {
   BLOCKLY_CURRICULUM_CHAPTERS,
   BLOCKLY_CURRICULUM_QUESTIONS,
 } from '../data/blocklyCurriculum';
+import { SCRATCH_CURRICULUM_QUESTIONS } from '../data/curriculumLibrary';
 import { ALL_EXAMS } from '../data/exams';
+import { generateSubjectReflexExam } from './subjectReflexGenerators';
 import {
   generateBlocklyReflexExam,
   HKICO_BLUEPRINTS,
@@ -181,4 +183,37 @@ test('generateBlocklyReflexExam generates deterministic, valid, distinct-option 
     runA.questions.map((q) => q.prompt),
     runC.questions.map((q) => q.prompt)
   );
+});
+
+test('Scratch curriculum real-image questions exist on disk and real_images_only uses 100% real PNG/JPG exam screenshots across all subjects', () => {
+  const publicRoot = path.resolve(process.cwd(), 'public');
+  assert.ok(SCRATCH_CURRICULUM_QUESTIONS.length >= 15);
+  for (const q of SCRATCH_CURRICULUM_QUESTIONS) {
+    assert.ok(q.figureUrls && q.figureUrls.length > 0, `Missing figureUrls on ${q.id}`);
+    for (const url of q.figureUrls) {
+      const diskPath = path.join(publicRoot, url.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Missing Scratch curriculum figure on disk: ${url}`);
+    }
+  }
+
+  for (const subject of ['blockly', 'scratch', 'python'] as const) {
+    const generated = generateSubjectReflexExam({
+      subject,
+      blueprintId: 'national_final',
+      difficultyPreset: 'hardcore',
+      sourceMode: 'real_images_only',
+      officialExams: ALL_EXAMS,
+      seed: 424242,
+    });
+
+    assert.equal(generated.questions.length, 20);
+    for (const q of generated.questions) {
+      const hasRealPrompt = (q.figureUrls ?? []).some((u) => u.startsWith('/assets/'));
+      const hasRealOpt = q.options.some((o) => Boolean(o.imageUrl?.startsWith('/assets/')));
+      assert.ok(
+        hasRealPrompt || hasRealOpt,
+        `Subject ${subject} question ${q.id} in real_images_only fell back to synthetic SVG instead of /assets/ image`
+      );
+    }
+  }
 });

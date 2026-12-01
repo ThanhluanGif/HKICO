@@ -459,3 +459,179 @@ export function validateSaveRoadmapMeta(params: {
   }
   return { ok: true };
 }
+
+export interface FallbackRoadmapParams {
+  subject: CourseSubject;
+  targetType: RoadmapTargetType;
+  targetName: string;
+  goal: string;
+  durationWeeks: number;
+  customInstructions?: string;
+  telemetry: RoadmapTelemetrySummary;
+  selectedResources: Array<{
+    id?: string;
+    title: string;
+    category?: string;
+    topics?: string[];
+    summary?: string;
+    contentText?: string;
+  }>;
+}
+
+/**
+ * Deterministic, pedagogy-aware HKICO roadmap synthesizer used when GEMINI_API_KEY
+ * is not configured or the upstream LLM API is temporarily unavailable / static hosting.
+ */
+export function buildDeterministicFallbackRoadmap(
+  params: FallbackRoadmapParams
+): GeneratedRoadmapDraft {
+  const weeksCount = Math.max(1, Math.min(8, Math.round(params.durationWeeks || 4)));
+  const subjectNames: Record<CourseSubject, string> = {
+    scratch: 'Scratch',
+    blockly: 'Blockly',
+    python: 'Python',
+  };
+  const subjLabel = subjectNames[params.subject] ?? 'HKICO';
+
+  const weakDetails = params.telemetry.weakTopicDetails ?? [];
+  const strongDetails = params.telemetry.strongTopicDetails ?? [];
+  const weakTopics: TopicCategory[] =
+    weakDetails.length > 0
+      ? weakDetails.map((w) => w.topic)
+      : params.subject === 'python'
+      ? ['variables', 'loops', 'text', 'lists']
+      : params.subject === 'scratch'
+      ? ['variables', 'loops', 'logic', 'text']
+      : ['blockly_core', 'loops', 'logic', 'colour_turtle'];
+
+  const strengthsVi =
+    strongDetails.length > 0
+      ? strongDetails.map(
+          (s) => `${s.label}: đạt ${s.accuracyPercent}% qua ${s.attempted} lượt câu hỏi.`
+        )
+      : [
+          params.telemetry.totalAttempts > 0
+            ? `Đã tích lũy ${params.telemetry.totalAttempts} lượt luyện tập ${subjLabel} (độ chính xác TB ${params.telemetry.averageAccuracyPercent}%).`
+            : `Khởi tạo lộ trình chuẩn HKICO ${subjLabel} từ nền tảng đến phản xạ thi đấu.`,
+        ];
+
+  const focusGapsVi =
+    weakDetails.length > 0
+      ? weakDetails.map(
+          (w) =>
+            `${w.label}: mới đạt ${w.accuracyPercent}% (${w.wrong}/${w.attempted} câu sai) — cần luyện bổ sung theo tài liệu.`
+        )
+      : [
+          `Củng cố kỹ năng đọc hiểu hình khối/mã nguồn nhanh và tránh mất điểm (-1đ) với các câu bẫy ${subjLabel}.`,
+        ];
+
+  const resources = params.selectedResources ?? [];
+  const weeks: AiLearningRoadmapWeek[] = [];
+
+  for (let i = 0; i < weeksCount; i += 1) {
+    const wNum = i + 1;
+    const isLast = wNum === weeksCount;
+    const isMid = wNum >= Math.ceil(weeksCount / 2) && !isLast;
+    const topicSlice: TopicCategory[] = [
+      weakTopics[i % weakTopics.length],
+      weakTopics[(i + 1) % weakTopics.length],
+    ].filter((t, idx, arr) => Boolean(t) && arr.indexOf(t) === idx);
+
+    const matchedRes =
+      resources.length > 0
+        ? [
+            resources[i % resources.length],
+            ...(resources.length > 1 && isLast ? [resources[(i + 1) % resources.length]] : []),
+          ]
+        : [];
+    const resTitles = matchedRes.map((r) => r.title);
+    const primaryTopicLabel = getTopicLabelForSubject(topicSlice[0] ?? 'logic', params.subject);
+
+    const blueprintId: 'quick_reflex' | 'preliminary' | 'national_final' =
+      wNum === 1
+        ? 'quick_reflex'
+        : isLast
+        ? 'national_final'
+        : isMid
+        ? 'preliminary'
+        : 'quick_reflex';
+
+    const difficultyPreset: 'standard' | 'final_boost' | 'hardcore' =
+      wNum === 1 ? 'standard' : isLast ? 'hardcore' : 'final_boost';
+
+    const resSnippet =
+      matchedRes[0]?.summary ||
+      matchedRes[0]?.contentText?.slice(0, 140).replace(/\s+/g, ' ') ||
+      '';
+
+    const title =
+      wNum === 1
+        ? `Tuần ${wNum}: Củng cố nền tảng & ${primaryTopicLabel}`
+        : isLast
+        ? `Tuần ${wNum}: Tổng duyệt & Thi thử chuẩn Chung kết Quốc gia`
+        : `Tuần ${wNum}: Bứt phá chuyên đề ${primaryTopicLabel}`;
+
+    const objective = [
+      `Trọng tâm ${primaryTopicLabel} hướng tới mục tiêu "${params.goal.slice(0, 90)}".`,
+      resTitles.length > 0
+        ? `Nghiên cứu kỹ tài liệu "${resTitles[0]}"${resSnippet ? ` (${resSnippet})` : ''}.`
+        : `Hoàn thành trọn bộ đề ảnh cắt PDF chuẩn HKICO ${subjLabel} cho chuyên đề tuần này.`,
+      params.customInstructions
+        ? `Lưu ý GV: ${params.customInstructions.slice(0, 120)}.`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    weeks.push({
+      weekNumber: wNum,
+      title,
+      objective: objective.slice(0, 390),
+      focusTopics: topicSlice,
+      recommendedResources: resTitles,
+      practiceDrill: {
+        blueprintId,
+        difficultyPreset,
+        topics: topicSlice,
+        note:
+          wNum === 1
+            ? `Luyện 1–2 gói phản xạ nhanh 10 câu (100% ảnh đề thật) để làm quen nhịp thi.`
+            : isLast
+            ? `Thi thử 1 đề 20 câu chế độ Hardcore bấm giờ nghiêm ngặt, ưu tiên chiến thuật bỏ câu chưa chắc chắn.`
+            : `Làm 1 đề 16 câu chuẩn Vòng loại tập trung vào ${primaryTopicLabel} và rà soát giải thích chi tiết từng câu sai.`,
+      },
+      teacherActionNote:
+        resTitles.length > 0
+          ? `Giao học sinh đọc trước "${resTitles[0]}" và kiểm tra lại 3 câu dễ nhầm nhất sau buổi luyện.`
+          : `Theo dõi tỷ lệ chính xác chuyên đề ${primaryTopicLabel} sau bài luyện tuần ${wNum}.`,
+    });
+  }
+
+  return sanitizeRoadmapDraft(
+    {
+      title: `Lộ trình ${subjLabel} ${weeksCount} tuần · ${params.targetName}`,
+      summaryVi: `Lộ trình cá nhân hóa ${weeksCount} tuần cho ${
+        params.targetType === 'class' ? 'lớp' : 'học sinh'
+      } ${params.targetName}${
+        resources.length > 0
+          ? `, lồng ghép ${resources.length} tài liệu riêng Thầy/Cô đã xây dựng (${resources
+              .slice(0, 3)
+              .map((r) => r.title)
+              .join(', ')})`
+          : ''
+      }.`,
+      strengthsVi,
+      focusGapsVi,
+      weakTopics,
+      weeks,
+      generatedByModel: 'hkico-resource-synthesizer',
+    },
+    {
+      targetLabel: params.targetName,
+      subject: params.subject,
+      durationWeeks: weeksCount,
+      fallbackWeakTopics: weakTopics,
+      modelName: 'hkico-resource-synthesizer',
+    }
+  );
+}

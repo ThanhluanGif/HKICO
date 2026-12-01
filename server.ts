@@ -18,6 +18,10 @@ import {
   resolveQuestionQueryFromKnowledgeBase,
 } from './src/utils/chatbotKnowledge';
 import { generateLocalTutorReply } from './src/utils/localTutorEngine';
+import {
+  buildDeterministicFallbackRoadmap,
+  RoadmapTelemetrySummary,
+} from './src/utils/knowledgeRoadmapUtils';
 
 dotenv.config();
 
@@ -857,11 +861,35 @@ async function startServer() {
     const customInstructions = sanitizeContextString(body.customInstructions, 600);
     const targetMeta = sanitizeContextString(body.targetMeta, 240);
 
+    const resources = Array.isArray(body.selectedResources)
+      ? body.selectedResources.slice(0, 10)
+      : [];
+
+    const buildServerFallback = () =>
+      buildDeterministicFallbackRoadmap({
+        subject,
+        targetType,
+        targetName,
+        goal,
+        durationWeeks,
+        customInstructions,
+        telemetry: (body.telemetry ?? {}) as RoadmapTelemetrySummary,
+        selectedResources: resources.map((r, idx) => ({
+          id: r.id,
+          title: sanitizeContextString(r.title, 140) || `Tài liệu #${idx + 1}`,
+          category: sanitizeContextString(r.category, 40),
+          topics: Array.isArray(r.topics) ? r.topics.slice(0, 6) : [],
+          summary: sanitizeContextString(r.summary, 300),
+          contentText: sanitizeContextString(r.contentText, 600),
+        })),
+      });
+
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
-      res.status(503).json({
-        error:
-          'Chưa cấu hình GEMINI_API_KEY trên máy chủ nên chưa thể gọi AI Gemini tạo lộ trình tự động.',
+      res.json({
+        roadmap: buildServerFallback(),
+        model: 'hkico-resource-synthesizer',
+        fallbackUsed: true,
       });
       return;
     }
@@ -894,9 +922,6 @@ async function startServer() {
           .map((line) => `- ${sanitizeContextString(line, 180)}`)
       : [];
 
-    const resources = Array.isArray(body.selectedResources)
-      ? body.selectedResources.slice(0, 8)
-      : [];
     const resourceBriefs = resources.map((r, idx) => {
       const rTitle = sanitizeContextString(r.title, 140) || `Tài liệu #${idx + 1}`;
       const rCat = sanitizeContextString(r.category, 40);
@@ -1018,8 +1043,12 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
     }
 
     const mapped = mapGeminiError(lastError);
-    console.warn(`Learning roadmap AI upstream status ${mapped.status}`);
-    res.status(mapped.status).json({ error: mapped.messageVi });
+    console.warn(`Learning roadmap AI upstream status ${mapped.status} — serving fallback synthesizer.`);
+    res.json({
+      roadmap: buildServerFallback(),
+      model: 'hkico-resource-synthesizer',
+      fallbackUsed: true,
+    });
   });
 
   if (process.env.NODE_ENV !== 'production') {

@@ -1,6 +1,12 @@
 import { EXAM_FIGURE_MANIFEST } from '../data/examFigureManifest';
 import {
+  BLOCKLY_CURRICULUM_QUESTION_META,
+  BLOCKLY_CURRICULUM_QUESTIONS,
+  BlocklyChapterId,
+} from '../data/blocklyCurriculum';
+import {
   PYTHON_GENERATED_EXAM_ID,
+  SCRATCH_CURRICULUM_QUESTIONS,
   SCRATCH_GENERATED_EXAM_ID,
 } from '../data/curriculumLibrary';
 import {
@@ -29,9 +35,8 @@ import {
   HKICO_BLUEPRINTS,
   normalizeDifficultyDistribution,
 } from './examMixerAndGenerator';
-import { BlocklyChapterId } from '../data/blocklyCurriculum';
 
-export type ReflexSourceMode = 'hybrid_real_images' | 'pure_variants';
+export type ReflexSourceMode = 'real_images_only' | 'hybrid_real_images' | 'pure_variants';
 
 function randInt(rng: () => number, min: number, max: number): number {
   return min + Math.floor(rng() * (max - min + 1));
@@ -1007,20 +1012,39 @@ const PYTHON_REFLEX_FAMILIES: GenericReflexFamily[] = [
   },
 ];
 
+function hasRealOptionImages(q: Question): boolean {
+  const manifestOpts = EXAM_FIGURE_MANIFEST[q.id]?.optionImages;
+  if (manifestOpts && Object.values(manifestOpts).some(Boolean)) return true;
+  return q.options.some((opt) => Boolean(opt.imageUrl && !opt.imageUrl.startsWith('data:image/svg+xml')));
+}
+
+function hasRealPromptFigures(q: Question): boolean {
+  const manifestFigs = EXAM_FIGURE_MANIFEST[q.id]?.figures ?? [];
+  if (manifestFigs.length > 0) return true;
+  return Boolean(q.figureUrls && q.figureUrls.some((u) => u && !u.startsWith('data:image/svg+xml')));
+}
+
 function ensureQuestionHasAuthenticFigure(q: Question): Question {
-  if (q.figureUrls && q.figureUrls.length > 0) return q;
   const manifest = EXAM_FIGURE_MANIFEST[q.id];
+  const mergedOptions = manifest?.optionImages
+    ? q.options.map((opt) => ({
+        ...opt,
+        imageUrl: opt.imageUrl ?? manifest.optionImages?.[opt.letter],
+      }))
+    : q.options;
+
+  if (q.figureUrls && q.figureUrls.length > 0) {
+    return { ...q, options: mergedOptions };
+  }
   if (manifest && manifest.figures.length > 0) {
     return {
       ...q,
       figureUrls: manifest.figures,
-      options: manifest.optionImages
-        ? q.options.map((opt) => ({
-            ...opt,
-            imageUrl: opt.imageUrl ?? manifest.optionImages?.[opt.letter],
-          }))
-        : q.options,
+      options: mergedOptions,
     };
+  }
+  if (mergedOptions.some((opt) => Boolean(opt.imageUrl))) {
+    return { ...q, options: mergedOptions };
   }
   if (q.visual) {
     const rendered = renderQuestionVisualToAuthenticImageUrl(q.visual);
@@ -1028,10 +1052,11 @@ function ensureQuestionHasAuthenticFigure(q: Question): Question {
       return {
         ...q,
         figureUrls: [rendered],
+        options: mergedOptions,
       };
     }
   }
-  return q;
+  return { ...q, options: mergedOptions };
 }
 
 export interface GenerateSubjectReflexOptions {
@@ -1043,6 +1068,7 @@ export interface GenerateSubjectReflexOptions {
   focusTopics?: TopicCategory[];
   sourceMode?: ReflexSourceMode;
   officialExams?: ExamPaper[];
+  curriculumQuestions?: Question[];
   attempts?: ExamAttempt[];
   seed?: number;
   titleOverride?: string;
@@ -1050,8 +1076,8 @@ export interface GenerateSubjectReflexOptions {
 
 /**
  * Generates an HKICO-compliant reflex exam for ANY subject (Scratch, Blockly, Python).
- * Every single question is guaranteed to have crisp exam-sheet `figureUrls` (either real
- * PDF-cropped official screenshots or authentic SVG block/code exam snapshots).
+ * Supports 100% authentic PDF-cropped exam & curriculum screenshots ('real_images_only'),
+ * 50/50 hybrid ('hybrid_real_images'), or pure numeric variants ('pure_variants').
  */
 export function generateSubjectReflexExam(
   options: GenerateSubjectReflexOptions
@@ -1059,7 +1085,7 @@ export function generateSubjectReflexExam(
   const blueprint = HKICO_BLUEPRINTS[options.blueprintId];
   const seed = options.seed ?? Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0);
   const rng = createSeededRng(seed);
-  const sourceMode: ReflexSourceMode = options.sourceMode ?? 'hybrid_real_images';
+  const sourceMode: ReflexSourceMode = options.sourceMode ?? 'real_images_only';
 
   const distribution =
     options.difficultyPreset === 'custom' && options.customDistribution
@@ -1123,13 +1149,30 @@ export function generateSubjectReflexExam(
     return out;
   };
 
-  // Optional hybrid pool of real PDF-cropped official questions for this subject
+  // Pool all real PDF-cropped official exam & curriculum questions for this subject
   let finalQuestions: Question[] = [];
 
-  if (sourceMode === 'hybrid_real_images' && options.officialExams && options.officialExams.length > 0) {
+  const subjectCurriculumQuestions =
+    options.curriculumQuestions && options.curriculumQuestions.length > 0
+      ? options.curriculumQuestions
+      : options.subject === 'blockly'
+      ? BLOCKLY_CURRICULUM_QUESTIONS
+      : options.subject === 'scratch'
+      ? SCRATCH_CURRICULUM_QUESTIONS
+      : [];
+
+  const hasRealExamSources =
+    (options.officialExams && options.officialExams.some((e) => e.subject === options.subject)) ||
+    subjectCurriculumQuestions.length > 0;
+
+  if (sourceMode !== 'pure_variants' && hasRealExamSources) {
     const topicFilter =
       options.focusTopics && options.focusTopics.length > 0
         ? new Set(options.focusTopics)
+        : null;
+    const chapterFilter =
+      options.subject === 'blockly' && options.focusChapters && options.focusChapters.length > 0
+        ? new Set(options.focusChapters)
         : null;
 
     const attemptedCorrectIds = new Set<string>();
@@ -1139,39 +1182,41 @@ export function generateSubjectReflexExam(
       }
     }
 
-    const realImagePool = options.officialExams
-      .filter((e) => e.subject === options.subject)
-      .flatMap((e) => e.questions)
-      .filter((q) => {
-        if (topicFilter && !topicFilter.has(q.topic)) return false;
-        const manifest = EXAM_FIGURE_MANIFEST[q.id];
-        return Boolean(
-          (manifest && manifest.figures.length > 0) ||
-            (q.figureUrls && q.figureUrls.length > 0)
-        );
-      })
-      .map(ensureQuestionHasAuthenticFigure);
+    const dedupMap = new Map<string, Question>();
+    const combinedRaw = [
+      ...(options.officialExams ?? [])
+        .filter((e) => e.subject === options.subject)
+        .flatMap((e) => e.questions),
+      ...subjectCurriculumQuestions,
+    ];
+    for (const q of combinedRaw) {
+      if (!dedupMap.has(q.id) && (hasRealPromptFigures(q) || hasRealOptionImages(q))) {
+        dedupMap.set(q.id, ensureQuestionHasAuthenticFigure(q));
+      }
+    }
 
-    // Target 50% real PDF screenshots, 50% newly generated authentic SVG variants per tier
-    const realTarget: DifficultyDistribution = {
-      basic: Math.floor(distribution.basic / 2),
-      intermediate: Math.floor(distribution.intermediate / 2),
-      advanced: Math.floor(distribution.advanced / 2),
+    const allSubjectRealPool = Array.from(dedupMap.values());
+    const matchesFocus = (q: Question): boolean => {
+      if (chapterFilter) {
+        const chId = BLOCKLY_CURRICULUM_QUESTION_META[q.id]?.chapterId;
+        if (chId && !chapterFilter.has(chId)) return false;
+      }
+      if (topicFilter && !topicFilter.has(q.topic)) return false;
+      return true;
     };
 
+    const focusedPool = allSubjectRealPool.filter(matchesFocus);
     const chosenReal: Question[] = [];
     const usedIds = new Set<string>();
-    const pickRealForTier = (tier: Question['difficulty'], need: number): number => {
+
+    const pickFromList = (candidates: Question[], need: number): number => {
       if (need <= 0) return 0;
-      const tierPool = realImagePool.filter(
-        (q) => q.difficulty === tier && !usedIds.has(q.id)
-      );
       const priority = shuffleWithRng(
-        tierPool.filter((q) => !attemptedCorrectIds.has(q.id)),
+        candidates.filter((q) => !attemptedCorrectIds.has(q.id) && !usedIds.has(q.id)),
         rng
       );
       const rest = shuffleWithRng(
-        tierPool.filter((q) => attemptedCorrectIds.has(q.id)),
+        candidates.filter((q) => attemptedCorrectIds.has(q.id) && !usedIds.has(q.id)),
         rng
       );
       const ordered = [...priority, ...rest];
@@ -1185,9 +1230,39 @@ export function generateSubjectReflexExam(
       return taken;
     };
 
-    const takenBasic = pickRealForTier('basic', realTarget.basic);
-    const takenInter = pickRealForTier('intermediate', realTarget.intermediate);
-    const takenAdv = pickRealForTier('advanced', realTarget.advanced);
+    const realTarget: DifficultyDistribution =
+      sourceMode === 'real_images_only'
+        ? { ...distribution }
+        : {
+            basic: Math.floor(distribution.basic / 2),
+            intermediate: Math.floor(distribution.intermediate / 2),
+            advanced: Math.floor(distribution.advanced / 2),
+          };
+
+    const takeWithTopUp = (tier: Question['difficulty'], need: number): number => {
+      if (need <= 0) return 0;
+      let taken = pickFromList(
+        focusedPool.filter((q) => q.difficulty === tier),
+        need
+      );
+      if (taken < need && sourceMode === 'real_images_only') {
+        taken += pickFromList(
+          allSubjectRealPool.filter((q) => q.difficulty === tier),
+          need - taken
+        );
+      }
+      if (taken < need && sourceMode === 'real_images_only') {
+        taken += pickFromList(focusedPool, need - taken);
+      }
+      if (taken < need && sourceMode === 'real_images_only') {
+        taken += pickFromList(allSubjectRealPool, need - taken);
+      }
+      return taken;
+    };
+
+    const takenBasic = takeWithTopUp('basic', realTarget.basic);
+    const takenInter = takeWithTopUp('intermediate', realTarget.intermediate);
+    const takenAdv = takeWithTopUp('advanced', realTarget.advanced);
 
     const variantDist: DifficultyDistribution = {
       basic: Math.max(0, distribution.basic - takenBasic),
@@ -1227,7 +1302,11 @@ export function generateSubjectReflexExam(
       ? 'Python'
       : 'Blockly';
   const modeTag =
-    sourceMode === 'hybrid_real_images' ? 'Ảnh thật + Biến thể' : 'Biến thể mới';
+    sourceMode === 'real_images_only'
+      ? '100% Ảnh đề thật HKICO'
+      : sourceMode === 'hybrid_real_images'
+      ? 'Ảnh thật + Biến thể'
+      : 'Biến thể mới';
 
   const scoringConfig: CustomExamScoringConfig = {
     correctPoints: blueprint.correctPoints,

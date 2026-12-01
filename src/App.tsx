@@ -387,7 +387,7 @@ export default function App() {
       unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
     } else if (accountRole === 'teacher') {
-      unsubAdminClasses = subscribeTeacherClasses(tid, accountEmail, setAdminClasses);
+      unsubAdminClasses = subscribeTeacherClasses(tid, accountEmail, setAdminClasses, accountUid);
       unsubAdminAccounts = subscribeTeacherStudentAccounts(tid, setAdminStudentAccounts);
       unsubAdminUsers = subscribeTeacherUserProfiles(tid, setAdminUserProfiles);
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);

@@ -247,7 +247,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     HKICO_BLUEPRINTS.preliminary.presets.standard
   );
   const [genSourceMode, setGenSourceMode] =
-    useState<ReflexSourceMode>('hybrid_real_images');
+    useState<ReflexSourceMode>('real_images_only');
   const [genFocusMode, setGenFocusMode] = useState<'all' | 'weak' | 'chapters'>('all');
   const [genSelectedChapterIds, setGenSelectedChapterIds] = useState<string[]>(() =>
     bundle.chapters.slice(0, 3).map((c) => c.id)
@@ -305,6 +305,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
         focusTopics: activeGenTopics,
         sourceMode: genSourceMode,
         officialExams: exams,
+        curriculumQuestions: bundle.extraQuestions,
         attempts,
         seed: genSeed,
       }),
@@ -1221,44 +1222,61 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   1. Khung đề & Chế độ ảnh đề chuẩn ({subjectMeta.label})
                 </h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Mọi câu hỏi sinh ra đều xuất thành hình ảnh sắc nét chuẩn phòng thi HKICO (ảnh cắt từ PDF thật kết hợp ảnh khối lệnh/mã nguồn chuẩn {subjectMeta.label}).
+                  Ưu tiên sử dụng 100% ảnh cắt PDF đề thi &amp; giáo trình HKICO thật để em rèn mắt nhìn và tốc độ làm bài chuẩn phòng thi {subjectMeta.label}.
                 </p>
               </div>
 
               {/* Authentic Image Source Mode Toggle */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setGenSourceMode('real_images_only')}
+                  className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                    genSourceMode === 'real_images_only'
+                      ? 'border-blue-600 bg-blue-50/85 text-slate-900'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <ImageIcon className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                    100% Ảnh đề thật
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600">
+                    Ảnh cắt PDF đề thi &amp; tài liệu thật (Khuyên dùng)
+                  </p>
+                </button>
                 <button
                   type="button"
                   onClick={() => setGenSourceMode('hybrid_real_images')}
-                  className={`rounded-xl border-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                  className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer ${
                     genSourceMode === 'hybrid_real_images'
                       ? 'border-blue-600 bg-blue-50/85 text-slate-900'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                    <ImageIcon className="h-3.5 w-3.5 text-blue-700" />
-                    Ảnh đề thật + Biến thể ảnh chuẩn
+                    <Layers className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                    Ảnh thật + Biến thể
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-600">
-                    50% ảnh cắt PDF đề thi thật + 50% biến thể số liệu mới
+                    50% ảnh PDF thật + 50% đổi số liệu chống học vẹt
                   </p>
                 </button>
                 <button
                   type="button"
                   onClick={() => setGenSourceMode('pure_variants')}
-                  className={`rounded-xl border-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                  className={`rounded-xl border-2 px-3 py-2.5 text-left transition-colors cursor-pointer ${
                     genSourceMode === 'pure_variants'
                       ? 'border-blue-600 bg-blue-50/85 text-slate-900'
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900">
-                    <Zap className="h-3.5 w-3.5 text-blue-700" />
-                    100% Biến thể số liệu mới
+                    <Zap className="h-3.5 w-3.5 text-blue-700 shrink-0" />
+                    Biến thể số liệu
                   </div>
                   <p className="mt-0.5 text-[11px] text-slate-600">
-                    Đổi số liệu hoàn toàn mới mỗi lần bấm, ảnh chuẩn đề thi
+                    Đổi số liệu hoàn toàn mới mỗi lần luyện
                   </p>
                 </button>
               </div>
@@ -1523,6 +1541,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </div>
                 {generatedPreview.questions.slice(0, 2).map((q) => {
                   const previewImg = q.figureUrls?.[0];
+                  const isRealPdfCrop = Boolean(previewImg && previewImg.startsWith('/assets/'));
                   return (
                     <div
                       key={q.id}
@@ -1532,26 +1551,49 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                         <span className="font-bold text-slate-900">
                           Câu {q.number} · {getTopicLabelForSubject(q.topic, selectedSubject)}
                         </span>
-                        <span className="font-mono text-[11px] font-semibold text-slate-500">
-                          {q.difficulty === 'basic'
-                            ? 'Dễ'
-                            : q.difficulty === 'intermediate'
-                            ? 'Trung bình'
-                            : 'Khó'}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              isRealPdfCrop
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-slate-200/80 text-slate-700'
+                            }`}
+                          >
+                            {isRealPdfCrop ? 'Ảnh cắt đề thật' : 'Ảnh biến thể'}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-slate-500">
+                            {q.difficulty === 'basic'
+                              ? 'Dễ'
+                              : q.difficulty === 'intermediate'
+                              ? 'Trung bình'
+                              : 'Khó'}
+                          </span>
+                        </div>
                       </div>
                       <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed">
                         {q.prompt}
                       </p>
                       {previewImg ? (
-                        <div className="rounded-xl border border-slate-200 bg-white p-3 flex items-center justify-center">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setZoomedFigure({
+                              id: q.id,
+                              imageUrl: previewImg,
+                              title: `Câu ${q.number} · ${getTopicLabelForSubject(q.topic, selectedSubject)}`,
+                              caption: q.prompt,
+                              pdfPage: 1,
+                            })
+                          }
+                          className="w-full rounded-xl border border-slate-200 bg-white p-3 flex items-center justify-center hover:border-blue-400 transition-colors cursor-zoom-in"
+                        >
                           <img
                             src={previewImg}
                             alt={`Hình minh họa Câu ${q.number}`}
                             referrerPolicy="no-referrer"
                             className="max-h-56 w-auto max-w-full object-contain rounded"
                           />
-                        </div>
+                        </button>
                       ) : (
                         q.visual && <QuestionVisualRenderer visual={q.visual} />
                       )}
