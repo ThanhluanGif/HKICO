@@ -350,6 +350,47 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message inside a scoped conversation supporting text, attached HKICO questions, compressed images, and voice recordings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderRole": { "type": "string", "enum": ["superadmin", "teacher", "student"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "attachmentType": { "type": "string", "enum": ["", "question", "permission_request"] },
+        "attachmentLabel": { "type": "string", "maxLength": 200 },
+        "attachmentQuestionId": { "type": "string", "maxLength": 128 },
+        "mediaType": { "type": "string", "enum": ["", "image", "audio"] },
+        "mediaDataUrl": { "type": "string", "maxLength": 450000 },
+        "mediaMimeType": { "type": "string", "maxLength": 80 },
+        "mediaDurationSec": { "type": "number" },
+        "mediaFileName": { "type": "string", "maxLength": 120 },
+        "isRecalled": { "type": "boolean" },
+        "recalledAt": { "type": "string", "format": "date-time" },
+        "recalledById": { "type": "string", "maxLength": 128 },
+        "recalledByName": { "type": "string", "maxLength": 120 },
+        "deletedForActorIds": { "type": "array" },
+        "forwardedFromName": { "type": "string", "maxLength": 120 },
+        "forwardedFromMessageId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "conversationId",
+        "senderId",
+        "senderRole",
+        "senderName",
+        "text",
+        "attachmentType",
+        "attachmentLabel",
+        "attachmentQuestionId",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -411,7 +452,8 @@
       "description": "Scoped real-time messaging threads (student_teacher, class_group, teacher_superadmin, teacher_teacher, teacher_lounge)"
     },
     "/conversations/{conversationId}/messages/{messageId}": {
-      "description": "Messages inside a scoped conversation thread"
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages inside a scoped conversation thread (text, HKICO question attachments, compressed image, or voice audio)"
     }
   }
 }

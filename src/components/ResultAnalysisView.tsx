@@ -5,6 +5,7 @@ import {
   Award,
   Bot,
   CheckCircle2,
+  MessageSquare,
   MinusCircle,
   RotateCcw,
   Sparkles,
@@ -40,6 +41,11 @@ interface ResultAnalysisViewProps {
     askMode?: 'why_wrong' | 'step_by_step' | 'similar_example' | 'explain_more';
   }) => void;
   onAskChatbotAboutExamMistakes?: (attempt: ExamAttempt) => void;
+  onAskTeacherAboutQuestion?: (payload: {
+    question: Question;
+    examTitle: string;
+    selectedOption: OptionLetter | null;
+  }) => void;
 }
 
 export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
@@ -51,6 +57,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
   onOpenLeaderboard,
   onAskChatbotAboutQuestion,
   onAskChatbotAboutExamMistakes,
+  onAskTeacherAboutQuestion,
 }) => {
   const [filter, setFilter] = useState<'wrong_only' | 'skipped_only' | 'all'>(
     attempt.score.wrongCount > 0 ? 'wrong_only' : 'all'
@@ -508,69 +515,86 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                         </span>
                       </p>
                     )}
-                    {onAskChatbotAboutQuestion && (
+                    {(onAskChatbotAboutQuestion || onAskTeacherAboutQuestion) && (
                       <div className="pt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70">
-                        {!ans.isCorrect && !ans.isSkipped ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onAskChatbotAboutQuestion({
-                                  question: q,
-                                  selectedOption: ans.selectedOption,
-                                  askMode: 'similar_example',
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              Cho ví dụ tương tự
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onAskChatbotAboutQuestion({
-                                  question: q,
-                                  selectedOption: ans.selectedOption,
-                                  askMode: 'why_wrong',
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                              Hỏi Chatbot: Vì sao em sai?
-                            </button>
-                          </>
-                        ) : ans.isSkipped ? (
+                        {onAskTeacherAboutQuestion && (
                           <button
                             type="button"
                             onClick={() =>
-                              onAskChatbotAboutQuestion({
+                              onAskTeacherAboutQuestion({
                                 question: q,
-                                selectedOption: null,
-                                askMode: 'step_by_step',
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                            Hỏi Chatbot hướng dẫn câu này
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onAskChatbotAboutQuestion({
-                                question: q,
+                                examTitle: attempt.examTitle,
                                 selectedOption: ans.selectedOption,
-                                askMode: 'explain_more',
                               })
                             }
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                           >
-                            <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                            Hỏi Chatbot giảng kỹ thêm
+                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                            Hỏi Giáo viên câu này
                           </button>
                         )}
+                        {onAskChatbotAboutQuestion &&
+                          (!ans.isCorrect && !ans.isSkipped ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAskChatbotAboutQuestion({
+                                    question: q,
+                                    selectedOption: ans.selectedOption,
+                                    askMode: 'similar_example',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                Cho ví dụ tương tự
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAskChatbotAboutQuestion({
+                                    question: q,
+                                    selectedOption: ans.selectedOption,
+                                    askMode: 'why_wrong',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                                Hỏi Chatbot: Vì sao em sai?
+                              </button>
+                            </>
+                          ) : ans.isSkipped ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskChatbotAboutQuestion({
+                                  question: q,
+                                  selectedOption: null,
+                                  askMode: 'step_by_step',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                              Hỏi Chatbot hướng dẫn câu này
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onAskChatbotAboutQuestion({
+                                  question: q,
+                                  selectedOption: ans.selectedOption,
+                                  askMode: 'explain_more',
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                              Hỏi Chatbot giảng kỹ thêm
+                            </button>
+                          ))}
                       </div>
                     )}
                   </div>

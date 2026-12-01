@@ -598,6 +598,8 @@ export interface ChatConversation {
   updatedAt: string;
 }
 
+export type ChatMediaType = '' | 'image' | 'audio';
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
@@ -608,5 +610,17 @@ export interface ChatMessage {
   attachmentType: '' | 'question' | 'permission_request';
   attachmentLabel: string;
   attachmentQuestionId: string;
+  mediaType?: ChatMediaType;
+  mediaDataUrl?: string;
+  mediaMimeType?: string;
+  mediaDurationSec?: number;
+  mediaFileName?: string;
+  isRecalled?: boolean;
+  recalledAt?: string | null;
+  recalledById?: string;
+  recalledByName?: string;
+  deletedForActorIds?: string[];
+  forwardedFromName?: string;
+  forwardedFromMessageId?: string;
   createdAt: string;
 }

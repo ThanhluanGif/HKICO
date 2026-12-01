@@ -1,4 +1,5 @@
 import {
+  arrayUnion,
   collection,
   doc,
   getDoc,
@@ -15,6 +16,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   ChatConversation,
+  ChatMediaType,
   ChatMessage,
   ClassGroup,
   ConversationType,
@@ -31,6 +33,17 @@ import {
   SUPERADMIN_ACTOR_ID,
   validateChatMessageInput,
 } from '../utils/accountValidation';
+import {
+  buildLastMessagePreview,
+  ChatMediaPayload,
+  validateChatMediaPayload,
+} from '../utils/chatMedia';
+import {
+  canRecallMessageForEveryone,
+  canShareMessage,
+  composeForwardedMessageText,
+  RECALLED_MESSAGE_PREVIEW_TEXT,
+} from '../utils/chatMessageActions';
 
 export const TEACHERS_LOUNGE_CONVERSATION_ID = 'TEACHERS_LOUNGE';
 
@@ -176,6 +189,9 @@ function mapChatMessage(id: string, data: Record<string, unknown>): ChatMessage 
       ? 'teacher'
       : 'student';
   const attType = String(data.attachmentType ?? '');
+  const mediaTypeRaw = String(data.mediaType ?? '');
+  const mediaType: ChatMediaType =
+    mediaTypeRaw === 'image' || mediaTypeRaw === 'audio' ? mediaTypeRaw : '';
   return {
     id,
     conversationId: String(data.conversationId ?? ''),
@@ -187,6 +203,31 @@ function mapChatMessage(id: string, data: Record<string, unknown>): ChatMessage 
       attType === 'question' || attType === 'permission_request' ? attType : '',
     attachmentLabel: String(data.attachmentLabel ?? ''),
     attachmentQuestionId: String(data.attachmentQuestionId ?? ''),
+    ...(mediaType
+      ? {
+          mediaType,
+          mediaDataUrl: String(data.mediaDataUrl ?? ''),
+          mediaMimeType: String(data.mediaMimeType ?? ''),
+          mediaDurationSec:
+            typeof data.mediaDurationSec === 'number' ? data.mediaDurationSec : 0,
+          mediaFileName: String(data.mediaFileName ?? ''),
+        }
+      : {}),
+    isRecalled: data.isRecalled === true,
+    recalledAt: data.recalledAt ? timestampToIso(data.recalledAt) : null,
+    recalledById: typeof data.recalledById === 'string' ? data.recalledById : undefined,
+    recalledByName: typeof data.recalledByName === 'string' ? data.recalledByName : undefined,
+    deletedForActorIds: Array.isArray(data.deletedForActorIds)
+      ? data.deletedForActorIds.map((x) => String(x))
+      : [],
+    forwardedFromName:
+      typeof data.forwardedFromName === 'string' && data.forwardedFromName.trim()
+        ? data.forwardedFromName.trim()
+        : undefined,
+    forwardedFromMessageId:
+      typeof data.forwardedFromMessageId === 'string' && data.forwardedFromMessageId.trim()
+        ? data.forwardedFromMessageId.trim()
+        : undefined,
     createdAt: timestampToIso(data.createdAt),
   };
 }
@@ -577,8 +618,31 @@ export async function sendChatMessage(params: {
   attachmentType?: '' | 'question' | 'permission_request';
   attachmentLabel?: string;
   attachmentQuestionId?: string;
+  media?: Partial<ChatMediaPayload> | null;
+  forwardedFromName?: string;
+  forwardedFromMessageId?: string;
 }): Promise<{ ok: true; messageId: string } | { ok: false; errorVi: string }> {
-  const check = validateChatMessageInput(params.text);
+  const mediaCheck = validateChatMediaPayload(params.media);
+  if (!mediaCheck.valid || !mediaCheck.sanitized) {
+    return { ok: false, errorVi: mediaCheck.errorVi ?? 'Tệp đính kèm không hợp lệ.' };
+  }
+  const cleanMedia = mediaCheck.sanitized;
+  const hasMedia = Boolean(cleanMedia.mediaType && cleanMedia.mediaDataUrl);
+  const cleanQuestionId = (params.attachmentQuestionId ?? '').trim().slice(0, 128);
+  const cleanAttachmentType = params.attachmentType ?? '';
+  const cleanAttachmentLabel = (params.attachmentLabel ?? '').trim().slice(0, 200);
+  const cleanForwardedFromName = (params.forwardedFromName ?? '')
+    .trim()
+    .slice(0, BLUEPRINT_LIMITS.fullNameMaxLength);
+  const cleanForwardedFromMessageId = (params.forwardedFromMessageId ?? '')
+    .trim()
+    .slice(0, 128);
+  const hasQuestionAttachment =
+    cleanAttachmentType === 'question' && cleanQuestionId.length > 0;
+
+  const check = validateChatMessageInput(params.text, {
+    hasAttachment: hasMedia || hasQuestionAttachment,
+  });
   if (!check.valid) {
     return { ok: false, errorVi: check.errorVi ?? 'Tin nhắn chưa hợp lệ.' };
   }
@@ -594,6 +658,13 @@ export async function sendChatMessage(params: {
 
   const convRef = doc(db, 'conversations', safeConvId);
   const msgRef = doc(db, 'conversations', safeConvId, 'messages', msgId);
+  const lastPreview = buildLastMessagePreview({
+    text: check.text,
+    mediaType: cleanMedia.mediaType,
+    mediaDurationSec: cleanMedia.mediaDurationSec,
+    attachmentType: cleanAttachmentType,
+    attachmentLabel: cleanAttachmentLabel,
+  });
 
   try {
     const batch = writeBatch(db);
@@ -604,13 +675,32 @@ export async function sendChatMessage(params: {
       senderRole: params.senderRole,
       senderName: cleanSenderName,
       text: check.text,
-      attachmentType: params.attachmentType ?? '',
-      attachmentLabel: (params.attachmentLabel ?? '').trim().slice(0, 200),
-      attachmentQuestionId: (params.attachmentQuestionId ?? '').trim().slice(0, 128),
+      attachmentType: cleanAttachmentType,
+      attachmentLabel: cleanAttachmentLabel,
+      attachmentQuestionId: cleanQuestionId,
+      ...(hasMedia
+        ? {
+            mediaType: cleanMedia.mediaType,
+            mediaDataUrl: cleanMedia.mediaDataUrl,
+            mediaMimeType: cleanMedia.mediaMimeType,
+            mediaDurationSec: cleanMedia.mediaDurationSec,
+            mediaFileName: cleanMedia.mediaFileName,
+          }
+        : {}),
+      ...(cleanForwardedFromName
+        ? {
+            forwardedFromName: cleanForwardedFromName,
+            ...(cleanForwardedFromMessageId
+              ? { forwardedFromMessageId: cleanForwardedFromMessageId }
+              : {}),
+          }
+        : {}),
       createdAt: serverTimestamp(),
     });
     batch.update(convRef, {
-      lastMessageText: check.text,
+      lastMessageText: cleanForwardedFromName
+        ? `↪ ${lastPreview}`.slice(0, 220)
+        : lastPreview,
       lastMessageAt: serverTimestamp(),
       lastSenderId: safeSenderId,
       lastSenderName: cleanSenderName,
@@ -623,6 +713,175 @@ export async function sendChatMessage(params: {
     console.error('sendChatMessage error:', error);
     return { ok: false, errorVi: formatMessagingError(error) };
   }
+}
+
+/**
+ * Recalls a message for everyone in the conversation.
+ * Strictly enforced to sender-only and within 24 hours of creation both client-side and in firestore.rules.
+ */
+export async function recallChatMessageForEveryone(params: {
+  conversationId: string;
+  message: ChatMessage;
+  actorId: string;
+  actorName: string;
+  isLatestMessage: boolean;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const safeConvId = sanitizeId(params.conversationId);
+  const safeMsgId = sanitizeId(params.message.id);
+  const safeActorId = sanitizeId(params.actorId);
+  if (!safeConvId || !safeMsgId || !safeActorId) {
+    return { ok: false, errorVi: 'Thiếu thông tin tin nhắn để thu hồi.' };
+  }
+
+  const eligibility = canRecallMessageForEveryone(params.message, safeActorId);
+  if (!eligibility.allowed) {
+    return { ok: false, errorVi: eligibility.reasonVi };
+  }
+
+  const cleanActorName =
+    params.actorName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) || 'Thành viên';
+
+  const msgRef = doc(db, 'conversations', safeConvId, 'messages', safeMsgId);
+  const convRef = doc(db, 'conversations', safeConvId);
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(msgRef, {
+      text: '',
+      attachmentType: '',
+      attachmentLabel: '',
+      attachmentQuestionId: '',
+      mediaType: '',
+      mediaDataUrl: '',
+      mediaMimeType: '',
+      mediaDurationSec: 0,
+      mediaFileName: '',
+      isRecalled: true,
+      recalledAt: serverTimestamp(),
+      recalledById: safeActorId,
+      recalledByName: cleanActorName,
+    });
+    if (params.isLatestMessage) {
+      batch.update(convRef, {
+        lastMessageText: RECALLED_MESSAGE_PREVIEW_TEXT,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return { ok: true };
+  } catch (error) {
+    console.error('recallChatMessageForEveryone error:', error);
+    const raw = String((error as { code?: unknown; message?: unknown })?.code ?? '').toLowerCase();
+    if (raw.includes('permission-denied')) {
+      return {
+        ok: false,
+        errorVi:
+          'Không thể thu hồi tin nhắn với mọi người (tin nhắn có thể đã quá 24 giờ kể từ lúc gửi hoặc không thuộc quyền gửi của bạn).',
+      };
+    }
+    return { ok: false, errorVi: formatMessagingError(error) };
+  }
+}
+
+/**
+ * Deletes/hides a message strictly for `actorId` only ("Chỉ mình bạn").
+ * Allowed for any authorized participant at any time (even after 24 hours).
+ */
+export async function deleteChatMessageForMe(params: {
+  conversationId: string;
+  messageId: string;
+  actorId: string;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const safeConvId = sanitizeId(params.conversationId);
+  const safeMsgId = sanitizeId(params.messageId);
+  const safeActorId = sanitizeId(params.actorId);
+  if (!safeConvId || !safeMsgId || !safeActorId) {
+    return { ok: false, errorVi: 'Thiếu thông tin tin nhắn để xóa.' };
+  }
+
+  const msgRef = doc(db, 'conversations', safeConvId, 'messages', safeMsgId);
+  try {
+    await updateDoc(msgRef, {
+      deletedForActorIds: arrayUnion(safeActorId),
+    });
+    return { ok: true };
+  } catch (error) {
+    console.error('deleteChatMessageForMe error:', error);
+    return { ok: false, errorVi: formatMessagingError(error) };
+  }
+}
+
+/**
+ * Shares/forwards a non-recalled message (preserving text, attached HKICO question, and image/voice media)
+ * into one or more target conversations.
+ */
+export async function shareChatMessageToConversations(params: {
+  message: ChatMessage;
+  targetConversationIds: string[];
+  senderId: string;
+  senderRole: UserRole;
+  senderName: string;
+  note?: string;
+}): Promise<
+  | { ok: true; sentCount: number; failedCount: number }
+  | { ok: false; errorVi: string }
+> {
+  if (!canShareMessage(params.message)) {
+    return { ok: false, errorVi: 'Tin nhắn này đã thu hồi hoặc không có nội dung để chia sẻ.' };
+  }
+  const uniqueTargets = Array.from(
+    new Set(params.targetConversationIds.map((id) => sanitizeId(id)).filter(Boolean))
+  );
+  if (uniqueTargets.length === 0) {
+    return { ok: false, errorVi: 'Vui lòng chọn ít nhất một cuộc trò chuyện để chia sẻ.' };
+  }
+
+  const forwardedText = composeForwardedMessageText(params.message.text, params.note);
+  const hasQuestion =
+    params.message.attachmentType === 'question' &&
+    Boolean(params.message.attachmentQuestionId);
+  const hasMedia =
+    (params.message.mediaType === 'image' || params.message.mediaType === 'audio') &&
+    Boolean(params.message.mediaDataUrl);
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let lastError = '';
+
+  for (const targetConvId of uniqueTargets) {
+    const res = await sendChatMessage({
+      conversationId: targetConvId,
+      senderId: params.senderId,
+      senderRole: params.senderRole,
+      senderName: params.senderName,
+      text: forwardedText,
+      attachmentType: hasQuestion ? 'question' : '',
+      attachmentLabel: hasQuestion ? params.message.attachmentLabel : '',
+      attachmentQuestionId: hasQuestion ? params.message.attachmentQuestionId : '',
+      media: hasMedia
+        ? {
+            mediaType: params.message.mediaType,
+            mediaDataUrl: params.message.mediaDataUrl,
+            mediaMimeType: params.message.mediaMimeType,
+            mediaDurationSec: params.message.mediaDurationSec,
+            mediaFileName: params.message.mediaFileName,
+          }
+        : null,
+      forwardedFromName: params.message.forwardedFromName || params.message.senderName,
+      forwardedFromMessageId: params.message.id,
+    });
+    if (res.ok) {
+      sentCount += 1;
+    } else {
+      failedCount += 1;
+      lastError = res.errorVi;
+    }
+  }
+
+  if (sentCount === 0) {
+    return { ok: false, errorVi: lastError || 'Không thể chia sẻ tin nhắn tới các hội thoại đã chọn.' };
+  }
+  return { ok: true, sentCount, failedCount };
 }
 
 export async function markConversationRead(

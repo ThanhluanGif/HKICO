@@ -1,6 +1,6 @@
 {
   "name": "HKICO Blockly Arena",
   "description": "Ứng dụng ôn tập và thi thử Olympic Tin học Quốc tế HKICO ngôn ngữ Blockly kèm bảng xếp hạng, phân tích lỗi sai và gợi ý bài tập thông minh.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

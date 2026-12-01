@@ -607,13 +607,16 @@ export function validateTeacherAccountInput(
   };
 }
 
-export function validateChatMessageInput(rawText: string): {
+export function validateChatMessageInput(
+  rawText: string,
+  options?: { hasAttachment?: boolean }
+): {
   valid: boolean;
   text: string;
   errorVi?: string;
 } {
   const cleaned = rawText.trim().slice(0, 2000);
-  if (!cleaned) {
+  if (!cleaned && !options?.hasAttachment) {
     return { valid: false, text: '', errorVi: 'Vui lòng nhập nội dung tin nhắn.' };
   }
   return { valid: true, text: cleaned };

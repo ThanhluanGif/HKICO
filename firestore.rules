@@ -36,7 +36,11 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+      return isSignedIn() &&
+        ('email_verified' in request.auth.token) &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email is string;
     }
 
     // Single Superadmin Authority: nluan5517@gmail.com (verified Google Sign-In)
@@ -66,15 +70,19 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash())).data.teacherId;
     }
 
+    function currentTeacherAccount() {
+      return get(/databases/$(database)/documents/teacher_accounts/$(currentTeacherId())).data;
+    }
+
     function teacherAllowedSubjects() {
-      return get(/databases/$(database)/documents/teacher_accounts/$(currentTeacherId())).data.allowedSubjects;
+      return currentTeacherAccount().allowedSubjects;
     }
 
     function isClassTeacher(classData) {
       return isActiveTeacher() && (
         (('teacherId' in classData) && classData.teacherId == currentTeacherId()) ||
-        classData.teacherEmail == request.auth.token.email.lower() ||
-        classData.createdByUid == request.auth.uid
+        (('teacherEmail' in classData) && classData.teacherEmail == request.auth.token.email.lower()) ||
+        (('createdByUid' in classData) && classData.createdByUid == request.auth.uid)
       );
     }
 
@@ -113,9 +121,9 @@ service cloud.firestore {
     function isTeacherOfStudentAccount(accData) {
       return isActiveTeacher() && (
         (('teacherId' in accData) && accData.teacherId == currentTeacherId()) ||
-        accData.createdByUid == request.auth.uid ||
+        (('createdByUid' in accData) && accData.createdByUid == request.auth.uid) ||
         (
-          'classId' in accData &&
+          ('classId' in accData) &&
           accData.classId != '' &&
           exists(/databases/$(database)/documents/classes/$(accData.classId)) &&
           isClassTeacher(get(/databases/$(database)/documents/classes/$(accData.classId)).data)
@@ -582,17 +590,55 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'conversationId', 'senderId', 'senderRole', 'senderName',
-          'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId', 'createdAt'
+          'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId',
+          'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaDurationSec', 'mediaFileName',
+          'isRecalled', 'recalledAt', 'recalledById', 'recalledByName',
+          'deletedForActorIds', 'forwardedFromName', 'forwardedFromMessageId',
+          'createdAt'
         ]) &&
         data.id == msgId && isValidId(data.id) &&
         data.conversationId == convId && isValidId(data.conversationId) &&
         isValidId(data.senderId) &&
         data.senderRole in ['superadmin', 'teacher', 'student'] &&
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
-        data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+        data.text is string && data.text.size() <= 2000 &&
         data.attachmentType in ['', 'question', 'permission_request'] &&
         data.attachmentLabel is string && data.attachmentLabel.size() <= 200 &&
         data.attachmentQuestionId is string && data.attachmentQuestionId.size() <= 128 &&
+        (!('mediaType' in data) || (data.mediaType is string && data.mediaType in ['', 'image', 'audio'])) &&
+        (!('mediaDataUrl' in data) || (
+          data.mediaDataUrl is string &&
+          data.mediaDataUrl.size() <= 450000 &&
+          (
+            data.mediaDataUrl == '' ||
+            (
+              data.mediaDataUrl.split(';base64,').size() == 2 &&
+              data.mediaDataUrl.split(';base64,')[1].size() >= 4 &&
+              (
+                (('mediaType' in data) && data.mediaType == 'image' &&
+                  data.mediaDataUrl.split(';base64,')[0].matches('^data:image/(jpeg|jpg|png|webp|gif)$')) ||
+                (('mediaType' in data) && data.mediaType == 'audio' &&
+                  data.mediaDataUrl.split(';base64,')[0].matches('^data:audio/(webm|ogg|mp4|mpeg|wav|aac|x-m4a)(;[a-zA-Z0-9=._-]+){0,3}$'))
+              )
+            )
+          )
+        )) &&
+        (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 80)) &&
+        (!('mediaDurationSec' in data) || (data.mediaDurationSec is number && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 120)) &&
+        (!('mediaFileName' in data) || (data.mediaFileName is string && data.mediaFileName.size() <= 120)) &&
+        (!('isRecalled' in data) || data.isRecalled is bool) &&
+        (!('recalledAt' in data) || data.recalledAt == null || data.recalledAt is timestamp) &&
+        (!('recalledById' in data) || (data.recalledById is string && data.recalledById.size() <= 128)) &&
+        (!('recalledByName' in data) || (data.recalledByName is string && data.recalledByName.size() <= 120)) &&
+        (!('deletedForActorIds' in data) || (data.deletedForActorIds is list && data.deletedForActorIds.size() <= 200)) &&
+        (!('forwardedFromName' in data) || (data.forwardedFromName is string && data.forwardedFromName.size() <= 120)) &&
+        (!('forwardedFromMessageId' in data) || (data.forwardedFromMessageId is string && data.forwardedFromMessageId.size() <= 128)) &&
+        (
+          (('isRecalled' in data) && data.isRecalled == true) ||
+          data.text.size() >= 1 ||
+          (data.attachmentType == 'question' && data.attachmentQuestionId.size() >= 1) ||
+          (('mediaType' in data) && data.mediaType in ['image', 'audio'] && ('mediaDataUrl' in data) && data.mediaDataUrl.size() >= 24)
+        ) &&
         data.createdAt is timestamp;
     }
 
@@ -1153,7 +1199,8 @@ service cloud.firestore {
 
     match /conversations/{conversationId} {
       allow get: if isValidId(conversationId) && (
-        (resource == null && (isSuperadmin() || isActiveTeacher() || hasAnyValidCodeSession())) ||
+        isSuperadmin() ||
+        (resource == null && (isActiveTeacher() || hasAnyValidCodeSession())) ||
         (resource != null && canAccessConversation(existing()))
       );
       allow list: if isSuperadmin() || (
@@ -1197,13 +1244,19 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         allow get: if isValidId(conversationId) &&
-          isValidId(messageId) &&
-          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
+          isValidId(messageId) && (
+            isSuperadmin() || (
+              exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+              canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
+            )
+          );
 
-        allow list: if isValidId(conversationId) &&
-          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
-          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data);
+        allow list: if isValidId(conversationId) && (
+          isSuperadmin() || (
+            exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+            canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data)
+          )
+        );
 
         allow create: if isValidId(conversationId) &&
           isValidId(messageId) &&
@@ -1212,6 +1265,11 @@ service cloud.firestore {
           isValidChatMessage(incoming(), messageId, conversationId) &&
           incoming().senderId == currentActorId() &&
           incoming().senderRole == currentActorRole() &&
+          (!('isRecalled' in incoming()) || incoming().isRecalled == false) &&
+          !('recalledAt' in incoming()) &&
+          !('recalledById' in incoming()) &&
+          !('recalledByName' in incoming()) &&
+          (!('deletedForActorIds' in incoming()) || incoming().deletedForActorIds.size() == 0) &&
           incoming().createdAt == request.time && (
             get(/databases/$(database)/documents/conversations/$(conversationId)).data.type != 'class_group' ||
             currentActorRole() != 'student' ||
@@ -1219,7 +1277,66 @@ service cloud.firestore {
             get(/databases/$(database)/documents/classes/$(get(/databases/$(database)/documents/conversations/$(conversationId)).data.classId)).data.chatEnabled == true
           );
 
-        allow update: if false;
+        allow update: if isValidId(conversationId) &&
+          isValidId(messageId) &&
+          exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+          canAccessConversation(get(/databases/$(database)/documents/conversations/$(conversationId)).data) &&
+          isValidChatMessage(incoming(), messageId, conversationId) &&
+          incoming().id == existing().id &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().senderId == existing().senderId &&
+          incoming().senderRole == existing().senderRole &&
+          incoming().senderName == existing().senderName &&
+          incoming().createdAt == existing().createdAt && (
+            // Path A: Sender recalls their own message for everyone (strictly within 24 hours)
+            (
+              existing().senderId == currentActorId() &&
+              (!('isRecalled' in existing()) || existing().isRecalled == false) &&
+              request.time <= existing().createdAt + duration.value(24, 'h') &&
+              incoming().isRecalled == true &&
+              incoming().recalledAt == request.time &&
+              incoming().recalledById == currentActorId() &&
+              incoming().recalledByName is string &&
+              incoming().recalledByName.size() >= 1 &&
+              incoming().recalledByName.size() <= 120 &&
+              incoming().text == '' &&
+              incoming().attachmentType == '' &&
+              incoming().attachmentLabel == '' &&
+              incoming().attachmentQuestionId == '' &&
+              (!('mediaType' in incoming()) || incoming().mediaType == '') &&
+              (!('mediaDataUrl' in incoming()) || incoming().mediaDataUrl == '') &&
+              (!('mediaMimeType' in incoming()) || incoming().mediaMimeType == '') &&
+              (!('mediaDurationSec' in incoming()) || incoming().mediaDurationSec == 0) &&
+              (!('mediaFileName' in incoming()) || incoming().mediaFileName == '') &&
+              (
+                (!('deletedForActorIds' in existing()) && !('deletedForActorIds' in incoming())) ||
+                (('deletedForActorIds' in existing()) && ('deletedForActorIds' in incoming()) && incoming().deletedForActorIds == existing().deletedForActorIds)
+              ) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'text', 'attachmentType', 'attachmentLabel', 'attachmentQuestionId',
+                'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaDurationSec', 'mediaFileName',
+                'isRecalled', 'recalledAt', 'recalledById', 'recalledByName'
+              ])
+            ) ||
+            // Path B: Any authorized participant deletes a message for themselves only (any time)
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['deletedForActorIds']) &&
+              ('deletedForActorIds' in incoming()) &&
+              incoming().deletedForActorIds is list &&
+              incoming().deletedForActorIds.size() <= 200 &&
+              currentActorId() in incoming().deletedForActorIds && (
+                (!('deletedForActorIds' in existing()) && incoming().deletedForActorIds == [currentActorId()]) ||
+                (
+                  ('deletedForActorIds' in existing()) &&
+                  existing().deletedForActorIds is list &&
+                  incoming().deletedForActorIds.hasAll(existing().deletedForActorIds) && (
+                    (currentActorId() in existing().deletedForActorIds && incoming().deletedForActorIds.size() == existing().deletedForActorIds.size()) ||
+                    (!(currentActorId() in existing().deletedForActorIds) && incoming().deletedForActorIds.size() == existing().deletedForActorIds.size() + 1)
+                  )
+                )
+              )
+            )
+          );
         allow delete: if isValidId(conversationId) && isValidId(messageId) && isSuperadmin();
       }
     }

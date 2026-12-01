@@ -2,15 +2,25 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
+  Eye,
+  Forward,
+  Image as ImageIcon,
   Lock,
+  Maximize2,
   MessageSquare,
+  Mic,
   Plus,
+  RotateCcw,
   Send,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
+  Trash2,
   Unlock,
+  Upload,
   Users,
+  X,
   XCircle,
 } from 'lucide-react';
 import {
@@ -27,17 +37,42 @@ import {
 } from '../types/exam';
 import { teacherSetClassChatEnabled } from '../services/accountService';
 import {
+  deleteChatMessageForMe,
   ensureClassGroupConversation,
   ensureDirectConversation,
   ensureTeachersLoungeConversation,
   formatMessagingError,
   isConversationUnread,
   markConversationRead,
+  recallChatMessageForEveryone,
   sendChatMessage,
+  shareChatMessageToConversations,
   subscribeConversationMessages,
   superadminUpdatePermissionRequestStatus,
 } from '../services/messagingService';
 import { SUPERADMIN_ACTOR_ID } from '../utils/accountValidation';
+import {
+  audioBlobToMediaPayload,
+  CHAT_MEDIA_LIMITS,
+  ChatMediaPayload,
+  compressImageFileToDataUrl,
+  formatAudioDuration,
+  pickSupportedAudioRecorderMime,
+} from '../utils/chatMedia';
+import {
+  canShareMessage,
+  filterVisibleMessagesForActor,
+} from '../utils/chatMessageActions';
+import {
+  AttachedQuestionDraft,
+  QuestionAttachmentBubbleCard,
+  QuestionPickerModal,
+  QuestionPreviewModal,
+} from './QuestionAttachmentPreview';
+import {
+  DeleteMessageModal,
+  ShareMessageModal,
+} from './MessageActionModals';
 
 export interface MessagingLaunchTarget {
   nonce: number;
@@ -47,6 +82,7 @@ export interface MessagingLaunchTarget {
   classId?: string;
   requestCategory?: PermissionRequestCategory;
   prefillText?: string;
+  attachedQuestion?: AttachedQuestionDraft;
 }
 
 interface MessagingHubProps {
@@ -59,6 +95,8 @@ interface MessagingHubProps {
   teachers: TeacherAccount[];
   students: ProvisionedStudentAccount[];
   studentAttempts?: ExamAttempt[];
+  allowedSubjects?: CourseSubject[];
+  completedQuestionIds?: readonly string[];
   launchTarget?: MessagingLaunchTarget | null;
   onClearLaunchTarget?: () => void;
 }
@@ -95,6 +133,8 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
   teachers,
   students,
   studentAttempts = [],
+  allowedSubjects = ['scratch', 'blockly', 'python'],
+  completedQuestionIds = [],
   launchTarget,
   onClearLaunchTarget,
 }) => {
@@ -107,12 +147,26 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
   const [sendError, setSendError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Student question attachment
-  const [attachedQuestion, setAttachedQuestion] = useState<{
-    id: string;
-    label: string;
-  } | null>(null);
+  // Question attachment & interactive preview modal
+  const [attachedQuestion, setAttachedQuestion] =
+    useState<AttachedQuestionDraft | null>(null);
   const [showQuestionPicker, setShowQuestionPicker] = useState(false);
+  const [inspectedQuestionId, setInspectedQuestionId] = useState<string | null>(null);
+
+  // Image & voice media attachments
+  const [pendingMedia, setPendingMedia] = useState<ChatMediaPayload | null>(null);
+  const [processingMedia, setProcessingMedia] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
+  const [micFallbackAvailable, setMicFallbackAvailable] = useState(false);
+  const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
+
+  // Per-message actions: delete for me, recall (<=24h), and share/forward
+  const [deleteModalMessage, setDeleteModalMessage] = useState<ChatMessage | null>(null);
+  const [shareModalMessage, setShareModalMessage] = useState<ChatMessage | null>(null);
+  const [messageActionBusy, setMessageActionBusy] = useState(false);
+  const [messageActionError, setMessageActionError] = useState<string | null>(null);
+  const [shareSuccessBanner, setShareSuccessBanner] = useState<string | null>(null);
 
   // Quick-start modals
   const [showRequestModal, setShowRequestModal] = useState(false);
@@ -124,6 +178,14 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
   >(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartedAtRef = useRef<number>(0);
+  const discardRecordingRef = useRef<boolean>(false);
 
   const classesById = useMemo(() => {
     const map = new Map<string, ClassGroup>();
@@ -159,6 +221,9 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               setOpenedConvCache(conv);
               setSelectedConvId(conv.id);
               if (launchTarget.prefillText) setDraftText(launchTarget.prefillText);
+              if (launchTarget.attachedQuestion) {
+                setAttachedQuestion(launchTarget.attachedQuestion);
+              }
             }
           } else if (role === 'superadmin' && launchTarget.peerId) {
             const conv = await ensureDirectConversation({
@@ -191,6 +256,9 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
             setOpenedConvCache(conv);
             setSelectedConvId(conv.id);
             if (launchTarget.prefillText) setDraftText(launchTarget.prefillText);
+            if (launchTarget.attachedQuestion) {
+              setAttachedQuestion(launchTarget.attachedQuestion);
+            }
           }
         } else if (launchTarget.kind === 'class_group' && launchTarget.classId) {
           const cls = classesById.get(launchTarget.classId);
@@ -202,6 +270,10 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
             if (!cancelled) {
               setOpenedConvCache(conv);
               setSelectedConvId(conv.id);
+              if (launchTarget.prefillText) setDraftText(launchTarget.prefillText);
+              if (launchTarget.attachedQuestion) {
+                setAttachedQuestion(launchTarget.attachedQuestion);
+              }
             }
           }
         }
@@ -249,31 +321,125 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
     }
   }, [displayedConversations, filteredConversations, selectedConvId]);
 
+  useEffect(() => {
+    setOpenedConvCache(null);
+    setSelectedConvId('');
+    setMessages([]);
+    setSendError(null);
+  }, [actorId]);
+
   const activeConv = useMemo(
     () => displayedConversations.find((c) => c.id === selectedConvId) ?? null,
     [displayedConversations, selectedConvId]
   );
 
+  const activeConvId = activeConv?.id ?? '';
+
   useEffect(() => {
-    if (!activeConv) {
+    if (!activeConvId || !actorId) {
       setMessages([]);
       return;
     }
     setSendError(null);
     const unsub = subscribeConversationMessages(
-      activeConv.id,
+      activeConvId,
       setMessages,
       (errVi) => setSendError(errVi)
     );
+    return () => unsub();
+  }, [activeConvId, actorId]);
+
+  useEffect(() => {
+    if (!activeConv || !actorId) return;
     if (isConversationUnread(activeConv, actorId)) {
       void markConversationRead(activeConv.id, actorId);
     }
-    return () => unsub();
   }, [activeConv, actorId]);
+
+  const visibleMessages = useMemo(
+    () => filterVisibleMessagesForActor(messages, actorId),
+    [messages, actorId]
+  );
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [visibleMessages.length]);
+
+  const handleRecallForEveryone = async (targetMsg: ChatMessage) => {
+    if (!activeConv) return;
+    setMessageActionBusy(true);
+    setMessageActionError(null);
+    try {
+      const isLatestMessage =
+        messages.length > 0 && messages[messages.length - 1].id === targetMsg.id;
+      const res = await recallChatMessageForEveryone({
+        conversationId: activeConv.id,
+        message: targetMsg,
+        actorId,
+        actorName,
+        isLatestMessage,
+      });
+      if (!res.ok) {
+        setMessageActionError(res.errorVi);
+        return;
+      }
+      setDeleteModalMessage(null);
+    } finally {
+      setMessageActionBusy(false);
+    }
+  };
+
+  const handleDeleteForMe = async (targetMsg: ChatMessage) => {
+    if (!activeConv) return;
+    setMessageActionBusy(true);
+    setMessageActionError(null);
+    try {
+      const res = await deleteChatMessageForMe({
+        conversationId: activeConv.id,
+        messageId: targetMsg.id,
+        actorId,
+      });
+      if (!res.ok) {
+        setMessageActionError(res.errorVi);
+        return;
+      }
+      setDeleteModalMessage(null);
+    } finally {
+      setMessageActionBusy(false);
+    }
+  };
+
+  const handleConfirmShareMessage = async (params: {
+    message: ChatMessage;
+    targetConversationIds: string[];
+    note: string;
+  }) => {
+    setMessageActionBusy(true);
+    setMessageActionError(null);
+    try {
+      const res = await shareChatMessageToConversations({
+        message: params.message,
+        targetConversationIds: params.targetConversationIds,
+        senderId: actorId,
+        senderRole: role,
+        senderName: actorName,
+        note: params.note,
+      });
+      if (!res.ok) {
+        setMessageActionError(res.errorVi);
+        return;
+      }
+      setShareModalMessage(null);
+      setShareSuccessBanner(
+        res.failedCount > 0
+          ? `Đã chia sẻ tin nhắn tới ${res.sentCount} cuộc trò chuyện (${res.failedCount} hội thoại không thể gửi).`
+          : `Đã chia sẻ tin nhắn tới ${res.sentCount} cuộc trò chuyện.`
+      );
+      window.setTimeout(() => setShareSuccessBanner(null), 4000);
+    } finally {
+      setMessageActionBusy(false);
+    }
+  };
 
   const activeClassGroup = useMemo(() => {
     if (!activeConv || activeConv.type !== 'class_group' || !activeConv.classId) {
@@ -287,28 +453,209 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
     activeConv?.type === 'class_group' &&
     activeClassGroup?.chatEnabled === false;
 
-  const recentQuestions = useMemo(() => {
-    const items: Array<{ id: string; label: string }> = [];
-    const seen = new Set<string>();
-    for (const att of studentAttempts.slice(0, 6)) {
-      for (const ans of att.answers) {
-        if (seen.has(ans.questionId)) continue;
-        seen.add(ans.questionId);
-        items.push({
-          id: ans.questionId,
-          label: `${att.examTitle} · Câu ${ans.questionNumber}${
-            !ans.isCorrect ? ' (Chưa đúng)' : ''
-          }`,
-        });
-        if (items.length >= 16) return items;
+  const cleanupRecordingHandles = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      for (const track of mediaStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      discardRecordingRef.current = true;
+      cleanupRecordingHandles();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!zoomedImageUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomedImageUrl(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomedImageUrl]);
+
+  const handleImageFileSelected = async (file: File | null | undefined) => {
+    if (!file) return;
+    setSendError(null);
+    setProcessingMedia(true);
+    try {
+      const res = await compressImageFileToDataUrl(file);
+      if (!res.ok) {
+        setSendError(res.errorVi);
+        return;
+      }
+      setPendingMedia(res.media);
+    } catch {
+      setSendError('Không thể đọc hoặc nén ảnh đã chọn. Vui lòng thử ảnh khác.');
+    } finally {
+      setProcessingMedia(false);
+      if (imageInputRef.current) imageInputRef.current.value = '';
+    }
+  };
+
+  const handleAudioFileSelected = async (file: File | null | undefined) => {
+    if (!file) return;
+    setSendError(null);
+    setProcessingMedia(true);
+    try {
+      const res = await audioBlobToMediaPayload({
+        blob: file,
+        durationSec: 0,
+        fileName: file.name,
+      });
+      if (!res.ok) {
+        setSendError(res.errorVi);
+        return;
+      }
+      setPendingMedia(res.media);
+      setMicFallbackAvailable(false);
+    } catch {
+      setSendError('Không thể đọc tệp âm thanh. Vui lòng chọn tệp ngắn dưới 320KB.');
+    } finally {
+      setProcessingMedia(false);
+      if (audioInputRef.current) audioInputRef.current.value = '';
+    }
+  };
+
+  const handleStartVoiceRecording = async () => {
+    setSendError(null);
+    setMicFallbackAvailable(false);
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setMicFallbackAvailable(true);
+      setSendError(
+        'Trình duyệt hiện chưa hỗ trợ ghi âm trực tiếp. Bạn có thể bấm "Tải file ghi âm" để gửi tin nhắn thoại.'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      recordedChunksRef.current = [];
+      discardRecordingRef.current = false;
+
+      const mimeType = pickSupportedAudioRecorderMime();
+      const recorderOptions: MediaRecorderOptions = {
+        audioBitsPerSecond: 24000,
+        ...(mimeType ? { mimeType } : {}),
+      };
+      const recorder = new MediaRecorder(stream, recorderOptions);
+      mediaRecorderRef.current = recorder;
+      recordStartedAtRef.current = Date.now();
+      setRecordingSec(0);
+      setIsRecording(true);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        const shouldDiscard = discardRecordingRef.current;
+        const elapsedSec = Math.max(
+          1,
+          Math.round((Date.now() - recordStartedAtRef.current) / 1000)
+        );
+        const chunks = [...recordedChunksRef.current];
+        const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+        recordedChunksRef.current = [];
+        cleanupRecordingHandles();
+        setIsRecording(false);
+
+        if (shouldDiscard || chunks.length === 0) return;
+
+        setProcessingMedia(true);
+        try {
+          const blob = new Blob(chunks, { type: finalMime });
+          const res = await audioBlobToMediaPayload({
+            blob,
+            durationSec: Math.min(elapsedSec, CHAT_MEDIA_LIMITS.maxVoiceDurationSec),
+            fileName: `voice-${Date.now()}.webm`,
+          });
+          if (!res.ok) {
+            setSendError(res.errorVi);
+            return;
+          }
+          setPendingMedia(res.media);
+        } catch {
+          setSendError('Không thể hoàn tất bản ghi âm. Vui lòng thử lại.');
+        } finally {
+          setProcessingMedia(false);
+        }
+      };
+
+      recorder.start(250);
+      recordTimerRef.current = window.setInterval(() => {
+        const sec = Math.floor((Date.now() - recordStartedAtRef.current) / 1000);
+        setRecordingSec(sec);
+        if (sec >= CHAT_MEDIA_LIMITS.maxVoiceDurationSec) {
+          if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+            mediaRecorderRef.current.stop();
+          }
+        }
+      }, 300);
+    } catch {
+      cleanupRecordingHandles();
+      setIsRecording(false);
+      setMicFallbackAvailable(true);
+      setSendError(
+        'Không thể truy cập micro (chưa cấp quyền hoặc không có micro). Bạn có thể cấp quyền micro trên trình duyệt hoặc bấm "Tải file ghi âm".'
+      );
+    }
+  };
+
+  const handleStopVoiceRecording = (discard = false) => {
+    discardRecordingRef.current = discard;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecordingHandles();
+      setIsRecording(false);
+    }
+  };
+
+  const handlePasteMedia = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          void handleImageFileSelected(file);
+          return;
+        }
       }
     }
-    return items;
-  }, [studentAttempts]);
+  };
+
+  const canSendCurrentDraft = Boolean(
+    activeConv &&
+      !sending &&
+      !processingMedia &&
+      !isRecording &&
+      !isClassChatLockedForStudent &&
+      (draftText.trim().length > 0 || Boolean(pendingMedia) || Boolean(attachedQuestion))
+  );
 
   const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!activeConv || sending || isClassChatLockedForStudent) return;
+    if (!activeConv || !canSendCurrentDraft) return;
     setSendError(null);
     setSending(true);
     try {
@@ -321,6 +668,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
         attachmentType: attachedQuestion ? 'question' : '',
         attachmentLabel: attachedQuestion?.label ?? '',
         attachmentQuestionId: attachedQuestion?.id ?? '',
+        media: pendingMedia,
       });
       if (!res.ok) {
         setSendError(res.errorVi);
@@ -328,6 +676,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
       }
       setDraftText('');
       setAttachedQuestion(null);
+      setPendingMedia(null);
       setShowQuestionPicker(false);
     } catch (err) {
       setSendError(formatMessagingError(err));
@@ -830,18 +1179,36 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
 
               {/* Messages Feed */}
               <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 max-h-[420px] bg-slate-50/30">
-                {messages.length === 0 ? (
+                {shareSuccessBanner && (
+                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 shadow-2xs">
+                    <span className="inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                      {shareSuccessBanner}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShareSuccessBanner(null)}
+                      aria-label="Đóng thông báo chia sẻ"
+                      className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+
+                {visibleMessages.length === 0 ? (
                   <div className="py-12 text-center text-xs text-slate-400">
                     Chưa có tin nhắn nào trong cuộc trò chuyện này. Hãy gửi lời chào đầu tiên!
                   </div>
                 ) : (
-                  messages.map((m) => {
+                  visibleMessages.map((m) => {
                     const isMine = m.senderId === actorId;
                     const badge = ROLE_BADGE_MAP[m.senderRole];
+                    const shareable = canShareMessage(m);
                     return (
                       <div
                         key={m.id}
-                        className={`flex flex-col ${
+                        className={`group flex flex-col ${
                           isMine ? 'items-end' : 'items-start'
                         }`}
                       >
@@ -861,26 +1228,161 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                             })}
                           </span>
                         </div>
-                        <div
-                          className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm whitespace-pre-wrap break-words shadow-2xs ${
-                            isMine
-                              ? 'bg-blue-700 text-white rounded-tr-xs'
-                              : 'bg-white border border-slate-200 text-slate-900 rounded-tl-xs'
-                          }`}
-                        >
-                          {m.attachmentLabel && (
-                            <div
-                              className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                isMine
-                                  ? 'bg-blue-600 text-blue-50'
-                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
-                              }`}
+
+                        {m.isRecalled ? (
+                          <div
+                            className={`max-w-[85%] sm:max-w-[75%] rounded-2xl border border-dashed px-3.5 py-2 text-xs italic flex items-center gap-1.5 ${
+                              isMine
+                                ? 'border-slate-300 bg-slate-100 text-slate-500 rounded-tr-xs'
+                                : 'border-slate-200 bg-white text-slate-500 rounded-tl-xs'
+                            }`}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                            <span>
+                              {isMine
+                                ? 'Bạn đã thu hồi một tin nhắn'
+                                : 'Tin nhắn đã được thu hồi'}
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm whitespace-pre-wrap break-words shadow-2xs ${
+                              isMine
+                                ? 'bg-blue-700 text-white rounded-tr-xs'
+                                : 'bg-white border border-slate-200 text-slate-900 rounded-tl-xs'
+                            }`}
+                          >
+                            {/* Forwarded / Shared Attribution */}
+                            {m.forwardedFromName && (
+                              <div
+                                className={`mb-1.5 inline-flex items-center gap-1 text-[11px] font-medium ${
+                                  isMine ? 'text-blue-200' : 'text-slate-500'
+                                }`}
+                              >
+                                <Forward className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span>Đã chia sẻ từ {m.forwardedFromName}</span>
+                              </div>
+                            )}
+
+                            {/* Interactive Attached Question Card (viewable by BOTH sender & receiver) */}
+                            {m.attachmentType === 'question' && m.attachmentQuestionId ? (
+                              <QuestionAttachmentBubbleCard
+                                questionId={m.attachmentQuestionId}
+                                fallbackLabel={m.attachmentLabel}
+                                isMine={isMine}
+                                onInspect={(qId) => setInspectedQuestionId(qId)}
+                              />
+                            ) : m.attachmentLabel ? (
+                              <div
+                                className={`mb-1.5 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                  isMine
+                                    ? 'bg-blue-600 text-blue-50'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                <BookOpen className="h-3 w-3" aria-hidden="true" />
+                                {m.attachmentLabel}
+                              </div>
+                            ) : null}
+
+                            {/* Image Attachment */}
+                            {m.mediaType === 'image' && m.mediaDataUrl && (
+                              <div className="mb-2 relative">
+                                <button
+                                  type="button"
+                                  onClick={() => setZoomedImageUrl(m.mediaDataUrl ?? null)}
+                                  aria-label="Phóng to ảnh đính kèm"
+                                  className="block w-full overflow-hidden rounded-xl border border-black/10 bg-white/90 cursor-zoom-in"
+                                >
+                                  <img
+                                    src={m.mediaDataUrl}
+                                    alt={m.mediaFileName || 'Hình ảnh đính kèm trong tin nhắn'}
+                                    referrerPolicy="no-referrer"
+                                    className="max-h-72 w-auto max-w-full mx-auto object-contain"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setZoomedImageUrl(m.mediaDataUrl ?? null)}
+                                  aria-label="Xem ảnh kích thước đầy đủ"
+                                  className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-lg bg-slate-900/75 px-2 py-1 text-[10px] font-semibold text-white opacity-90 hover:bg-slate-900 cursor-pointer"
+                                >
+                                  <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                                  Phóng to
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Voice Audio Attachment */}
+                            {m.mediaType === 'audio' && m.mediaDataUrl && (
+                              <div
+                                className={`mb-2 rounded-xl px-2.5 py-2 space-y-1.5 ${
+                                  isMine
+                                    ? 'bg-blue-800/70 border border-blue-500/40'
+                                    : 'bg-slate-50 border border-slate-200'
+                                }`}
+                              >
+                                <div
+                                  className={`flex items-center justify-between gap-2 text-[11px] font-semibold ${
+                                    isMine ? 'text-blue-100' : 'text-slate-700'
+                                  }`}
+                                >
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Tin nhắn thoại
+                                  </span>
+                                  {typeof m.mediaDurationSec === 'number' &&
+                                    m.mediaDurationSec > 0 && (
+                                      <span className="font-mono tabular-nums">
+                                        {formatAudioDuration(m.mediaDurationSec)}
+                                      </span>
+                                    )}
+                                </div>
+                                <audio
+                                  controls
+                                  preload="metadata"
+                                  src={m.mediaDataUrl}
+                                  className="h-9 w-full min-w-[220px] max-w-[300px]"
+                                />
+                              </div>
+                            )}
+
+                            {m.text && <div>{m.text}</div>}
+                          </div>
+                        )}
+
+                        {/* Per-message Action Bar: Share + Delete / Recall */}
+                        <div className="mt-1 flex items-center gap-1.5 opacity-85 sm:opacity-60 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
+                          {shareable && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMessageActionError(null);
+                                setShareModalMessage(m);
+                              }}
+                              aria-label={`Chia sẻ tin nhắn của ${m.senderName}`}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
                             >
-                              <BookOpen className="h-3 w-3" aria-hidden="true" />
-                              {m.attachmentLabel}
-                            </div>
+                              <Forward className="h-3 w-3" aria-hidden="true" />
+                              Chia sẻ
+                            </button>
                           )}
-                          <div>{m.text}</div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMessageActionError(null);
+                              setDeleteModalMessage(m);
+                            }}
+                            aria-label={
+                              isMine && !m.isRecalled
+                                ? `Xóa hoặc thu hồi tin nhắn của ${m.senderName}`
+                                : `Xóa tin nhắn của ${m.senderName} ở phía tôi`
+                            }
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            {isMine && !m.isRecalled ? 'Thu hồi / Xóa' : 'Xóa'}
+                          </button>
                         </div>
                       </div>
                     );
@@ -892,7 +1394,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
               {/* Composer */}
               <form
                 onSubmit={handleSendMessage}
-                className="p-3.5 border-t border-slate-200 bg-white space-y-2"
+                className="p-3.5 border-t border-slate-200 bg-white space-y-2.5"
               >
                 {isClassChatLockedForStudent ? (
                   <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900 flex items-center gap-2">
@@ -903,78 +1405,223 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                   </div>
                 ) : (
                   <>
+                    {/* Hidden File Inputs */}
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => void handleImageFileSelected(e.target.files?.[0])}
+                    />
+                    <input
+                      ref={audioInputRef}
+                      type="file"
+                      accept="audio/*"
+                      className="hidden"
+                      onChange={(e) => void handleAudioFileSelected(e.target.files?.[0])}
+                    />
+
                     {sendError && (
-                      <p className="text-xs font-semibold text-red-700">{sendError}</p>
-                    )}
-
-                    {attachedQuestion && (
-                      <div className="inline-flex items-center gap-2 rounded-lg bg-blue-50 border border-blue-200 px-2.5 py-1 text-xs font-semibold text-blue-800">
-                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Đính kèm: {attachedQuestion.label}</span>
-                        <button
-                          type="button"
-                          onClick={() => setAttachedQuestion(null)}
-                          className="text-blue-600 hover:text-blue-900 cursor-pointer"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    )}
-
-                    {showQuestionPicker && recentQuestions.length > 0 && (
-                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 max-h-36 overflow-y-auto space-y-1">
-                        <div className="text-[11px] font-bold text-slate-600 mb-1">
-                          Chọn câu hỏi đã làm để hỏi thầy/cô:
-                        </div>
-                        {recentQuestions.map((q) => (
-                          <button
-                            key={q.id}
-                            type="button"
-                            onClick={() => {
-                              setAttachedQuestion(q);
-                              setShowQuestionPicker(false);
-                            }}
-                            className="w-full text-left rounded-lg px-2.5 py-1.5 text-xs text-slate-800 hover:bg-blue-100 cursor-pointer"
-                          >
-                            {q.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex items-end gap-2">
-                      {role === 'student' &&
-                        activeConv.type === 'student_teacher' &&
-                        recentQuestions.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                        <span>{sendError}</span>
+                        {micFallbackAvailable && (
                           <button
                             type="button"
-                            onClick={() => setShowQuestionPicker((v) => !v)}
-                            title="Đính kèm câu hỏi HKICO đã làm"
-                            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 hover:text-blue-700 shrink-0 cursor-pointer"
+                            onClick={() => audioInputRef.current?.click()}
+                            className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 cursor-pointer"
                           >
-                            <BookOpen className="h-4 w-4" aria-hidden="true" />
+                            <Upload className="h-3 w-3" aria-hidden="true" />
+                            Tải file ghi âm
                           </button>
                         )}
+                      </div>
+                    )}
+
+                    {/* Live Voice Recording Banner */}
+                    {isRecording && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-rose-800">
+                          <span className="h-2.5 w-2.5 rounded-full bg-rose-600 animate-pulse" />
+                          <span>Đang ghi âm tin nhắn thoại...</span>
+                          <span className="font-mono tabular-nums text-rose-900">
+                            {formatAudioDuration(recordingSec)} /{' '}
+                            {formatAudioDuration(CHAT_MEDIA_LIMITS.maxVoiceDurationSec)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleStopVoiceRecording(true)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStopVoiceRecording(false)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                          >
+                            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                            Dừng & Nghe thử
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pending Draft Attachments Bar (Question + Image/Voice) */}
+                    {(attachedQuestion || pendingMedia || processingMedia) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {processingMedia && (
+                          <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-800">
+                            Đang xử lý tệp đính kèm...
+                          </div>
+                        )}
+
+                        {attachedQuestion && (
+                          <div className="inline-flex items-center gap-2 rounded-xl bg-blue-50 border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-900">
+                            <BookOpen className="h-3.5 w-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                            <span className="max-w-[240px] truncate">
+                              Câu hỏi: {attachedQuestion.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setInspectedQuestionId(attachedQuestion.id)}
+                              className="inline-flex items-center gap-1 rounded-md bg-white border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 cursor-pointer"
+                            >
+                              <Eye className="h-3 w-3" aria-hidden="true" />
+                              Xem
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAttachedQuestion(null)}
+                              aria-label="Gỡ câu hỏi đính kèm"
+                              className="text-blue-600 hover:text-blue-900 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        {pendingMedia?.mediaType === 'image' && (
+                          <div className="inline-flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-1.5 pr-3">
+                            <img
+                              src={pendingMedia.mediaDataUrl}
+                              alt="Ảnh chuẩn bị gửi"
+                              className="h-12 w-12 rounded-lg object-cover border border-slate-200 bg-white"
+                            />
+                            <div className="text-xs">
+                              <div className="font-semibold text-slate-800 max-w-[160px] truncate">
+                                {pendingMedia.mediaFileName || 'Hình ảnh đính kèm'}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                Đã nén gọn · Sẵn sàng gửi
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setPendingMedia(null)}
+                              aria-label="Xóa ảnh đính kèm"
+                              className="rounded-md p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-900 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+
+                        {pendingMedia?.mediaType === 'audio' && (
+                          <div className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5">
+                            <Mic className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                            <span className="text-xs font-semibold text-emerald-900">
+                              Tin nhắn thoại
+                              {pendingMedia.mediaDurationSec > 0
+                                ? ` (${formatAudioDuration(pendingMedia.mediaDurationSec)})`
+                                : ''}
+                            </span>
+                            <audio
+                              controls
+                              src={pendingMedia.mediaDataUrl}
+                              className="h-8 max-w-[220px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setPendingMedia(null)}
+                              aria-label="Xóa tin nhắn thoại"
+                              className="rounded-md p-1 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                            >
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Attachment Action Bar + Textarea + Send */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowQuestionPicker(true)}
+                          disabled={isRecording}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          Đính kèm câu hỏi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => imageInputRef.current?.click()}
+                          disabled={isRecording || processingMedia}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                          Gửi ảnh
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isRecording
+                              ? handleStopVoiceRecording(false)
+                              : void handleStartVoiceRecording()
+                          }
+                          disabled={processingMedia}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                            isRecording
+                              ? 'border-rose-300 bg-rose-100 text-rose-800 hover:bg-rose-200'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700'
+                          }`}
+                        >
+                          <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                          {isRecording ? 'Dừng ghi âm' : 'Ghi âm'}
+                        </button>
+                      </div>
+                      <span className="text-[11px] text-slate-400 hidden sm:inline">
+                        Có thể dán ảnh (Ctrl+V) trực tiếp vào ô nhập
+                      </span>
+                    </div>
+
+                    <div className="flex items-end gap-2">
                       <textarea
                         rows={2}
                         value={draftText}
                         onChange={(e) => setDraftText(e.target.value)}
+                        onPaste={handlePasteMedia}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
                             void handleSendMessage();
                           }
                         }}
-                        placeholder="Nhập tin nhắn... (Enter để gửi, Shift+Enter xuống dòng)"
+                        placeholder="Nhập tin nhắn hoặc lời chú thích... (Enter để gửi, Shift+Enter xuống dòng)"
                         className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-sm text-slate-900 resize-none focus:border-blue-600 focus:outline-none"
                       />
                       <button
                         type="submit"
-                        disabled={sending || !draftText.trim()}
+                        disabled={!canSendCurrentDraft}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 shrink-0 cursor-pointer"
                       >
                         <Send className="h-4 w-4" aria-hidden="true" />
-                        Gửi
+                        {sending ? 'Đang gửi...' : 'Gửi'}
                       </button>
                     </div>
                   </>
@@ -1149,6 +1796,87 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                   </button>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Question Picker Modal */}
+      <QuestionPickerModal
+        open={showQuestionPicker}
+        allowedSubjects={allowedSubjects}
+        studentAttempts={studentAttempts}
+        onSelect={(draft) => setAttachedQuestion(draft)}
+        onInspect={(qId) => setInspectedQuestionId(qId)}
+        onClose={() => setShowQuestionPicker(false)}
+      />
+
+      {/* Interactive Question Preview Modal (for BOTH Sender and Receiver) */}
+      <QuestionPreviewModal
+        questionId={inspectedQuestionId}
+        role={role}
+        completedQuestionIds={completedQuestionIds}
+        onClose={() => setInspectedQuestionId(null)}
+      />
+
+      {/* Delete / Recall (<= 24h) Modal */}
+      <DeleteMessageModal
+        message={deleteModalMessage}
+        actorId={actorId}
+        busy={messageActionBusy}
+        errorVi={messageActionError}
+        onClose={() => {
+          setDeleteModalMessage(null);
+          setMessageActionError(null);
+        }}
+        onRecallForEveryone={handleRecallForEveryone}
+        onDeleteForMe={handleDeleteForMe}
+      />
+
+      {/* Share / Forward Message Modal */}
+      <ShareMessageModal
+        message={shareModalMessage}
+        currentConversationId={activeConv?.id ?? ''}
+        conversations={displayedConversations}
+        role={role}
+        classesById={classesById}
+        busy={messageActionBusy}
+        errorVi={messageActionError}
+        onClose={() => {
+          setShareModalMessage(null);
+          setMessageActionError(null);
+        }}
+        onConfirmShare={handleConfirmShareMessage}
+      />
+
+      {/* Fullscreen Image Lightbox */}
+      {zoomedImageUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Phóng to hình ảnh tin nhắn"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setZoomedImageUrl(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-xs p-4 sm:p-8"
+        >
+          <div className="relative max-w-5xl max-h-[90vh] w-full flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setZoomedImageUrl(null)}
+              aria-label="Đóng ảnh phóng to"
+              className="self-end mb-3 inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-slate-900/90 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+              Đóng (Esc)
+            </button>
+            <div className="overflow-auto rounded-2xl bg-white p-3 sm:p-5 shadow-2xl max-h-[82vh] w-full flex items-center justify-center">
+              <img
+                src={zoomedImageUrl}
+                alt="Hình ảnh tin nhắn phóng to"
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[75vh] w-auto object-contain"
+              />
             </div>
           </div>
         </div>

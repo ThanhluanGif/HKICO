@@ -1068,6 +1068,39 @@ export default function App() {
     [inspectedAttempt, effectiveSubject, isAdmin, completedQuestionLookup.completedQuestionIds]
   );
 
+  const handleAskTeacherAboutQuestion = useCallback(
+    ({
+      question,
+      examTitle,
+      selectedOption,
+    }: {
+      question: Question;
+      examTitle: string;
+      selectedOption: OptionLetter | null;
+    }) => {
+      const peerId = myClass?.teacherId || SUPERADMIN_ACTOR_ID;
+      const peerLabel = myClass?.teacherName || 'Giáo viên / Quản trị viên HKICO';
+      const label = `${examTitle} · Câu ${question.number}`;
+      const prefillText = selectedOption
+        ? `Thầy/Cô ơi, em đang thắc mắc Câu ${question.number} (${examTitle}), em đã chọn phương án ${selectedOption}. Thầy/Cô giải thích giúp em câu này với ạ!`
+        : `Thầy/Cô ơi, thầy/cô hướng dẫn giúp em Câu ${question.number} (${examTitle}) với ạ!`;
+
+      handleOpenMessaging({
+        nonce: Date.now(),
+        kind: 'student_teacher',
+        peerId,
+        peerLabel,
+        classId: myClass?.id ?? '',
+        prefillText,
+        attachedQuestion: {
+          id: question.id,
+          label,
+        },
+      });
+    },
+    [myClass, handleOpenMessaging]
+  );
+
   const handleAskChatbotAboutExamMistakes = useCallback(
     (attempt: ExamAttempt) => {
       const wrongItems = attempt.answers.filter((a) => !a.isCorrect);
@@ -1229,6 +1262,9 @@ export default function App() {
             onOpenLeaderboard={() => setView('leaderboard')}
             onAskChatbotAboutQuestion={handleAskChatbotAboutQuestion}
             onAskChatbotAboutExamMistakes={handleAskChatbotAboutExamMistakes}
+            onAskTeacherAboutQuestion={
+              accountDoc?.role === 'student' ? handleAskTeacherAboutQuestion : undefined
+            }
           />
         )}
 
@@ -1314,6 +1350,8 @@ export default function App() {
             teachers={adminTeachers}
             students={adminStudentAccounts}
             studentAttempts={attempts}
+            allowedSubjects={allowedSubjects}
+            completedQuestionIds={completedQuestionLookup.completedQuestionIds}
             launchTarget={messagingLaunchTarget}
             onClearLaunchTarget={() => setMessagingLaunchTarget(null)}
           />
