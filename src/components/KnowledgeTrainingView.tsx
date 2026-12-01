@@ -398,8 +398,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       blueprintId: 'quick_reflex',
       difficultyPreset: 'standard',
       focusTopics: chap?.topics,
-      sourceMode: 'hybrid_real_images',
+      sourceMode: 'real_images_only',
       officialExams: exams,
+      curriculumQuestions: bundle.extraQuestions,
       attempts,
       seed: Math.floor((Date.now() ^ (Math.random() * 1e9)) >>> 0),
       titleOverride: `Phản xạ nhanh · ${chap?.title ?? subjectMeta.label}`,
@@ -558,28 +559,46 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           </button>
         </div>
 
-        {/* Study PDF Quick Strip */}
+        {/* Study PDF Library Cards (visible inside Curriculum & accessible quickly) */}
         {subTab === 'curriculum' && bundle.studyPdfs.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-xs font-semibold text-slate-500 mr-1">
-              Tài liệu PDF gốc:
-            </span>
-            {bundle.studyPdfs.map((pdf) => (
-              <a
-                key={pdf.url}
-                href={pdf.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50/50 transition-colors"
-              >
-                <FileText className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                <span>{pdf.label}</span>
-                <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700">
-                  {pdf.badge}
-                </span>
-                <ExternalLink className="h-3 w-3 text-slate-400" aria-hidden="true" />
-              </a>
-            ))}
+          <div className="rounded-xl border border-blue-200/80 bg-blue-50/45 p-3.5 sm:p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <BookOpen className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                Thư viện Tài liệu PDF Ôn luyện {subjectMeta.label} ({bundle.studyPdfs.length} tài liệu)
+              </span>
+              <span className="text-[11px] font-medium text-slate-500">
+                Bấm mở trực tiếp hoặc dùng làm tài liệu tham khảo song song khi luyện đề
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {bundle.studyPdfs.map((pdf) => (
+                <a
+                  key={pdf.url}
+                  href={pdf.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/60 transition-colors"
+                >
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <FileText className="h-3.5 w-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{pdf.label}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 shrink-0">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        pdf.badge === 'Mới thêm'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-blue-50 text-blue-700'
+                      }`}
+                    >
+                      {pdf.badge}
+                    </span>
+                    <ExternalLink className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                  </span>
+                </a>
+              ))}
+            </div>
           </div>
         )}
       </section>

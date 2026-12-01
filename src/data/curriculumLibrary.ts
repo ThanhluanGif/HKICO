@@ -359,6 +359,204 @@ export const SCRATCH_CURRICULUM_QUESTIONS: Question[] = [
       'Ban đầu x = 0 (5×0 = 0 ≠ 10) -> tăng x lên 1 (5×1 = 5 ≠ 10) -> tăng x lên 2 (5×2 = 10, điều kiện đúng nên dừng). Cuối cùng say x hiển thị 2.',
     commonMistakeVi: 'Nhầm giá trị của biểu thức điều kiện 10 thay vì giá trị của biến x.',
   },
+  {
+    id: 'sc-curr-16',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 16,
+    topic: 'variables',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát hai khối biến số trong tài liệu HKICO Quốc Tế 1 (set score to 0 và change score by 10). Khi muốn CỘNG THÊM 10 điểm vào số điểm hiện tại trong trò chơi, em chọn khối nào?',
+    figureUrls: [SC_FIG('s1_p4_16.jpg')],
+    options: [
+      { letter: 'A', text: 'set [score] to 0' },
+      { letter: 'B', text: 'change [score] by 10' },
+      { letter: 'C', text: 'Cả hai khối đều tăng thêm 10' },
+      { letter: 'D', text: 'Không khối nào tăng điểm được' },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Khối set [score] to 0 đặt lại điểm về 0, còn change [score] by 10 cộng dồn thêm 10 vào giá trị hiện có của biến score.',
+    commonMistakeVi: 'Nhầm lẫn chức năng gán lại (set) và thay đổi cộng dồn (change).',
+  },
+  {
+    id: 'sc-curr-17',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 17,
+    topic: 'logic',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát đoạn lệnh trong tài liệu HKICO Quốc Tế 1 (when green flag clicked -> if touching edge? -> move 10 steps). Tại sao khi nhân vật di chuyển chạm cạnh sân khấu sau đó, biến Click KHÔNG tự cộng thêm lần nữa?',
+    figureUrls: [SC_FIG('s1_p4_17.jpg')],
+    options: [
+      { letter: 'A', text: 'Thiếu khối change Click by 1' },
+      { letter: 'B', text: 'Thiếu khối sự kiện mũ (when green flag clicked)' },
+      { letter: 'C', text: 'Thiếu vòng lặp (forever hoặc repeat) bao quanh khối if' },
+      { letter: 'D', text: 'Thiếu khối cảm biến touching edge?' },
+    ],
+    correctAnswer: 'C',
+    explanationVi:
+      'Khối if chỉ kiểm tra điều kiện ĐÚNG 1 LẦN ngay lúc bấm Cờ xanh rồi chạy xuống move 10 steps và kết thúc. Muốn kiểm tra liên tục trong suốt ván chơi, phải đặt if inside một vòng lặp forever.',
+    commonMistakeVi: 'Nghĩ rằng khối if ở đầu chương trình tự động canh gác mãi mãi mà không cần vòng lặp.',
+  },
+  {
+    id: 'sc-curr-18',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 18,
+    topic: 'loops',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát thuật toán đếm ngược trong tài liệu HKICO Quốc Tế 1 (set time to 10 -> repeat until time = 0 [wait 1s, change time by -1] -> stop all). Chương trình này thực hiện điều gì?',
+    figureUrls: [SC_FIG('s1_p5_18.jpg')],
+    options: [
+      { letter: 'A', text: 'Kết thúc trò chơi khi biến time đếm ngược về 0 (hết giờ)' },
+      { letter: 'B', text: 'Bắt đầu trò chơi khi biến time bằng 0' },
+      { letter: 'C', text: 'Kết thúc ngay lập tức khi time đạt tới 10' },
+      { letter: 'D', text: 'Tăng thời gian thêm 1 giây mỗi lần lặp' },
+    ],
+    correctAnswer: 'A',
+    explanationVi:
+      'Biến time bắt đầu từ 10, mỗi giây giảm 1 cho tới khi time = 0 thì thoát repeat until và chạy khối stop all để dừng toàn bộ chương trình.',
+    commonMistakeVi: 'Đọc ngược dấu -1 thành tăng biến time hoặc nhầm thời điểm kết thúc là time = 10.',
+  },
+  {
+    id: 'sc-curr-19',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 19,
+    topic: 'logic',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát khối lục giác <touching Cake?> trong vòng lặp repeat until (tài liệu HKICO Quốc Tế 1). Khối điều kiện màu xanh dương này thuộc kiểu biểu thức gì?',
+    figureUrls: [SC_FIG('s1_p5_19.jpg')],
+    options: [
+      { letter: 'A', text: 'Biểu thức logic (Boolean) chỉ nhận giá trị True hoặc False' },
+      { letter: 'B', text: 'Biểu thức số học trả về số nguyên' },
+      { letter: 'C', text: 'Biểu thức chuỗi ký tự' },
+      { letter: 'D', text: 'Biến số toàn cục (Global variable)' },
+    ],
+    correctAnswer: 'A',
+    explanationVi:
+      'Mọi khối hình lục giác trong Scratch (bao gồm khối cảm biến touching <vật>?) đều là biểu thức Boolean trả về True (đã chạm) hoặc False (chưa chạm).',
+    commonMistakeVi: 'Nhầm giữa khối hình lục giác (Boolean) và khối hình bầu dục (Reporter trả về số/chuỗi).',
+  },
+  {
+    id: 'sc-curr-20',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 20,
+    topic: 'math',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát biểu thức lồng nhau trong tài liệu HKICO Quốc Tế 2: say (4 * (4 / (2 + 2))) for 2 seconds. Nhân vật sẽ hiển thị số mấy?',
+    figureUrls: [SC_FIG('s2_p1_02.png')],
+    options: [
+      { letter: 'A', text: '4' },
+      { letter: 'B', text: '8' },
+      { letter: 'C', text: '10' },
+      { letter: 'D', text: '12' },
+    ],
+    correctAnswer: 'A',
+    explanationVi:
+      'Tính từ khối tròn sâu nhất bên trong: (2 + 2) = 4 → tiếp đến 4 / 4 = 1 → cuối cùng 4 * 1 = 4.',
+    commonMistakeVi: 'Tính từ trái qua phải không theo thứ tự lồng khối: (4 * 4) / 2 + 2 = 10.',
+  },
+  {
+    id: 'sc-curr-21',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 21,
+    topic: 'math',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát khối say (20 - (24 - (4 - 2))) for 2 seconds trong tài liệu HKICO Quốc Tế 2. Giá trị hiển thị trên màn hình là bao nhiêu?',
+    figureUrls: [SC_FIG('s2_p1_03.png')],
+    options: [
+      { letter: 'A', text: '2' },
+      { letter: 'B', text: '-2' },
+      { letter: 'C', text: '-6' },
+      { letter: 'D', text: '6' },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Tính từ khối trong cùng ra ngoài: 4 - 2 = 2 → 24 - 2 = 22 → cuối cùng 20 - 22 = -2.',
+    commonMistakeVi: 'Tính thẳng từ trái sang phải ((20 - 24) - 4) - 2 = -10 hoặc quên dấu trừ thành 2.',
+  },
+  {
+    id: 'sc-curr-22',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 22,
+    topic: 'math',
+    difficulty: 'intermediate',
+    prompt:
+      'Quan sát biểu thức say (100 / (5 * (2 + 2))) for 2 seconds trong tài liệu HKICO Quốc Tế 2. Nhân vật sẽ nói kết quả nào?',
+    figureUrls: [SC_FIG('s2_p1_04.png')],
+    options: [
+      { letter: 'A', text: '5' },
+      { letter: 'B', text: '10' },
+      { letter: 'C', text: '20' },
+      { letter: 'D', text: '42' },
+    ],
+    correctAnswer: 'A',
+    explanationVi:
+      'Tính từ trong cùng: 2 + 2 = 4 → 5 * 4 = 20 → 100 / 20 = 5.',
+    commonMistakeVi: 'Tính từ trái qua phải (100 / 5) * 2 + 2 = 42.',
+  },
+  {
+    id: 'sc-curr-23',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 23,
+    topic: 'text',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát đoạn lệnh ask & join trong tài liệu HKICO Quốc Tế 2. Nếu bạn John nhập tên là "John" vào ô trả lời, nhân vật sẽ nói chính xác dòng chữ nào?',
+    figureUrls: [SC_FIG('s2_p2_06.jpg')],
+    options: [
+      { letter: 'A', text: 'Hello John.' },
+      { letter: 'B', text: 'Hello John!' },
+      { letter: 'C', text: 'HelloJohn' },
+      { letter: 'D', text: "What's your name? Hello John!" },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Trong ô đầu của khối join đã có sẵn dấu cách cuối chữ "Hello ", kết hợp với answer ("John") và dấu "!" ở khối join ngoài tạo thành đúng "Hello John!".',
+    commonMistakeVi: 'Không để ý dấu chấm than "!" ở khối join ngoài hoặc nhầm thiếu dấu cách.',
+  },
+  {
+    id: 'sc-curr-24',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 24,
+    topic: 'logic',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát khối if (length of answer < 10) then say "Hi!" else say "Bye!" trong tài liệu HKICO Quốc Tế 2. Điều kiện này hoạt động thế nào?',
+    figureUrls: [SC_FIG('s2_p3_08.jpg')],
+    options: [
+      { letter: 'A', text: 'Nói "Hi!" nếu câu trả lời dài dưới 10 ký tự; ngược lại (>= 10 ký tự) nói "Bye!"' },
+      { letter: 'B', text: 'Nói "Hi!" nếu câu trả lời dài từ 10 ký tự trở lên; ngắn hơn 10 ký tự thì nói "Bye!"' },
+      { letter: 'C', text: 'Người dùng bắt buộc phải gõ đúng chữ "Hi!" hoặc "Bye!"' },
+      { letter: 'D', text: 'Nhân vật tự động nói ngẫu nhiên Hi! hoặc Bye!' },
+    ],
+    correctAnswer: 'A',
+    explanationVi:
+      'Khối length of answer đếm số ký tự của chuỗi người dùng nhập. Nếu < 10 (từ 0 đến 9 ký tự) thì điều kiện đúng và chạy nhánh say "Hi!", còn từ 10 trở lên chạy nhánh else say "Bye!".',
+    commonMistakeVi: 'Nhầm dấu "< 10" thành "lớn hơn hoặc bằng 10" hoặc quên chữ length of đếm độ dài.',
+  },
+  {
+    id: 'sc-curr-25',
+    examId: SCRATCH_CURRICULUM_EXAM_ID,
+    number: 25,
+    topic: 'text',
+    difficulty: 'basic',
+    prompt:
+      'Quan sát khối say (join "Hello" "CAMS students.") trong tài liệu HKICO Quốc Tế 2. Khi ghép 2 chuỗi bằng khối join, Scratch có TỰ ĐỘNG chèn dấu cách ở giữa hai chuỗi hay không?',
+    figureUrls: [SC_FIG('s2_p3_09.jpg')],
+    options: [
+      { letter: 'A', text: 'Có — Scratch luôn tự chèn 1 dấu cách ở giữa' },
+      { letter: 'B', text: 'Không — chuỗi ghép lại sẽ dính liền thành "HelloCAMS students."' },
+    ],
+    correctAnswer: 'B',
+    explanationVi:
+      'Khối join nối trực tiếp 2 chuỗi cạnh nhau không thêm bất kỳ khoảng trắng nào. Vì "Hello" và "CAMS students." không có khoảng trắng ở đầu/cuối nên kết quả bị dính liền là "HelloCAMS students.".',
+    commonMistakeVi: 'Tưởng khối join trong Scratch tự động thêm dấu cách giống như một số hàm in nhiều tham số.',
+  },
 ];
 
 const SCRATCH_CHAPTERS: UnifiedCurriculumChapter[] = [
@@ -528,6 +726,54 @@ const SCRATCH_CHAPTERS: UnifiedCurriculumChapter[] = [
         title: 'Hoa văn bút vẽ đa giác (Đề HKICO Scratch)',
         caption: 'Phân tích góc xoay ngoài và số bước lặp trong bài toán Pen.',
         imageUrl: '/assets/exam-figures/scratch/img_92.png',
+        pdfPage: 2,
+      },
+    ],
+  },
+  {
+    id: 'sc_ch6',
+    subject: 'scratch',
+    number: 6,
+    title: 'Chương 6: Tổng ôn Bộ đề Quốc tế HKICO 3, 4 & Đề 2024 (Scratch 5)',
+    englishTitle: 'HKICO International Worksheets 3, 4 & 2024 Scratch 5',
+    pageRange: 'Bộ phiếu mới · Scratch 3, 4 & 2024',
+    pdfUrl: '/assets/study-docs/hkico-scratch-quoc-te-3.pdf',
+    pdfStartPage: 1,
+    summary:
+      'Tổng hợp các câu hỏi phân loại từ bộ đề Quốc tế Scratch 3 (30 câu), HKICO Scratch 4 (16 câu) và HKICO 2024 Scratch 5 (20 câu): Broadcast vs Broadcast & Wait, Âm thanh (Tempo/Volume), Kiểu xoay Rotation Style và Gỡ lỗi vòng lặp.',
+    topics: ['blockly_core', 'logic', 'loops', 'variables', 'colour_turtle'],
+    keyTakeaways: [
+      'Broadcast phát tin rồi chạy tiếp ngay; Broadcast and wait chờ tất cả kịch bản nhận tin chạy xong mới đi tiếp.',
+      'Volume chỉnh độ to/nhỏ âm thanh; Tempo chỉnh tốc độ nhanh/chậm của nhịp điệu.',
+      'Kiểu xoay Don\'t rotate giữ nguyên hướng hiển thị của nhân vật; Left-Right chỉ lật trái/phải tránh lộn ngược đầu.',
+    ],
+    figures: [
+      {
+        id: 'sc-f11',
+        title: 'Phân biệt Set và Change biến Score (HKICO Scratch 4)',
+        caption: 'set score to 0 đặt lại về 0; change score by 10 tăng thêm 10.',
+        imageUrl: SC_FIG('s1_p4_16.jpg'),
+        pdfPage: 4,
+      },
+      {
+        id: 'sc-f12',
+        title: 'Bắt sự kiện thiếu vòng lặp Forever (HKICO Scratch 4)',
+        caption: 'Kiểm tra touching edge chỉ 1 lần lúc bấm Cờ xanh nếu không đặt trong forever.',
+        imageUrl: SC_FIG('s1_p4_17.jpg'),
+        pdfPage: 4,
+      },
+      {
+        id: 'sc-f13',
+        title: 'Bộ đếm ngược kết thúc game (HKICO Scratch 4)',
+        caption: 'Khởi tạo time = 10 -> repeat until time = 0 -> stop all.',
+        imageUrl: SC_FIG('s1_p5_18.jpg'),
+        pdfPage: 5,
+      },
+      {
+        id: 'sc-f14',
+        title: 'Ghép chuỗi Join & Ask/Answer (HKICO Scratch 2–3)',
+        caption: 'join ghép hai chuỗi liên tiếp không tự chèn dấu cách.',
+        imageUrl: SC_FIG('s2_p2_06.jpg'),
         pdfPage: 2,
       },
     ],
@@ -770,22 +1016,37 @@ const PYTHON_CHAPTER_QUESTIONS = buildImageBackedChapterQuestions(
 export const SUBJECT_CURRICULUM_BUNDLES: Record<CourseSubject, SubjectCurriculumBundle> = {
   scratch: {
     subject: 'scratch',
-    headline: 'Giáo trình Ôn tập Scratch 3.0 HKICO (Ảnh đề thực tế & Quốc tế)',
+    headline: 'Giáo trình & Bộ phiếu Ôn tập Scratch 3.0 HKICO (6 Tài liệu gốc & Ảnh thật)',
     subtitle:
-      '5 chuyên đề bám sát đề thi Scratch HKICO Quốc gia & Quốc tế (kèm hình chụp khối Scratch 3.0 thật từ bộ đề Quốc tế 1, 2 và tài liệu ôn tập chuẩn).',
+      '6 chuyên đề kèm 6 bộ tài liệu PDF chính thức (Quốc tế 1, 2, 3, 4, Đề HKICO 2024 Scratch 5 và Tài liệu Chuẩn FERMAT) cùng hệ thống câu hỏi hình khối Scratch thật.',
     studyPdfs: [
       {
-        label: 'Scratch · HKICO Quốc Tế 1 (PDF)',
+        label: 'Scratch · HKICO Quốc Tế 1 (22 câu PDF)',
         url: '/assets/study-docs/hkico-scratch-quoc-te-1.pdf',
-        badge: 'Mới cập nhật',
+        badge: 'Quốc tế 1',
       },
       {
-        label: 'Scratch · HKICO Quốc Tế 2 (PDF)',
+        label: 'Scratch · HKICO Quốc Tế 2 (22 câu PDF)',
         url: '/assets/study-docs/hkico-scratch-quoc-te-2.pdf',
-        badge: 'Mới cập nhật',
+        badge: 'Quốc tế 2',
       },
       {
-        label: 'Tài liệu Ôn tập Scratch Chuẩn (PDF)',
+        label: 'Scratch 3 · Bộ đề Quốc tế (30 câu PDF)',
+        url: '/assets/study-docs/hkico-scratch-quoc-te-3.pdf',
+        badge: 'Mới thêm',
+      },
+      {
+        label: 'Scratch 4 · Phiếu ôn HKICO (16 câu PDF)',
+        url: '/assets/study-docs/hkico-scratch-quoc-te-4.pdf',
+        badge: 'Mới thêm',
+      },
+      {
+        label: 'HKICO 2024 · Scratch 5 (20 câu PDF)',
+        url: '/assets/study-docs/hkico-scratch-2024-tap-5.pdf',
+        badge: 'Mới thêm',
+      },
+      {
+        label: 'Tài liệu Ôn tập Scratch FERMAT (PDF)',
         url: '/assets/study-docs/hkico-scratch-on-tap.pdf',
         badge: 'Chuẩn HKICO',
       },

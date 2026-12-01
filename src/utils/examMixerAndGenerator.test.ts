@@ -6,7 +6,10 @@ import {
   BLOCKLY_CURRICULUM_CHAPTERS,
   BLOCKLY_CURRICULUM_QUESTIONS,
 } from '../data/blocklyCurriculum';
-import { SCRATCH_CURRICULUM_QUESTIONS } from '../data/curriculumLibrary';
+import {
+  SCRATCH_CURRICULUM_QUESTIONS,
+  SUBJECT_CURRICULUM_BUNDLES,
+} from '../data/curriculumLibrary';
 import { ALL_EXAMS } from '../data/exams';
 import { generateSubjectReflexExam } from './subjectReflexGenerators';
 import {
@@ -185,9 +188,18 @@ test('generateBlocklyReflexExam generates deterministic, valid, distinct-option 
   );
 });
 
-test('Scratch curriculum real-image questions exist on disk and real_images_only uses 100% real PNG/JPG exam screenshots across all subjects', () => {
+test('Scratch curriculum real-image questions and study PDFs exist on disk and real_images_only uses 100% real PNG/JPG exam screenshots across all subjects', () => {
   const publicRoot = path.resolve(process.cwd(), 'public');
-  assert.ok(SCRATCH_CURRICULUM_QUESTIONS.length >= 15);
+  assert.ok(SCRATCH_CURRICULUM_QUESTIONS.length >= 25);
+  for (const subj of ['scratch', 'blockly', 'python'] as const) {
+    assert.ok(SUBJECT_CURRICULUM_BUNDLES[subj].studyPdfs.length >= 1);
+    for (const pdf of SUBJECT_CURRICULUM_BUNDLES[subj].studyPdfs) {
+      const diskPath = path.join(publicRoot, pdf.url.replace(/^\//, ''));
+      assert.ok(fs.existsSync(diskPath), `Missing study PDF on disk: ${pdf.url}`);
+      assert.ok(fs.statSync(diskPath).size > 50_000, `Unexpectedly tiny study PDF: ${pdf.url}`);
+    }
+  }
+  assert.ok(SUBJECT_CURRICULUM_BUNDLES.scratch.studyPdfs.length >= 6);
   for (const q of SCRATCH_CURRICULUM_QUESTIONS) {
     assert.ok(q.figureUrls && q.figureUrls.length > 0, `Missing figureUrls on ${q.id}`);
     for (const url of q.figureUrls) {
