@@ -4,14 +4,15 @@ import {
   BookOpen,
   Check,
   Clock,
-  ExternalLink,
   FileText,
   Flame,
   Image as ImageIcon,
   Layers,
+  Lock,
   Maximize2,
   Play,
   RefreshCw,
+  ShieldCheck,
   Shuffle,
   Sliders,
   Sparkles,
@@ -19,6 +20,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { GUEST_QUOTAS } from '../utils/monetization';
 import { CurriculumFigureNote } from '../data/blocklyCurriculum';
 import { SUBJECT_CURRICULUM_BUNDLES } from '../data/curriculumLibrary';
 import {
@@ -89,6 +91,12 @@ interface KnowledgeTrainingViewProps {
   onSelectSubject: (subject: CourseSubject) => void;
   onStartCustomExam: (payload: CustomExamLaunchPayload) => void;
   initialSubTab?: KnowledgeSubTab;
+  isGuest?: boolean;
+  guestLessonsRemaining?: number;
+  openedCurriculumLessons?: string[];
+  onOpenCurriculumLesson?: (lessonKey: string) => boolean;
+  onOpenStudyDoc?: (url: string, title: string, page?: number) => void;
+  onRequestSignIn?: () => void;
 }
 
 const ALL_TOPICS: TopicCategory[] = [
@@ -121,6 +129,12 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onSelectSubject,
   onStartCustomExam,
   initialSubTab = 'curriculum',
+  isGuest = false,
+  guestLessonsRemaining = GUEST_QUOTAS.MAX_CURRICULUM_LESSONS,
+  openedCurriculumLessons = [],
+  onOpenCurriculumLesson,
+  onOpenStudyDoc,
+  onRequestSignIn,
 }) => {
   const subjectMeta = SUBJECT_INFO[selectedSubject];
   const bundle = SUBJECT_CURRICULUM_BUNDLES[selectedSubject];
@@ -140,9 +154,11 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     bundle.chapters[0]?.id ?? 'ch1'
   );
   const [zoomedFigure, setZoomedFigure] = useState<CurriculumFigureNote | null>(null);
+  const [guestLessonNotice, setGuestLessonNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveChapterId(bundle.chapters[0]?.id ?? 'ch1');
+    setGuestLessonNotice(null);
   }, [selectedSubject, bundle.chapters]);
 
   useEffect(() => {
@@ -351,7 +367,27 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     });
   };
 
+  const tryConsumeGuestChapter = (chapterId: string): boolean => {
+    if (!isGuest || !onOpenCurriculumLesson) return true;
+    const key = `${selectedSubject}_${chapterId}`;
+    const ok = onOpenCurriculumLesson(key);
+    if (!ok) {
+      setGuestLessonNotice(
+        `Chế độ Khách chỉ xem thử tối đa ${GUEST_QUOTAS.MAX_CURRICULUM_LESSONS} chương giáo trình. Hãy đăng nhập hoặc kích hoạt Thẻ Luyện Tập bằng Xu để mở toàn bộ các chương!`
+      );
+      return false;
+    }
+    setGuestLessonNotice(null);
+    return true;
+  };
+
+  const handleSelectChapter = (chapterId: string) => {
+    if (!tryConsumeGuestChapter(chapterId)) return;
+    setActiveChapterId(chapterId);
+  };
+
   const handleLaunchChapterPractice = (chapterId: string) => {
+    if (!tryConsumeGuestChapter(chapterId)) return;
     const chap = bundle.chapters.find((c) => c.id === chapterId);
     const qs = bundle.chapterQuestionsMap[chapterId] ?? [];
     if (!chap || qs.length === 0) return;
@@ -392,6 +428,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   };
 
   const handleLaunchChapterReflex = (chapterId: string) => {
+    if (!tryConsumeGuestChapter(chapterId)) return;
     const chap = bundle.chapters.find((c) => c.id === chapterId);
     const res = generateSubjectReflexExam({
       subject: selectedSubject,
@@ -559,26 +596,25 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           </button>
         </div>
 
-        {/* Study PDF Library Cards (visible inside Curriculum & accessible quickly) */}
+        {/* Study PDF Library Cards (protected in-app viewer to prevent leakage) */}
         {subTab === 'curriculum' && bundle.studyPdfs.length > 0 && (
           <div className="rounded-xl border border-blue-200/80 bg-blue-50/45 p-3.5 sm:p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <BookOpen className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                Thư viện Tài liệu PDF Ôn luyện {subjectMeta.label} ({bundle.studyPdfs.length} tài liệu)
+                <ShieldCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                Thư viện Tài liệu Bảo vệ {subjectMeta.label} ({bundle.studyPdfs.length} tài liệu)
               </span>
               <span className="text-[11px] font-medium text-slate-500">
-                Bấm mở trực tiếp hoặc dùng làm tài liệu tham khảo song song khi luyện đề
+                Xem trực tiếp trong ứng dụng có đóng dấu tài khoản (khóa tải về)
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {bundle.studyPdfs.map((pdf) => (
-                <a
+                <button
                   key={pdf.url}
-                  href={pdf.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/60 transition-colors"
+                  type="button"
+                  onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label)}
+                  className="inline-flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/60 transition-colors cursor-pointer text-left"
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
                     <FileText className="h-3.5 w-3.5 text-blue-700 shrink-0" aria-hidden="true" />
@@ -594,9 +630,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     >
                       {pdf.badge}
                     </span>
-                    <ExternalLink className="h-3 w-3 text-slate-400" aria-hidden="true" />
+                    <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
                   </span>
-                </a>
+                </button>
               ))}
             </div>
           </div>
@@ -616,22 +652,49 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   {bundle.chapters.length} Chuyên đề {subjectMeta.label}
                 </h2>
                 <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                  {totalCurriculumQuestions} câu ảnh thật
+                  {isGuest
+                    ? `Khách còn ${guestLessonsRemaining}/${GUEST_QUOTAS.MAX_CURRICULUM_LESSONS} chương`
+                    : `${totalCurriculumQuestions} câu ảnh thật`}
                 </span>
               </div>
+
+              {guestLessonNotice && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2"
+                >
+                  <p className="font-semibold leading-relaxed">{guestLessonNotice}</p>
+                  {onRequestSignIn && (
+                    <button
+                      type="button"
+                      onClick={onRequestSignIn}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 cursor-pointer"
+                    >
+                      Đăng nhập ngay
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 {bundle.chapters.map((chap) => {
                   const isActive = chap.id === activeChapter.id;
                   const count = (bundle.chapterQuestionsMap[chap.id] ?? []).length;
+                  const key = `${selectedSubject}_${chap.id}`;
+                  const isLockedForGuest =
+                    isGuest &&
+                    !openedCurriculumLessons.includes(key) &&
+                    guestLessonsRemaining <= 0;
                   return (
                     <button
                       key={chap.id}
                       type="button"
-                      onClick={() => setActiveChapterId(chap.id)}
+                      onClick={() => handleSelectChapter(chap.id)}
                       className={`w-full text-left rounded-xl border px-3.5 py-3 transition-colors cursor-pointer ${
                         isActive
                           ? 'border-blue-600 bg-blue-50/90 text-slate-900'
+                          : isLockedForGuest
+                          ? 'border-amber-200/80 bg-amber-50/35 text-slate-500 hover:bg-amber-50/60'
                           : 'border-slate-200/80 bg-white text-slate-700 hover:bg-slate-50'
                       }`}
                     >
@@ -643,7 +706,10 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                         >
                           CHƯƠNG 0{chap.number} · {chap.pageRange}
                         </span>
-                        <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
+                          {isLockedForGuest && (
+                            <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                          )}
                           {count} câu
                         </span>
                       </div>
@@ -698,15 +764,21 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   </p>
                 </div>
 
-                <a
-                  href={`${activeChapter.pdfUrl}#page=${activeChapter.pdfStartPage}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenStudyDoc?.(
+                      activeChapter.pdfUrl,
+                      `${subjectMeta.label} · ${activeChapter.title}`,
+                      activeChapter.pdfStartPage
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FileText className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                  Đọc PDF Tr. {activeChapter.pdfStartPage}
-                </a>
+                  Đọc bảo vệ Tr. {activeChapter.pdfStartPage}
+                  <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                </button>
               </div>
 
               {/* Action Row */}

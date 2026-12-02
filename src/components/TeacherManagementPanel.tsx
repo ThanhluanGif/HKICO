@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Edit3,
@@ -49,9 +49,16 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
     [teachers]
   );
 
+  const teacherCodeTouchedRef = useRef(false);
   const [teacherCode, setTeacherCode] = useState(() =>
     generateUniqueTeacherCode(new Set(teachers.map((t) => t.teacherCode)))
   );
+
+  useEffect(() => {
+    if (!teacherCodeTouchedRef.current) {
+      setTeacherCode(generateUniqueTeacherCode(usedCodes));
+    }
+  }, [usedCodes]);
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -62,6 +69,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
     'python',
   ]);
   const [canCreateClasses, setCanCreateClasses] = useState(true);
+  const [canAutoApproveClasses, setCanAutoApproveClasses] = useState(false);
   const [canManageStudents, setCanManageStudents] = useState(true);
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -75,6 +83,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
   const [editSchool, setEditSchool] = useState('');
   const [editSubjects, setEditSubjects] = useState<CourseSubject[]>([]);
   const [editCanCreateClasses, setEditCanCreateClasses] = useState(true);
+  const [editCanAutoApproveClasses, setEditCanAutoApproveClasses] = useState(false);
   const [editCanManageStudents, setEditCanManageStudents] = useState(true);
   const [editNotes, setEditNotes] = useState('');
   const [editSaving, setEditSaving] = useState(false);
@@ -131,6 +140,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
         school,
         allowedSubjects,
         canCreateClasses,
+        canAutoApproveClasses,
         canManageStudents,
         notes,
       });
@@ -147,6 +157,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
       setNotes('');
       const nextSet = new Set(usedCodes);
       nextSet.add(res.teacherCode);
+      teacherCodeTouchedRef.current = false;
       setTeacherCode(generateUniqueTeacherCode(nextSet));
     } finally {
       setSaving(false);
@@ -160,6 +171,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
     setEditSchool(t.school);
     setEditSubjects(t.allowedSubjects);
     setEditCanCreateClasses(t.canCreateClasses);
+    setEditCanAutoApproveClasses(Boolean(t.canAutoApproveClasses));
     setEditCanManageStudents(t.canManageStudents);
     setEditNotes(t.notes);
     setEditError(null);
@@ -176,7 +188,8 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
         phone: editPhone,
         school: editSchool,
         allowedSubjects: editSubjects,
-        canCreateClasses: editCanCreateClasses,
+        canCreateClasses: editCanAutoApproveClasses ? true : editCanCreateClasses,
+        canAutoApproveClasses: editCanAutoApproveClasses,
         canManageStudents: editCanManageStudents,
         status: editingTeacher.status,
         notes: editNotes,
@@ -199,6 +212,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
       school: t.school,
       allowedSubjects: t.allowedSubjects,
       canCreateClasses: t.canCreateClasses,
+      canAutoApproveClasses: Boolean(t.canAutoApproveClasses),
       canManageStudents: t.canManageStudents,
       status: nextStatus,
       notes: t.notes,
@@ -250,7 +264,10 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
               type="text"
               required
               value={teacherCode}
-              onChange={(e) => setTeacherCode(e.target.value)}
+              onChange={(e) => {
+                teacherCodeTouchedRef.current = true;
+                setTeacherCode(e.target.value);
+              }}
               placeholder="GV-0001"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900"
             />
@@ -362,14 +379,30 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
             <span className="text-xs font-semibold text-slate-700 block">
               Quyền hạn nghiệp vụ
             </span>
-            <div className="flex flex-wrap gap-3 text-xs text-slate-700">
+            <div className="flex flex-wrap gap-2.5 text-xs text-slate-700">
               <label className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={canCreateClasses}
-                  onChange={(e) => setCanCreateClasses(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setCanCreateClasses(checked);
+                    if (!checked) setCanAutoApproveClasses(false);
+                  }}
                 />
-                <span>Đề xuất tạo lớp mới (chờ duyệt)</span>
+                <span>Đề xuất tạo lớp (chờ duyệt)</span>
+              </label>
+              <label className="inline-flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-1.5 font-medium text-teal-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={canAutoApproveClasses}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setCanAutoApproveClasses(checked);
+                    if (checked) setCanCreateClasses(true);
+                  }}
+                />
+                <span>Mở lớp trực tiếp (tạo &amp; mở ngay không cần duyệt)</span>
               </label>
               <label className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 cursor-pointer">
                 <input
@@ -377,7 +410,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
                   checked={canManageStudents}
                   onChange={(e) => setCanManageStudents(e.target.checked)}
                 />
-                <span>Tạo & quản lý học sinh trong lớp</span>
+                <span>Cấp TK &amp; quản lý học sinh trong lớp</span>
               </label>
             </div>
           </div>
@@ -478,9 +511,14 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
                           <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Tạo lớp
                         </span>
                       )}
+                      {t.canAutoApproveClasses && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-teal-50 border border-teal-200 px-2 py-0.5 text-[11px] font-semibold text-teal-800">
+                          <Unlock className="h-3 w-3" aria-hidden="true" /> Mở lớp trực tiếp
+                        </span>
+                      )}
                       {t.canManageStudents && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
-                          <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Quản lý HS
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" /> Cấp TK &amp; QL HS
                         </span>
                       )}
                     </div>
@@ -629,23 +667,64 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 text-xs text-slate-700">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editCanCreateClasses}
-                  onChange={(e) => setEditCanCreateClasses(e.target.checked)}
-                />
-                <span>Cho phép đề xuất tạo lớp mới</span>
-              </label>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editCanManageStudents}
-                  onChange={(e) => setEditCanManageStudents(e.target.checked)}
-                />
-                <span>Cho phép tạo & quản lý học sinh</span>
-              </label>
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-slate-700 block">
+                Phân quyền thao tác lớp &amp; học sinh
+              </span>
+              <div className="grid grid-cols-1 gap-2 text-xs text-slate-700">
+                <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={editCanCreateClasses}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setEditCanCreateClasses(checked);
+                      if (!checked) setEditCanAutoApproveClasses(false);
+                    }}
+                  />
+                  <span>
+                    <strong className="text-slate-900">Đề xuất tạo lớp mới</strong>
+                    <span className="block text-[11px] text-slate-500">
+                      Giáo viên tạo lớp mới ở trạng thái chờ Superadmin duyệt.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={editCanAutoApproveClasses}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setEditCanAutoApproveClasses(checked);
+                      if (checked) setEditCanCreateClasses(true);
+                    }}
+                  />
+                  <span>
+                    <strong className="text-teal-950">Mở lớp trực tiếp (tự tạo &amp; mở lớp hoạt động ngay)</strong>
+                    <span className="block text-[11px] text-teal-800">
+                      Cho phép giáo viên tự mở lớp mới thành Hoạt động ngay không cần chờ duyệt và bấm Mở lớp trên lớp của mình.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={editCanManageStudents}
+                    onChange={(e) => setEditCanManageStudents(e.target.checked)}
+                  />
+                  <span>
+                    <strong className="text-slate-900">Cấp tài khoản &amp; quản lý học sinh</strong>
+                    <span className="block text-[11px] text-slate-500">
+                      Cho phép giáo viên cấp mã/mật khẩu học sinh, nhập Excel và xếp học sinh vào lớp.
+                    </span>
+                  </span>
+                </label>
+              </div>
             </div>
 
             <div className="space-y-1">

@@ -189,6 +189,13 @@
         "teacherId": { "type": "string", "maxLength": 128 },
         "allowedSubjects": { "type": "array" },
         "status": { "type": "string", "enum": ["active", "suspended"] },
+        "coinBalance": { "type": "number" },
+        "unlockedSubjects": { "type": "array" },
+        "subjectPasses": { "type": "object" },
+        "lastDailyCoinResetKey": { "type": "string", "maxLength": 16 },
+        "lastWeeklyCoinResetKey": { "type": "string", "maxLength": 16 },
+        "unlockedAvatars": { "type": "array" },
+        "aiProCredits": { "type": "number" },
         "reminderSettings": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -394,19 +401,18 @@
     },
     "KnowledgeResource": {
       "title": "KnowledgeResource",
-      "description": "Teacher-built study guide, worksheet, exam tip, diagram, or external resource scoped by subject, class, or individual student",
+      "description": "Teacher-built study guide, worksheet, exam tip, or diagram scoped by subject, class, or individual student",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
         "subject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
-        "category": { "type": "string", "enum": ["lesson_plan", "worksheet", "exam_tips", "video_link", "external_doc"] },
-        "summary": { "type": "string", "maxLength": 600 },
-        "contentMarkdown": { "type": "string", "maxLength": 15000 },
-        "resourceUrl": { "type": "string", "maxLength": 500 },
-        "coverImageDataUrl": { "type": "string", "maxLength": 450000 },
+        "category": { "type": "string", "enum": ["lesson_note", "exam_tip", "worked_example", "practice_sheet", "reference_doc"] },
+        "summary": { "type": "string", "maxLength": 400 },
+        "contentText": { "type": "string", "minLength": 10, "maxLength": 12000 },
+        "diagramDataUrl": { "type": "string", "maxLength": 400000 },
         "topics": { "type": "array" },
-        "scope": { "type": "string", "enum": ["subject_all", "class", "student"] },
+        "scope": { "type": "string", "enum": ["subject", "class", "student"] },
         "classId": { "type": "string", "maxLength": 32 },
         "classCode": { "type": "string", "maxLength": 32 },
         "studentAccountId": { "type": "string", "maxLength": 128 },
@@ -424,9 +430,8 @@
         "subject",
         "category",
         "summary",
-        "contentMarkdown",
-        "resourceUrl",
-        "coverImageDataUrl",
+        "contentText",
+        "diagramDataUrl",
         "topics",
         "scope",
         "classId",
@@ -499,6 +504,123 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DeviceSessionSlot": {
+      "title": "DeviceSessionSlot",
+      "description": "Single-active-device lock per device tier (mobile_tablet vs desktop) enforcing Zalo-style concurrent login limit",
+      "type": "object",
+      "properties": {
+        "slotType": { "type": "string", "enum": ["mobile_tablet", "desktop"] },
+        "accountId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionNonce": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "platformLabel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "signedInAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "slotType",
+        "accountId",
+        "deviceId",
+        "sessionNonce",
+        "deviceLabel",
+        "platformLabel",
+        "signedInAt",
+        "updatedAt"
+      ]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Superadmin receiving bank account configuration for VietQR coin top-ups and automated webhook verification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["payment_config"] },
+        "bankCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "bankName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "accountNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "accountName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "transferPrefix": { "type": "string", "minLength": 2, "maxLength": 12 },
+        "autoUnlockEnabled": { "type": "boolean" },
+        "webhookInstructionsNote": { "type": "string", "maxLength": 300 },
+        "updatedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "bankCode",
+        "bankName",
+        "accountNumber",
+        "accountName",
+        "transferPrefix",
+        "autoUnlockEnabled",
+        "webhookInstructionsNote",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "VietQR coin top-up order supporting optional auto-unlock of subject practice passes upon confirmation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerAuthUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentCode": { "type": "string", "maxLength": 32 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "packageId": { "type": "string", "enum": ["starter_300", "conqueror_900", "champion_2200"] },
+        "packageTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "coins": { "type": "number" },
+        "bonusCoins": { "type": "number" },
+        "amountVnd": { "type": "number" },
+        "transferCode": { "type": "string", "minLength": 6, "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "bankCode": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "bankAccountNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "bankAccountName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "autoUnlockMode": { "type": "string", "enum": ["coins_only", "single_subject", "all_subjects"] },
+        "targetSubject": { "type": "string", "enum": ["", "scratch", "blockly", "python"] },
+        "targetPassPlan": { "type": "string", "enum": ["", "pass_7d", "pass_30d"] },
+        "status": { "type": "string", "enum": ["pending", "paid", "cancelled"] },
+        "fulfilled": { "type": "boolean" },
+        "studentReportedPaidAt": { "type": "string", "format": "date-time" },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "confirmedByUid": { "type": "string", "maxLength": 128 },
+        "webhookTxRef": { "type": "string", "maxLength": 128 },
+        "note": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "ownerAuthUid",
+        "studentCode",
+        "userName",
+        "userEmail",
+        "packageId",
+        "packageTitle",
+        "coins",
+        "bonusCoins",
+        "amountVnd",
+        "transferCode",
+        "bankCode",
+        "bankAccountNumber",
+        "bankAccountName",
+        "autoUnlockMode",
+        "targetSubject",
+        "targetPassPlan",
+        "status",
+        "fulfilled",
+        "studentReportedPaidAt",
+        "paidAt",
+        "confirmedByUid",
+        "webhookTxRef",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -542,6 +664,10 @@
       "schema": { "$ref": "#/entities/ActiveExamSessionDoc" },
       "description": "Per-user paused/active exam session"
     },
+    "/users/{uid}/device_slots/{slotType}": {
+      "schema": { "$ref": "#/entities/DeviceSessionSlot" },
+      "description": "Active login lock per device tier (at most 1 mobile_tablet and 1 desktop)"
+    },
     "/leaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/LeaderboardScoreEntry" },
       "description": "Shared non-PII exam score entries for ranking"
@@ -551,7 +677,7 @@
       "description": "Support messages sent through the contact chatbot"
     },
     "/teacher_accounts/{teacherId}": {
-      "description": "Superadmin-provisioned teacher accounts with subject permissions and class/student flags"
+      "description": "Superadmin-provisioned teacher accounts with subject permissions and class/auto-open/student capability flags (canCreateClasses, canAutoApproveClasses, canManageStudents)"
     },
     "/teacher_invites/{emailHash}": {
       "description": "SHA-256 email hash index authorizing Google Sign-In for active teachers"
@@ -570,6 +696,14 @@
     "/learning_roadmaps/{roadmapId}": {
       "schema": { "$ref": "#/entities/LearningRoadmap" },
       "description": "AI-generated and teacher-curated multi-week learning roadmaps assigned to classes or individual students"
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PaymentConfig" },
+      "description": "Superadmin receiving bank configuration (payment_config) for VietQR top-ups"
+    },
+    "/payment_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "VietQR coin top-up orders and automatic subject pass unlock state"
     }
   }
 }

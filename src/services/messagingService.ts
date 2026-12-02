@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -38,6 +39,7 @@ import {
   normalizeClassCode,
   normalizeSubject,
   sanitizeId,
+  sanitizeNonEmptyId,
   SUPERADMIN_ACTOR_ID,
   validateChatMessageInput,
 } from '../utils/accountValidation';
@@ -62,7 +64,11 @@ function normalizeMessagingRole(role: UserRole | 'admin' | string): UserRole {
 }
 
 /** Translates Firestore messaging exceptions into actionable Vietnamese messages. */
-export function formatMessagingError(error: unknown, actionLabel?: string): string {
+export function formatMessagingError(
+  error: unknown,
+  actionLabel?: string,
+  meta?: { conversationId?: string; actorId?: string }
+): string {
   const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
   const raw = error instanceof Error ? error.message : String(error ?? '');
   const lower = `${code} ${raw}`.toLowerCase();
@@ -73,6 +79,8 @@ export function formatMessagingError(error: unknown, actionLabel?: string): stri
       action: actionLabel ?? 'messaging',
       code,
       message: raw,
+      conversationId: meta?.conversationId ?? null,
+      actorId: meta?.actorId ?? null,
       authUid: auth.currentUser?.uid ?? null,
       authEmail: auth.currentUser?.email ?? null,
       isAnonymous: auth.currentUser?.isAnonymous ?? null,
@@ -427,16 +435,21 @@ export function subscribeActorConversations(params: {
 export function subscribeConversationMessages(
   conversationId: string,
   onData: (messages: ChatMessage[]) => void,
-  onError?: (errorVi: string) => void
+  onError?: (errorVi: string) => void,
+  options?: {
+    actorId?: string;
+    onMissingConversation?: (conversationId: string) => void;
+  }
 ): () => void {
-  const safeId = sanitizeId(conversationId);
+  const safeId = sanitizeNonEmptyId(conversationId);
   if (!safeId) {
     onData([]);
     return () => {};
   }
   const path = `conversations/${safeId}/messages`;
   const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
-  return onSnapshot(
+  let disposed = false;
+  const unsub = onSnapshot(
     q,
     (snap) => {
       const chronological = snap.docs
@@ -445,11 +458,54 @@ export function subscribeConversationMessages(
       onData(chronological);
     },
     (error) => {
-      if (!auth.currentUser) return;
+      if (disposed || !auth.currentUser) return;
+      const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+      const raw = error instanceof Error ? error.message.toLowerCase() : '';
+      const isPermDenied =
+        code.includes('permission-denied') || raw.includes('insufficient permissions');
+
+      if (isPermDenied && options?.onMissingConversation) {
+        void getDocFromServer(doc(db, 'conversations', safeId))
+          .then((serverSnap) => {
+            if (disposed || !auth.currentUser) return;
+            if (!serverSnap.exists()) {
+              options.onMissingConversation?.(safeId);
+              return;
+            }
+            reportFirestoreListenerError(error, OperationType.LIST, path);
+            onError?.(
+              formatMessagingError(error, 'tải lịch sử tin nhắn', {
+                conversationId: safeId,
+                actorId: options?.actorId,
+              })
+            );
+          })
+          .catch(() => {
+            if (disposed || !auth.currentUser) return;
+            reportFirestoreListenerError(error, OperationType.LIST, path);
+            onError?.(
+              formatMessagingError(error, 'tải lịch sử tin nhắn', {
+                conversationId: safeId,
+                actorId: options?.actorId,
+              })
+            );
+          });
+        return;
+      }
+
       reportFirestoreListenerError(error, OperationType.LIST, path);
-      onError?.(formatMessagingError(error, 'tải lịch sử tin nhắn'));
+      onError?.(
+        formatMessagingError(error, 'tải lịch sử tin nhắn', {
+          conversationId: safeId,
+          actorId: options?.actorId,
+        })
+      );
     }
   );
+  return () => {
+    disposed = true;
+    unsub();
+  };
 }
 
 export async function ensureDirectConversation(params: {
@@ -463,10 +519,13 @@ export async function ensureDirectConversation(params: {
   subject?: '' | CourseSubject;
   requestCategory?: PermissionRequestCategory;
 }): Promise<ChatConversation> {
-  const safeActorId = sanitizeId(params.actorId);
-  const safePeerId = sanitizeId(params.peerId);
+  const safeActorId = sanitizeNonEmptyId(params.actorId);
+  const safePeerId = sanitizeNonEmptyId(params.peerId);
   if (!safeActorId || !safePeerId) {
     throw new Error('Thiếu thông tin người gửi hoặc người nhận.');
+  }
+  if (safeActorId === safePeerId) {
+    throw new Error('Không thể tự tạo cuộc trò chuyện 1-1 với chính mình.');
   }
   const convId = getDirectConversationId(params.type, safeActorId, safePeerId);
   const convRef = doc(db, 'conversations', convId);
@@ -762,8 +821,8 @@ export async function sendChatMessage(params: {
     return { ok: false, errorVi: check.errorVi ?? 'Tin nhắn chưa hợp lệ.' };
   }
 
-  const safeConvId = sanitizeId(params.conversationId);
-  const safeSenderId = sanitizeId(params.senderId);
+  const safeConvId = sanitizeNonEmptyId(params.conversationId);
+  const safeSenderId = sanitizeNonEmptyId(params.senderId);
   if (!safeConvId || !safeSenderId) {
     return { ok: false, errorVi: 'Phiên trò chuyện chưa sẵn sàng. Vui lòng chọn lại cuộc trò chuyện.' };
   }
@@ -836,7 +895,13 @@ export async function sendChatMessage(params: {
       mediaLength: cleanMedia.mediaDataUrl.length,
       error,
     });
-    return { ok: false, errorVi: formatMessagingError(error, 'gửi tin nhắn') };
+    return {
+      ok: false,
+      errorVi: formatMessagingError(error, 'gửi tin nhắn', {
+        conversationId: safeConvId,
+        actorId: safeSenderId,
+      }),
+    };
   }
 }
 

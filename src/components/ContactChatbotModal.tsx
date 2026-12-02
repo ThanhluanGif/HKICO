@@ -35,6 +35,7 @@ import {
   SupportMessage,
 } from '../types/exam';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
+import { GUEST_QUOTAS } from '../utils/monetization';
 import {
   buildSupportMailtoHref,
   formatChatTranscript,
@@ -84,6 +85,9 @@ interface ContactChatbotModalProps {
   isGuest?: boolean;
   guestRemainingMessages?: number;
   onConsumeGuestMessage?: () => boolean;
+  aiProCredits?: number;
+  onConsumeAiProCredit?: () => void;
+  onOpenStore?: (tab?: 'courses' | 'avatars' | 'topup') => void;
   onRequestSignIn?: () => void;
 }
 
@@ -246,8 +250,11 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   onClearPendingQuestionSeed,
   studentMessages = [],
   isGuest = false,
-  guestRemainingMessages = 5,
+  guestRemainingMessages = GUEST_QUOTAS.MAX_AI_MESSAGES,
   onConsumeGuestMessage,
+  aiProCredits,
+  onConsumeAiProCredit,
+  onOpenStore,
   onRequestSignIn,
 }) => {
   const storageKey = getStorageKey(isSignedIn, studentCode);
@@ -354,7 +361,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
         const allowed = onConsumeGuestMessage();
         if (!allowed) {
           setChatError(
-            'Bạn đã sử dụng hết 5 lượt hỏi thử AI Bot ở chế độ Khách. Vui lòng đăng nhập bằng Mã học sinh hoặc tài khoản Giáo viên để hỏi không giới hạn!'
+            `Bạn đã sử dụng hết ${GUEST_QUOTAS.MAX_AI_MESSAGES} lượt hỏi thử AI Bot ở chế độ Khách. Vui lòng đăng nhập bằng Mã học sinh hoặc tài khoản Giáo viên để hỏi không giới hạn!`
           );
           return;
         }
@@ -452,6 +459,9 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
               : turn
           )
         );
+        if (res.mode === 'ai' && isSignedIn && !isAdmin) {
+          onConsumeAiProCredit?.();
+        }
       } finally {
         abortControllerRef.current = null;
         setChatLoading(false);
@@ -459,6 +469,9 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
     },
     [
       chatLoading,
+      isGuest,
+      onConsumeGuestMessage,
+      onConsumeAiProCredit,
       activeQuestionContext,
       chatTurns,
       studentName,
@@ -751,14 +764,23 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   </h2>
                   {isGuest && !isSignedIn && (
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                      className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
                         guestRemainingMessages > 0
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-rose-100 text-rose-800'
                       }`}
                     >
-                      Khách thử · Còn {guestRemainingMessages}/5 lượt
+                      Khách thử · Còn {guestRemainingMessages}/{GUEST_QUOTAS.MAX_AI_MESSAGES} lượt
                     </span>
+                  )}
+                  {isSignedIn && !isAdmin && typeof aiProCredits === 'number' && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenStore?.('topup')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-extrabold text-sky-800 hover:bg-sky-100 transition-colors cursor-pointer"
+                    >
+                      AI Pro: {aiProCredits} lượt
+                    </button>
                   )}
                 </div>
                 <p className="text-xs text-slate-500 truncate">
@@ -1149,7 +1171,7 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   <div className="flex-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
                     <span className="inline-flex items-center gap-1.5 font-semibold">
                       <Lock className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
-                      Hết 5/5 lượt hỏi thử miễn phí chế độ Khách.
+                      Hết {GUEST_QUOTAS.MAX_AI_MESSAGES}/{GUEST_QUOTAS.MAX_AI_MESSAGES} lượt hỏi thử miễn phí chế độ Khách.
                     </span>
                     {onRequestSignIn && (
                       <button

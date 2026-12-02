@@ -58,7 +58,11 @@ import {
 import { APP_VISUALS } from '../utils/visualAssets';
 import type { MessagingLaunchTarget } from './MessagingHub';
 import type { StoreTabId } from './ArenaStoreModal';
-import { isAvatarUnlocked } from '../utils/monetization';
+import {
+  getSubjectPassRemainingLabel,
+  isAvatarUnlocked,
+  isSubjectPassActive,
+} from '../utils/monetization';
 
 interface ProfileViewProps {
   profile: StudentProfile;
@@ -567,7 +571,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </span>
               </div>
               <p className="mt-1.5 text-sm font-bold text-slate-900">
-                {(myTeacherRecord?.canCreateClasses ?? true) ? 'Mở lớp (cần duyệt)' : 'Chỉ xem lớp'}
+                {myTeacherRecord?.canAutoApproveClasses
+                  ? 'Mở lớp trực tiếp'
+                  : (myTeacherRecord?.canCreateClasses ?? true)
+                  ? 'Mở lớp (cần duyệt)'
+                  : 'Chỉ xem lớp'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
                 {(myTeacherRecord?.canManageStudents ?? true)
@@ -854,9 +862,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div className="flex items-center gap-2">
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                   <span>
-                    Quyền tạo lớp học:{' '}
+                    Quyền tạo &amp; mở lớp học:{' '}
                     <strong className="text-slate-900">
-                      {(myTeacherRecord?.canCreateClasses ?? true) ? 'Đã mở (chờ Superadmin duyệt)' : 'Chưa bật'}
+                      {myTeacherRecord?.canAutoApproveClasses
+                        ? 'Mở lớp trực tiếp (hoạt động ngay)'
+                        : (myTeacherRecord?.canCreateClasses ?? true)
+                        ? 'Đã mở (chờ Superadmin duyệt)'
+                        : 'Chưa bật'}
                     </strong>
                   </span>
                 </div>
@@ -1004,11 +1016,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {onOpenStore && (
                 <button
                   type="button"
-                  onClick={() => onOpenStore('avatars')}
+                  onClick={() => onOpenStore('courses')}
+                  title="Mở Cửa hàng Xu & Thẻ luyện tập (Hồi Xu 00:00 hằng ngày & Thứ 2 GMT+7)"
                   className="inline-flex items-center gap-1 rounded-xl bg-amber-100 border border-amber-300/80 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 hover:bg-amber-200/75 cursor-pointer"
                 >
                   <Coins className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                  {coinBalance.toLocaleString('vi-VN')} Xu
+                  {coinBalance.toLocaleString('vi-VN')} Xu · Hồi Ngày/Tuần
                 </button>
               )}
               {savedNotice && (
@@ -1364,14 +1377,24 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   </div>
 
                   <div className="p-5 space-y-3">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center justify-between text-xs gap-2">
                       <span className="inline-flex items-center gap-1.5 font-bold text-slate-800">
                         {renderCourseIcon(subj)}
                         {info.shortTitle}
                       </span>
-                      <span className="font-mono font-semibold text-emerald-700">
-                        Đang mở · {info.examCount} đề
-                      </span>
+                      {(() => {
+                        const passActive = isSubjectPassActive(accountDoc?.subjectPasses, subj);
+                        const rem = getSubjectPassRemainingLabel(accountDoc?.subjectPasses, subj);
+                        return passActive && rem ? (
+                          <span className="font-mono font-semibold text-sky-700 truncate">
+                            Thẻ luyện · Còn {rem}
+                          </span>
+                        ) : (
+                          <span className="font-mono font-semibold text-emerald-700">
+                            Đang mở · {info.examCount} đề
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div>

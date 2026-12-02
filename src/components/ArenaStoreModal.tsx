@@ -1,26 +1,59 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
+  AlertCircle,
   BookOpen,
   Bot,
+  Building2,
+  CalendarClock,
+  Check,
   CheckCircle2,
+  Clock,
   Coins,
+  Copy,
   Crown,
   Lock,
+  QrCode,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Wallet,
   X,
+  XCircle,
 } from 'lucide-react';
-import { AvatarId, CourseSubject, SUBJECT_INFO, UserRole } from '../types/exam';
+import {
+  AvatarId,
+  CourseSubject,
+  PaymentAutoUnlockMode,
+  PaymentConfig,
+  PaymentOrder,
+  PaymentPassPlanChoice,
+  SUBJECT_INFO,
+  SUBJECT_ORDER,
+  SubjectPassMap,
+  UserRole,
+} from '../types/exam';
 import {
   AI_PRO_PACK_OFFERS,
+  buildVietQrImageUrl,
+  calculateOrderBundleBreakdown,
   COIN_TOPUP_PACKAGES,
-  COURSE_UNLOCK_OFFERS,
+  DAILY_REFILL_AMOUNT,
+  DAILY_REFILL_TRIGGER_BELOW,
   EXCLUSIVE_3D_AVATAR_OFFERS,
+  formatCountdownDurationVi,
   formatVnd,
+  getNextDailyResetMs,
+  getNextWeeklyResetMs,
+  getSubjectPassRemainingLabel,
   isAvatarUnlocked,
+  isSubjectPassActive,
+  PRACTICE_PASS_TIERS,
+  PracticePassPlanId,
+  SUBJECT_PASS_CATALOG,
+  WEEKLY_BONUS_AMOUNT,
 } from '../utils/monetization';
+import { isPaymentConfigReady } from '../services/accountService';
 import { StudentAvatar } from './StudentAvatar';
 import { BotMascot3D } from './BotMascot3D';
 
@@ -32,17 +65,37 @@ interface ArenaStoreModalProps {
   onClose: () => void;
   isGuest: boolean;
   role: UserRole;
+  studentCode?: string;
   coinBalance: number;
   aiProCredits: number;
   currentAvatarId?: AvatarId;
   allowedSubjects: CourseSubject[];
   unlockedSubjects: CourseSubject[];
+  subjectPasses?: SubjectPassMap;
   unlockedAvatars: AvatarId[];
-  onUnlockSubject: (subject: CourseSubject) => Promise<{ ok: boolean; message: string }>;
+  paymentConfig: PaymentConfig;
+  paymentOrders: PaymentOrder[];
+  onActivatePracticePass: (
+    subject: CourseSubject,
+    planId: PracticePassPlanId
+  ) => Promise<{ ok: boolean; message: string }>;
   onUnlockAvatar: (avatarId: AvatarId) => Promise<{ ok: boolean; message: string }>;
   onEquipAvatar: (avatarId: AvatarId) => Promise<void>;
   onBuyAiProPack: (packId: string) => Promise<{ ok: boolean; message: string }>;
-  onTopUpPackage: (packageId: string) => Promise<{ ok: boolean; message: string }>;
+  onCreatePaymentOrder: (params: {
+    packageId: string;
+    autoUnlockMode: PaymentAutoUnlockMode;
+    targetSubject?: '' | CourseSubject;
+    targetPassPlan?: PaymentPassPlanChoice;
+  }) => Promise<
+    | { ok: true; order: PaymentOrder; messageVi?: string }
+    | { ok: false; message: string }
+  >;
+  onReportOrderPaid: (orderId: string) => Promise<void>;
+  onCancelPaymentOrder: (orderId: string) => Promise<void>;
+  onCheckWebhookOrder: (
+    order: PaymentOrder
+  ) => Promise<{ ok: boolean; message: string; paid?: boolean }>;
   onRequestSignIn: () => void;
 }
 
@@ -57,20 +110,116 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   currentAvatarId,
   allowedSubjects,
   unlockedSubjects,
+  subjectPasses,
   unlockedAvatars,
-  onUnlockSubject,
+  paymentConfig,
+  paymentOrders,
+  onActivatePracticePass,
   onUnlockAvatar,
   onEquipAvatar,
   onBuyAiProPack,
-  onTopUpPackage,
+  onCreatePaymentOrder,
+  onReportOrderPaid,
+  onCancelPaymentOrder,
+  onCheckWebhookOrder,
   onRequestSignIn,
 }) => {
   const [activeTab, setActiveTab] = useState<StoreTabId>(initialTab);
+  const [selectedPlanBySubject, setSelectedPlanBySubject] = useState<
+    Record<CourseSubject, PracticePassPlanId>
+  >({
+    scratch: 'pass_7d',
+    blockly: 'pass_7d',
+    python: 'pass_7d',
+  });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-  const [pendingTopUpId, setPendingTopUpId] = useState<string | null>(null);
+  const [autoUnlockMode, setAutoUnlockMode] =
+    useState<PaymentAutoUnlockMode>('single_subject');
+  const [autoTargetSubject, setAutoTargetSubject] = useState<CourseSubject>(() => {
+    const locked = SUBJECT_ORDER.find((s) => !allowedSubjects.includes(s));
+    return locked ?? 'blockly';
+  });
+  const [autoTargetPassPlan, setAutoTargetPassPlan] =
+    useState<'pass_7d' | 'pass_30d'>('pass_7d');
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [qrImageError, setQrImageError] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  const bankReady = isPaymentConfigReady(paymentConfig);
+
+  const activePendingOrder = useMemo(
+    () =>
+      paymentOrders.find(
+        (o) => o.status === 'pending' && !o.fulfilled && !o.webhookTxRef
+      ) ?? null,
+    [paymentOrders]
+  );
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setFeedback(null);
+      setQrImageError(false);
+      setNowMs(Date.now());
+      if (!paymentConfig.autoUnlockEnabled) {
+        setAutoUnlockMode('coins_only');
+      }
+    }
+  }, [isOpen, initialTab, paymentConfig.autoUnlockEnabled]);
+
+  useEffect(() => {
+    setQrImageError(false);
+  }, [activePendingOrder?.id]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen]);
+
+  // Automatic quiet webhook check every 7s while the checkout QR card is visible
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'topup' || isGuest || !activePendingOrder) return;
+    let cancelled = false;
+    const poll = async () => {
+      const res = await onCheckWebhookOrder(activePendingOrder);
+      if (!cancelled && res.paid) {
+        setFeedback({ ok: true, text: res.message });
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 7000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isOpen, activeTab, isGuest, activePendingOrder, onCheckWebhookOrder]);
+
+  const handleCopyText = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(label);
+      window.setTimeout(() => {
+        setCopiedField((prev) => (prev === label ? null : prev));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
 
   if (!isOpen) return null;
+
+  const nowDate = new Date(nowMs);
+  const dailyResetCountdown = formatCountdownDurationVi(
+    Math.max(0, getNextDailyResetMs(nowDate) - nowMs)
+  );
+  const weeklyResetCountdown = formatCountdownDurationVi(
+    Math.max(0, getNextWeeklyResetMs(nowDate) - nowMs)
+  );
 
   const handleAction = async (
     key: string,
@@ -116,8 +265,8 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
               </h2>
               <p className="text-xs text-slate-300">
                 {isGuest
-                  ? 'Đang ở chế độ Khách · Đăng nhập Học sinh hoặc Giáo viên để tích Xu & mở khóa'
-                  : 'Dùng Xu thưởng từ luyện đề hoặc nạp Xu để mở khóa Môn học, AI Tutor Pro và Avatar 3D'}
+                  ? 'Đang ở chế độ Khách · Đăng nhập Học sinh hoặc Giáo viên để nhận hồi Xu mỗi ngày & tuần'
+                  : 'Xu tự động hồi theo Ngày & Tuần (GMT+7) · Dùng Xu kích hoạt Thẻ Luyện Tập theo thời hạn & Avatar 3D'}
               </p>
             </div>
           </div>
@@ -142,12 +291,51 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
           </div>
         </div>
 
+        {/* Daily & Weekly Reset Countdown Strip (GMT+7) */}
+        <div className="border-b border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-white to-sky-50/80 px-5 sm:px-6 py-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-white/90 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <RefreshCw className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="font-bold text-slate-900 truncate">
+                  Hồi Xu hằng ngày (+{DAILY_REFILL_AMOUNT} Xu khi &lt; {DAILY_REFILL_TRIGGER_BELOW} Xu)
+                </div>
+                <div className="text-[11px] text-slate-500">Reset lúc 00:00 mỗi ngày (GMT+7)</div>
+              </div>
+            </div>
+            <span
+              data-testid="daily-coin-countdown"
+              className="font-mono font-extrabold text-amber-700 tabular-nums shrink-0 rounded-lg bg-amber-50 px-2 py-1 border border-amber-200/80"
+            >
+              {dailyResetCountdown}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200/80 bg-white/90 px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <CalendarClock className="h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="font-bold text-slate-900 truncate">
+                  Reset Xu tuần (+{WEEKLY_BONUS_AMOUNT} Xu · Sàn 100 Xu)
+                </div>
+                <div className="text-[11px] text-slate-500">Reset Thứ 2 hằng tuần (00:00 GMT+7)</div>
+              </div>
+            </div>
+            <span
+              data-testid="weekly-coin-countdown"
+              className="font-mono font-extrabold text-blue-700 tabular-nums shrink-0 rounded-lg bg-blue-50 px-2 py-1 border border-blue-200/80"
+            >
+              {weeklyResetCountdown}
+            </span>
+          </div>
+        </div>
+
         {/* Navigation Tabs */}
         <div className="border-b border-slate-200 bg-slate-50/90 px-5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: 'courses', label: 'Mở khóa Môn học', icon: BookOpen },
+                { id: 'courses', label: 'Thẻ Luyện Môn Học', icon: BookOpen },
                 { id: 'avatars', label: 'Bộ sưu tập Avatar 3D', icon: Sparkles },
                 { id: 'topup', label: 'Nạp Xu & AI Tutor Pro', icon: Wallet },
               ] as const
@@ -207,42 +395,64 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
           {activeTab === 'courses' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-blue-200/80 bg-blue-50/60 p-4 flex items-center gap-3 text-xs sm:text-sm text-blue-900">
-                <ShieldCheck className="h-5 w-5 text-blue-700 shrink-0" aria-hidden="true" />
-                <div>
-                  Hoàn thành bài thi thử & luyện chuyên đề giúp bạn kiếm thêm <strong>+15 đến +70 Xu</strong> mỗi lượt. Khi đủ Xu, bạn có thể tự mở rộng sang cả Scratch, Blockly và Python!
+              <div className="rounded-2xl border border-blue-200/80 bg-blue-50/60 p-4 flex items-start gap-3 text-xs sm:text-sm text-blue-900">
+                <ShieldCheck className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="space-y-1">
+                  <div>
+                    <strong>Thẻ Luyện Tập Theo Thời Hạn (Bảo vệ bản quyền tài liệu):</strong> Thay vì mở vĩnh viễn để tránh tải/tuồn tài liệu ra ngoài, bạn dùng Xu kích hoạt quyền luyện đề & xem tài liệu trực tuyến có đóng dấu tài khoản (24 giờ / 7 ngày / 30 ngày).
+                  </div>
+                  <div className="text-xs text-blue-800/90">
+                    Khi hết hạn hoặc dùng hết Xu, ví tự động hồi <strong>+25 Xu mỗi ngày</strong> (khi dưới 30 Xu) và thưởng <strong>+80 Xu mỗi Thứ 2</strong> để bạn luôn có thể quay lại luyện tiếp!
+                  </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {COURSE_UNLOCK_OFFERS.map((offer) => {
+                {SUBJECT_PASS_CATALOG.map((offer) => {
                   const info = SUBJECT_INFO[offer.subject];
-                  const owned =
+                  const passActive =
+                    !isGuest && isSubjectPassActive(subjectPasses, offer.subject, nowMs);
+                  const passRemaining = !isGuest
+                    ? getSubjectPassRemainingLabel(subjectPasses, offer.subject, nowMs)
+                    : null;
+                  const permanentOwned =
                     !isGuest &&
-                    (allowedSubjects.includes(offer.subject) ||
-                      unlockedSubjects.includes(offer.subject));
+                    (unlockedSubjects.includes(offer.subject) ||
+                      (allowedSubjects.includes(offer.subject) && !passActive));
+
+                  const selectedPlanId = selectedPlanBySubject[offer.subject] ?? 'pass_7d';
+                  const selectedTier =
+                    PRACTICE_PASS_TIERS.find((t) => t.planId === selectedPlanId) ??
+                    PRACTICE_PASS_TIERS[1];
+
                   return (
                     <div
                       key={offer.subject}
                       className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-all ${
-                        owned
-                          ? 'border-emerald-300 bg-emerald-50/40'
+                        permanentOwned || passActive
+                          ? 'border-emerald-300 bg-emerald-50/35'
                           : 'border-slate-200 bg-white hover:border-blue-300 shadow-xs'
                       }`}
                     >
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+                          <span className="rounded-lg bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
                             {info.label}
                           </span>
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-extrabold ${
-                              owned
+                            className={`rounded-lg px-2.5 py-0.5 text-[11px] font-extrabold ${
+                              permanentOwned
                                 ? 'bg-emerald-100 text-emerald-800'
+                                : passActive
+                                ? 'bg-sky-100 text-sky-800'
                                 : 'bg-amber-100 text-amber-800'
                             }`}
                           >
-                            {owned ? 'Đã mở khóa' : `${offer.priceCoins} Xu`}
+                            {permanentOwned
+                              ? 'Theo lớp học'
+                              : passActive
+                              ? 'Thẻ đang hoạt động'
+                              : `Từ ${PRACTICE_PASS_TIERS[0].priceCoins} Xu`}
                           </span>
                         </div>
                         <h3 className="text-base font-extrabold text-slate-900">
@@ -254,12 +464,59 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                         <p className="text-[11px] font-semibold text-blue-700">
                           {offer.highlight}
                         </p>
+
+                        {passActive && passRemaining && (
+                          <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-bold text-sky-900 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1">
+                              <Clock className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+                              Thời hạn còn lại
+                            </span>
+                            <span className="font-mono tabular-nums">{passRemaining}</span>
+                          </div>
+                        )}
+
+                        {!permanentOwned && (
+                          <div className="space-y-1.5 pt-1">
+                            <div className="text-[11px] font-bold text-slate-500">
+                              Chọn gói thời hạn:
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {PRACTICE_PASS_TIERS.map((tier) => {
+                                const isChosen = selectedPlanId === tier.planId;
+                                return (
+                                  <button
+                                    key={tier.planId}
+                                    type="button"
+                                    onClick={() =>
+                                      setSelectedPlanBySubject((prev) => ({
+                                        ...prev,
+                                        [offer.subject]: tier.planId,
+                                      }))
+                                    }
+                                    className={`rounded-xl border px-2 py-1.5 text-center transition-colors cursor-pointer ${
+                                      isChosen
+                                        ? 'border-blue-600 bg-blue-50 text-blue-900'
+                                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-white'
+                                    }`}
+                                  >
+                                    <div className="text-[11px] font-bold">
+                                      {tier.durationBadge}
+                                    </div>
+                                    <div className="font-mono text-[11px] font-extrabold text-amber-700">
+                                      {tier.priceCoins} Xu
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
-                      {owned ? (
+                      {permanentOwned ? (
                         <div className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600/10 py-2.5 text-xs font-bold text-emerald-700">
                           <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                          Đã sẵn sàng trên tài khoản
+                          Đã mở theo quyền tài khoản / lớp
                         </div>
                       ) : isGuest ? (
                         <button
@@ -271,23 +528,25 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
                         >
                           <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                          Đăng nhập để mở khóa
+                          Đăng nhập để kích hoạt Thẻ
                         </button>
                       ) : (
                         <button
                           type="button"
-                          disabled={busyId === `course_${offer.subject}`}
+                          disabled={busyId === `pass_${offer.subject}`}
                           onClick={() =>
-                            void handleAction(`course_${offer.subject}`, () =>
-                              onUnlockSubject(offer.subject)
+                            void handleAction(`pass_${offer.subject}`, () =>
+                              onActivatePracticePass(offer.subject, selectedTier.planId)
                             )
                           }
                           className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 py-2.5 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
                         >
                           <Coins className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
-                          {busyId === `course_${offer.subject}`
-                            ? 'Đang mở khóa...'
-                            : `Mở khóa với ${offer.priceCoins} Xu`}
+                          {busyId === `pass_${offer.subject}`
+                            ? 'Đang kích hoạt...'
+                            : passActive
+                            ? `Cộng dồn +${selectedTier.durationBadge} (${selectedTier.priceCoins} Xu)`
+                            : `Kích hoạt ${selectedTier.durationBadge} · ${selectedTier.priceCoins} Xu`}
                         </button>
                       )}
                     </div>
@@ -321,7 +580,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                       />
                       <div className="min-w-0 flex-1 space-y-1">
                         <span
-                          className={`inline-block rounded-full bg-gradient-to-r ${avatar.accentGradient} px-2 py-0.5 text-[10px] font-extrabold text-white`}
+                          className={`inline-block rounded-lg bg-gradient-to-r ${avatar.accentGradient} px-2 py-0.5 text-[10px] font-extrabold text-white`}
                         >
                           {avatar.rarityLabel}
                         </span>
@@ -425,20 +684,343 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                 </div>
               </div>
 
-              {/* Coin Top-Up Tiers */}
-              <div className="space-y-3">
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900">
-                    Nạp Xu HKICO nâng cấp tài khoản (Try-Free → Toàn diện)
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Chọn gói Xu phù hợp. Sau khi xác nhận thanh toán VietQR / chuyển khoản học viện, Xu sẽ cộng trực tiếp vào tài khoản học viên.
-                  </p>
+              {/* Coin Top-Up Tiers & Real VietQR Bank Transfer Checkout */}
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900">
+                      Nạp Xu qua Chuyển khoản Ngân hàng (VietQR về tài khoản Superadmin)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Tiền chuyển thẳng về tài khoản thanh toán của Hệ thống. Khi xác nhận tự động qua Webhook hoặc Superadmin duyệt, Xu cộng vào ví và hệ thống tự động mở gói cho bạn.
+                    </p>
+                  </div>
+                  {bankReady && (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 shrink-0">
+                      <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      {paymentConfig.bankCode} · {paymentConfig.accountNumber}
+                    </span>
+                  )}
                 </div>
+
+                {!bankReady && (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2.5 text-xs text-amber-950"
+                  >
+                    <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1">
+                      <p className="font-bold">
+                        Cổng chuyển khoản ngân hàng chưa được Superadmin kích hoạt.
+                      </p>
+                      <p>
+                        Quản trị viên (Superadmin) cần vào mục <strong>Quản trị → Thanh toán &amp; Nạp Xu</strong> để cấu hình Số tài khoản nhận tiền trước khi tạo mã VietQR.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Active VietQR Checkout Card when student has a pending order */}
+                {!isGuest && activePendingOrder && (
+                  <div className="rounded-2xl border-2 border-blue-600/80 bg-gradient-to-br from-blue-50/70 via-white to-emerald-50/40 p-4 sm:p-5 space-y-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/70 pb-3">
+                      <div className="flex items-center gap-2">
+                        <QrCode className="h-5 w-5 text-blue-700 shrink-0" aria-hidden="true" />
+                        <div>
+                          <h4 className="text-sm font-extrabold text-slate-900">
+                            Quét mã VietQR để thanh toán {activePendingOrder.packageTitle}
+                          </h4>
+                          <p className="text-[11px] text-slate-600">
+                            {calculateOrderBundleBreakdown({
+                              packageId: activePendingOrder.packageId,
+                              autoUnlockMode: activePendingOrder.autoUnlockMode,
+                              targetSubject: activePendingOrder.targetSubject,
+                              targetPassPlan: activePendingOrder.targetPassPlan,
+                              permanentSubjects: allowedSubjects,
+                            }).summaryVi}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          activePendingOrder.studentReportedPaidAt
+                            ? 'bg-sky-100 text-sky-800'
+                            : 'bg-amber-100 text-amber-900'
+                        }`}
+                      >
+                        <Clock className="h-3 w-3" aria-hidden="true" />
+                        {activePendingOrder.studentReportedPaidAt
+                          ? 'Đã báo chuyển khoản · Chờ đối soát'
+                          : 'Đang chờ chuyển khoản'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                      <div className="md:col-span-5 flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-3">
+                        {!qrImageError ? (
+                          <img
+                            src={buildVietQrImageUrl({
+                              bankCode: activePendingOrder.bankCode,
+                              accountNumber: activePendingOrder.bankAccountNumber,
+                              accountName: activePendingOrder.bankAccountName,
+                              amountVnd: activePendingOrder.amountVnd,
+                              addInfo: activePendingOrder.transferCode,
+                            })}
+                            alt={`Mã QR chuyển khoản ${activePendingOrder.transferCode}`}
+                            onError={() => setQrImageError(true)}
+                            className="w-52 h-auto rounded-lg object-contain"
+                          />
+                        ) : (
+                          <div className="w-52 h-52 flex flex-col items-center justify-center text-center p-4 bg-slate-50 rounded-xl text-xs text-slate-500">
+                            <QrCode className="h-8 w-8 mb-2 text-slate-400" aria-hidden="true" />
+                            Không tải được ảnh VietQR. Vui lòng chuyển khoản thủ công theo thông tin bên cạnh.
+                          </div>
+                        )}
+                        <span className="mt-2 text-[11px] font-semibold text-slate-500">
+                          Hỗ trợ mọi app Ngân hàng &amp; Ví điện tử tại Việt Nam
+                        </span>
+                      </div>
+
+                      <div className="md:col-span-7 space-y-2.5 text-xs">
+                        <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">Ngân hàng thụ hưởng</span>
+                            <span className="font-bold text-slate-900">
+                              {paymentConfig.bankName || activePendingOrder.bankCode}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">Chủ tài khoản (Tiền của tôi)</span>
+                            <span className="font-bold text-slate-900 uppercase">
+                              {activePendingOrder.bankAccountName}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">Số tài khoản</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyText('stk', activePendingOrder.bankAccountNumber)
+                              }
+                              className="inline-flex items-center gap-1.5 font-mono font-extrabold text-blue-700 hover:text-blue-900 cursor-pointer"
+                            >
+                              <span>{activePendingOrder.bankAccountNumber}</span>
+                              {copiedField === 'stk' ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-slate-500">Số tiền chính xác</span>
+                            <span className="font-mono text-sm font-extrabold text-rose-700">
+                              {formatVnd(activePendingOrder.amountVnd)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                            <span className="text-slate-500">Nội dung chuyển khoản</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyText('code', activePendingOrder.transferCode)
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-amber-100 px-2.5 py-1 font-mono text-xs font-extrabold text-amber-950 hover:bg-amber-200 cursor-pointer"
+                            >
+                              <span>{activePendingOrder.transferCode}</span>
+                              {copiedField === 'code' ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                          Giữ nguyên nội dung <strong>{activePendingOrder.transferCode}</strong> khi chuyển để hệ thống nhận diện tự động và tự mở gói ngay khi tiền vào tài khoản.
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={busyId === 'check_webhook'}
+                            onClick={() =>
+                              void handleAction('check_webhook', () =>
+                                onCheckWebhookOrder(activePendingOrder)
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${
+                                busyId === 'check_webhook' ? 'animate-spin' : ''
+                              }`}
+                              aria-hidden="true"
+                            />
+                            Kiểm tra thanh toán tự động
+                          </button>
+
+                          {!activePendingOrder.studentReportedPaidAt && (
+                            <button
+                              type="button"
+                              disabled={busyId === 'report_paid'}
+                              onClick={() =>
+                                void handleAction('report_paid', async () => {
+                                  await onReportOrderPaid(activePendingOrder.id);
+                                  return {
+                                    ok: true,
+                                    message:
+                                      'Đã ghi nhận báo chuyển khoản! Hệ thống đang đối soát tự động hoặc Superadmin sẽ xác nhận mở gói cho bạn ngay.',
+                                  };
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Tôi đã chuyển khoản
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={busyId === 'cancel_order'}
+                            onClick={() =>
+                              void handleAction('cancel_order', async () => {
+                                await onCancelPaymentOrder(activePendingOrder.id);
+                                return { ok: true, message: 'Đã hủy đơn thanh toán.' };
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            Hủy đơn
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Auto-unlock configuration panel */}
+                {paymentConfig.autoUnlockEnabled && !isGuest && !activePendingOrder && (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <Sparkles className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                        Tùy chọn tự động mở gói cho Học sinh ngay khi thanh toán về tài khoản
+                      </div>
+                      <span className="text-[11px] text-slate-500">
+                        Tiền Xu dư còn lại được cộng vào ví HKICO
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      {(
+                        [
+                          {
+                            mode: 'single_subject' as const,
+                            title: 'Tự động mở 1 môn',
+                            desc: 'Mở Thẻ Luyện Tập cho môn bạn chọn + giữ Xu dư',
+                          },
+                          {
+                            mode: 'all_subjects' as const,
+                            title: 'Tự động mở cả 3 môn',
+                            desc: 'Mở cả Scratch + Blockly + Python cùng lúc',
+                          },
+                          {
+                            mode: 'coins_only' as const,
+                            title: 'Chỉ nạp Xu vào ví',
+                            desc: 'Nhận 100% Xu để tự chọn mua sau',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const active = autoUnlockMode === opt.mode;
+                        return (
+                          <button
+                            key={opt.mode}
+                            type="button"
+                            onClick={() => setAutoUnlockMode(opt.mode)}
+                            className={`text-left rounded-xl border p-3 transition-colors cursor-pointer ${
+                              active
+                                ? 'border-blue-600 bg-blue-50/90 text-blue-950 shadow-2xs'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="text-xs font-bold">{opt.title}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {autoUnlockMode !== 'coins_only' && (
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        {autoUnlockMode === 'single_subject' && (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-slate-700">Môn mở:</span>
+                            <div className="flex gap-1">
+                              {SUBJECT_ORDER.map((subj) => (
+                                <button
+                                  key={subj}
+                                  type="button"
+                                  onClick={() => setAutoTargetSubject(subj)}
+                                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                                    autoTargetSubject === subj
+                                      ? 'border-blue-600 bg-blue-700 text-white'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {SUBJECT_INFO[subj].label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-semibold text-slate-700">Thời hạn gói:</span>
+                          <div className="flex gap-1">
+                            {(
+                              [
+                                { id: 'pass_7d' as const, label: '7 ngày (180 Xu/môn)' },
+                                { id: 'pass_30d' as const, label: '30 ngày (390 Xu/môn)' },
+                              ] as const
+                            ).map((plan) => (
+                              <button
+                                key={plan.id}
+                                type="button"
+                                onClick={() => setAutoTargetPassPlan(plan.id)}
+                                className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                                  autoTargetPassPlan === plan.id
+                                    ? 'border-emerald-600 bg-emerald-700 text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {plan.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {COIN_TOPUP_PACKAGES.map((pkg) => {
-                    const isConfirming = pendingTopUpId === pkg.id;
+                    const effectiveMode: PaymentAutoUnlockMode = paymentConfig.autoUnlockEnabled
+                      ? autoUnlockMode
+                      : 'coins_only';
+                    const breakdown = calculateOrderBundleBreakdown({
+                      packageId: pkg.id,
+                      autoUnlockMode: effectiveMode,
+                      targetSubject:
+                        effectiveMode === 'single_subject' ? autoTargetSubject : '',
+                      targetPassPlan:
+                        effectiveMode === 'coins_only' ? '' : autoTargetPassPlan,
+                      permanentSubjects: allowedSubjects,
+                    });
                     return (
                       <div
                         key={pkg.id}
@@ -446,7 +1028,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                       >
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                            <span className="rounded-lg bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
                               {pkg.badge}
                             </span>
                             <span className="text-sm font-extrabold text-slate-900">
@@ -470,6 +1052,17 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           <p className="text-xs text-slate-600 leading-relaxed">
                             {pkg.description}
                           </p>
+                          {!isGuest && (
+                            <div
+                              className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium ${
+                                breakdown.valid
+                                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
+                                  : 'border-amber-200 bg-amber-50 text-amber-900'
+                              }`}
+                            >
+                              {breakdown.valid ? breakdown.summaryVi : breakdown.errorVi}
+                            </div>
+                          )}
                         </div>
 
                         {isGuest ? (
@@ -483,45 +1076,105 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           >
                             Đăng nhập để nạp Xu
                           </button>
-                        ) : isConfirming ? (
-                          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">
-                            <p className="font-bold">
-                              Xác nhận kích hoạt {pkg.coins + pkg.bonusCoins} Xu ({formatVnd(pkg.priceVnd)})?
-                            </p>
-                            <div className="flex gap-2">
-                              <button
-                                type="button"
-                                disabled={busyId === pkg.id}
-                                onClick={async () => {
-                                  await handleAction(pkg.id, () => onTopUpPackage(pkg.id));
-                                  setPendingTopUpId(null);
-                                }}
-                                className="flex-1 rounded-lg bg-amber-500 py-1.5 font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
-                              >
-                                Kích hoạt ngay
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setPendingTopUpId(null)}
-                                className="rounded-lg bg-white border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-600 cursor-pointer"
-                              >
-                                Hủy
-                              </button>
-                            </div>
-                          </div>
                         ) : (
                           <button
                             type="button"
-                            onClick={() => setPendingTopUpId(pkg.id)}
-                            className="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                            disabled={
+                              !bankReady ||
+                              Boolean(activePendingOrder) ||
+                              !breakdown.valid ||
+                              busyId === `create_${pkg.id}`
+                            }
+                            onClick={() =>
+                              void handleAction(`create_${pkg.id}`, async () => {
+                                const res = await onCreatePaymentOrder({
+                                  packageId: pkg.id,
+                                  autoUnlockMode: effectiveMode,
+                                  targetSubject:
+                                    effectiveMode === 'single_subject'
+                                      ? autoTargetSubject
+                                      : '',
+                                  targetPassPlan:
+                                    effectiveMode === 'coins_only'
+                                      ? ''
+                                      : autoTargetPassPlan,
+                                });
+                                if (!res.ok) return { ok: false, message: res.message };
+                                return {
+                                  ok: true,
+                                  message:
+                                    res.messageVi ??
+                                    `Đã tạo mã QR chuyển khoản ${res.order.transferCode}. Vui lòng quét mã ở khung phía trên.`,
+                                };
+                              })
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
                           >
-                            Chọn {pkg.title}
+                            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                            {busyId === `create_${pkg.id}`
+                              ? 'Đang tạo mã QR...'
+                              : activePendingOrder
+                              ? 'Đang có đơn chờ CK ở trên'
+                              : 'Tạo mã QR chuyển khoản'}
                           </button>
                         )}
                       </div>
                     );
                   })}
                 </div>
+
+                {/* Recent Orders History */}
+                {!isGuest && paymentOrders.length > 0 && (
+                  <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Lịch sử giao dịch nạp Xu gần đây ({paymentOrders.length})
+                    </h4>
+                    <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white overflow-hidden">
+                      {paymentOrders.slice(0, 6).map((ord) => (
+                        <div
+                          key={ord.id}
+                          className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono font-bold text-blue-700">
+                                {ord.transferCode}
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {ord.packageTitle}
+                              </span>
+                              <span className="font-semibold text-slate-700">
+                                {formatVnd(ord.amountVnd)}
+                              </span>
+                            </div>
+                            {ord.note && (
+                              <p className="text-[11px] text-slate-500 truncate max-w-xl">
+                                {ord.note}
+                              </p>
+                            )}
+                          </div>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
+                              ord.status === 'paid'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : ord.status === 'cancelled'
+                                ? 'bg-slate-200 text-slate-600'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {ord.status === 'paid'
+                              ? 'Đã thanh toán & Mở gói'
+                              : ord.status === 'cancelled'
+                              ? 'Đã hủy'
+                              : ord.studentReportedPaidAt
+                              ? 'Chờ đối soát'
+                              : 'Chờ chuyển khoản'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

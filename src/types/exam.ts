@@ -432,6 +432,7 @@ export interface TeacherAccount {
   school: string;
   allowedSubjects: CourseSubject[];
   canCreateClasses: boolean;
+  canAutoApproveClasses?: boolean;
   canManageStudents: boolean;
   status: AccountStatus;
   notes: string;
@@ -475,6 +476,8 @@ export interface ClassMember {
   joinedAt: string;
 }
 
+export type SubjectPassMap = Partial<Record<CourseSubject, string>>;
+
 export interface StudentProfile {
   name: string;
   phone?: string;
@@ -490,9 +493,12 @@ export interface StudentProfile {
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
   unlockedSubjects?: CourseSubject[];
+  subjectPasses?: SubjectPassMap;
   unlockedAvatars?: AvatarId[];
   coinBalance?: number;
   aiProCredits?: number;
+  lastDailyCoinResetKey?: string;
+  lastWeeklyCoinResetKey?: string;
   role?: UserRole;
   isGuest?: boolean;
   status?: AccountStatus;
@@ -540,15 +546,41 @@ export interface UserAccountDoc {
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
   unlockedSubjects?: CourseSubject[];
+  subjectPasses?: SubjectPassMap;
   unlockedAvatars?: AvatarId[];
   coinBalance?: number;
   aiProCredits?: number;
+  lastDailyCoinResetKey?: string;
+  lastWeeklyCoinResetKey?: string;
   canCreateClasses?: boolean;
+  canAutoApproveClasses?: boolean;
   canManageStudents?: boolean;
   avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
   reminderSettings: ReminderSettings;
+}
+
+export type DeviceSlotType = 'mobile_tablet' | 'desktop';
+
+export interface DeviceSessionSlot {
+  slotType: DeviceSlotType;
+  accountId: string;
+  deviceId: string;
+  sessionNonce: string;
+  deviceLabel: string;
+  platformLabel: string;
+  signedInAt: string;
+  updatedAt: string;
+}
+
+export interface DeviceConflictState {
+  accountUid: string;
+  accountId: string;
+  accountLabel: string;
+  slotType: DeviceSlotType;
+  activeDeviceLabel: string;
+  activeSignedInAt: string;
 }
 
 export interface GuestUsageState {
@@ -727,3 +759,53 @@ export interface ChatMessage {
   forwardedFromMessageId?: string;
   createdAt: string;
 }
+
+export type PaymentOrderStatus = 'pending' | 'paid' | 'cancelled';
+
+export type PaymentAutoUnlockMode = 'coins_only' | 'single_subject' | 'all_subjects';
+
+export type PaymentPassPlanChoice = '' | 'pass_7d' | 'pass_30d';
+
+export interface PaymentConfig {
+  id: 'payment_config';
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  transferPrefix: string;
+  autoUnlockEnabled: boolean;
+  webhookInstructionsNote: string;
+  updatedByUid: string;
+  updatedAt: string;
+}
+
+export interface PaymentOrder {
+  id: string;
+  userId: string;
+  ownerAuthUid?: string;
+  studentCode: string;
+  userName: string;
+  userEmail: string;
+  packageId: string;
+  packageTitle: string;
+  coins: number;
+  bonusCoins: number;
+  amountVnd: number;
+  transferCode: string;
+  bankCode: string;
+  bankAccountNumber: string;
+  bankAccountName: string;
+  autoUnlockMode: PaymentAutoUnlockMode;
+  targetSubject: '' | CourseSubject;
+  targetPassPlan: PaymentPassPlanChoice;
+  status: PaymentOrderStatus;
+  fulfilled: boolean;
+  studentReportedPaidAt: string | null;
+  paidAt: string | null;
+  confirmedByUid: string;
+  webhookTxRef: string;
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+

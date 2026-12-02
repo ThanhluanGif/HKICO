@@ -1,7 +1,9 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { CourseSubject } from './src/types/exam';
@@ -22,6 +24,10 @@ import {
   buildDeterministicFallbackRoadmap,
   RoadmapTelemetrySummary,
 } from './src/utils/knowledgeRoadmapUtils';
+import {
+  COIN_TOPUP_PACKAGES,
+  stripVietnameseDiacritics,
+} from './src/utils/monetization';
 
 dotenv.config();
 
@@ -29,6 +35,189 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const ADMIN_EMAIL = 'nluan5517@gmail.com';
+
+const FIREBASE_PROJECT_ID = (() => {
+  try {
+    const raw = fs.readFileSync(
+      path.resolve(__dirname, 'firebase-applet-config.json'),
+      'utf8'
+    );
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    return parsed.projectId || 'jittery-torch-jbcxw';
+  } catch {
+    return 'jittery-torch-jbcxw';
+  }
+})();
+
+interface VerifiedFirebaseToken {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  isAnonymous: boolean;
+}
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedCerts: { keys: Record<string, string>; expiresAtMs: number } | null = null;
+
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (cachedCerts && cachedCerts.expiresAtMs > now + 10_000) {
+    return cachedCerts.keys;
+  }
+  const resp = await fetch(FIREBASE_CERTS_URL);
+  if (!resp.ok) {
+    throw new Error(`Không thể tải chứng chỉ xác thực Firebase (${resp.status}).`);
+  }
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600_000;
+  const keys = (await resp.json()) as Record<string, string>;
+  cachedCerts = { keys, expiresAtMs: now + ttlMs };
+  return keys;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const padded = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const json = Buffer.from(padded + '='.repeat(padLen), 'base64').toString('utf8');
+  return JSON.parse(json) as T;
+}
+
+async function verifyFirebaseIdToken(
+  authHeader?: string
+): Promise<VerifiedFirebaseToken | null> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  try {
+    const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(parts[0]);
+    const payload = decodeBase64UrlJson<{
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+      auth_time?: number;
+      email?: string;
+      email_verified?: boolean;
+      firebase?: { sign_in_provider?: string };
+    }>(parts[1]);
+
+    if (header.alg !== 'RS256' || !header.kid) return null;
+    const certs = await getFirebasePublicCerts();
+    const certPem = certs[header.kid];
+    if (!certPem) return null;
+
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${parts[0]}.${parts[1]}`);
+    verifier.end();
+    const sigBuf = Buffer.from(
+      parts[2].replace(/-/g, '+').replace(/_/g, '/'),
+      'base64'
+    );
+    if (!verifier.verify(certPem, sigBuf)) return null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) {
+      return null;
+    }
+    if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) {
+      return null;
+    }
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) return null;
+    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
+
+    return {
+      uid: payload.sub,
+      email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
+      emailVerified: payload.email_verified === true,
+      isAnonymous: payload.firebase?.sign_in_provider === 'anonymous',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+interface ServerPaymentOrderRecord {
+  orderId: string;
+  userId: string;
+  ownerAuthUid: string;
+  packageId: string;
+  amountVnd: number;
+  transferCode: string;
+  autoUnlockMode: string;
+  targetSubject: string;
+  targetPassPlan: string;
+  webhookPaid: boolean;
+  webhookTxRef: string;
+  webhookAmountVnd: number;
+  webhookPaidAt: string | null;
+  webhookClaimedByStudent: boolean;
+  createdAt: string;
+}
+
+interface OrphanWebhookTransfer {
+  txRef: string;
+  normalizedContent: string;
+  amountVnd: number;
+  receivedAt: string;
+  matchedOrderId?: string;
+}
+
+const PAYMENT_LEDGER_PATH = path.join(os.tmpdir(), 'hkico-payment-ledger.json');
+const paymentOrdersMap = new Map<string, ServerPaymentOrderRecord>();
+const orphanWebhooks: OrphanWebhookTransfer[] = [];
+
+function normalizeTransferTextForMatch(raw: string): string {
+  return stripVietnameseDiacritics(raw)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function loadPaymentLedger(): void {
+  try {
+    if (!fs.existsSync(PAYMENT_LEDGER_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(PAYMENT_LEDGER_PATH, 'utf8')) as {
+      orders?: ServerPaymentOrderRecord[];
+      orphanWebhooks?: OrphanWebhookTransfer[];
+    };
+    if (Array.isArray(raw.orders)) {
+      for (const ord of raw.orders) {
+        if (ord?.orderId) paymentOrdersMap.set(ord.orderId, ord);
+      }
+    }
+    if (Array.isArray(raw.orphanWebhooks)) {
+      orphanWebhooks.push(...raw.orphanWebhooks.slice(-100));
+    }
+  } catch {
+    // Ignore corrupt temp ledger
+  }
+}
+
+function savePaymentLedger(): void {
+  try {
+    const orders = Array.from(paymentOrdersMap.values()).slice(-500);
+    const payload = JSON.stringify({
+      orders,
+      orphanWebhooks: orphanWebhooks.slice(-100),
+    });
+    fs.writeFileSync(PAYMENT_LEDGER_PATH, payload, 'utf8');
+  } catch {
+    // Best-effort temp persistence
+  }
+}
+
+loadPaymentLedger();
 
 interface IncomingChatTurn {
   role: 'user' | 'assistant';
@@ -1174,6 +1363,308 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
       roadmap: buildServerFallback(),
       model: 'hkico-resource-synthesizer',
       fallbackUsed: true,
+    });
+  });
+
+  // --- VietQR Bank Transfer Order & Auto-Webhook Verification API ---
+
+  app.post('/api/payments/orders', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Phiên đăng nhập chưa được xác thực.' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      orderId?: unknown;
+      userId?: unknown;
+      packageId?: unknown;
+      transferCode?: unknown;
+      autoUnlockMode?: unknown;
+      targetSubject?: unknown;
+      targetPassPlan?: unknown;
+    };
+
+    const orderId = typeof body.orderId === 'string' ? body.orderId.trim() : '';
+    const userId = typeof body.userId === 'string' ? body.userId.trim() : '';
+    const packageId = typeof body.packageId === 'string' ? body.packageId.trim() : '';
+    const transferCode =
+      typeof body.transferCode === 'string' ? body.transferCode.trim().toUpperCase() : '';
+    const autoUnlockMode =
+      typeof body.autoUnlockMode === 'string' ? body.autoUnlockMode.trim() : 'coins_only';
+    const targetSubject =
+      typeof body.targetSubject === 'string' ? body.targetSubject.trim() : '';
+    const targetPassPlan =
+      typeof body.targetPassPlan === 'string' ? body.targetPassPlan.trim() : '';
+
+    if (
+      !/^[a-zA-Z0-9_-]{4,128}$/.test(orderId) ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(userId) ||
+      !/^[A-Z0-9_-]{6,40}$/.test(transferCode)
+    ) {
+      res.status(400).json({ error: 'Thông tin đơn thanh toán không hợp lệ.' });
+      return;
+    }
+
+    const pkg = COIN_TOPUP_PACKAGES.find((p) => p.id === packageId);
+    if (!pkg) {
+      res.status(400).json({ error: 'Gói nạp Xu không tồn tại.' });
+      return;
+    }
+
+    const existing = paymentOrdersMap.get(orderId);
+    if (existing) {
+      if (existing.ownerAuthUid !== decoded.uid && decoded.email !== ADMIN_EMAIL) {
+        res.status(403).json({ error: 'Không có quyền truy cập đơn hàng này.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        orderId: existing.orderId,
+        webhookPaid: existing.webhookPaid,
+        webhookTxRef: existing.webhookTxRef,
+      });
+      return;
+    }
+
+    const normalizedCode = normalizeTransferTextForMatch(transferCode);
+    const matchingOrphan = orphanWebhooks.find(
+      (wh) =>
+        !wh.matchedOrderId &&
+        wh.amountVnd >= pkg.priceVnd &&
+        wh.normalizedContent.includes(normalizedCode)
+    );
+
+    const record: ServerPaymentOrderRecord = {
+      orderId,
+      userId,
+      ownerAuthUid: decoded.uid,
+      packageId: pkg.id,
+      amountVnd: pkg.priceVnd,
+      transferCode,
+      autoUnlockMode,
+      targetSubject,
+      targetPassPlan,
+      webhookPaid: Boolean(matchingOrphan),
+      webhookTxRef: matchingOrphan?.txRef ?? '',
+      webhookAmountVnd: matchingOrphan?.amountVnd ?? 0,
+      webhookPaidAt: matchingOrphan?.receivedAt ?? null,
+      webhookClaimedByStudent: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (matchingOrphan) {
+      matchingOrphan.matchedOrderId = orderId;
+    }
+
+    paymentOrdersMap.set(orderId, record);
+    savePaymentLedger();
+
+    res.json({
+      ok: true,
+      orderId: record.orderId,
+      amountVnd: record.amountVnd,
+      webhookPaid: record.webhookPaid,
+      webhookTxRef: record.webhookTxRef,
+    });
+  });
+
+  app.get('/api/payments/orders/:orderId/status', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Chưa xác thực phiên người dùng.' });
+      return;
+    }
+    const orderId = String(req.params.orderId ?? '').trim();
+    const record = paymentOrdersMap.get(orderId);
+    if (!record) {
+      res.json({
+        ok: true,
+        orderId,
+        registered: false,
+        webhookPaid: false,
+        webhookTxRef: '',
+        webhookPaidAt: null,
+        claimedByStudent: false,
+      });
+      return;
+    }
+
+    const isSuper = decoded.email === ADMIN_EMAIL && decoded.emailVerified;
+    if (record.ownerAuthUid !== decoded.uid && !isSuper) {
+      res.status(403).json({ error: 'Không có quyền xem đơn hàng này.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      orderId: record.orderId,
+      registered: true,
+      webhookPaid: record.webhookPaid,
+      webhookTxRef: record.webhookTxRef,
+      webhookAmountVnd: record.webhookAmountVnd,
+      webhookPaidAt: record.webhookPaidAt,
+      claimedByStudent: record.webhookClaimedByStudent,
+    });
+  });
+
+  app.post('/api/payments/orders/:orderId/claim', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Chưa xác thực phiên người dùng.' });
+      return;
+    }
+    const orderId = String(req.params.orderId ?? '').trim();
+    const record = paymentOrdersMap.get(orderId);
+    if (!record) {
+      res.status(404).json({ error: 'Không tìm thấy đơn thanh toán trên máy chủ.' });
+      return;
+    }
+    const isSuper = decoded.email === ADMIN_EMAIL && decoded.emailVerified;
+    if (record.ownerAuthUid !== decoded.uid && !isSuper) {
+      res.status(403).json({ error: 'Không có quyền nhận gói từ đơn thanh toán này.' });
+      return;
+    }
+    if (!record.webhookPaid) {
+      res.status(409).json({ error: 'Chưa có xác nhận chuyển khoản tự động từ ngân hàng.' });
+      return;
+    }
+    if (record.webhookClaimedByStudent) {
+      res.json({
+        ok: true,
+        alreadyClaimed: true,
+        txRef: record.webhookTxRef,
+        paidAt: record.webhookPaidAt,
+      });
+      return;
+    }
+
+    record.webhookClaimedByStudent = true;
+    savePaymentLedger();
+    res.json({
+      ok: true,
+      alreadyClaimed: false,
+      txRef: record.webhookTxRef,
+      paidAt: record.webhookPaidAt,
+      amountVnd: record.webhookAmountVnd,
+    });
+  });
+
+  app.get('/api/payments/webhook-matches', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền truy cập đối soát webhook.' });
+      return;
+    }
+
+    const paidOrders = Array.from(paymentOrdersMap.values())
+      .filter((o) => o.webhookPaid)
+      .map((o) => ({
+        orderId: o.orderId,
+        userId: o.userId,
+        transferCode: o.transferCode,
+        amountVnd: o.amountVnd,
+        webhookTxRef: o.webhookTxRef,
+        webhookPaidAt: o.webhookPaidAt,
+        claimedByStudent: o.webhookClaimedByStudent,
+      }));
+
+    res.json({
+      ok: true,
+      webhookSecretConfigured: Boolean(process.env.PAYMENT_WEBHOOK_SECRET?.trim()),
+      paidOrders,
+    });
+  });
+
+  app.post('/api/payments/webhook', (req, res) => {
+    const expectedSecret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
+    if (!expectedSecret) {
+      res.status(503).json({
+        error: 'PAYMENT_WEBHOOK_SECRET chưa được cấu hình trên máy chủ.',
+      });
+      return;
+    }
+
+    const rawAuth = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const bearerOrApikey = rawAuth.replace(/^(Apikey|Bearer)\s+/i, '').trim();
+    const headerSecret =
+      (typeof req.headers['x-webhook-secret'] === 'string'
+        ? req.headers['x-webhook-secret'].trim()
+        : '') ||
+      (typeof req.headers['secure-token'] === 'string'
+        ? req.headers['secure-token'].trim()
+        : '') ||
+      bearerOrApikey;
+
+    if (!headerSecret || !constantTimeEquals(headerSecret, expectedSecret)) {
+      res.status(401).json({ error: 'Webhook secret không hợp lệ.' });
+      return;
+    }
+
+    const payload = (req.body ?? {}) as Record<string, unknown>;
+    const rawItems: Array<Record<string, unknown>> = Array.isArray(payload.data)
+      ? (payload.data as Array<Record<string, unknown>>)
+      : [payload];
+
+    let matchedCount = 0;
+    const matchedOrderIds: string[] = [];
+
+    for (const item of rawItems.slice(0, 20)) {
+      const transferType =
+        typeof item.transferType === 'string' ? item.transferType.toLowerCase() : 'in';
+      if (transferType && transferType !== 'in') continue;
+
+      const amountRaw =
+        item.transferAmount ?? item.amount ?? item.amountVnd ?? item.value ?? 0;
+      const amountVnd = Math.round(Number(amountRaw) || 0);
+      if (amountVnd <= 0) continue;
+
+      const contentParts = [
+        item.code,
+        item.transferCode,
+        item.content,
+        item.description,
+        item.referenceCode,
+      ]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .join(' ');
+      const normalizedContent = normalizeTransferTextForMatch(contentParts);
+      if (!normalizedContent) continue;
+
+      const txRefRaw =
+        item.referenceCode ?? item.tid ?? item.id ?? item.txRef ?? `WH_${Date.now()}`;
+      const txRef = String(txRefRaw).trim().slice(0, 128);
+
+      let matched = false;
+      for (const order of paymentOrdersMap.values()) {
+        if (order.webhookPaid) continue;
+        const codeNorm = normalizeTransferTextForMatch(order.transferCode);
+        if (codeNorm && normalizedContent.includes(codeNorm) && amountVnd >= order.amountVnd) {
+          order.webhookPaid = true;
+          order.webhookTxRef = txRef;
+          order.webhookAmountVnd = amountVnd;
+          order.webhookPaidAt = new Date().toISOString();
+          matched = true;
+          matchedCount += 1;
+          matchedOrderIds.push(order.orderId);
+        }
+      }
+
+      if (!matched) {
+        orphanWebhooks.push({
+          txRef,
+          normalizedContent: normalizedContent.slice(0, 240),
+          amountVnd,
+          receivedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    savePaymentLedger();
+    res.status(200).json({
+      success: true,
+      matchedCount,
+      matchedOrderIds,
     });
   });
 

@@ -18,14 +18,18 @@ import {
   isStaffRole,
   isSubjectAllowed,
   isSuperadminRole,
+  matchTeacherByEmail,
+  mergeLiveUserProfile,
   normalizeAvatarId,
   normalizeClassCode,
   normalizeEmail,
   normalizeGrade,
   normalizePhone,
   normalizeStudentCode,
+  normalizeTeacherCapabilities,
   pickDefaultAvatarId,
   resolveCurrentGrade,
+  sanitizeNonEmptyId,
   sanitizeReminderSettings,
   validateChatMessageInput,
   validateClassGroupInput,
@@ -231,6 +235,16 @@ test('getAllowedSubjectsForAccount locks students to their assigned course while
     ['python']
   );
 
+  // Student with active timed pass gains temporary access to that subject too
+  assert.deepEqual(
+    getAllowedSubjectsForAccount({
+      role: 'student',
+      classSubject: 'scratch',
+      activePassSubjects: ['python'],
+    }),
+    ['scratch', 'python']
+  );
+
   // Fallback by grade when neither class nor preferredSubject is set
   assert.deepEqual(
     getAllowedSubjectsForAccount({ role: 'student', grade: 'Lớp 3' }),
@@ -358,4 +372,135 @@ test('validateChatMessageInput rejects whitespace and trims long input', () => {
   const ok = validateChatMessageInput('  Thầy ơi giải thích giúp em câu 3 ạ  ');
   assert.equal(ok.valid, true);
   assert.equal(ok.text, 'Thầy ơi giải thích giúp em câu 3 ạ');
+});
+
+test('normalizeTeacherCapabilities and matchTeacherByEmail enforce teacher permission invariants', () => {
+  assert.deepEqual(normalizeTeacherCapabilities({}), {
+    canCreateClasses: true,
+    canAutoApproveClasses: false,
+    canManageStudents: true,
+  });
+
+  // Auto-approve always implies canCreateClasses
+  assert.deepEqual(
+    normalizeTeacherCapabilities({
+      canCreateClasses: false,
+      canAutoApproveClasses: true,
+      canManageStudents: false,
+    }),
+    {
+      canCreateClasses: true,
+      canAutoApproveClasses: true,
+      canManageStudents: false,
+    }
+  );
+
+  const validatedAutoTeacher = validateTeacherAccountInput({
+    teacherCode: 'GV-0010',
+    email: 'auto@gmail.com',
+    fullName: 'Thầy Minh',
+    school: 'HKICO',
+    allowedSubjects: ['blockly'],
+    canCreateClasses: false,
+    canAutoApproveClasses: true,
+    canManageStudents: true,
+  });
+  assert.equal(validatedAutoTeacher.valid, true);
+  assert.equal(validatedAutoTeacher.sanitized?.canCreateClasses, true);
+  assert.equal(validatedAutoTeacher.sanitized?.canAutoApproveClasses, true);
+  assert.equal(validatedAutoTeacher.sanitized?.canManageStudents, true);
+
+  const teachers = [
+    { id: 't1', email: 'coha@gmail.com', fullName: 'Cô Hà' },
+    { id: 't2', email: 'thaynam@gmail.com', fullName: 'Thầy Nam' },
+  ];
+  assert.equal(matchTeacherByEmail(teachers, '  COHA@GMAIL.COM ')?.id, 't1');
+  assert.equal(matchTeacherByEmail(teachers, 'unknown@gmail.com'), null);
+  assert.equal(matchTeacherByEmail(teachers, ''), null);
+  assert.equal(matchTeacherByEmail(teachers, null), null);
+});
+
+test('sanitizeNonEmptyId returns empty string for blank input without fabricating ids', () => {
+  assert.equal(sanitizeNonEmptyId(''), '');
+  assert.equal(sanitizeNonEmptyId('   '), '');
+  assert.equal(sanitizeNonEmptyId(null), '');
+  assert.equal(sanitizeNonEmptyId('tch_123-abc'), 'tch_123-abc');
+  assert.equal(sanitizeNonEmptyId('conv:123/45'), 'conv_123_45');
+});
+
+test('mergeLiveUserProfile preserves authoritative teacherId and accountId when users/{uid} lacks them', () => {
+  const baseTeacher = {
+    uid: 'uid_teacher_1',
+    email: 'luannt@teky.vn',
+    phone: '0901234567',
+    displayName: 'Thầy Luân',
+    school: 'Teky',
+    grade: 'Giáo viên',
+    targetAward: 'Giảng dạy HKICO',
+    studentCode: 'GV-0001',
+    accountId: 'tch_1764000_ab12',
+    teacherId: 'tch_1764000_ab12',
+    classId: '',
+    classCode: '',
+    preferredSubject: 'python' as const,
+    allowedSubjects: ['python', 'blockly'] as ('python' | 'blockly')[],
+    canCreateClasses: true,
+    canAutoApproveClasses: true,
+    canManageStudents: true,
+    role: 'teacher' as const,
+    status: 'active' as const,
+    coinBalance: 500,
+    reminderSettings: {
+      enabled: false,
+      timeOfDay: '19:30',
+      daysOfWeek: [1, 2, 3, 4, 5],
+      dailyQuestionGoal: 20,
+      soundAlert: true,
+      browserNotifications: false,
+      focusWeakTopicReminder: true,
+      lastDismissedDate: null,
+    },
+  };
+
+  // Legacy users/{uid} snapshot missing teacherId and having UID as accountId
+  const legacySnapshot = {
+    ...baseTeacher,
+    displayName: 'Thầy Luân Teky',
+    studentCode: '',
+    accountId: 'uid_teacher_1',
+    teacherId: '',
+    coinBalance: 650,
+    role: 'teacher' as const,
+  };
+
+  const merged = mergeLiveUserProfile(baseTeacher, legacySnapshot);
+  assert.equal(merged.teacherId, 'tch_1764000_ab12');
+  assert.equal(merged.accountId, 'tch_1764000_ab12');
+  assert.equal(merged.studentCode, 'GV-0001');
+  assert.equal(merged.role, 'teacher');
+  assert.equal(merged.canAutoApproveClasses, true);
+  assert.equal(merged.displayName, 'Thầy Luân Teky');
+  assert.equal(merged.coinBalance, 650);
+
+  // Student live snapshot updates classId/classCode/coins normally
+  const baseStudent = {
+    ...baseTeacher,
+    uid: 'stu_1',
+    studentCode: 'TE-000001',
+    accountId: 'stu_1',
+    teacherId: 'tch_1',
+    classId: '',
+    classCode: '',
+    role: 'student' as const,
+  };
+  const updatedStudentSnapshot = {
+    ...baseStudent,
+    classId: 'PY01',
+    classCode: 'PY01',
+    coinBalance: 320,
+  };
+  const mergedStudent = mergeLiveUserProfile(baseStudent, updatedStudentSnapshot);
+  assert.equal(mergedStudent.classId, 'PY01');
+  assert.equal(mergedStudent.classCode, 'PY01');
+  assert.equal(mergedStudent.coinBalance, 320);
 });

@@ -62,42 +62,70 @@ import {
   subscribeFirestoreHealthAlert,
 } from './firebase';
 import {
+  cancelStudentPaymentOrder,
+  checkOrderWebhookStatus,
+  claimOrderWebhookPayment,
   clearActiveSessionFromCloud,
+  createStudentPaymentOrder,
+  DEFAULT_PAYMENT_CONFIG,
   deleteUserAttemptFromCloud,
+  markOrderStudentReportedPaid,
   resolveAuthenticatedAccount,
   saveActiveSessionToCloud,
   saveCompletedAttemptToCloud,
   signInWithStudentCodeAndPassword,
   subscribeActiveSession,
   subscribeAllClasses,
+  subscribeAllPaymentOrders,
   subscribeAllStudentAccounts,
   subscribeAllSupportMessages,
   subscribeAllTeacherAccounts,
   subscribeAllUserProfiles,
   subscribeLeaderboardFromCloud,
   subscribeMyClassDetails,
+  subscribeMyPaymentOrders,
+  subscribeMyTeacherAccount,
+  subscribePaymentConfig,
   subscribeStudentSupportMessages,
   subscribeTeacherClasses,
   subscribeTeacherStudentAccounts,
   subscribeTeacherUserProfiles,
   subscribeUserAttempts,
   subscribeUserProfileDoc,
+  superadminConfirmPaymentOrderPaid,
+  superadminFetchWebhookMatches,
   updateUserPreferencesInCloud,
   updateUserWalletInCloud,
 } from './services/accountService';
 import {
-  applyCoinTopUpPackage,
+  activatePracticePassWithCoins,
   buyAiProPackWithCoins,
   calculateExamCoinReward,
+  canGuestOpenLesson,
   DEFAULT_WELCOME_AI_CREDITS,
   DEFAULT_WELCOME_COINS,
+  evaluateAutomaticCoinResets,
+  getActivePassSubjects,
   getGuestRemainingQuotas,
   GUEST_QUOTAS,
   loadGuestUsage,
+  PracticePassPlanId,
   saveGuestUsage,
   unlockAvatarWithCoins,
-  unlockSubjectWithCoins,
 } from './utils/monetization';
+import {
+  checkDeviceSlotBeforeEnter,
+  claimDeviceSlot,
+  releaseDeviceSlotIfOwned,
+  subscribeDeviceSlotWatcher,
+} from './services/deviceSessionService';
+import {
+  buildLocalDeviceInfo,
+  getDeviceSlotLabelVi,
+  getOrCreateLocalDeviceId,
+} from './utils/deviceSession';
+import { DeviceConflictModal, DeviceDisplacedModal } from './components/DeviceConflictModal';
+import { StudyDocViewerModal } from './components/StudyDocViewerModal';
 import {
   subscribeKnowledgeResourcesForUser,
   subscribeLearningRoadmapsForUser,
@@ -114,17 +142,25 @@ import {
   ClassGroup,
   ClassMember,
   CourseSubject,
+  DeviceConflictState,
+  DeviceSlotType,
   ExamAttempt,
   ExamMode,
   getTopicLabelForSubject,
   LeaderboardEntry,
   OptionLetter,
+  PaymentAutoUnlockMode,
+  PaymentConfig,
+  PaymentOrder,
+  PaymentOrderStatus,
+  PaymentPassPlanChoice,
   ProvisionedStudentAccount,
   Question,
   ReminderSettings,
   SmartRecommendation,
   StudentProfile,
   SUBJECT_INFO,
+  SubjectPassMap,
   SupportMessage,
   TeacherAccount,
   TeacherKnowledgeResource,
@@ -137,6 +173,7 @@ import {
   isStaffRole,
   isSubjectAllowed,
   isSuperadminRole,
+  mergeLiveUserProfile,
   normalizePhone,
   normalizeSubject,
   resolveCurrentGrade,
@@ -154,6 +191,49 @@ import {
   getTodayDateKey,
   isReminderDueNow,
 } from './utils/scoring';
+
+const CUSTOM_SCORING_STORAGE_KEY = 'hkico_custom_session_scoring_v1';
+
+function loadStoredCustomScoring(): {
+  startedAt: string;
+  config: CustomExamScoringConfig;
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_SCORING_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      startedAt?: string;
+      config?: CustomExamScoringConfig;
+    };
+    if (
+      parsed &&
+      typeof parsed.startedAt === 'string' &&
+      parsed.config &&
+      typeof parsed.config.correctPoints === 'number'
+    ) {
+      return { startedAt: parsed.startedAt, config: parsed.config };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredCustomScoring(
+  value: { startedAt: string; config: CustomExamScoringConfig } | null
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!value) {
+      window.localStorage.removeItem(CUSTOM_SCORING_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(CUSTOM_SCORING_STORAGE_KEY, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 type AppView = AppTab | 'exam' | 'result';
 type AuthPhase = 'loading' | 'signed_out' | 'suspended' | 'ready';
@@ -225,6 +305,29 @@ export default function App() {
   const [storeOpen, setStoreOpen] = useState(false);
   const [storeTab, setStoreTab] = useState<StoreTabId>('courses');
   const [coinRewardBanner, setCoinRewardBanner] = useState<string | null>(null);
+  const [studyDocModal, setStudyDocModal] = useState<{
+    url: string;
+    title: string;
+    page?: number;
+  } | null>(null);
+
+  // Single-Device Login Enforcement (Zalo-style: max 1 mobile_tablet + 1 desktop)
+  const [deviceConflict, setDeviceConflict] = useState<DeviceConflictState | null>(null);
+  const [deviceConflictBusy, setDeviceConflictBusy] = useState(false);
+  const [deviceDisplacedMessage, setDeviceDisplacedMessage] = useState<string | null>(null);
+  const [claimedDeviceSession, setClaimedDeviceSession] = useState<{
+    profileId: string;
+    slotType: DeviceSlotType;
+    deviceId: string;
+    sessionNonce: string;
+  } | null>(null);
+  const pendingDeviceLoginRef = useRef<{
+    userDoc: UserAccountDoc;
+    slotType: DeviceSlotType;
+    deviceId: string;
+    isCodeLogin: boolean;
+  } | null>(null);
+  const lastCoinResetEvalRef = useRef<string>('');
 
   // Active course subject ('scratch' | 'blockly' | 'python')
   const [selectedSubject, setSelectedSubject] = useState<CourseSubject>('blockly');
@@ -265,6 +368,13 @@ export default function App() {
     null
   );
 
+  // Real VietQR Payment Config & Orders state
+  const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
+  const [myPaymentOrders, setMyPaymentOrders] = useState<PaymentOrder[]>([]);
+  const [adminPaymentOrders, setAdminPaymentOrders] = useState<PaymentOrder[]>([]);
+  const prevOrderStatusMapRef = useRef<Map<string, PaymentOrderStatus> | null>(null);
+  const reconcilingWebhookIdsRef = useRef<Set<string>>(new Set());
+
   // Contact Chatbot modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [chatbotTab, setChatbotTab] = useState<ChatbotInitialTab>('chat');
@@ -276,10 +386,19 @@ export default function App() {
   const [generatedQuestionsCache, setGeneratedQuestionsCache] = useState<Question[]>(() =>
     loadPersistedGeneratedQuestions()
   );
-  const [customSessionScoring, setCustomSessionScoring] = useState<{
+  const [customSessionScoring, setCustomSessionScoringState] = useState<{
     startedAt: string;
     config: CustomExamScoringConfig;
-  } | null>(null);
+  } | null>(() => loadStoredCustomScoring());
+  const setCustomSessionScoring = useCallback(
+    (
+      next: { startedAt: string; config: CustomExamScoringConfig } | null
+    ) => {
+      setCustomSessionScoringState(next);
+      saveStoredCustomScoring(next);
+    },
+    []
+  );
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
 
@@ -301,6 +420,81 @@ export default function App() {
     return map;
   }, [generatedQuestionsCache]);
 
+  const finalizeAuthenticatedSession = useCallback(
+    async (
+      userDoc: UserAccountDoc,
+      slotType: DeviceSlotType,
+      deviceId: string,
+      options?: { resetViewToDashboard?: boolean }
+    ) => {
+      const claimed = await claimDeviceSlot({
+        profileId: userDoc.uid,
+        accountId: userDoc.accountId || userDoc.uid,
+        slotType,
+        deviceId,
+      });
+      setClaimedDeviceSession({
+        profileId: userDoc.uid,
+        slotType: claimed.slotType,
+        deviceId: claimed.deviceId,
+        sessionNonce: claimed.sessionNonce,
+      });
+      setDeviceConflict(null);
+      pendingDeviceLoginRef.current = null;
+      setGuestMode(false);
+      setAccountDoc(userDoc);
+      setSelectedSubject(
+        userDoc.preferredSubject
+          ? normalizeSubject(userDoc.preferredSubject)
+          : getSubjectByGrade(userDoc.grade)
+      );
+      setAuthPhase('ready');
+      if (options?.resetViewToDashboard) {
+        setView('dashboard');
+      }
+    },
+    []
+  );
+
+  const enterSessionWithDeviceCheck = useCallback(
+    async (
+      userDoc: UserAccountDoc,
+      options: { isCodeLogin: boolean; resetViewToDashboard?: boolean }
+    ) => {
+      const localInfo = buildLocalDeviceInfo();
+      const localDeviceId = getOrCreateLocalDeviceId();
+      const slotCheck = await checkDeviceSlotBeforeEnter({
+        profileId: userDoc.uid,
+        slotType: localInfo.slotType,
+        localDeviceId,
+      });
+
+      if (slotCheck.status === 'conflict') {
+        pendingDeviceLoginRef.current = {
+          userDoc,
+          slotType: localInfo.slotType,
+          deviceId: localDeviceId,
+          isCodeLogin: options.isCodeLogin,
+        };
+        setDeviceConflict({
+          accountUid: userDoc.uid,
+          accountId: userDoc.accountId || userDoc.uid,
+          accountLabel: `${userDoc.displayName}${userDoc.studentCode ? ` (${userDoc.studentCode})` : ''}`,
+          slotType: localInfo.slotType,
+          activeDeviceLabel: slotCheck.activeDeviceLabel,
+          activeSignedInAt: slotCheck.activeSignedInAt,
+        });
+        setAuthPhase('signed_out');
+        return;
+      }
+
+      await finalizeAuthenticatedSession(userDoc, localInfo.slotType, localDeviceId, {
+        resetViewToDashboard: options.resetViewToDashboard,
+      });
+    },
+    [finalizeAuthenticatedSession]
+  );
+
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -321,6 +515,14 @@ export default function App() {
         setConversations([]);
         setKnowledgeResources([]);
         setLearningRoadmaps([]);
+        setPaymentConfig(DEFAULT_PAYMENT_CONFIG);
+        setMyPaymentOrders([]);
+        setAdminPaymentOrders([]);
+        prevOrderStatusMapRef.current = null;
+        reconcilingWebhookIdsRef.current.clear();
+        setClaimedDeviceSession(null);
+        pendingDeviceLoginRef.current = null;
+        setDeviceConflict(null);
         setAuthPhase('signed_out');
         return;
       }
@@ -335,14 +537,10 @@ export default function App() {
       try {
         const res = await resolveAuthenticatedAccount(user);
         if (res.state === 'ready') {
-          setGuestMode(false);
-          setAccountDoc(res.userDoc);
-          setSelectedSubject(
-            res.userDoc.preferredSubject
-              ? normalizeSubject(res.userDoc.preferredSubject)
-              : getSubjectByGrade(res.userDoc.grade)
-          );
-          setAuthPhase('ready');
+          await enterSessionWithDeviceCheck(res.userDoc, {
+            isCodeLogin: false,
+            resetViewToDashboard: false,
+          });
         } else if (res.state === 'suspended') {
           setGuestMode(false);
           setAccountDoc(null);
@@ -368,7 +566,7 @@ export default function App() {
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [enterSessionWithDeviceCheck]);
 
   // Primitive identity fields so editing profile/preferences NEVER tears down Firestore listeners!
   const accountUid = accountDoc?.uid ?? '';
@@ -411,8 +609,13 @@ export default function App() {
     let unsubAdminClasses: (() => void) | undefined;
     let unsubAdminMsgs: (() => void) | undefined;
     let unsubTeachers: (() => void) | undefined;
+    let unsubMyTeacherAcc: (() => void) | undefined;
+    let unsubAdminPaymentOrders: (() => void) | undefined;
     const isSup = isSuperadminRole(accountRole);
     const tid = accountTeacherId || accountEntityId;
+
+    const unsubPaymentConfig = subscribePaymentConfig(setPaymentConfig);
+    const unsubMyPaymentOrders = subscribeMyPaymentOrders(accountUid, setMyPaymentOrders);
 
     if (isSup) {
       unsubAdminAccounts = subscribeAllStudentAccounts(setAdminStudentAccounts);
@@ -420,11 +623,37 @@ export default function App() {
       unsubAdminClasses = subscribeAllClasses(setAdminClasses);
       unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
+      unsubAdminPaymentOrders = subscribeAllPaymentOrders(setAdminPaymentOrders);
     } else if (accountRole === 'teacher') {
       unsubAdminClasses = subscribeTeacherClasses(tid, accountEmail, setAdminClasses, accountUid);
-      unsubAdminAccounts = subscribeTeacherStudentAccounts(tid, setAdminStudentAccounts);
+      unsubAdminAccounts = subscribeTeacherStudentAccounts(tid, setAdminStudentAccounts, accountUid);
       unsubAdminUsers = subscribeTeacherUserProfiles(tid, setAdminUserProfiles);
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
+      if (tid) {
+        unsubMyTeacherAcc = subscribeMyTeacherAccount(tid, (teacherAcc) => {
+          if (!teacherAcc) return;
+          if (teacherAcc.status === 'suspended') {
+            setAuthPhase('suspended');
+            setAccountDoc(null);
+            return;
+          }
+          setAccountDoc((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  displayName: teacherAcc.fullName || prev.displayName,
+                  phone: teacherAcc.phone ?? prev.phone,
+                  school: teacherAcc.school || prev.school,
+                  studentCode: teacherAcc.teacherCode || prev.studentCode,
+                  allowedSubjects: teacherAcc.allowedSubjects,
+                  canCreateClasses: teacherAcc.canCreateClasses,
+                  canAutoApproveClasses: Boolean(teacherAcc.canAutoApproveClasses),
+                  canManageStudents: teacherAcc.canManageStudents,
+                }
+              : prev
+          );
+        });
+      }
     }
 
     const scopedRole: 'superadmin' | 'teacher' | 'student' = isSup
@@ -454,12 +683,16 @@ export default function App() {
       unsubSession();
       unsubLeaderboard();
       unsubStudentMsgs();
+      unsubPaymentConfig();
+      unsubMyPaymentOrders();
       unsubMyClass?.();
       unsubAdminAccounts?.();
       unsubAdminUsers?.();
       unsubAdminClasses?.();
       unsubAdminMsgs?.();
       unsubTeachers?.();
+      unsubMyTeacherAcc?.();
+      unsubAdminPaymentOrders?.();
       unsubResources();
       unsubRoadmaps();
     };
@@ -473,7 +706,7 @@ export default function App() {
     accountEmail,
   ]);
 
-  // Live profile sync for revocation & wallet updates
+  // Live profile sync for revocation, profile details & wallet updates
   useEffect(() => {
     if (authPhase !== 'ready' || !accountUid) return;
     return subscribeUserProfileDoc(accountUid, (latest) => {
@@ -483,25 +716,70 @@ export default function App() {
         setAccountDoc(null);
         return;
       }
-      setAccountDoc((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: latest.status,
-              coinBalance: latest.coinBalance,
-              unlockedSubjects: latest.unlockedSubjects,
-              unlockedAvatars: latest.unlockedAvatars,
-              aiProCredits: latest.aiProCredits,
-              avatarId: latest.avatarId,
-            }
-          : prev
-      );
+      setAccountDoc((prev) => (prev ? mergeLiveUserProfile(prev, latest) : prev));
     });
   }, [authPhase, accountUid]);
 
   const isSuperadmin = authPhase === 'ready' && isSuperadminRole(accountDoc?.role);
   const isTeacher = authPhase === 'ready' && accountDoc?.role === 'teacher';
   const isAdmin = isSuperadmin || isTeacher;
+
+  // Notify student/teacher in-app banner whenever a pending PaymentOrder is confirmed & auto-unlocked
+  useEffect(() => {
+    if (authPhase !== 'ready') return;
+    if (prevOrderStatusMapRef.current === null) {
+      const initial = new Map<string, PaymentOrderStatus>();
+      for (const o of myPaymentOrders) initial.set(o.id, o.status);
+      prevOrderStatusMapRef.current = initial;
+      return;
+    }
+    const prevMap = prevOrderStatusMapRef.current;
+    const nextMap = new Map<string, PaymentOrderStatus>();
+    for (const o of myPaymentOrders) {
+      nextMap.set(o.id, o.status);
+      const prevStatus = prevMap.get(o.id);
+      if (prevStatus === 'pending' && o.status === 'paid' && o.fulfilled) {
+        setCoinRewardBanner(
+          o.note ||
+            `Thanh toán ${o.packageTitle} (${o.transferCode}) đã được xác nhận! Xu & gói học đã được mở khóa.`
+        );
+      }
+    }
+    prevOrderStatusMapRef.current = nextMap;
+  }, [authPhase, myPaymentOrders]);
+
+  // Superadmin auto-reconciliation: checks bank webhook matches every 20s and settles matching pending orders
+  useEffect(() => {
+    if (authPhase !== 'ready' || !isSuperadmin || !accountUid) return;
+    let cancelled = false;
+    const reconcile = async () => {
+      const res = await superadminFetchWebhookMatches();
+      if (cancelled || !res.ok || res.paidOrders.length === 0) return;
+      for (const match of res.paidOrders) {
+        const target = adminPaymentOrders.find(
+          (o) => o.id === match.orderId && o.status === 'pending' && !o.fulfilled
+        );
+        if (!target || reconcilingWebhookIdsRef.current.has(target.id)) continue;
+        reconcilingWebhookIdsRef.current.add(target.id);
+        try {
+          await superadminConfirmPaymentOrderPaid(accountUid, target, {
+            webhookTxRef: match.webhookTxRef,
+            claimOnServerFirst: !match.claimedByStudent,
+          });
+        } catch {
+          reconcilingWebhookIdsRef.current.delete(target.id);
+        }
+      }
+    };
+    void reconcile();
+    const timer = window.setInterval(() => {
+      void reconcile();
+    }, 20000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [authPhase, isSuperadmin, accountUid, adminPaymentOrders]);
 
   const actorId = useMemo(() => {
     if (!accountUid || !accountRole) return '';
@@ -585,6 +863,51 @@ export default function App() {
     [guestUsage]
   );
 
+  const activePassSubjects = useMemo<CourseSubject[]>(
+    () => getActivePassSubjects(accountDoc?.subjectPasses, nowTick.getTime()),
+    [accountDoc?.subjectPasses, nowTick]
+  );
+
+  // Automatic GMT+7 daily & weekly Xu resets for authenticated accounts
+  useEffect(() => {
+    if (authPhase !== 'ready' || !accountDoc || isSuperadmin) return;
+    const evalRes = evaluateAutomaticCoinResets({
+      coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+      lastDailyCoinResetKey: accountDoc.lastDailyCoinResetKey,
+      lastWeeklyCoinResetKey: accountDoc.lastWeeklyCoinResetKey,
+      now: nowTick,
+    });
+    if (!evalRes.didChange) return;
+
+    const evalKey = `${accountDoc.uid}_${evalRes.nextDailyKey}_${evalRes.nextWeeklyKey}`;
+    if (lastCoinResetEvalRef.current === evalKey) return;
+    lastCoinResetEvalRef.current = evalKey;
+
+    setAccountDoc((prev) =>
+      prev
+        ? {
+            ...prev,
+            coinBalance: evalRes.nextCoinBalance,
+            lastDailyCoinResetKey: evalRes.nextDailyKey,
+            lastWeeklyCoinResetKey: evalRes.nextWeeklyKey,
+          }
+        : prev
+    );
+    void updateUserWalletInCloud(accountDoc.uid, {
+      coinBalance: evalRes.nextCoinBalance,
+      lastDailyCoinResetKey: evalRes.nextDailyKey,
+      lastWeeklyCoinResetKey: evalRes.nextWeeklyKey,
+    });
+    if (evalRes.bannerVi) {
+      setCoinRewardBanner(evalRes.bannerVi);
+    }
+  }, [
+    authPhase,
+    accountDoc,
+    isSuperadmin,
+    nowTick,
+  ]);
+
   const allowedSubjects = useMemo<CourseSubject[]>(() => {
     if (isGuest) return ['scratch', 'blockly', 'python'];
     if (!accountDoc) return ['blockly'];
@@ -592,11 +915,12 @@ export default function App() {
       role: accountDoc.role,
       teacherAllowedSubjects: accountDoc.allowedSubjects ?? null,
       unlockedSubjects: accountDoc.unlockedSubjects ?? null,
+      activePassSubjects,
       classSubject: myClass?.subject ?? null,
       preferredSubject: accountDoc.preferredSubject ?? null,
       grade: accountDoc.grade,
     });
-  }, [accountDoc, myClass, isGuest]);
+  }, [accountDoc, activePassSubjects, myClass, isGuest]);
 
   const effectiveSubject: CourseSubject = isSubjectAllowed(
     selectedSubject,
@@ -854,14 +1178,10 @@ export default function App() {
       try {
         const res = await signInWithStudentCodeAndPassword(studentCode, password);
         if (res.ok) {
-          setAccountDoc(res.userDoc);
-          setSelectedSubject(
-            res.userDoc.preferredSubject
-              ? normalizeSubject(res.userDoc.preferredSubject)
-              : getSubjectByGrade(res.userDoc.grade)
-          );
-          setAuthPhase('ready');
-          setView('dashboard');
+          await enterSessionWithDeviceCheck(res.userDoc, {
+            isCodeLogin: true,
+            resetViewToDashboard: true,
+          });
           return { ok: true };
         }
         skipNextAuthResolveRef.current = false;
@@ -877,12 +1197,16 @@ export default function App() {
         };
       }
     },
-    []
+    [enterSessionWithDeviceCheck]
   );
 
   const handleSignOut = useCallback(async () => {
     skipNextAuthResolveRef.current = false;
     const current = auth.currentUser;
+    const activeSlot = claimedDeviceSession;
+    setClaimedDeviceSession(null);
+    pendingDeviceLoginRef.current = null;
+    setDeviceConflict(null);
     // Unmount all active Firestore realtime listeners before revoking auth
     setView('dashboard');
     setAuthPhase('signed_out');
@@ -897,6 +1221,13 @@ export default function App() {
     setLearningRoadmaps([]);
     if (current) {
       await new Promise((resolve) => window.setTimeout(resolve, 60));
+      if (activeSlot) {
+        await releaseDeviceSlotIfOwned({
+          profileId: activeSlot.profileId,
+          slotType: activeSlot.slotType,
+          deviceId: activeSlot.deviceId,
+        });
+      }
       if (current.isAnonymous) {
         try {
           await deleteDoc(doc(db, 'student_sessions', current.uid));
@@ -906,7 +1237,89 @@ export default function App() {
       }
       await signOut(auth);
     }
+  }, [claimedDeviceSession]);
+
+  // Realtime single-device slot displacement watcher (Zalo-style)
+  useEffect(() => {
+    if (authPhase !== 'ready' || isGuest || !claimedDeviceSession) return;
+    return subscribeDeviceSlotWatcher({
+      profileId: claimedDeviceSession.profileId,
+      slotType: claimedDeviceSession.slotType,
+      localDeviceId: claimedDeviceSession.deviceId,
+      localSessionNonce: claimedDeviceSession.sessionNonce,
+      onDisplaced: (remoteDeviceLabel) => {
+        const slotTierVi = getDeviceSlotLabelVi(claimedDeviceSession.slotType);
+        setDeviceDisplacedMessage(
+          `Tài khoản của bạn vừa được đăng nhập trên thiết bị ${slotTierVi} khác (${remoteDeviceLabel}). Thiết bị này sẽ tự động đăng xuất để bảo vệ tài khoản và tiến độ thi.`
+        );
+        setClaimedDeviceSession(null);
+        skipNextAuthResolveRef.current = false;
+        setView('dashboard');
+        setAuthPhase('signed_out');
+        setAccountDoc(null);
+        setConversations([]);
+        setAdminClasses([]);
+        setMyClass(null);
+        setMyClassmates([]);
+        setStudentSupportMessages([]);
+        setAdminSupportMessages([]);
+        setKnowledgeResources([]);
+        setLearningRoadmaps([]);
+        const current = auth.currentUser;
+        if (current) {
+          if (current.isAnonymous) {
+            void deleteDoc(doc(db, 'student_sessions', current.uid)).catch(() => {});
+          }
+          void signOut(auth);
+        }
+      },
+    });
+  }, [authPhase, isGuest, claimedDeviceSession]);
+
+  const handleCancelDeviceConflict = useCallback(async () => {
+    setDeviceConflictBusy(true);
+    try {
+      setDeviceConflict(null);
+      pendingDeviceLoginRef.current = null;
+      skipNextAuthResolveRef.current = false;
+      const current = auth.currentUser;
+      if (current) {
+        if (current.isAnonymous) {
+          await deleteDoc(doc(db, 'student_sessions', current.uid)).catch(() => {});
+        }
+        await signOut(auth);
+      }
+    } finally {
+      setDeviceConflictBusy(false);
+    }
   }, []);
+
+  const handleConfirmDeviceTakeover = useCallback(async () => {
+    const pending = pendingDeviceLoginRef.current;
+    if (!pending) {
+      setDeviceConflict(null);
+      return;
+    }
+    setDeviceConflictBusy(true);
+    try {
+      await finalizeAuthenticatedSession(
+        pending.userDoc,
+        pending.slotType,
+        pending.deviceId,
+        { resetViewToDashboard: pending.isCodeLogin }
+      );
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : 'Không thể chuyển phiên đăng nhập sang thiết bị này.'
+      );
+      setDeviceConflict(null);
+      pendingDeviceLoginRef.current = null;
+    } finally {
+      setDeviceConflictBusy(false);
+    }
+  }, [finalizeAuthenticatedSession]);
 
   const handleOpenStore = useCallback((tab: StoreTabId = 'courses') => {
     setStoreTab(tab);
@@ -917,6 +1330,7 @@ export default function App() {
     setGuestMode(false);
     setStoreOpen(false);
     setChatbotOpen(false);
+    setStudyDocModal(null);
     if (reason) setAuthError(reason);
   }, []);
 
@@ -931,6 +1345,36 @@ export default function App() {
     return true;
   }, [guestUsage]);
 
+  const handleOpenCurriculumLesson = useCallback(
+    (lessonKey: string): boolean => {
+      if (!canGuestOpenLesson(guestUsage, lessonKey)) {
+        return false;
+      }
+      if (!guestUsage.curriculumLessonsOpened.includes(lessonKey)) {
+        const next = saveGuestUsage({
+          ...guestUsage,
+          curriculumLessonsOpened: [...guestUsage.curriculumLessonsOpened, lessonKey],
+        });
+        setGuestUsage(next);
+      }
+      return true;
+    },
+    [guestUsage]
+  );
+
+  const handleOpenStudyDoc = useCallback((url: string, title: string, page?: number) => {
+    setStudyDocModal({ url, title, page });
+  }, []);
+
+  const handleConsumeAiProCredit = useCallback(() => {
+    if (!accountDoc || isAdmin) return;
+    const nextCredits = Math.max(0, (accountDoc.aiProCredits ?? 0) - 1);
+    setAccountDoc((prev) =>
+      prev ? { ...prev, aiProCredits: nextCredits } : prev
+    );
+    void updateUserWalletInCloud(accountDoc.uid, { aiProCredits: nextCredits });
+  }, [accountDoc, isAdmin]);
+
   const applyWalletMutation = useCallback(
     async (
       result:
@@ -938,6 +1382,7 @@ export default function App() {
             ok: true;
             coinBalance: number;
             unlockedSubjects: CourseSubject[];
+            subjectPasses: SubjectPassMap;
             unlockedAvatars: AvatarId[];
             aiProCredits: number;
             messageVi: string;
@@ -956,6 +1401,7 @@ export default function App() {
               ...prev,
               coinBalance: result.coinBalance,
               unlockedSubjects: result.unlockedSubjects,
+              subjectPasses: result.subjectPasses,
               unlockedAvatars: result.unlockedAvatars,
               aiProCredits: result.aiProCredits,
             }
@@ -964,6 +1410,7 @@ export default function App() {
       await updateUserWalletInCloud(accountDoc.uid, {
         coinBalance: result.coinBalance,
         unlockedSubjects: result.unlockedSubjects,
+        subjectPasses: result.subjectPasses,
         unlockedAvatars: result.unlockedAvatars,
         aiProCredits: result.aiProCredits,
       });
@@ -972,22 +1419,32 @@ export default function App() {
     [accountDoc]
   );
 
-  const handleUnlockSubject = useCallback(
-    async (subject: CourseSubject) => {
+  const handleActivatePracticePass = useCallback(
+    async (subject: CourseSubject, planId: PracticePassPlanId) => {
       if (!accountDoc) {
-        return { ok: false, message: 'Vui lòng đăng nhập để mở khóa môn học.' };
+        return { ok: false, message: 'Vui lòng đăng nhập để kích hoạt Thẻ Luyện Tập.' };
       }
-      const res = unlockSubjectWithCoins({
+      const permanentSubjects = getAllowedSubjectsForAccount({
+        role: accountDoc.role,
+        teacherAllowedSubjects: accountDoc.allowedSubjects ?? null,
+        unlockedSubjects: accountDoc.unlockedSubjects ?? null,
+        classSubject: myClass?.subject ?? null,
+        preferredSubject: accountDoc.preferredSubject ?? null,
+        grade: accountDoc.grade,
+      });
+      const res = activatePracticePassWithCoins({
         subject,
+        planId,
         coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
-        currentAllowedSubjects: allowedSubjects,
+        currentPermanentSubjects: permanentSubjects,
         unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        subjectPasses: accountDoc.subjectPasses ?? {},
         unlockedAvatars: accountDoc.unlockedAvatars ?? [],
         aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
       });
       return applyWalletMutation(res);
     },
-    [accountDoc, allowedSubjects, applyWalletMutation]
+    [accountDoc, myClass?.subject, applyWalletMutation]
   );
 
   const handleUnlockAvatar = useCallback(
@@ -1000,6 +1457,7 @@ export default function App() {
         coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
         unlockedAvatars: accountDoc.unlockedAvatars ?? [],
         unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        subjectPasses: accountDoc.subjectPasses ?? {},
         aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
       });
       return applyWalletMutation(res);
@@ -1025,6 +1483,7 @@ export default function App() {
         packId,
         coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
         unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        subjectPasses: accountDoc.subjectPasses ?? {},
         unlockedAvatars: accountDoc.unlockedAvatars ?? [],
         aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
       });
@@ -1033,21 +1492,114 @@ export default function App() {
     [accountDoc, applyWalletMutation]
   );
 
-  const handleTopUpPackage = useCallback(
-    async (packageId: string) => {
+  const permanentSubjects = useMemo<CourseSubject[]>(() => {
+    if (!accountDoc) return [];
+    return getAllowedSubjectsForAccount({
+      role: accountDoc.role,
+      teacherAllowedSubjects: accountDoc.allowedSubjects ?? null,
+      unlockedSubjects: accountDoc.unlockedSubjects ?? null,
+      classSubject: myClass?.subject ?? null,
+      preferredSubject: accountDoc.preferredSubject ?? null,
+      grade: accountDoc.grade,
+    });
+  }, [accountDoc, myClass?.subject]);
+
+  const handleCreatePaymentOrder = useCallback(
+    async (params: {
+      packageId: string;
+      autoUnlockMode: PaymentAutoUnlockMode;
+      targetSubject?: '' | CourseSubject;
+      targetPassPlan?: PaymentPassPlanChoice;
+    }): Promise<
+      | { ok: true; order: PaymentOrder; messageVi?: string }
+      | { ok: false; message: string }
+    > => {
       if (!accountDoc) {
         return { ok: false, message: 'Vui lòng đăng nhập để nạp Xu HKICO.' };
       }
-      const res = applyCoinTopUpPackage({
-        packageId,
-        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
-        unlockedSubjects: accountDoc.unlockedSubjects ?? [],
-        unlockedAvatars: accountDoc.unlockedAvatars ?? [],
-        aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
-      });
-      return applyWalletMutation(res);
+      try {
+        const res = await createStudentPaymentOrder({
+          userDoc: accountDoc,
+          packageId: params.packageId,
+          autoUnlockMode: params.autoUnlockMode,
+          targetSubject: params.targetSubject,
+          targetPassPlan: params.targetPassPlan,
+          paymentConfig,
+        });
+        if (!res.ok) {
+          return { ok: false, message: res.errorVi };
+        }
+        if (res.immediateWebhookPaid) {
+          const claimRes = await claimOrderWebhookPayment({
+            userDoc: accountDoc,
+            order: res.order,
+            permanentSubjects,
+          });
+          if (claimRes.ok) {
+            setCoinRewardBanner(claimRes.messageVi);
+            return { ok: true, order: res.order, messageVi: claimRes.messageVi };
+          }
+        }
+        return { ok: true, order: res.order };
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            err instanceof Error ? err.message : 'Không thể tạo đơn nạp Xu lúc này.',
+        };
+      }
     },
-    [accountDoc, applyWalletMutation]
+    [accountDoc, paymentConfig, permanentSubjects]
+  );
+
+  const handleReportPaymentPaid = useCallback(async (orderId: string) => {
+    await markOrderStudentReportedPaid(orderId);
+  }, []);
+
+  const handleCancelPaymentOrder = useCallback(async (orderId: string) => {
+    await cancelStudentPaymentOrder(orderId);
+  }, []);
+
+  const handleCheckWebhookPaymentOrder = useCallback(
+    async (order: PaymentOrder): Promise<{ ok: boolean; message: string; paid?: boolean }> => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để kiểm tra thanh toán.' };
+      }
+      if (order.fulfilled || order.status === 'paid') {
+        return {
+          ok: true,
+          paid: true,
+          message: order.note || 'Đơn hàng đã được xác nhận và mở gói thành công.',
+        };
+      }
+      if (order.webhookTxRef) {
+        return {
+          ok: true,
+          paid: true,
+          message: order.note || 'Đã nhận thanh toán tự động và cộng vào tài khoản của bạn.',
+        };
+      }
+      const statusRes = await checkOrderWebhookStatus(order.id);
+      if (!statusRes.ok || !statusRes.webhookPaid) {
+        return {
+          ok: false,
+          paid: false,
+          message:
+            'Hệ thống chưa ghi nhận giao dịch chuyển khoản mới. Nếu bạn vừa chuyển xong, vui lòng đợi vài giây hoặc bấm "Tôi đã chuyển khoản".',
+        };
+      }
+      const claimRes = await claimOrderWebhookPayment({
+        userDoc: accountDoc,
+        order,
+        permanentSubjects,
+      });
+      if (!claimRes.ok) {
+        return { ok: false, paid: false, message: claimRes.errorVi };
+      }
+      setCoinRewardBanner(claimRes.messageVi);
+      return { ok: true, paid: true, message: claimRes.messageVi };
+    },
+    [accountDoc, permanentSubjects]
   );
 
   const handleSelectSubject = useCallback(
@@ -1785,6 +2337,16 @@ export default function App() {
           guestRemainingMessages={guestRemainingQuotas.aiMessagesRemaining}
           onConsumeGuestMessage={handleConsumeGuestMessage}
         />
+        <DeviceConflictModal
+          conflict={deviceConflict}
+          busy={deviceConflictBusy}
+          onCancelKeepExisting={() => void handleCancelDeviceConflict()}
+          onConfirmTakeOver={() => void handleConfirmDeviceTakeover()}
+        />
+        <DeviceDisplacedModal
+          displacedMessage={deviceDisplacedMessage}
+          onDismiss={() => setDeviceDisplacedMessage(null)}
+        />
       </MotionConfig>
     );
   }
@@ -1868,18 +2430,18 @@ export default function App() {
                   <strong>{guestRemainingQuotas.aiMessagesRemaining}/{GUEST_QUOTAS.MAX_AI_MESSAGES}</strong> lượt AI 3D.
                 </span>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                 <button
                   type="button"
                   onClick={() => handleOpenStore('avatars')}
-                  className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-50 cursor-pointer"
+                  className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-50 whitespace-nowrap cursor-pointer"
                 >
                   Xem Cửa hàng Xu & 3D
                 </button>
                 <button
                   type="button"
                   onClick={() => handleRequestSignInFromGuest()}
-                  className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 cursor-pointer"
+                  className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap cursor-pointer"
                 >
                   Đăng nhập mở khóa
                 </button>
@@ -1966,6 +2528,12 @@ export default function App() {
             onSelectSubject={handleSelectSubject}
             onStartCustomExam={handleStartCustomExam}
             initialSubTab={knowledgeSubTab}
+            isGuest={isGuest}
+            guestLessonsRemaining={guestRemainingQuotas.lessonsRemaining}
+            openedCurriculumLessons={guestUsage.curriculumLessonsOpened}
+            onOpenCurriculumLesson={handleOpenCurriculumLesson}
+            onOpenStudyDoc={handleOpenStudyDoc}
+            onRequestSignIn={() => handleRequestSignInFromGuest()}
           />
         )}
 
@@ -2075,6 +2643,7 @@ export default function App() {
             actorId={actorId}
             actorName={profile.name}
             role={messagingRole}
+            superadminUid={isSuperadmin ? accountDoc.uid : undefined}
             conversations={conversations}
             classes={adminClasses}
             myClass={myClass}
@@ -2101,6 +2670,7 @@ export default function App() {
                     teacherCode: accountDoc.studentCode,
                     allowedSubjects,
                     canCreateClasses: accountDoc.canCreateClasses !== false,
+                    canAutoApproveClasses: Boolean(accountDoc.canAutoApproveClasses),
                     canManageStudents: accountDoc.canManageStudents !== false,
                   }
                 : undefined
@@ -2112,6 +2682,8 @@ export default function App() {
             exams={allowedExams}
             supportMessages={adminSupportMessages}
             conversations={conversations}
+            paymentConfig={paymentConfig}
+            paymentOrders={adminPaymentOrders}
             onOpenMessaging={handleOpenMessaging}
             onOpenRoadmapStudio={handleOpenRoadmapStudio}
           />
@@ -2140,6 +2712,7 @@ export default function App() {
             onStartWeakDrill={handleStartWeakDrill}
             onOpenHistory={() => setView('history')}
             onOpenKnowledge={handleOpenKnowledge}
+            onOpenStudyDoc={handleOpenStudyDoc}
             onOpenReminders={() => setView('reminders')}
             onOpenProfile={() => handleSelectTab('profile')}
             onOpenLeaderboard={() => handleSelectTab('leaderboard')}
@@ -2235,6 +2808,9 @@ export default function App() {
         isGuest={isGuest}
         guestRemainingMessages={guestRemainingQuotas.aiMessagesRemaining}
         onConsumeGuestMessage={handleConsumeGuestMessage}
+        aiProCredits={profile.aiProCredits}
+        onConsumeAiProCredit={handleConsumeAiProCredit}
+        onOpenStore={(tab = 'topup') => handleOpenStore(tab)}
         onRequestSignIn={() => handleRequestSignInFromGuest()}
       />
 
@@ -2249,13 +2825,45 @@ export default function App() {
         currentAvatarId={profile.avatarId}
         allowedSubjects={allowedSubjects}
         unlockedSubjects={accountDoc?.unlockedSubjects ?? []}
+        subjectPasses={accountDoc?.subjectPasses}
         unlockedAvatars={accountDoc?.unlockedAvatars ?? []}
-        onUnlockSubject={handleUnlockSubject}
+        onActivatePracticePass={handleActivatePracticePass}
         onUnlockAvatar={handleUnlockAvatar}
         onEquipAvatar={handleEquipAvatar}
         onBuyAiProPack={handleBuyAiProPack}
-        onTopUpPackage={handleTopUpPackage}
+        studentCode={accountDoc?.studentCode ?? ''}
+        paymentConfig={paymentConfig}
+        paymentOrders={myPaymentOrders}
+        onCreatePaymentOrder={handleCreatePaymentOrder}
+        onReportOrderPaid={handleReportPaymentPaid}
+        onCancelPaymentOrder={handleCancelPaymentOrder}
+        onCheckWebhookOrder={handleCheckWebhookPaymentOrder}
         onRequestSignIn={() => handleRequestSignInFromGuest()}
+      />
+
+      <StudyDocViewerModal
+        isOpen={Boolean(studyDocModal)}
+        pdfUrl={studyDocModal?.url ?? ''}
+        title={studyDocModal?.title ?? 'Tài liệu ôn thi HKICO Arena'}
+        page={studyDocModal?.page}
+        viewerIdentity={{
+          displayName: profile.name,
+          studentCode: profile.studentCode || (isGuest ? 'KHACH-HOC-THU' : 'HKICO'),
+          email: profile.email,
+        }}
+        onClose={() => setStudyDocModal(null)}
+      />
+
+      <DeviceConflictModal
+        conflict={deviceConflict}
+        busy={deviceConflictBusy}
+        onCancelKeepExisting={() => void handleCancelDeviceConflict()}
+        onConfirmTakeOver={() => void handleConfirmDeviceTakeover()}
+      />
+
+      <DeviceDisplacedModal
+        displacedMessage={deviceDisplacedMessage}
+        onDismiss={() => setDeviceDisplacedMessage(null)}
       />
     </div>
     </MotionConfig>

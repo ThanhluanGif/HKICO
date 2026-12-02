@@ -142,6 +142,11 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
     }
   };
 
+  const scopedStudentIdsKey = useMemo(
+    () => scopedStudents.map((s) => s.id).join(','),
+    [scopedStudents]
+  );
+
   useEffect(() => {
     const uncached = scopedStudents.filter((s) => !loadedIdsRef.current.has(s.id));
     if (uncached.length > 0 && uncached.length <= 15) {
@@ -150,7 +155,7 @@ export const StudentProgressMatrix: React.FC<StudentProgressMatrixProps> = ({
       setLoadedOnce(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedClassId, accounts.length]);
+  }, [selectedClassId, scopedStudentIdsKey]);
 
   const subjectExams = useMemo(
     () => exams.filter((e) => e.subject === selectedSubject).sort((a, b) => a.id - b.id),

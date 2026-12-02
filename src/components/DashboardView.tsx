@@ -46,6 +46,7 @@ import {
 import { AchievementSummary } from '../utils/achievements';
 import { AchievementDashboardWidget } from './AchievementShowcase';
 import { StudentAvatar } from './StudentAvatar';
+import { StudentProgressChart } from './StudentProgressChart';
 import { APP_VISUALS } from '../utils/visualAssets';
 
 interface DashboardViewProps {
@@ -67,6 +68,7 @@ interface DashboardViewProps {
   onStartWeakDrill: (rec: SmartRecommendation) => void;
   onOpenHistory: () => void;
   onOpenKnowledge: (subTab?: 'curriculum' | 'mixer' | 'generator') => void;
+  onOpenStudyDoc?: (url: string, title: string, page?: number) => void;
   onOpenReminders: () => void;
   onOpenProfile: () => void;
   onOpenLeaderboard: () => void;
@@ -105,6 +107,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onStartWeakDrill,
   onOpenHistory,
   onOpenKnowledge,
+  onOpenStudyDoc,
   onOpenReminders,
   onOpenProfile,
   onOpenLeaderboard,
@@ -449,15 +452,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <Clock className="h-4 w-4" aria-hidden="true" />
                   Thi thử Đề Chung kết {subjectMeta.label}
                 </button>
-                <a
-                  href={subjectMeta.pdfUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap"
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenStudyDoc
+                      ? onOpenStudyDoc(subjectMeta.pdfUrl, subjectMeta.pdfLabel)
+                      : onOpenKnowledge('curriculum')
+                  }
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <FileText className="h-4 w-4 text-slate-500" aria-hidden="true" />
+                  <FileText className="h-4 w-4 text-blue-700" aria-hidden="true" />
                   {subjectMeta.pdfLabel}
-                </a>
+                  <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                </button>
               </div>
             </div>
 
@@ -566,6 +573,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Student Progress Over Time (Total Exams Taken vs Average Scores) */}
+      <StudentProgressChart
+        attempts={attempts}
+        selectedSubject={selectedSubject}
+        canSwitchAllSubjects={allowedSubjects.length > 1}
+        onStartPractice={() => onStartExam(featuredMockId, 'practice')}
+      />
 
       {/* Achievement & Digital Badges Showcase */}
       <AchievementDashboardWidget

@@ -3,10 +3,13 @@ import {
   AlertCircle,
   BarChart3,
   BookOpen,
+  Building2,
   Calendar,
   CheckCircle2,
   Clock,
+  Coins,
   Copy,
+  CreditCard,
   Download,
   Edit3,
   Eye,
@@ -19,6 +22,7 @@ import {
   Mail,
   MessageSquare,
   Plus,
+  QrCode,
   RefreshCw,
   Search,
   Send,
@@ -30,7 +34,9 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  Wallet,
   X,
+  XCircle,
 } from 'lucide-react';
 import {
   ChatConversation,
@@ -40,6 +46,8 @@ import {
   ExamAttempt,
   ExamPaper,
   getTopicLabelForSubject,
+  PaymentConfig,
+  PaymentOrder,
   ProvisionedStudentAccount,
   SUBJECT_INFO,
   SUBJECT_ORDER,
@@ -60,7 +68,13 @@ import {
   adminSaveClassGroup,
   adminSetOrResetStudentPassword,
   adminUpdateStudentAccount,
+  DEFAULT_PAYMENT_CONFIG,
+  isPaymentConfigReady,
   subscribeClassMembers,
+  superadminCancelPaymentOrder,
+  superadminConfirmPaymentOrderPaid,
+  superadminSavePaymentConfig,
+  superadminSetClassStatus,
   teacherSetClassChatEnabled,
 } from '../services/accountService';
 import {
@@ -71,6 +85,7 @@ import {
   generateUniqueStudentCode,
   getSubjectByGrade,
   GRADE_OPTIONS,
+  matchTeacherByEmail,
   normalizeClassCode,
   normalizeStudentCode,
   resolveCurrentGrade,
@@ -82,6 +97,12 @@ import {
   normalizeExcelImportRows,
   parseSpreadsheetFile,
 } from '../utils/excelAccounts';
+import {
+  buildVietQrImageUrl,
+  calculateOrderBundleBreakdown,
+  formatVnd,
+  VIETQR_BANKS,
+} from '../utils/monetization';
 import {
   analyzeTopicPerformance,
   filterAttemptsBySubject,
@@ -99,6 +120,7 @@ type ConsoleSection =
   | 'classes'
   | 'students'
   | 'tracking'
+  | 'payments'
   | 'support';
 
 interface AdminViewProps {
@@ -111,6 +133,7 @@ interface AdminViewProps {
     teacherCode: string;
     allowedSubjects: CourseSubject[];
     canCreateClasses?: boolean;
+    canAutoApproveClasses?: boolean;
     canManageStudents?: boolean;
   };
   teachers?: TeacherAccount[];
@@ -120,6 +143,8 @@ interface AdminViewProps {
   exams: ExamPaper[];
   supportMessages: SupportMessage[];
   conversations?: ChatConversation[];
+  paymentConfig?: PaymentConfig;
+  paymentOrders?: PaymentOrder[];
   onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
   onOpenRoadmapStudio?: (target: {
     targetType: 'class' | 'student';
@@ -141,13 +166,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
   exams,
   supportMessages,
   conversations = [],
+  paymentConfig = DEFAULT_PAYMENT_CONFIG,
+  paymentOrders = [],
   onOpenMessaging,
   onOpenRoadmapStudio,
 }) => {
   const isSuperadmin = role === 'superadmin';
   const isTeacher = role === 'teacher';
+  const teacherCanAutoApproveClasses =
+    isSuperadmin || Boolean(teacherProfile?.canAutoApproveClasses);
   const teacherCanCreateClasses =
-    isSuperadmin || teacherProfile?.canCreateClasses !== false;
+    isSuperadmin ||
+    teacherProfile?.canCreateClasses !== false ||
+    teacherCanAutoApproveClasses;
+  const teacherCanManageStudents =
+    isSuperadmin || teacherProfile?.canManageStudents !== false;
   const allowedTeacherSubjects = useMemo<CourseSubject[]>(() => {
     if (isSuperadmin) return [...SUBJECT_ORDER];
     if (teacherProfile?.allowedSubjects && teacherProfile.allowedSubjects.length > 0) {
@@ -162,6 +195,143 @@ export const AdminView: React.FC<AdminViewProps> = ({
     'all' | 'active' | 'suspended' | 'unclaimed'
   >('all');
   const [classFilter, setClassFilter] = useState<string>('all');
+
+  // --- Superadmin Bank / Payment Config & Order Settlement State ---
+  const [payBankCode, setPayBankCode] = useState(() => paymentConfig.bankCode || 'MB');
+  const [payAccountNumber, setPayAccountNumber] = useState(
+    () => paymentConfig.accountNumber || ''
+  );
+  const [payAccountName, setPayAccountName] = useState(() => paymentConfig.accountName || '');
+  const [payTransferPrefix, setPayTransferPrefix] = useState(
+    () => paymentConfig.transferPrefix || 'HKICO'
+  );
+  const [payAutoUnlock, setPayAutoUnlock] = useState(() => paymentConfig.autoUnlockEnabled);
+  const [payWebhookNote, setPayWebhookNote] = useState(
+    () => paymentConfig.webhookInstructionsNote || ''
+  );
+  const [paySavingConfig, setPaySavingConfig] = useState(false);
+  const [payConfigNotice, setPayConfigNotice] = useState<string | null>(null);
+  const [payConfigError, setPayConfigError] = useState<string | null>(null);
+  const [orderFilter, setOrderFilter] = useState<'all' | 'pending' | 'paid' | 'cancelled'>('all');
+  const [orderBusyId, setOrderBusyId] = useState<string | null>(null);
+  const [orderActionNotice, setOrderActionNotice] = useState<string | null>(null);
+  const [classStatusBusyId, setClassStatusBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPayBankCode(paymentConfig.bankCode || 'MB');
+    setPayAccountNumber(paymentConfig.accountNumber || '');
+    setPayAccountName(paymentConfig.accountName || '');
+    setPayTransferPrefix(paymentConfig.transferPrefix || 'HKICO');
+    setPayAutoUnlock(paymentConfig.autoUnlockEnabled);
+    setPayWebhookNote(paymentConfig.webhookInstructionsNote || '');
+  }, [
+    paymentConfig.bankCode,
+    paymentConfig.accountNumber,
+    paymentConfig.accountName,
+    paymentConfig.transferPrefix,
+    paymentConfig.autoUnlockEnabled,
+    paymentConfig.webhookInstructionsNote,
+  ]);
+
+  const pendingPaymentOrders = useMemo(
+    () => paymentOrders.filter((o) => o.status === 'pending'),
+    [paymentOrders]
+  );
+  const reportedPaymentOrders = useMemo(
+    () => pendingPaymentOrders.filter((o) => Boolean(o.studentReportedPaidAt)),
+    [pendingPaymentOrders]
+  );
+  const totalPaidVnd = useMemo(
+    () =>
+      paymentOrders
+        .filter((o) => o.status === 'paid')
+        .reduce((sum, o) => sum + (o.amountVnd || 0), 0),
+    [paymentOrders]
+  );
+  const filteredPaymentOrders = useMemo(() => {
+    if (orderFilter === 'all') return paymentOrders;
+    return paymentOrders.filter((o) => o.status === orderFilter);
+  }, [paymentOrders, orderFilter]);
+
+  const previewVietQrUrl = useMemo(
+    () =>
+      buildVietQrImageUrl({
+        bankCode: payBankCode,
+        accountNumber: payAccountNumber,
+        accountName: payAccountName,
+        amountVnd: 99000,
+        addInfo: `${payTransferPrefix || 'HKICO'}DEMO`,
+      }),
+    [payBankCode, payAccountNumber, payAccountName, payTransferPrefix]
+  );
+
+  const handleSavePaymentConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPayConfigError(null);
+    setPayConfigNotice(null);
+    setPaySavingConfig(true);
+    try {
+      const res = await superadminSavePaymentConfig(adminUid, {
+        bankCode: payBankCode,
+        accountNumber: payAccountNumber,
+        accountName: payAccountName,
+        transferPrefix: payTransferPrefix,
+        autoUnlockEnabled: payAutoUnlock,
+        webhookInstructionsNote: payWebhookNote,
+      });
+      if (!res.ok) {
+        setPayConfigError(res.errorVi);
+        return;
+      }
+      setPayConfigNotice(
+        'Đã lưu cấu hình tài khoản ngân hàng nhận tiền trực tiếp! Học sinh tạo đơn nạp Xu sẽ quét mã VietQR chuyển thẳng về tài khoản này.'
+      );
+    } catch (error) {
+      setPayConfigError(formatFriendlyFirestoreError(error, 'lưu cấu hình thanh toán'));
+    } finally {
+      setPaySavingConfig(false);
+    }
+  };
+
+  const handleConfirmOrderPaid = async (order: PaymentOrder) => {
+    setOrderActionNotice(null);
+    setOrderBusyId(order.id);
+    try {
+      const res = await superadminConfirmPaymentOrderPaid(adminUid, order, {
+        claimOnServerFirst: true,
+      });
+      if (!res.ok) {
+        setOrderActionNotice(res.errorVi);
+        return;
+      }
+      setOrderActionNotice(`Đã xác nhận đơn ${order.transferCode}: ${res.messageVi}`);
+    } catch (error) {
+      setOrderActionNotice(
+        formatFriendlyFirestoreError(error, `xác nhận thanh toán ${order.transferCode}`)
+      );
+    } finally {
+      setOrderBusyId(null);
+    }
+  };
+
+  const handleCancelOrder = async (order: PaymentOrder) => {
+    setOrderActionNotice(null);
+    setOrderBusyId(order.id);
+    try {
+      await superadminCancelPaymentOrder(
+        adminUid,
+        order.id,
+        'Superadmin đã hủy đơn thanh toán chưa đối soát.'
+      );
+      setOrderActionNotice(`Đã hủy đơn ${order.transferCode}.`);
+    } catch (error) {
+      setOrderActionNotice(
+        formatFriendlyFirestoreError(error, `hủy đơn ${order.transferCode}`)
+      );
+    } finally {
+      setOrderBusyId(null);
+    }
+  };
 
   const classesById = useMemo(() => {
     const map = new Map<string, ClassGroup>();
@@ -224,6 +394,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [clsSaving, setClsSaving] = useState(false);
   const [clsError, setClsError] = useState<string | null>(null);
   const [clsSuccess, setClsSuccess] = useState<string | null>(null);
+  const [lastSavedClass, setLastSavedClass] = useState<{
+    id: string;
+    classCode: string;
+    className: string;
+    subject: CourseSubject;
+    status: ClassGroup['status'];
+  } | null>(null);
   const [confirmDeleteClass, setConfirmDeleteClass] = useState<ClassGroup | null>(null);
 
   const activeClasses = useMemo(
@@ -329,6 +506,139 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setClsError(null);
   };
 
+  const openNewClassCreationFlow = () => {
+    handleResetClassForm();
+    setClsSuccess(null);
+    setLastSavedClass(null);
+    setActiveSection('classes');
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById('cls-code') as HTMLInputElement | null;
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  const openStudentProvisionForClass = (
+    cls?: Pick<ClassGroup, 'id' | 'classCode' | 'subject'> | null
+  ) => {
+    if (cls) {
+      setSelectedClassId(cls.id);
+      setSingleClassCode(cls.classCode);
+      setSingleSubject(cls.subject);
+      setDefaultBatchClassCode(cls.classCode);
+      setClassFilter(cls.id);
+    }
+    setActiveSection('students');
+    window.requestAnimationFrame(() => {
+      const el = document.getElementById('admin-fullname') as HTMLInputElement | null;
+      el?.focus();
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  };
+
+  const handleActivateClassGroup = async (cls: ClassGroup) => {
+    setClsError(null);
+    setAssignNotice(null);
+    setClassStatusBusyId(cls.id);
+    try {
+      if (isSuperadmin) {
+        await superadminSetClassStatus(adminUid, cls.id, 'active');
+        setSelectedClassId(cls.id);
+        setLastSavedClass({
+          id: cls.id,
+          classCode: cls.classCode,
+          className: cls.className,
+          subject: cls.subject,
+          status: 'active',
+        });
+        setClsSuccess(`Đã mở lớp ${cls.classCode} (${cls.className}) sang trạng thái Hoạt động.`);
+        return;
+      }
+      if (!teacherCanAutoApproveClasses) return;
+      const res = await adminSaveClassGroup(
+        adminUid,
+        {
+          classCode: cls.classCode,
+          className: cls.className,
+          subject: cls.subject,
+          teacherId: cls.teacherId || teacherId,
+          teacherUid: adminUid,
+          teacherName: cls.teacherName || teacherProfile?.fullName || '',
+          teacherEmail: cls.teacherEmail || teacherProfile?.email || '',
+          schedule: cls.schedule,
+          description: cls.description,
+          chatEnabled: cls.chatEnabled ?? true,
+        },
+        {
+          isEdit: true,
+          status: 'active',
+          isTeacherActor: true,
+          teacherAutoApprove: true,
+        }
+      );
+      if (!res.ok) {
+        setAssignNotice(res.errorVi);
+        return;
+      }
+      setSelectedClassId(cls.id);
+      setLastSavedClass({
+        id: cls.id,
+        classCode: cls.classCode,
+        className: cls.className,
+        subject: cls.subject,
+        status: 'active',
+      });
+      setClsSuccess(
+        `Đã mở lớp ${cls.classCode} (${cls.className}) hoạt động ngay! Bạn có thể cấp tài khoản học sinh cho lớp này.`
+      );
+    } catch (error) {
+      setAssignNotice(formatFriendlyFirestoreError(error, `mở lớp ${cls.classCode}`));
+    } finally {
+      setClassStatusBusyId(null);
+    }
+  };
+
+  const handleArchiveClassGroup = async (cls: ClassGroup) => {
+    setAssignNotice(null);
+    setClassStatusBusyId(cls.id);
+    try {
+      if (isSuperadmin) {
+        await superadminSetClassStatus(adminUid, cls.id, 'archived');
+      } else if (teacherCanAutoApproveClasses) {
+        const res = await adminSaveClassGroup(
+          adminUid,
+          {
+            classCode: cls.classCode,
+            className: cls.className,
+            subject: cls.subject,
+            teacherId: cls.teacherId || teacherId,
+            teacherUid: adminUid,
+            teacherName: cls.teacherName || teacherProfile?.fullName || '',
+            teacherEmail: cls.teacherEmail || teacherProfile?.email || '',
+            schedule: cls.schedule,
+            description: cls.description,
+            chatEnabled: cls.chatEnabled ?? true,
+          },
+          {
+            isEdit: true,
+            status: 'archived',
+            isTeacherActor: true,
+            teacherAutoApprove: true,
+          }
+        );
+        if (!res.ok) {
+          setAssignNotice(res.errorVi);
+          return;
+        }
+      }
+      setClsSuccess(`Đã chuyển lớp ${cls.classCode} sang Lưu trữ.`);
+    } catch (error) {
+      setAssignNotice(formatFriendlyFirestoreError(error, `lưu trữ lớp ${cls.classCode}`));
+    } finally {
+      setClassStatusBusyId(null);
+    }
+  };
+
   const handleStartEditClass = (cls: ClassGroup) => {
     setEditingClass(cls);
     setClsCode(cls.classCode);
@@ -342,12 +652,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setClsDescription(cls.description);
     setClsError(null);
     setClsSuccess(null);
+    setLastSavedClass(null);
   };
 
   const handleSaveClassGroup = async (e: React.FormEvent) => {
     e.preventDefault();
     setClsError(null);
     setClsSuccess(null);
+    setLastSavedClass(null);
     if (isTeacher && !editingClass && !teacherCanCreateClasses) {
       setClsError(
         'Tài khoản Giáo viên của bạn hiện chưa được Superadmin bật quyền "Tạo lớp học mới". Hãy bấm "Nhắn xin cấp quyền Superadmin" để yêu cầu mở quyền.'
@@ -357,19 +669,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setClsSaving(true);
     try {
       const resolvedTeacherEmail = isTeacher
-        ? (teacherProfile?.email || clsTeacherEmail).trim().toLowerCase()
+        ? (editingClass?.teacherEmail || teacherProfile?.email || clsTeacherEmail)
+            .trim()
+            .toLowerCase()
         : clsTeacherEmail.trim().toLowerCase();
+      const matchedTeacher = isSuperadmin
+        ? matchTeacherByEmail(teachers, resolvedTeacherEmail)
+        : null;
+      const effectiveTeacherId = isTeacher
+        ? teacherId
+        : clsTeacherId || matchedTeacher?.id || '';
+      const effectiveTeacherUid = isTeacher
+        ? adminUid
+        : clsTeacherUid || matchedTeacher?.claimedUid || '';
+      const effectiveTeacherName = isTeacher
+        ? teacherProfile?.fullName || clsTeacherName
+        : clsTeacherName || matchedTeacher?.fullName || '';
+
       const res = await adminSaveClassGroup(
         adminUid,
         {
           classCode: clsCode,
           className: clsName,
           subject: clsSubject,
-          teacherId: isTeacher ? teacherId : clsTeacherId,
-          teacherUid: isTeacher ? adminUid : clsTeacherUid,
-          teacherName: isTeacher
-            ? teacherProfile?.fullName || clsTeacherName
-            : clsTeacherName,
+          teacherId: effectiveTeacherId,
+          teacherUid: effectiveTeacherUid,
+          teacherName: effectiveTeacherName,
           teacherEmail: resolvedTeacherEmail,
           schedule: clsSchedule,
           description: clsDescription,
@@ -377,10 +702,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
         {
           isEdit: Boolean(editingClass),
           status: isTeacher
-            ? editingClass?.status ?? 'pending_approval'
+            ? teacherCanAutoApproveClasses && !editingClass
+              ? 'active'
+              : editingClass?.status ?? 'pending_approval'
             : editingClass?.status ?? 'active',
           isTeacherActor: isTeacher,
+          teacherAutoApprove: isTeacher && teacherCanAutoApproveClasses,
           resubmitIfRejected: Boolean(editingClass && editingClass.status === 'rejected'),
+          knownTeachers: teachers,
         }
       );
       if (!res.ok) {
@@ -388,14 +717,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
       setSelectedClassId(res.classId);
+      setLastSavedClass({
+        id: res.classId,
+        classCode: res.classCode,
+        className: clsName.trim() || res.classCode,
+        subject: clsSubject,
+        status: res.status,
+      });
       setClsSuccess(
         editingClass
           ? isTeacher && editingClass.status === 'rejected'
-            ? `Đã cập nhật và gửi lại lớp ${res.classCode} cho Superadmin duyệt.`
+            ? res.status === 'active'
+              ? `Đã cập nhật và mở lớp ${res.classCode} hoạt động ngay.`
+              : `Đã cập nhật và gửi lại lớp ${res.classCode} cho Superadmin duyệt.`
             : `Đã cập nhật thông tin lớp ${res.classCode}.`
           : isTeacher
-          ? `Đã tạo đề xuất lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}). Lớp đã được gửi lên hàng chờ duyệt của Superadmin.`
-          : `Đã tạo lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}).`
+          ? res.status === 'active'
+            ? `Đã tạo & mở lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}) hoạt động ngay! Bạn có thể cấp tài khoản học sinh cho lớp này.`
+            : `Đã tạo đề xuất lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}). Lớp đã được gửi lên hàng chờ duyệt của Superadmin.`
+          : `Đã tạo & mở lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}) hoạt động ngay.`
       );
       handleResetClassForm();
     } catch (error) {
@@ -866,18 +1206,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setEditError(null);
     try {
       const selectedEditClass = classes.find((c) => c.classCode === editClassCode);
-      const res = await adminUpdateStudentAccount(editingAccount, {
-        fullName: editFullName,
-        phone: editPhone,
-        email: editEmail,
-        school: editSchool,
-        grade: editGrade,
-        classCode: editClassCode,
-        preferredSubject: selectedEditClass ? selectedEditClass.subject : editSubject,
-        targetAward: editTarget,
-        notes: editNotes,
-        status: editingAccount.status,
-      });
+      const res = await adminUpdateStudentAccount(
+        editingAccount,
+        {
+          fullName: editFullName,
+          phone: editPhone,
+          email: editEmail,
+          school: editSchool,
+          grade: editGrade,
+          classCode: editClassCode,
+          preferredSubject: selectedEditClass ? selectedEditClass.subject : editSubject,
+          targetAward: editTarget,
+          notes: editNotes,
+          status: editingAccount.status,
+        },
+        { isTeacherActor: isTeacher }
+      );
       if (!res.ok) {
         setEditError(res.errorVi);
         return;
@@ -890,17 +1234,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   const handleToggleSuspend = async (acc: ProvisionedStudentAccount) => {
     const nextStatus = acc.status === 'active' ? 'suspended' : 'active';
-    await adminUpdateStudentAccount(acc, {
-      fullName: acc.fullName,
-      phone: acc.phone ?? '',
-      email: acc.email,
-      school: acc.school,
-      grade: resolveCurrentGrade(acc.grade, acc.gradeBaseYear, acc.createdAt),
-      classCode: acc.classCode ?? '',
-      targetAward: acc.targetAward,
-      notes: acc.notes,
-      status: nextStatus,
-    });
+    await adminUpdateStudentAccount(
+      acc,
+      {
+        fullName: acc.fullName,
+        phone: acc.phone ?? '',
+        email: acc.email,
+        school: acc.school,
+        grade: resolveCurrentGrade(acc.grade, acc.gradeBaseYear, acc.createdAt),
+        classCode: acc.classCode ?? '',
+        targetAward: acc.targetAward,
+        notes: acc.notes,
+        status: nextStatus,
+      },
+      { isTeacherActor: isTeacher }
+    );
   };
 
   const handleInspectStudent = async (acc: ProvisionedStudentAccount) => {
@@ -1007,7 +1355,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </h1>
           <p className="text-sm text-slate-600">
             {isSuperadmin
-              ? 'Cấp tài khoản giáo viên, phê duyệt lớp học mới, xử lý yêu cầu cấp quyền và giám sát toàn bộ tiến độ học sinh.'
+              ? 'Cấp tài khoản giáo viên, phân quyền mở lớp, phê duyệt lớp học và giám sát toàn bộ tiến độ học sinh.'
+              : teacherCanAutoApproveClasses
+              ? 'Tự mở lớp học hoạt động ngay, cấp tài khoản học sinh lớp mình dạy và theo dõi chi tiết kết quả làm bài.'
               : 'Đề xuất tạo lớp học (chờ Superadmin duyệt), quản lý tài khoản học sinh lớp mình dạy và theo dõi chi tiết kết quả làm bài.'}
           </p>
         </div>
@@ -1066,6 +1416,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
             ...(isSuperadmin
               ? [
                   {
+                    id: 'payments' as const,
+                    label:
+                      pendingPaymentOrders.length > 0
+                        ? `Thanh toán & Nạp Xu (${pendingPaymentOrders.length})`
+                        : 'Thanh toán & Nạp Xu',
+                    icon: Wallet,
+                  },
+                  {
                     id: 'support' as const,
                     label:
                       openSupportCount > 0
@@ -1115,6 +1473,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
             className="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800 cursor-pointer"
           >
             Xem &amp; Duyệt ngay
+          </button>
+        </div>
+      )}
+
+      {/* Global Pending Coin Top-Up Orders Alert for Superadmin */}
+      {isSuperadmin && pendingPaymentOrders.length > 0 && activeSection !== 'payments' && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-emerald-950"
+        >
+          <div className="flex items-center gap-2 font-semibold">
+            <Wallet className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
+            <span>
+              Có <strong>{pendingPaymentOrders.length}</strong> đơn nạp Xu đang chờ đối soát
+              {reportedPaymentOrders.length > 0
+                ? ` (${reportedPaymentOrders.length} đơn học sinh đã báo chuyển khoản)`
+                : ''}
+              .
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveSection('payments')}
+            className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 cursor-pointer"
+          >
+            Kiểm tra &amp; Duyệt nạp Xu
           </button>
         </div>
       )}
@@ -1219,9 +1603,57 @@ export const AdminView: React.FC<AdminViewProps> = ({
             )}
           </section>
 
+          {/* Quick Actions: Open Class & Provision Student Account */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-bold text-slate-900">
+                Thao tác nhanh Lớp học &amp; Học sinh
+              </h2>
+              <p className="text-xs text-slate-500">
+                {isSuperadmin
+                  ? 'Mở lớp học mới, phân quyền mở lớp cho giáo viên hoặc cấp nhanh mã & mật khẩu cho học sinh.'
+                  : teacherCanAutoApproveClasses
+                  ? 'Bạn đã được cấp quyền Mở lớp trực tiếp — lớp tạo mới sẽ hoạt động ngay để cấp tài khoản học sinh.'
+                  : 'Tạo đề xuất lớp mới hoặc cấp tài khoản học sinh cho các lớp đang hoạt động.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {teacherCanCreateClasses && (
+                <button
+                  type="button"
+                  onClick={openNewClassCreationFlow}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Mở lớp
+                </button>
+              )}
+              {teacherCanManageStudents && (
+                <button
+                  type="button"
+                  onClick={() => openStudentProvisionForClass(activeClasses[0] ?? null)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer"
+                >
+                  <UserPlus className="h-4 w-4" aria-hidden="true" />
+                  Cấp tài khoản học sinh
+                </button>
+              )}
+              {isSuperadmin && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('teachers')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  <GraduationCap className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                  Phân quyền Giáo viên
+                </button>
+              )}
+            </div>
+          </div>
+
           {isTeacher && teacherProfile && (
             <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="text-xs font-bold text-blue-900 uppercase tracking-wider">
                   Phạm vi quyền hạn được Superadmin cấp
                 </div>
@@ -1233,6 +1665,34 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <strong>
                       {allowedTeacherSubjects.map((s) => SUBJECT_INFO[s].label).join(', ')}
                     </strong>
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-semibold ${
+                      teacherCanAutoApproveClasses
+                        ? 'bg-teal-100 text-teal-900'
+                        : teacherCanCreateClasses
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {teacherCanAutoApproveClasses
+                      ? '✓ Mở lớp trực tiếp (hoạt động ngay)'
+                      : teacherCanCreateClasses
+                      ? '✓ Đề xuất tạo lớp (chờ duyệt)'
+                      : '✕ Chưa bật quyền tạo lớp'}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-semibold ${
+                      teacherCanManageStudents
+                        ? 'bg-emerald-100 text-emerald-900'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {teacherCanManageStudents
+                      ? '✓ Cấp TK & Quản lý học sinh'
+                      : '✕ Chưa bật quyền cấp TK học sinh'}
                   </span>
                 </div>
               </div>
@@ -1410,31 +1870,45 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <BookOpen className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
             <div>
               <h2 id="classroom-mgmt-heading" className="text-base font-bold text-slate-900">
-                Quản lý Lớp học theo Mã lớp & Giáo viên phụ trách ({classes.length})
+                Quản lý Lớp học theo Mã lớp &amp; Giáo viên phụ trách ({classes.length})
               </h2>
               <p className="text-xs text-slate-500">
                 {isTeacher
-                  ? 'Lớp mới do Giáo viên tạo sẽ gửi Superadmin duyệt trước khi hoạt động và nhận học sinh.'
+                  ? teacherCanAutoApproveClasses
+                    ? 'Tài khoản của bạn có quyền Mở lớp trực tiếp: lớp tạo mới sẽ Hoạt động ngay để cấp tài khoản học sinh.'
+                    : 'Lớp mới do Giáo viên tạo sẽ gửi Superadmin duyệt trước khi hoạt động và nhận học sinh.'
                   : 'Mỗi Mã lớp gắn liền với 1 nhóm môn (Scratch / Blockly / Python), giáo viên giảng dạy và danh sách bạn cùng lớp hiển thị trong hồ sơ học sinh.'}
               </p>
             </div>
           </div>
-          {editingClass && (
-            <button
-              type="button"
-              onClick={handleResetClassForm}
-              className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              + Chuyển sang tạo lớp mới
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {teacherCanCreateClasses && !editingClass && (
+              <button
+                type="button"
+                onClick={openNewClassCreationFlow}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Mở lớp mới
+              </button>
+            )}
+            {editingClass && (
+              <button
+                type="button"
+                onClick={handleResetClassForm}
+                className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                + Chuyển sang mở lớp mới
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Teacher Capability Notice if Class Creation is Disabled */}
         {isTeacher && !teacherCanCreateClasses && !editingClass && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
             <span>
-              Superadmin hiện chưa bật quyền <strong>Tạo lớp học mới</strong> cho tài khoản Giáo viên của bạn. Bạn vẫn có thể quản lý các lớp đã được phân công.
+              Superadmin hiện chưa bật quyền <strong>Tạo / Mở lớp học mới</strong> cho tài khoản Giáo viên của bạn. Bạn vẫn có thể quản lý các lớp đã được phân công.
             </span>
             {onOpenMessaging && (
               <button
@@ -1465,9 +1939,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </p>
           )}
           {clsSuccess && (
-            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
-              {clsSuccess}
-            </p>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+              <span>{clsSuccess}</span>
+              {lastSavedClass &&
+                lastSavedClass.status === 'active' &&
+                teacherCanManageStudents && (
+                  <button
+                    type="button"
+                    onClick={() => openStudentProvisionForClass(lastSavedClass)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 cursor-pointer shrink-0"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Cấp tài khoản HS cho lớp {lastSavedClass.classCode} →
+                  </button>
+                )}
+            </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1643,7 +2129,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             )}
             <button
               type="submit"
-              disabled={clsSaving}
+              disabled={clsSaving || (isTeacher && !editingClass && !teacherCanCreateClasses)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1651,11 +2137,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 ? 'Đang lưu...'
                 : editingClass
                 ? isTeacher && editingClass.status === 'rejected'
-                  ? `Cập nhật & Gửi duyệt lại ${editingClass.classCode}`
+                  ? teacherCanAutoApproveClasses
+                    ? `Cập nhật & Mở lớp ${editingClass.classCode}`
+                    : `Cập nhật & Gửi duyệt lại ${editingClass.classCode}`
                   : `Lưu cập nhật lớp ${editingClass.classCode}`
                 : isTeacher
-                ? 'Gửi đề xuất lớp (Chờ Superadmin duyệt)'
-                : 'Tạo lớp học mới'}
+                ? teacherCanAutoApproveClasses
+                  ? 'Tạo & Mở lớp hoạt động ngay'
+                  : 'Gửi đề xuất lớp (Chờ Superadmin duyệt)'
+                : 'Tạo & Mở lớp học mới'}
             </button>
           </div>
         </form>
@@ -1717,6 +2207,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         </button>
 
                         <div className="flex items-center gap-1 shrink-0">
+                          {teacherCanAutoApproveClasses && cls.status !== 'active' && (
+                            <button
+                              type="button"
+                              disabled={classStatusBusyId === cls.id}
+                              onClick={() => void handleActivateClassGroup(cls)}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Unlock className="h-3 w-3" aria-hidden="true" />
+                              {classStatusBusyId === cls.id ? 'Đang mở...' : 'Mở lớp'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleStartEditClass(cls)}
@@ -1781,8 +2282,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       <div className="font-mono text-xs font-bold text-slate-700 tabular-nums">
                         {selectedClassMembers.length} thành viên
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
                         {classApprovalBadge(selectedClass.status)}
+                        {teacherCanAutoApproveClasses &&
+                          selectedClass.status !== 'active' && (
+                            <button
+                              type="button"
+                              disabled={classStatusBusyId === selectedClass.id}
+                              onClick={() => void handleActivateClassGroup(selectedClass)}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-700 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              {classStatusBusyId === selectedClass.id
+                                ? 'Đang mở...'
+                                : selectedClass.status === 'archived'
+                                ? 'Mở lại lớp'
+                                : isSuperadmin
+                                ? 'Duyệt mở lớp'
+                                : 'Mở lớp ngay'}
+                            </button>
+                          )}
+                        {teacherCanAutoApproveClasses && selectedClass.status === 'active' && (
+                          <button
+                            type="button"
+                            disabled={classStatusBusyId === selectedClass.id}
+                            onClick={() => void handleArchiveClassGroup(selectedClass)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Lưu trữ
+                          </button>
+                        )}
+                        {selectedClass.status === 'active' && teacherCanManageStudents && (
+                          <button
+                            type="button"
+                            onClick={() => openStudentProvisionForClass(selectedClass)}
+                            className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-blue-800 cursor-pointer"
+                          >
+                            <UserPlus className="h-3 w-3" aria-hidden="true" />
+                            Cấp TK học sinh
+                          </button>
+                        )}
+                        {isTeacher &&
+                          !teacherCanAutoApproveClasses &&
+                          selectedClass.status === 'pending_approval' &&
+                          onOpenMessaging && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenMessaging({
+                                  nonce: Date.now(),
+                                  kind: 'teacher_superadmin',
+                                  requestCategory: 'class_approval',
+                                  prefillText: `Em gửi đề xuất nhờ Superadmin duyệt mở lớp ${selectedClass.classCode} (${selectedClass.className} — ${SUBJECT_INFO[selectedClass.subject].label}).`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-md border border-purple-200 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-800 hover:bg-purple-100 cursor-pointer"
+                            >
+                              <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                              Nhắn xin Superadmin duyệt lớp
+                            </button>
+                          )}
                         {selectedClass.status === 'active' && (
                           <button
                             type="button"
@@ -1918,7 +2477,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </div>
 
                   {/* Assign Students to Selected Class (Only when active) */}
-                  {selectedClass.status === 'active' && (
+                  {selectedClass.status === 'active' && teacherCanManageStudents && (
                   <div className="space-y-3 pt-2 border-t border-slate-200">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Thêm học sinh vào lớp {selectedClass.classCode}
@@ -2050,21 +2609,61 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* STUDENTS TAB */}
       {activeSection === 'students' && (
       <div className="space-y-6">
+      {isTeacher && !teacherCanManageStudents ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-950">
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-amber-950">
+              Quyền Cấp tài khoản &amp; Quản lý học sinh đang tạm khóa
+            </p>
+            <p>
+              Superadmin hiện chưa bật quyền <strong>Tạo &amp; quản lý học sinh</strong> cho tài khoản Giáo viên của bạn. Bạn vẫn có thể xem danh sách và tiến độ học tập bên dưới.
+            </p>
+          </div>
+          {onOpenMessaging && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenMessaging({
+                  nonce: Date.now(),
+                  kind: 'teacher_superadmin',
+                  requestCategory: 'student_quota',
+                  prefillText: 'Em xin Superadmin bật quyền Cấp tài khoản và Quản lý học sinh cho tài khoản Giáo viên của em.',
+                })
+              }
+              className="rounded-xl bg-amber-700 px-4 py-2 text-xs font-bold text-white hover:bg-amber-800 cursor-pointer shrink-0"
+            >
+              Nhắn xin cấp quyền Superadmin
+            </button>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Single Account Provisioning Form */}
       <section
         aria-labelledby="provision-heading"
         className="rounded-xl border border-slate-200 bg-white p-6 space-y-5"
       >
-        <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
-          <UserPlus className="h-5 w-5 text-blue-700" aria-hidden="true" />
-          <div>
-            <h2 id="provision-heading" className="text-base font-bold text-slate-900">
-              Cấp tài khoản học sinh mới
-            </h2>
-            <p className="text-xs text-slate-500">
-              Hệ thống tự động sinh Mã học sinh & Mật khẩu, đồng thời xếp đúng vào Mã lớp đã chọn.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <UserPlus className="h-5 w-5 text-blue-700" aria-hidden="true" />
+            <div>
+              <h2 id="provision-heading" className="text-base font-bold text-slate-900">
+                Cấp tài khoản học sinh mới
+              </h2>
+              <p className="text-xs text-slate-500">
+                Hệ thống tự động sinh Mã học sinh &amp; Mật khẩu, đồng thời xếp đúng vào Mã lớp đã chọn.
+              </p>
+            </div>
           </div>
+          {singleClassCode && (
+            <button
+              type="button"
+              onClick={() => setActiveSection('classes')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+            >
+              Đang cấp cho lớp <span className="font-mono font-bold">{singleClassCode}</span> · Xem lớp →
+            </button>
+          )}
         </div>
 
         {formError && (
@@ -2642,6 +3241,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         )}
       </section>
+      </>
+      )}
 
       {/* Provisioned Student Accounts Table */}
       <section aria-labelledby="accounts-table-heading" className="space-y-4">
@@ -2827,15 +3428,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       </td>
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openPasswordModal(acc)}
-                            aria-label={`Đổi hoặc reset mật khẩu ${acc.fullName}`}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                          >
-                            <KeyRound className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                            Mật khẩu
-                          </button>
+                          {teacherCanManageStudents && (
+                            <button
+                              type="button"
+                              onClick={() => openPasswordModal(acc)}
+                              aria-label={`Đổi hoặc reset mật khẩu ${acc.fullName}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <KeyRound className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                              Mật khẩu
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -2847,44 +3450,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             Tiến độ
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(acc)}
-                            aria-label={`Chỉnh sửa ${acc.fullName}`}
-                            className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          {teacherCanManageStudents && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(acc)}
+                                aria-label={`Chỉnh sửa ${acc.fullName}`}
+                                className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-50 cursor-pointer"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleSuspend(acc)}
-                            aria-label={
-                              acc.status === 'active'
-                                ? `Khóa tài khoản ${acc.fullName}`
-                                : `Mở khóa tài khoản ${acc.fullName}`
-                            }
-                            className={`inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 cursor-pointer ${
-                              acc.status === 'active'
-                                ? 'text-amber-700 hover:bg-amber-50'
-                                : 'text-emerald-700 hover:bg-emerald-50'
-                            }`}
-                          >
-                            {acc.status === 'active' ? (
-                              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                            ) : (
-                              <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
-                            )}
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleSuspend(acc)}
+                                aria-label={
+                                  acc.status === 'active'
+                                    ? `Khóa tài khoản ${acc.fullName}`
+                                    : `Mở khóa tài khoản ${acc.fullName}`
+                                }
+                                className={`inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 cursor-pointer ${
+                                  acc.status === 'active'
+                                    ? 'text-amber-700 hover:bg-amber-50'
+                                    : 'text-emerald-700 hover:bg-emerald-50'
+                                }`}
+                              >
+                                {acc.status === 'active' ? (
+                                  <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                                ) : (
+                                  <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
+                                )}
+                              </button>
 
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteAccount(acc)}
-                            aria-label={`Xóa tài khoản ${acc.fullName}`}
-                            className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteAccount(acc)}
+                                aria-label={`Xóa tài khoản ${acc.fullName}`}
+                                className="inline-flex items-center justify-center rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-red-700 hover:border-red-200 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -2896,6 +3503,434 @@ export const AdminView: React.FC<AdminViewProps> = ({
         )}
       </section>
       </div>
+      )}
+
+      {/* PAYMENTS & AUTO-UNLOCK TAB (Superadmin only) */}
+      {activeSection === 'payments' && isSuperadmin && (
+        <div className="space-y-6">
+          {/* Summary metrics */}
+          <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Doanh thu đã xác nhận</span>
+                <Wallet className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                {formatVnd(totalPaidVnd)}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {paymentOrders.filter((o) => o.status === 'paid').length} đơn đã đối soát về tài khoản
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Đơn đang chờ thanh toán</span>
+                <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+                {pendingPaymentOrders.length}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {reportedPaymentOrders.length} đơn học sinh đã bấm báo chuyển khoản
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Trạng thái VietQR nhận tiền</span>
+                <Building2 className="h-4 w-4 text-blue-600" aria-hidden="true" />
+              </div>
+              <p className="mt-2 text-sm font-bold text-slate-900">
+                {isPaymentConfigReady(paymentConfig)
+                  ? `${paymentConfig.bankCode} · ${paymentConfig.accountNumber}`
+                  : 'Chưa cấu hình tài khoản ngân hàng'}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {paymentConfig.autoUnlockEnabled
+                  ? 'Tự động mở gói khóa học cho HS sau khi thanh toán: BẬT'
+                  : 'Tự động mở gói khóa học: TẮT'}
+              </p>
+            </div>
+          </section>
+
+          {/* Superadmin Bank Account Config Form + Live VietQR Preview */}
+          <section
+            aria-labelledby="payment-bank-config-heading"
+            className="rounded-xl border border-slate-200 bg-white p-6 space-y-5"
+          >
+            <div className="flex items-start gap-2.5 border-b border-slate-100 pb-4">
+              <CreditCard className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <div>
+                <h2 id="payment-bank-config-heading" className="text-base font-bold text-slate-900">
+                  Tài khoản ngân hàng nhận tiền của Superadmin (VietQR &amp; Webhook tự động)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Tiền học sinh chuyển khoản nạp Xu sẽ đi trực tiếp vào số tài khoản bạn thiết lập bên dưới. Khi webhook ngân hàng báo có (hoặc bạn bấm xác nhận), hệ thống tự động cộng Xu và mở gói khóa học tương ứng cho học sinh.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <form onSubmit={handleSavePaymentConfig} className="lg:col-span-8 space-y-4">
+                {payConfigError && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800"
+                  >
+                    {payConfigError}
+                  </p>
+                )}
+                {payConfigNotice && (
+                  <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
+                    {payConfigNotice}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pay-bank-code"
+                      className="text-xs font-semibold text-slate-700 block"
+                    >
+                      Ngân hàng thụ hưởng *
+                    </label>
+                    <select
+                      id="pay-bank-code"
+                      value={payBankCode}
+                      onChange={(e) => setPayBankCode(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    >
+                      {VIETQR_BANKS.map((bank) => (
+                        <option key={bank.code} value={bank.code}>
+                          {bank.code} — {bank.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pay-account-number"
+                      className="text-xs font-semibold text-slate-700 block"
+                    >
+                      Số tài khoản nhận tiền *
+                    </label>
+                    <input
+                      id="pay-account-number"
+                      type="text"
+                      required
+                      value={payAccountNumber}
+                      onChange={(e) => setPayAccountNumber(e.target.value)}
+                      placeholder="Ví dụ: 0123456789"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pay-account-name"
+                      className="text-xs font-semibold text-slate-700 block"
+                    >
+                      Tên chủ tài khoản (không dấu) *
+                    </label>
+                    <input
+                      id="pay-account-name"
+                      type="text"
+                      required
+                      value={payAccountName}
+                      onChange={(e) => setPayAccountName(e.target.value)}
+                      placeholder="NGUYEN THANH LUAN"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="pay-prefix"
+                      className="text-xs font-semibold text-slate-700 block"
+                    >
+                      Tiền tố nội dung chuyển khoản *
+                    </label>
+                    <input
+                      id="pay-prefix"
+                      type="text"
+                      required
+                      value={payTransferPrefix}
+                      onChange={(e) => setPayTransferPrefix(e.target.value)}
+                      placeholder="HKICO"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={payAutoUnlock}
+                    onChange={(e) => setPayAutoUnlock(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700"
+                  />
+                  <span className="text-xs text-slate-700">
+                    <strong className="text-slate-900 block">
+                      Cho phép học sinh chọn tự động mở gói khóa học khi nạp Xu
+                    </strong>
+                    Khi thanh toán thành công, hệ thống tự động trừ Xu tương ứng để kích hoạt Gói 7 ngày / 30 ngày cho 1 môn hoặc tất cả 3 môn và cộng phần Xu dư vào ví học sinh.
+                  </span>
+                </label>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="pay-note"
+                    className="text-xs font-semibold text-slate-700 block"
+                  >
+                    Ghi chú hướng dẫn hiển thị cho học sinh (tuỳ chọn)
+                  </label>
+                  <input
+                    id="pay-note"
+                    type="text"
+                    value={payWebhookNote}
+                    onChange={(e) => setPayWebhookNote(e.target.value)}
+                    placeholder="Ví dụ: Vui lòng giữ nguyên nội dung chuyển khoản để hệ thống tự động mở gói trong vài giây."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={paySavingConfig}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    {paySavingConfig ? 'Đang lưu...' : 'Lưu tài khoản ngân hàng nhận tiền'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Live VietQR preview + Webhook setup card */}
+              <div className="lg:col-span-4 space-y-4">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center space-y-2.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                    <QrCode className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                    Xem trước mã VietQR nhận tiền
+                  </div>
+                  {previewVietQrUrl ? (
+                    <img
+                      src={previewVietQrUrl}
+                      alt="Xem trước mã VietQR tài khoản Superadmin"
+                      className="mx-auto h-44 w-44 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                    />
+                  ) : (
+                    <div className="mx-auto flex h-44 w-44 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500">
+                      Nhập Số tài khoản để xem trước mã VietQR
+                    </div>
+                  )}
+                  <p className="text-[11px] text-slate-600">
+                    Mẫu minh họa: {formatVnd(99000)} · Nội dung{' '}
+                    <span className="font-mono font-bold text-slate-900">
+                      {(payTransferPrefix || 'HKICO').toUpperCase()}DEMO
+                    </span>
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-1.5 text-[11px] text-blue-950">
+                  <div className="font-bold text-xs">Kết nối Webhook tự động (SePay / Casso)</div>
+                  <p className="text-blue-900">
+                    Trỏ webhook biến động số dư ngân hàng về Endpoint POST:
+                  </p>
+                  <div className="rounded-md border border-blue-200 bg-white px-2.5 py-1.5 font-mono text-[11px] break-all text-slate-900">
+                    {typeof window !== 'undefined'
+                      ? `${window.location.origin}/api/payments/webhook`
+                      : '/api/payments/webhook'}
+                  </div>
+                  <p className="text-blue-900">
+                    Header xác thực: <code className="font-mono font-semibold">Authorization: Apikey &lt;PAYMENT_WEBHOOK_SECRET&gt;</code> hoặc <code className="font-mono font-semibold">x-webhook-secret</code>.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Payment Orders List */}
+          <section
+            aria-labelledby="payment-orders-heading"
+            className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div className="flex items-start gap-2.5">
+                <Coins className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <div>
+                  <h2 id="payment-orders-heading" className="text-base font-bold text-slate-900">
+                    Đơn nạp Xu &amp; Tự động mở gói học sinh ({paymentOrders.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Các đơn có tiền vào từ Webhook sẽ tự động hoàn tất; bạn cũng có thể đối soát và bấm 1 chạm để cộng Xu + mở khóa học cho học sinh ngay lập tức.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all' as const, label: `Tất cả (${paymentOrders.length})` },
+                    { id: 'pending' as const, label: `Chờ duyệt (${pendingPaymentOrders.length})` },
+                    {
+                      id: 'paid' as const,
+                      label: `Đã nhận (${paymentOrders.filter((o) => o.status === 'paid').length})`,
+                    },
+                    {
+                      id: 'cancelled' as const,
+                      label: `Đã hủy (${paymentOrders.filter((o) => o.status === 'cancelled').length})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setOrderFilter(f.id)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                      orderFilter === f.id
+                        ? 'bg-blue-700 text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {orderActionNotice && (
+              <div
+                role="status"
+                className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-900"
+              >
+                {orderActionNotice}
+              </div>
+            )}
+
+            {filteredPaymentOrders.length === 0 ? (
+              <p className="text-sm text-slate-500 py-3">
+                Chưa có đơn nạp Xu nào trong mục này.
+              </p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                    <tr>
+                      <th className="px-3.5 py-2.5">Mã CK</th>
+                      <th className="px-3.5 py-2.5">Học sinh</th>
+                      <th className="px-3.5 py-2.5">Gói nạp &amp; Tự mở khóa</th>
+                      <th className="px-3.5 py-2.5 text-right">Số tiền</th>
+                      <th className="px-3.5 py-2.5">Trạng thái</th>
+                      <th className="px-3.5 py-2.5 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {filteredPaymentOrders.map((order) => {
+                      const breakdown = calculateOrderBundleBreakdown({
+                        packageId: order.packageId,
+                        autoUnlockMode: order.autoUnlockMode,
+                        targetSubject: order.targetSubject,
+                        targetPassPlan: order.targetPassPlan,
+                      });
+                      const isBusy = orderBusyId === order.id;
+                      return (
+                        <tr key={order.id} className="hover:bg-slate-50/70">
+                          <td className="px-3.5 py-3 align-top">
+                            <div className="font-mono font-bold text-blue-700">
+                              {order.transferCode}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {order.createdAt
+                                ? new Date(order.createdAt).toLocaleString('vi-VN')
+                                : ''}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-3 align-top">
+                            <div className="font-semibold text-slate-900">
+                              {order.userName}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500">
+                              {order.studentCode || order.userId.slice(0, 8)}
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-3 align-top space-y-1">
+                            <div className="font-semibold text-slate-900">
+                              {order.packageTitle} (+{(order.coins + order.bonusCoins).toLocaleString('vi-VN')} Xu)
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              {breakdown.valid ? breakdown.summaryVi : order.note}
+                            </div>
+                            {order.webhookTxRef && (
+                              <div className="font-mono text-[11px] text-emerald-700">
+                                Webhook Ref: {order.webhookTxRef}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-3 align-top text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                            {formatVnd(order.amountVnd)}
+                          </td>
+                          <td className="px-3.5 py-3 align-top">
+                            {order.status === 'paid' ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                Đã nhận &amp; Mở gói
+                              </span>
+                            ) : order.status === 'cancelled' ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                                <XCircle className="h-3 w-3" aria-hidden="true" />
+                                Đã hủy
+                              </span>
+                            ) : (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                                  <Clock className="h-3 w-3" aria-hidden="true" />
+                                  Chờ thanh toán
+                                </span>
+                                {order.studentReportedPaidAt && (
+                                  <div className="text-[10px] font-semibold text-blue-700">
+                                    HS đã bấm báo đã chuyển khoản
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-3 align-top text-right">
+                            {order.status === 'pending' ? (
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleConfirmOrderPaid(order)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                  {isBusy ? 'Đang xử lý...' : 'Xác nhận đã nhận tiền & Mở gói'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleCancelOrder(order)}
+                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-red-700 hover:border-red-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                >
+                                  Hủy đơn
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* SUPPORT INBOX TAB (Superadmin only) */}
@@ -3462,11 +4497,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
                 >
                   <option value="">Chưa xếp lớp</option>
-                  {classes.map((cls) => (
-                    <option key={cls.id} value={cls.classCode}>
-                      {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label} · GV {cls.teacherName})
-                    </option>
-                  ))}
+                  {classes.map((cls) => {
+                    const disabledForTeacher = isTeacher && cls.status !== 'active';
+                    const statusHint =
+                      cls.status === 'pending_approval'
+                        ? ' [Chờ duyệt]'
+                        : cls.status === 'rejected'
+                        ? ' [Từ chối]'
+                        : cls.status === 'archived'
+                        ? ' [Lưu trữ]'
+                        : '';
+                    return (
+                      <option
+                        key={cls.id}
+                        value={cls.classCode}
+                        disabled={disabledForTeacher}
+                      >
+                        {cls.classCode} — {cls.className} ({SUBJECT_INFO[cls.subject].label} · GV {cls.teacherName}){statusHint}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <div className="space-y-1">

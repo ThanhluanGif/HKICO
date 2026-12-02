@@ -27,6 +27,16 @@ import {
 import {
   DEFAULT_WELCOME_AI_CREDITS,
   DEFAULT_WELCOME_COINS,
+  generatePaymentTransferCode,
+  getGmt7DateKey,
+  getGmt7WeekKey,
+  normalizeBankAccountName,
+  normalizeBankAccountNumber,
+  normalizeTransferPrefix,
+  sanitizeSubjectPasses,
+  settlePaidOrderWallet,
+  VIETQR_BANKS,
+  COIN_TOPUP_PACKAGES,
 } from '../utils/monetization';
 import {
   AccountStatus,
@@ -38,8 +48,14 @@ import {
   CourseSubject,
   ExamAttempt,
   LeaderboardEntry,
+  PaymentAutoUnlockMode,
+  PaymentConfig,
+  PaymentOrder,
+  PaymentOrderStatus,
+  PaymentPassPlanChoice,
   ProvisionedStudentAccount,
   ReminderSettings,
+  SubjectPassMap,
   SupportChatTurn,
   SupportMessage,
   TeacherAccount,
@@ -56,9 +72,11 @@ import {
   computeStudentProofKey,
   computeVerifierHashBase64,
   DEFAULT_STUDENT_PASSWORD,
+  getAllowedSubjectsForAccount,
   getSchoolYearStartYear,
   getSubjectByGrade,
   isBootstrappedAdminEmail,
+  matchTeacherByEmail,
   normalizeAvatarId,
   normalizeClassCode,
   normalizeEmail,
@@ -120,7 +138,9 @@ function mapTeacherAccount(
     school: String(data.school ?? 'Trung tâm HKICO Arena'),
     allowedSubjects:
       allowedSubjects.length > 0 ? allowedSubjects : ['scratch', 'blockly', 'python'],
-    canCreateClasses: data.canCreateClasses !== false,
+    canCreateClasses:
+      data.canAutoApproveClasses === true || data.canCreateClasses !== false,
+    canAutoApproveClasses: data.canAutoApproveClasses === true,
     canManageStudents: data.canManageStudents !== false,
     status: data.status === 'suspended' ? 'suspended' : 'active',
     notes: String(data.notes ?? ''),
@@ -260,6 +280,15 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
     typeof data.aiProCredits === 'number' && Number.isFinite(data.aiProCredits)
       ? Math.max(0, Math.min(10_000, Math.round(data.aiProCredits)))
       : DEFAULT_WELCOME_AI_CREDITS;
+  const subjectPasses = sanitizeSubjectPasses(data.subjectPasses);
+  const lastDailyCoinResetKey =
+    typeof data.lastDailyCoinResetKey === 'string'
+      ? data.lastDailyCoinResetKey.trim().slice(0, 16)
+      : undefined;
+  const lastWeeklyCoinResetKey =
+    typeof data.lastWeeklyCoinResetKey === 'string'
+      ? data.lastWeeklyCoinResetKey.trim().slice(0, 16)
+      : undefined;
 
   return {
     uid: profileId,
@@ -282,6 +311,9 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
       : getSubjectByGrade(grade),
     ...(rawAllowedSubjects ? { allowedSubjects: rawAllowedSubjects } : {}),
     unlockedSubjects: rawUnlockedSubjects,
+    subjectPasses,
+    ...(lastDailyCoinResetKey ? { lastDailyCoinResetKey } : {}),
+    ...(lastWeeklyCoinResetKey ? { lastWeeklyCoinResetKey } : {}),
     unlockedAvatars: rawUnlockedAvatars,
     coinBalance,
     aiProCredits,
@@ -368,6 +400,9 @@ async function ensureStudentUserProfile(
     classCode: acc.classCode ?? '',
     preferredSubject: acc.preferredSubject ?? getSubjectByGrade(acc.grade),
     unlockedSubjects: [],
+    subjectPasses: {},
+    lastDailyCoinResetKey: getGmt7DateKey(),
+    lastWeeklyCoinResetKey: getGmt7WeekKey(),
     unlockedAvatars: [],
     coinBalance: DEFAULT_WELCOME_COINS,
     aiProCredits: DEFAULT_WELCOME_AI_CREDITS,
@@ -488,6 +523,7 @@ export async function resolveAuthenticatedAccount(
           status: 'active',
           allowedSubjects: ['scratch', 'blockly', 'python'],
           canCreateClasses: true,
+          canAutoApproveClasses: true,
           canManageStudents: true,
         },
       };
@@ -510,6 +546,9 @@ export async function resolveAuthenticatedAccount(
       preferredSubject: 'blockly',
       allowedSubjects: ['scratch', 'blockly', 'python'],
       unlockedSubjects: ['scratch', 'blockly', 'python'],
+      subjectPasses: {},
+      lastDailyCoinResetKey: getGmt7DateKey(),
+      lastWeeklyCoinResetKey: getGmt7WeekKey(),
       unlockedAvatars: [
         'mecha_fox_3d',
         'cyber_owl_3d',
@@ -521,6 +560,7 @@ export async function resolveAuthenticatedAccount(
       coinBalance: 999999,
       aiProCredits: 9999,
       canCreateClasses: true,
+      canAutoApproveClasses: true,
       canManageStudents: true,
       avatarId: 'admin_crown_3d',
       role: 'superadmin',
@@ -528,8 +568,12 @@ export async function resolveAuthenticatedAccount(
       reminderSettings: DEFAULT_REMINDER_SETTINGS,
     };
     try {
-      const { canCreateClasses: _cc, canManageStudents: _cm, ...persistableProfile } =
-        superadminProfile;
+      const {
+        canCreateClasses: _cc,
+        canAutoApproveClasses: _ca,
+        canManageStudents: _cm,
+        ...persistableProfile
+      } = superadminProfile;
       await setDoc(doc(db, 'users', uid), {
         ...persistableProfile,
         createdAt: serverTimestamp(),
@@ -643,24 +687,50 @@ export async function resolveAuthenticatedAccount(
     if (mapped.status === 'suspended') {
       return { state: 'suspended' };
     }
+    const resolvedDisplayName = teacher.fullName || mapped.displayName;
+    const resolvedSchool = teacher.school || mapped.school;
+    const resolvedPhone = teacher.phone || mapped.phone || '';
+    const resolvedPreferredSubject =
+      mapped.preferredSubject &&
+      teacher.allowedSubjects.includes(mapped.preferredSubject)
+        ? mapped.preferredSubject
+        : teacher.allowedSubjects[0] ?? 'blockly';
+
+    // Sync teacher-editable profile fields back to users/{uid} if Superadmin edited teacher_accounts
+    if (
+      resolvedDisplayName !== mapped.displayName ||
+      resolvedSchool !== mapped.school ||
+      resolvedPhone !== (mapped.phone ?? '') ||
+      resolvedPreferredSubject !== mapped.preferredSubject
+    ) {
+      try {
+        await updateDoc(doc(db, 'users', uid), {
+          displayName: resolvedDisplayName,
+          school: resolvedSchool,
+          phone: resolvedPhone,
+          preferredSubject: resolvedPreferredSubject,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal; resolved values are returned immediately below
+      }
+    }
+
     return {
       state: 'ready',
       userDoc: {
         ...mapped,
-        displayName: teacher.fullName || mapped.displayName,
-        school: teacher.school || mapped.school,
-        phone: teacher.phone || mapped.phone || '',
+        displayName: resolvedDisplayName,
+        school: resolvedSchool,
+        phone: resolvedPhone,
         studentCode: teacher.teacherCode,
         accountId: teacher.id,
         teacherId: teacher.id,
         allowedSubjects: teacher.allowedSubjects,
         canCreateClasses: teacher.canCreateClasses,
+        canAutoApproveClasses: teacher.canAutoApproveClasses === true,
         canManageStudents: teacher.canManageStudents,
-        preferredSubject:
-          mapped.preferredSubject &&
-          teacher.allowedSubjects.includes(mapped.preferredSubject)
-            ? mapped.preferredSubject
-            : teacher.allowedSubjects[0] ?? 'blockly',
+        preferredSubject: resolvedPreferredSubject,
         role: 'teacher',
         status: teacher.status,
       },
@@ -687,10 +757,14 @@ export async function resolveAuthenticatedAccount(
     preferredSubject: teacher.allowedSubjects[0] ?? 'blockly',
     allowedSubjects: teacher.allowedSubjects,
     unlockedSubjects: teacher.allowedSubjects,
+    subjectPasses: {},
+    lastDailyCoinResetKey: getGmt7DateKey(),
+    lastWeeklyCoinResetKey: getGmt7WeekKey(),
     unlockedAvatars: [],
     coinBalance: 500,
     aiProCredits: 50,
     canCreateClasses: teacher.canCreateClasses,
+    canAutoApproveClasses: teacher.canAutoApproveClasses === true,
     canManageStudents: teacher.canManageStudents,
     avatarId: 'teacher_mentor_3d',
     role: 'teacher',
@@ -699,8 +773,12 @@ export async function resolveAuthenticatedAccount(
   };
 
   try {
-    const { canCreateClasses: _cc, canManageStudents: _cm, ...persistableProfile } =
-      teacherProfile;
+    const {
+      canCreateClasses: _cc,
+      canAutoApproveClasses: _ca,
+      canManageStudents: _cm,
+      ...persistableProfile
+    } = teacherProfile;
     await setDoc(doc(db, 'users', uid), {
       ...persistableProfile,
       createdAt: serverTimestamp(),
@@ -1071,6 +1149,9 @@ export async function updateUserWalletInCloud(
   patch: {
     coinBalance?: number;
     unlockedSubjects?: CourseSubject[];
+    subjectPasses?: SubjectPassMap;
+    lastDailyCoinResetKey?: string;
+    lastWeeklyCoinResetKey?: string;
     unlockedAvatars?: AvatarId[];
     aiProCredits?: number;
     avatarId?: AvatarId;
@@ -1092,6 +1173,19 @@ export async function updateUserWalletInCloud(
             unlockedSubjects: Array.from(
               new Set(patch.unlockedSubjects.map((s) => normalizeSubject(s)))
             ).slice(0, 3),
+          }
+        : {}),
+      ...(patch.subjectPasses !== undefined
+        ? { subjectPasses: sanitizeSubjectPasses(patch.subjectPasses) }
+        : {}),
+      ...(patch.lastDailyCoinResetKey !== undefined
+        ? {
+            lastDailyCoinResetKey: patch.lastDailyCoinResetKey.trim().slice(0, 16),
+          }
+        : {}),
+      ...(patch.lastWeeklyCoinResetKey !== undefined
+        ? {
+            lastWeeklyCoinResetKey: patch.lastWeeklyCoinResetKey.trim().slice(0, 16),
           }
         : {}),
       ...(patch.unlockedAvatars !== undefined
@@ -1227,6 +1321,19 @@ export async function superadminProvisionTeacherAccount(
         errorVi: `Email Google "${clean.email}" đã được cấp tài khoản giáo viên trước đó.`,
       };
     }
+    const dupCodeSnap = await getDocs(
+      query(
+        collection(db, 'teacher_accounts'),
+        where('teacherCode', '==', clean.teacherCode),
+        limit(1)
+      )
+    );
+    if (!dupCodeSnap.empty) {
+      return {
+        ok: false,
+        errorVi: `Mã giáo viên "${clean.teacherCode}" đã được sử dụng. Vui lòng chọn mã khác.`,
+      };
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `teacher_invites/${emailHash}`);
   }
@@ -1245,6 +1352,7 @@ export async function superadminProvisionTeacherAccount(
       school: clean.school,
       allowedSubjects: clean.allowedSubjects,
       canCreateClasses: clean.canCreateClasses,
+      canAutoApproveClasses: clean.canAutoApproveClasses,
       canManageStudents: clean.canManageStudents,
       status: 'active',
       notes: clean.notes,
@@ -1284,6 +1392,7 @@ export async function superadminUpdateTeacherAccount(
     school: string;
     allowedSubjects: CourseSubject[];
     canCreateClasses: boolean;
+    canAutoApproveClasses?: boolean;
     canManageStudents: boolean;
     status: AccountStatus;
     notes: string;
@@ -1297,6 +1406,8 @@ export async function superadminUpdateTeacherAccount(
     school: updates.school,
     allowedSubjects: updates.allowedSubjects,
     canCreateClasses: updates.canCreateClasses,
+    canAutoApproveClasses:
+      updates.canAutoApproveClasses ?? Boolean(teacher.canAutoApproveClasses),
     canManageStudents: updates.canManageStudents,
     notes: updates.notes,
   });
@@ -1308,6 +1419,25 @@ export async function superadminUpdateTeacherAccount(
 
   const path = `teacher_accounts/${teacher.id}`;
   try {
+    // Resolve linked users/{uid} doc even if claimedUid was previously null
+    const linkedUserUids = new Set<string>();
+    if (teacher.claimedUid) {
+      const userSnap = await getDoc(doc(db, 'users', teacher.claimedUid));
+      if (userSnap.exists()) {
+        linkedUserUids.add(teacher.claimedUid);
+      }
+    }
+    if (linkedUserUids.size === 0) {
+      const byTeacherSnap = await getDocs(
+        query(collection(db, 'users'), where('teacherId', '==', teacher.id), limit(3))
+      );
+      for (const uDoc of byTeacherSnap.docs) {
+        linkedUserUids.add(uDoc.id);
+      }
+    }
+    const repairedClaimedUid =
+      teacher.claimedUid || Array.from(linkedUserUids)[0] || null;
+
     const batch = writeBatch(db);
     batch.update(doc(db, 'teacher_accounts', teacher.id), {
       fullName: clean.fullName,
@@ -1315,34 +1445,119 @@ export async function superadminUpdateTeacherAccount(
       school: clean.school,
       allowedSubjects: clean.allowedSubjects,
       canCreateClasses: clean.canCreateClasses,
+      canAutoApproveClasses: clean.canAutoApproveClasses,
       canManageStudents: clean.canManageStudents,
       status: updates.status,
       notes: clean.notes,
+      ...(repairedClaimedUid && repairedClaimedUid !== teacher.claimedUid
+        ? { claimedUid: repairedClaimedUid }
+        : {}),
       updatedAt: serverTimestamp(),
     });
     batch.update(doc(db, 'teacher_invites', emailHash), {
       status: updates.status,
       allowedSubjects: clean.allowedSubjects,
+      ...(repairedClaimedUid && repairedClaimedUid !== teacher.claimedUid
+        ? { claimedUid: repairedClaimedUid }
+        : {}),
       updatedAt: serverTimestamp(),
     });
-    if (teacher.claimedUid) {
-      const userSnap = await getDoc(doc(db, 'users', teacher.claimedUid));
-      if (userSnap.exists()) {
-        batch.update(doc(db, 'users', teacher.claimedUid), {
-          displayName: clean.fullName,
-          phone: clean.phone,
-          school: clean.school,
-          allowedSubjects: clean.allowedSubjects,
-          status: updates.status,
-          updatedAt: serverTimestamp(),
-        });
+    for (const linkedUid of linkedUserUids) {
+      batch.update(doc(db, 'users', linkedUid), {
+        displayName: clean.fullName,
+        phone: clean.phone,
+        school: clean.school,
+        studentCode: teacher.teacherCode,
+        accountId: teacher.id,
+        teacherId: teacher.id,
+        allowedSubjects: clean.allowedSubjects,
+        status: updates.status,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Keep teacherName & teacherUid synced on existing classes owned by this teacher
+    if (clean.fullName !== teacher.fullName || repairedClaimedUid) {
+      const teacherClassesSnap = await getDocs(
+        query(collection(db, 'classes'), where('teacherId', '==', teacher.id), limit(100))
+      );
+      for (const clsDoc of teacherClassesSnap.docs) {
+        const clsData = clsDoc.data() as Record<string, unknown>;
+        const needsName = String(clsData.teacherName ?? '') !== clean.fullName;
+        const needsUid =
+          Boolean(repairedClaimedUid) &&
+          String(clsData.teacherUid ?? '') !== repairedClaimedUid;
+        if (needsName || needsUid) {
+          batch.update(clsDoc.ref, {
+            ...(needsName ? { teacherName: clean.fullName } : {}),
+            ...(needsUid && repairedClaimedUid ? { teacherUid: repairedClaimedUid } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
     }
+
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
   return { ok: true };
+}
+
+export function subscribeMyTeacherAccount(
+  teacherId: string,
+  onData: (teacher: TeacherAccount | null) => void
+): () => void {
+  const safeId = sanitizeId(teacherId);
+  if (!safeId) {
+    onData(null);
+    return () => {};
+  }
+  const path = `teacher_accounts/${safeId}`;
+  return onSnapshot(
+    doc(db, 'teacher_accounts', safeId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData(mapTeacherAccount(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      reportFirestoreListenerError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function superadminGrantTeacherClassCapability(
+  teacherId: string,
+  updates: {
+    canCreateClasses?: boolean;
+    canAutoApproveClasses?: boolean;
+    canManageStudents?: boolean;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(teacherId);
+  if (!safeId) return;
+  const path = `teacher_accounts/${safeId}`;
+  const effectiveCanCreateClasses =
+    updates.canAutoApproveClasses === true ? true : updates.canCreateClasses;
+  try {
+    await updateDoc(doc(db, 'teacher_accounts', safeId), {
+      ...(typeof effectiveCanCreateClasses === 'boolean'
+        ? { canCreateClasses: effectiveCanCreateClasses }
+        : {}),
+      ...(typeof updates.canAutoApproveClasses === 'boolean'
+        ? { canAutoApproveClasses: updates.canAutoApproveClasses }
+        : {}),
+      ...(typeof updates.canManageStudents === 'boolean'
+        ? { canManageStudents: updates.canManageStudents }
+        : {}),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 export async function superadminDeleteTeacherAccount(
@@ -1565,7 +1780,9 @@ export async function adminSaveClassGroup(
     isEdit?: boolean;
     status?: ClassApprovalStatus;
     isTeacherActor?: boolean;
+    teacherAutoApprove?: boolean;
     resubmitIfRejected?: boolean;
+    knownTeachers?: TeacherAccount[];
   }
 ): Promise<{ ok: true; classId: string; classCode: string; status: ClassApprovalStatus } | { ok: false; errorVi: string }> {
   const validation = validateClassGroupInput(draft);
@@ -1574,6 +1791,39 @@ export async function adminSaveClassGroup(
   }
 
   const clean = validation.sanitized;
+
+  // Auto-resolve teacherId & teacherUid for Superadmin when teacherEmail matches a provisioned teacher
+  let resolvedTeacherId = clean.teacherId;
+  let resolvedTeacherUid = clean.teacherUid;
+  let resolvedTeacherName = clean.teacherName;
+  if (!options?.isTeacherActor && !resolvedTeacherId && clean.teacherEmail) {
+    const localMatch = options?.knownTeachers
+      ? matchTeacherByEmail(options.knownTeachers, clean.teacherEmail)
+      : null;
+    if (localMatch) {
+      resolvedTeacherId = localMatch.id;
+      resolvedTeacherUid = resolvedTeacherUid || localMatch.claimedUid || '';
+      resolvedTeacherName = resolvedTeacherName || localMatch.fullName;
+    } else {
+      try {
+        const invHash = await computeEmailSha256Hex(clean.teacherEmail);
+        const invSnap = await getDoc(doc(db, 'teacher_invites', invHash));
+        if (invSnap.exists()) {
+          const invData = invSnap.data() as Record<string, unknown>;
+          const tid = String(invData.teacherId ?? '');
+          if (tid) {
+            resolvedTeacherId = tid;
+            resolvedTeacherUid =
+              resolvedTeacherUid ||
+              (typeof invData.claimedUid === 'string' ? invData.claimedUid : '');
+          }
+        }
+      } catch {
+        // Non-fatal fallback
+      }
+    }
+  }
+
   const classRef = doc(db, 'classes', clean.classId);
   const path = `classes/${clean.classId}`;
 
@@ -1605,22 +1855,48 @@ export async function adminSaveClassGroup(
     );
 
     if (options.isTeacherActor) {
-      const nextStatus: ClassApprovalStatus =
-        options.resubmitIfRejected && existingClass.status === 'rejected'
-          ? 'pending_approval'
-          : existingClass.status;
+      const canAutoOpen = Boolean(options.teacherAutoApprove);
+      let nextStatus: ClassApprovalStatus = existingClass.status;
+      if (canAutoOpen && options.status === 'active') {
+        nextStatus = 'active';
+      } else if (canAutoOpen && options.status === 'archived' && existingClass.status === 'active') {
+        nextStatus = 'archived';
+      } else if (options.resubmitIfRejected && existingClass.status === 'rejected') {
+        nextStatus = canAutoOpen ? 'active' : 'pending_approval';
+      }
+
       try {
-        await updateDoc(classRef, {
-          className: clean.className,
-          schedule: clean.schedule,
-          description: clean.description,
-          chatEnabled: clean.chatEnabled,
-          ...(clean.teacherUid ? { teacherUid: clean.teacherUid } : {}),
-          ...(nextStatus !== existingClass.status
-            ? { status: nextStatus, rejectionReason: '' }
-            : {}),
-          updatedAt: serverTimestamp(),
-        });
+        if (nextStatus === 'archived' && existingClass.status === 'active') {
+          await updateDoc(classRef, {
+            status: 'archived',
+            updatedAt: serverTimestamp(),
+          });
+        } else if (nextStatus === 'active' && nextStatus !== existingClass.status) {
+          await updateDoc(classRef, {
+            className: clean.className,
+            schedule: clean.schedule,
+            description: clean.description,
+            chatEnabled: clean.chatEnabled,
+            ...(clean.teacherUid ? { teacherUid: clean.teacherUid } : {}),
+            status: 'active',
+            approvedByUid: actorUid,
+            approvedAt: serverTimestamp(),
+            rejectionReason: '',
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(classRef, {
+            className: clean.className,
+            schedule: clean.schedule,
+            description: clean.description,
+            chatEnabled: clean.chatEnabled,
+            ...(clean.teacherUid ? { teacherUid: clean.teacherUid } : {}),
+            ...(nextStatus !== existingClass.status
+              ? { status: nextStatus, rejectionReason: '' }
+              : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
         return {
           ok: true,
           classId: clean.classId,
@@ -1635,12 +1911,13 @@ export async function adminSaveClassGroup(
     const targetStatus: ClassApprovalStatus =
       options.status ?? existingClass.status ?? 'active';
     try {
-      await updateDoc(classRef, {
+      const batch = writeBatch(db);
+      batch.update(classRef, {
         className: clean.className,
         subject: clean.subject,
-        teacherId: clean.teacherId,
-        teacherUid: clean.teacherUid,
-        teacherName: clean.teacherName,
+        teacherId: resolvedTeacherId,
+        teacherUid: resolvedTeacherUid,
+        teacherName: resolvedTeacherName,
         teacherEmail: clean.teacherEmail,
         schedule: clean.schedule,
         description: clean.description,
@@ -1655,6 +1932,42 @@ export async function adminSaveClassGroup(
           : {}),
         updatedAt: serverTimestamp(),
       });
+
+      // Keep student_accounts & users synced if class teacherId or subject changed
+      if (
+        (existingClass.teacherId ?? '') !== resolvedTeacherId ||
+        existingClass.subject !== clean.subject
+      ) {
+        const accSnap = await getDocs(
+          query(collection(db, 'student_accounts'), where('classId', '==', clean.classId), limit(150))
+        );
+        for (const accDoc of accSnap.docs) {
+          const acc = mapStudentAccount(
+            accDoc.id,
+            accDoc.data() as Record<string, unknown>
+          );
+          batch.update(accDoc.ref, {
+            teacherId: resolvedTeacherId,
+            preferredSubject: clean.subject,
+            updatedAt: serverTimestamp(),
+          });
+          const pids = Array.from(
+            new Set([acc.id, acc.claimedUid].filter((v): v is string => Boolean(v)))
+          );
+          for (const pid of pids) {
+            const uSnap = await getDoc(doc(db, 'users', pid));
+            if (uSnap.exists()) {
+              batch.update(doc(db, 'users', pid), {
+                teacherId: resolvedTeacherId,
+                preferredSubject: clean.subject,
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+        }
+      }
+
+      await batch.commit();
       return {
         ok: true,
         classId: clean.classId,
@@ -1667,7 +1980,9 @@ export async function adminSaveClassGroup(
   }
 
   const createStatus: ClassApprovalStatus = options?.isTeacherActor
-    ? 'pending_approval'
+    ? options.teacherAutoApprove
+      ? 'active'
+      : 'pending_approval'
     : options?.status ?? 'active';
 
   try {
@@ -1676,9 +1991,9 @@ export async function adminSaveClassGroup(
       classCode: clean.classCode,
       className: clean.className,
       subject: clean.subject,
-      teacherId: clean.teacherId,
-      teacherUid: clean.teacherUid,
-      teacherName: clean.teacherName,
+      teacherId: resolvedTeacherId,
+      teacherUid: resolvedTeacherUid,
+      teacherName: resolvedTeacherName,
       teacherEmail: clean.teacherEmail,
       schedule: clean.schedule,
       description: clean.description,
@@ -1738,6 +2053,40 @@ export async function superadminRejectClassGroup(
       rejectionReason:
         rawReason.trim().slice(0, 300) ||
         'Lớp học chưa đạt yêu cầu phê duyệt. Vui lòng chỉnh sửa lại thông tin.',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function superadminSetClassStatus(
+  superadminUid: string,
+  classId: string,
+  status: ClassApprovalStatus,
+  rejectionReason = ''
+): Promise<void> {
+  const safeClassId = normalizeClassCode(classId);
+  if (!safeClassId) return;
+  const path = `classes/${safeClassId}`;
+  try {
+    await updateDoc(doc(db, 'classes', safeClassId), {
+      status,
+      ...(status === 'active'
+        ? {
+            approvedByUid: superadminUid,
+            approvedAt: serverTimestamp(),
+            rejectionReason: '',
+          }
+        : status === 'rejected'
+        ? {
+            approvedByUid: superadminUid,
+            approvedAt: serverTimestamp(),
+            rejectionReason:
+              rejectionReason.trim().slice(0, 300) ||
+              'Lớp học chưa đạt yêu cầu phê duyệt. Vui lòng chỉnh sửa lại thông tin.',
+          }
+        : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1988,26 +2337,70 @@ export function subscribeAllUserProfiles(
 
 export function subscribeTeacherStudentAccounts(
   teacherId: string,
-  onData: (accounts: ProvisionedStudentAccount[]) => void
+  onData: (accounts: ProvisionedStudentAccount[]) => void,
+  teacherUid?: string
 ): () => void {
-  if (!teacherId) {
+  if (!teacherId && !teacherUid) {
     onData([]);
     return () => {};
   }
   const path = 'student_accounts';
-  const q = query(collection(db, path), where('teacherId', '==', teacherId), limit(300));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = snap.docs
-        .map((d) => mapStudentAccount(d.id, d.data() as Record<string, unknown>))
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-      onData(items);
-    },
-    (error) => {
-      reportFirestoreListenerError(error, OperationType.LIST, path);
-    }
-  );
+  const byTeacherIdMap = new Map<string, ProvisionedStudentAccount>();
+  const byCreatorMap = new Map<string, ProvisionedStudentAccount>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, ProvisionedStudentAccount>();
+    for (const [k, v] of byCreatorMap.entries()) merged.set(k, v);
+    for (const [k, v] of byTeacherIdMap.entries()) merged.set(k, v);
+    onData(
+      Array.from(merged.values()).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      )
+    );
+  };
+
+  const unsubByTeacherId = teacherId
+    ? onSnapshot(
+        query(collection(db, path), where('teacherId', '==', teacherId), limit(300)),
+        (snap) => {
+          byTeacherIdMap.clear();
+          for (const d of snap.docs) {
+            byTeacherIdMap.set(
+              d.id,
+              mapStudentAccount(d.id, d.data() as Record<string, unknown>)
+            );
+          }
+          emitMerged();
+        },
+        (error) => {
+          reportFirestoreListenerError(error, OperationType.LIST, `${path}(teacherId)`);
+        }
+      )
+    : () => {};
+
+  const unsubByCreator = teacherUid
+    ? onSnapshot(
+        query(collection(db, path), where('createdByUid', '==', teacherUid), limit(300)),
+        (snap) => {
+          byCreatorMap.clear();
+          for (const d of snap.docs) {
+            byCreatorMap.set(
+              d.id,
+              mapStudentAccount(d.id, d.data() as Record<string, unknown>)
+            );
+          }
+          emitMerged();
+        },
+        (error) => {
+          reportFirestoreListenerError(error, OperationType.LIST, `${path}(createdByUid)`);
+        }
+      )
+    : () => {};
+
+  return () => {
+    unsubByTeacherId();
+    unsubByCreator();
+  };
 }
 
 export function subscribeTeacherUserProfiles(
@@ -2254,15 +2647,26 @@ export async function adminBatchProvisionStudentAccounts(
   // Preload existing classrooms scoped to caller role
   const classMap = new Map<string, ClassGroup>();
   try {
-    const classSnap =
-      options?.isTeacherActor && options.teacherId
-        ? await getDocs(
-            query(collection(db, 'classes'), where('teacherId', '==', options.teacherId))
-          )
-        : await getDocs(collection(db, 'classes'));
-    for (const d of classSnap.docs) {
-      const mapped = mapClassGroup(d.id, d.data() as Record<string, unknown>);
-      classMap.set(mapped.id, mapped);
+    if (options?.isTeacherActor) {
+      const snaps = await Promise.all([
+        options.teacherId
+          ? getDocs(query(collection(db, 'classes'), where('teacherId', '==', options.teacherId)))
+          : Promise.resolve(null),
+        getDocs(query(collection(db, 'classes'), where('createdByUid', '==', actorUid))),
+      ]);
+      for (const snap of snaps) {
+        if (!snap) continue;
+        for (const d of snap.docs) {
+          const mapped = mapClassGroup(d.id, d.data() as Record<string, unknown>);
+          classMap.set(mapped.id, mapped);
+        }
+      }
+    } else {
+      const classSnap = await getDocs(collection(db, 'classes'));
+      for (const d of classSnap.docs) {
+        const mapped = mapClassGroup(d.id, d.data() as Record<string, unknown>);
+        classMap.set(mapped.id, mapped);
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'classes');
@@ -2471,7 +2875,8 @@ export async function adminUpdateStudentAccount(
     classCode?: string;
     preferredSubject?: CourseSubject;
     status: AccountStatus;
-  }
+  },
+  options?: { isTeacherActor?: boolean }
 ): Promise<{ ok: true } | { ok: false; errorVi: string }> {
   const effectiveClassCode =
     updates.classCode !== undefined ? updates.classCode : (account.classCode ?? '');
@@ -2503,6 +2908,12 @@ export async function adminUpdateStudentAccount(
         classSnap.id,
         classSnap.data() as Record<string, unknown>
       );
+      if (options?.isTeacherActor && targetClass.status !== 'active') {
+        return {
+          ok: false,
+          errorVi: `Lớp "${targetClass.classCode}" chưa được Superadmin duyệt hoạt động nên chưa thể xếp học sinh vào lớp này.`,
+        };
+      }
     } catch (error) {
       handleFirestoreError(error, OperationType.GET, `classes/${newClassId}`);
     }
@@ -3047,3 +3458,731 @@ export async function loadStudentsAttemptsBatch(
   }
   return result;
 }
+
+// --- VietQR Bank Config, Payment Orders & Auto-Unlock Services ---
+
+export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
+  id: 'payment_config',
+  bankCode: '',
+  bankName: '',
+  accountNumber: '',
+  accountName: '',
+  transferPrefix: 'HKICO',
+  autoUnlockEnabled: true,
+  webhookInstructionsNote: '',
+  updatedByUid: '',
+  updatedAt: '',
+};
+
+function mapPaymentConfig(data: Record<string, unknown>): PaymentConfig {
+  const bankCode = String(data.bankCode ?? '').trim().toUpperCase();
+  const matchedBank = VIETQR_BANKS.find((b) => b.code === bankCode);
+  return {
+    id: 'payment_config',
+    bankCode,
+    bankName: String(data.bankName ?? matchedBank?.name ?? bankCode),
+    accountNumber: normalizeBankAccountNumber(String(data.accountNumber ?? '')),
+    accountName: normalizeBankAccountName(String(data.accountName ?? '')),
+    transferPrefix: normalizeTransferPrefix(String(data.transferPrefix ?? 'HKICO')),
+    autoUnlockEnabled: data.autoUnlockEnabled !== false,
+    webhookInstructionsNote: String(data.webhookInstructionsNote ?? ''),
+    updatedByUid: String(data.updatedByUid ?? ''),
+    updatedAt: data.updatedAt ? timestampToIso(data.updatedAt) : '',
+  };
+}
+
+function normalizePaymentOrderStatus(raw: unknown): PaymentOrderStatus {
+  if (raw === 'paid' || raw === 'cancelled') return raw;
+  return 'pending';
+}
+
+function normalizeAutoUnlockMode(raw: unknown): PaymentAutoUnlockMode {
+  if (raw === 'single_subject' || raw === 'all_subjects') return raw;
+  return 'coins_only';
+}
+
+function normalizePassPlanChoice(raw: unknown): PaymentPassPlanChoice {
+  if (raw === 'pass_7d' || raw === 'pass_30d') return raw;
+  return '';
+}
+
+function mapPaymentOrder(id: string, data: Record<string, unknown>): PaymentOrder {
+  const rawSubject = String(data.targetSubject ?? '').trim().toLowerCase();
+  const targetSubject: '' | CourseSubject =
+    rawSubject === 'scratch' || rawSubject === 'blockly' || rawSubject === 'python'
+      ? rawSubject
+      : '';
+  return {
+    id,
+    userId: String(data.userId ?? ''),
+    ownerAuthUid: String(data.ownerAuthUid ?? ''),
+    studentCode: String(data.studentCode ?? ''),
+    userName: String(data.userName ?? ''),
+    userEmail: String(data.userEmail ?? ''),
+    packageId: String(data.packageId ?? ''),
+    packageTitle: String(data.packageTitle ?? ''),
+    coins: Number(data.coins ?? 0),
+    bonusCoins: Number(data.bonusCoins ?? 0),
+    amountVnd: Number(data.amountVnd ?? 0),
+    transferCode: String(data.transferCode ?? ''),
+    bankCode: String(data.bankCode ?? ''),
+    bankAccountNumber: String(data.bankAccountNumber ?? ''),
+    bankAccountName: String(data.bankAccountName ?? ''),
+    autoUnlockMode: normalizeAutoUnlockMode(data.autoUnlockMode),
+    targetSubject,
+    targetPassPlan: normalizePassPlanChoice(data.targetPassPlan),
+    status: normalizePaymentOrderStatus(data.status),
+    fulfilled: Boolean(data.fulfilled),
+    studentReportedPaidAt: data.studentReportedPaidAt
+      ? timestampToIso(data.studentReportedPaidAt)
+      : null,
+    paidAt: data.paidAt ? timestampToIso(data.paidAt) : null,
+    confirmedByUid: String(data.confirmedByUid ?? ''),
+    webhookTxRef: String(data.webhookTxRef ?? ''),
+    note: String(data.note ?? ''),
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+export function isPaymentConfigReady(config: PaymentConfig | null | undefined): boolean {
+  if (!config) return false;
+  return (
+    config.bankCode.trim().length >= 2 &&
+    config.accountNumber.trim().length >= 4 &&
+    config.accountName.trim().length >= 2
+  );
+}
+
+export function subscribePaymentConfig(
+  onData: (config: PaymentConfig) => void
+): () => void {
+  const path = 'app_settings/payment_config';
+  return onSnapshot(
+    doc(db, 'app_settings', 'payment_config'),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(DEFAULT_PAYMENT_CONFIG);
+        return;
+      }
+      onData(mapPaymentConfig(snap.data() as Record<string, unknown>));
+    },
+    (error) => {
+      reportFirestoreListenerError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function superadminSavePaymentConfig(
+  superadminUid: string,
+  input: {
+    bankCode: string;
+    bankName?: string;
+    accountNumber: string;
+    accountName: string;
+    transferPrefix: string;
+    autoUnlockEnabled: boolean;
+    webhookInstructionsNote?: string;
+  }
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const bankCode = input.bankCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
+  const accountNumber = normalizeBankAccountNumber(input.accountNumber);
+  const accountName = normalizeBankAccountName(input.accountName);
+  const transferPrefix = normalizeTransferPrefix(input.transferPrefix);
+  const matchedBank = VIETQR_BANKS.find((b) => b.code === bankCode);
+  const bankName = (input.bankName?.trim() || matchedBank?.name || bankCode).slice(0, 120);
+
+  if (bankCode.length < 2) {
+    return { ok: false, errorVi: 'Vui lòng chọn ngân hàng nhận thanh toán hợp lệ.' };
+  }
+  if (accountNumber.length < 4) {
+    return { ok: false, errorVi: 'Số tài khoản ngân hàng cần tối thiểu 4 ký tự (chữ/số).' };
+  }
+  if (accountName.length < 2) {
+    return { ok: false, errorVi: 'Vui lòng nhập Tên chủ tài khoản nhận tiền.' };
+  }
+
+  const path = 'app_settings/payment_config';
+  try {
+    await setDoc(doc(db, 'app_settings', 'payment_config'), {
+      id: 'payment_config',
+      bankCode,
+      bankName,
+      accountNumber,
+      accountName,
+      transferPrefix,
+      autoUnlockEnabled: Boolean(input.autoUnlockEnabled),
+      webhookInstructionsNote: (input.webhookInstructionsNote ?? '').trim().slice(0, 300),
+      updatedByUid: superadminUid,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeMyPaymentOrders(
+  userId: string,
+  onData: (orders: PaymentOrder[]) => void
+): () => void {
+  const safeUserId = sanitizeId(userId);
+  if (!safeUserId) {
+    onData([]);
+    return () => {};
+  }
+  const path = 'payment_orders';
+  const q = query(
+    collection(db, path),
+    where('userId', '==', safeUserId),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapPaymentOrder(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      onData(items);
+    },
+    (error) => {
+      reportFirestoreListenerError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeAllPaymentOrders(
+  onData: (orders: PaymentOrder[]) => void
+): () => void {
+  const path = 'payment_orders';
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(
+        snap.docs.map((d) => mapPaymentOrder(d.id, d.data() as Record<string, unknown>))
+      );
+    },
+    (error) => {
+      reportFirestoreListenerError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createStudentPaymentOrder(params: {
+  userDoc: UserAccountDoc;
+  packageId: string;
+  autoUnlockMode: PaymentAutoUnlockMode;
+  targetSubject?: '' | CourseSubject;
+  targetPassPlan?: PaymentPassPlanChoice;
+  paymentConfig: PaymentConfig;
+}): Promise<
+  | { ok: true; order: PaymentOrder; immediateWebhookPaid: boolean }
+  | { ok: false; errorVi: string }
+> {
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Vui lòng đăng nhập trước khi tạo đơn nạp Xu.' };
+  }
+  if (!isPaymentConfigReady(params.paymentConfig)) {
+    return {
+      ok: false,
+      errorVi:
+        'Superadmin chưa cấu hình tài khoản ngân hàng nhận thanh toán. Vui lòng liên hệ Quản trị viên.',
+    };
+  }
+  const pkg = COIN_TOPUP_PACKAGES.find((p) => p.id === params.packageId);
+  if (!pkg) {
+    return { ok: false, errorVi: 'Gói nạp Xu không tồn tại.' };
+  }
+
+  const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const transferCode = generatePaymentTransferCode(
+    params.paymentConfig.transferPrefix,
+    params.userDoc.studentCode || params.userDoc.accountId
+  );
+  const ownerAuthUid = auth.currentUser.uid;
+  const cleanTargetSubject: '' | CourseSubject =
+    params.autoUnlockMode === 'single_subject' &&
+    (params.targetSubject === 'scratch' ||
+      params.targetSubject === 'blockly' ||
+      params.targetSubject === 'python')
+      ? params.targetSubject
+      : '';
+  const cleanPassPlan: PaymentPassPlanChoice =
+    params.autoUnlockMode === 'coins_only'
+      ? ''
+      : params.targetPassPlan === 'pass_30d'
+      ? 'pass_30d'
+      : 'pass_7d';
+
+  const payload = {
+    id: orderId,
+    userId: sanitizeId(params.userDoc.uid),
+    ownerAuthUid,
+    studentCode: (params.userDoc.studentCode || 'MEMBER').trim().slice(0, 32),
+    userName:
+      params.userDoc.displayName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
+      'Thí sinh HKICO',
+    userEmail: normalizeEmail(params.userDoc.email).slice(0, 200),
+    packageId: pkg.id,
+    packageTitle: pkg.title.slice(0, 120),
+    coins: pkg.coins,
+    bonusCoins: pkg.bonusCoins,
+    amountVnd: pkg.priceVnd,
+    transferCode,
+    bankCode: params.paymentConfig.bankCode,
+    bankAccountNumber: params.paymentConfig.accountNumber,
+    bankAccountName: params.paymentConfig.accountName,
+    autoUnlockMode: params.autoUnlockMode,
+    targetSubject: cleanTargetSubject,
+    targetPassPlan: cleanPassPlan,
+    status: 'pending' as const,
+    fulfilled: false,
+    studentReportedPaidAt: null,
+    paidAt: null,
+    confirmedByUid: '',
+    webhookTxRef: '',
+    note: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const path = `payment_orders/${orderId}`;
+  try {
+    await setDoc(doc(db, 'payment_orders', orderId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  let immediateWebhookPaid = false;
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        orderId,
+        userId: payload.userId,
+        packageId: payload.packageId,
+        transferCode,
+        autoUnlockMode: payload.autoUnlockMode,
+        targetSubject: payload.targetSubject,
+        targetPassPlan: payload.targetPassPlan,
+      }),
+    });
+    if (resp.ok) {
+      const json = (await resp.json()) as { webhookPaid?: boolean };
+      immediateWebhookPaid = Boolean(json.webhookPaid);
+    }
+  } catch {
+    // Non-fatal if server ledger register encounters network blip; Superadmin manual confirmation remains available.
+  }
+
+  const nowIso = new Date().toISOString();
+  const createdOrder: PaymentOrder = {
+    id: orderId,
+    userId: payload.userId,
+    ownerAuthUid,
+    studentCode: payload.studentCode,
+    userName: payload.userName,
+    userEmail: payload.userEmail,
+    packageId: payload.packageId,
+    packageTitle: payload.packageTitle,
+    coins: payload.coins,
+    bonusCoins: payload.bonusCoins,
+    amountVnd: payload.amountVnd,
+    transferCode,
+    bankCode: payload.bankCode,
+    bankAccountNumber: payload.bankAccountNumber,
+    bankAccountName: payload.bankAccountName,
+    autoUnlockMode: payload.autoUnlockMode,
+    targetSubject: payload.targetSubject,
+    targetPassPlan: payload.targetPassPlan,
+    status: 'pending',
+    fulfilled: false,
+    studentReportedPaidAt: null,
+    paidAt: null,
+    confirmedByUid: '',
+    webhookTxRef: '',
+    note: '',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  return { ok: true, order: createdOrder, immediateWebhookPaid };
+}
+
+export async function markOrderStudentReportedPaid(
+  orderId: string,
+  note = ''
+): Promise<void> {
+  const safeId = sanitizeId(orderId);
+  if (!safeId) return;
+  const path = `payment_orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'payment_orders', safeId), {
+      studentReportedPaidAt: serverTimestamp(),
+      note:
+        note.trim().slice(0, 300) ||
+        'Học viên đã bấm báo hoàn tất chuyển khoản. Đang chờ đối soát tự động hoặc Superadmin xác nhận.',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function cancelStudentPaymentOrder(orderId: string): Promise<void> {
+  const safeId = sanitizeId(orderId);
+  if (!safeId) return;
+  const path = `payment_orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'payment_orders', safeId), {
+      status: 'cancelled',
+      note: 'Học viên đã hủy đơn thanh toán này.',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function checkOrderWebhookStatus(orderId: string): Promise<{
+  ok: boolean;
+  webhookPaid: boolean;
+  webhookTxRef: string;
+  claimedByStudent: boolean;
+}> {
+  if (!auth.currentUser) {
+    return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
+  }
+  const safeId = sanitizeId(orderId);
+  if (!safeId) {
+    return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch(`/api/payments/orders/${encodeURIComponent(safeId)}/status`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) {
+      return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
+    }
+    const data = (await resp.json()) as {
+      webhookPaid?: boolean;
+      webhookTxRef?: string;
+      claimedByStudent?: boolean;
+    };
+    return {
+      ok: true,
+      webhookPaid: Boolean(data.webhookPaid),
+      webhookTxRef: String(data.webhookTxRef ?? ''),
+      claimedByStudent: Boolean(data.claimedByStudent),
+    };
+  } catch {
+    return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
+  }
+}
+
+export async function claimOrderWebhookPayment(params: {
+  userDoc: UserAccountDoc;
+  order: PaymentOrder;
+  permanentSubjects: readonly CourseSubject[];
+}): Promise<{ ok: true; messageVi: string } | { ok: false; errorVi: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Phiên đăng nhập không hợp lệ.' };
+  }
+  if (params.order.fulfilled || params.order.status !== 'pending' || params.order.webhookTxRef) {
+    return { ok: false, errorVi: 'Đơn hàng này đã được xử lý trước đó.' };
+  }
+
+  let claimData: { ok?: boolean; alreadyClaimed?: boolean; txRef?: string; error?: string };
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch(
+      `/api/payments/orders/${encodeURIComponent(params.order.id)}/claim`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      }
+    );
+    claimData = (await resp.json()) as typeof claimData;
+    if (!resp.ok) {
+      return {
+        ok: false,
+        errorVi: claimData.error || 'Chưa nhận được tín hiệu thanh toán từ ngân hàng.',
+      };
+    }
+  } catch {
+    return { ok: false, errorVi: 'Không thể kết nối máy chủ đối soát thanh toán.' };
+  }
+
+  if (claimData.alreadyClaimed) {
+    return {
+      ok: true,
+      messageVi: 'Giao dịch đã được ghi nhận và mở gói cho tài khoản của bạn.',
+    };
+  }
+
+  const userRef = doc(db, 'users', params.userDoc.uid);
+  const orderRef = doc(db, 'payment_orders', params.order.id);
+  const freshSnap = await getDoc(userRef);
+  const latestUser = freshSnap.exists()
+    ? mapUserProfile(freshSnap.id, freshSnap.data() as Record<string, unknown>)
+    : params.userDoc;
+
+  const settled = settlePaidOrderWallet({
+    coinBalance: latestUser.coinBalance ?? DEFAULT_WELCOME_COINS,
+    currentPermanentSubjects: params.permanentSubjects,
+    unlockedSubjects: latestUser.unlockedSubjects ?? [],
+    subjectPasses: latestUser.subjectPasses ?? {},
+    unlockedAvatars: latestUser.unlockedAvatars ?? [],
+    aiProCredits: latestUser.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+    order: {
+      packageId: params.order.packageId,
+      autoUnlockMode: params.order.autoUnlockMode,
+      targetSubject: params.order.targetSubject,
+      targetPassPlan: params.order.targetPassPlan,
+    },
+  });
+
+  if (!settled.ok) {
+    return { ok: false, errorVi: settled.errorVi };
+  }
+
+  const cleanTxRef = String(claimData.txRef || `AUTO_${Date.now()}`).slice(0, 128);
+  try {
+    const batch = writeBatch(db);
+    batch.update(userRef, {
+      coinBalance: settled.coinBalance,
+      unlockedSubjects: settled.unlockedSubjects,
+      subjectPasses: settled.subjectPasses,
+      unlockedAvatars: settled.unlockedAvatars,
+      aiProCredits: settled.aiProCredits,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(orderRef, {
+      webhookTxRef: cleanTxRef,
+      studentReportedPaidAt: serverTimestamp(),
+      note: settled.messageVi.slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ok: true, messageVi: settled.messageVi };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `payment_orders/${params.order.id}`);
+  }
+}
+
+export async function superadminConfirmPaymentOrderPaid(
+  superadminUid: string,
+  order: PaymentOrder,
+  options?: { webhookTxRef?: string; claimOnServerFirst?: boolean }
+): Promise<{ ok: true; messageVi: string } | { ok: false; errorVi: string }> {
+  if (order.fulfilled || order.status !== 'pending') {
+    return { ok: false, errorVi: 'Đơn thanh toán này đã được xử lý trước đó.' };
+  }
+
+  const orderRef = doc(db, 'payment_orders', order.id);
+
+  // If student already claimed via webhook on Firestore, just finalize paid + fulfilled without double-crediting
+  if (order.webhookTxRef.trim()) {
+    try {
+      await updateDoc(orderRef, {
+        status: 'paid',
+        fulfilled: true,
+        paidAt: serverTimestamp(),
+        confirmedByUid: superadminUid,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        ok: true,
+        messageVi: `Đã hoàn tất đối soát đơn ${order.transferCode} (Xu & gói học đã được mở tự động trước đó).`,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `payment_orders/${order.id}`);
+    }
+  }
+
+  // If triggered by server webhook reconciliation, claim server ledger lock atomically first
+  if (options?.claimOnServerFirst && auth.currentUser) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const resp = await fetch(
+        `/api/payments/orders/${encodeURIComponent(order.id)}/claim`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${idToken}` },
+        }
+      );
+      if (resp.ok) {
+        const claimJson = (await resp.json()) as { alreadyClaimed?: boolean };
+        if (claimJson.alreadyClaimed) {
+          await updateDoc(orderRef, {
+            status: 'paid',
+            fulfilled: true,
+            paidAt: serverTimestamp(),
+            confirmedByUid: superadminUid,
+            ...(options.webhookTxRef ? { webhookTxRef: options.webhookTxRef.slice(0, 128) } : {}),
+            updatedAt: serverTimestamp(),
+          });
+          return {
+            ok: true,
+            messageVi: `Đã đồng bộ hoàn tất đơn ${order.transferCode}.`,
+          };
+        }
+      }
+    } catch {
+      // Proceed with Firestore check if server claim fails transiently
+    }
+  }
+
+  const userRef = doc(db, 'users', order.userId);
+  const freshSnap = await getDoc(userRef);
+  if (!freshSnap.exists()) {
+    return {
+      ok: false,
+      errorVi: 'Không tìm thấy hồ sơ tài khoản học viên để cộng Xu và mở gói.',
+    };
+  }
+
+  const latestUser = mapUserProfile(
+    freshSnap.id,
+    freshSnap.data() as Record<string, unknown>
+  );
+  let classSubject: CourseSubject | null = null;
+  if (latestUser.classId) {
+    try {
+      const clsSnap = await getDoc(doc(db, 'classes', latestUser.classId));
+      if (clsSnap.exists()) {
+        classSubject = normalizeSubject((clsSnap.data() as Record<string, unknown>).subject);
+      }
+    } catch {
+      // Fallback gracefully
+    }
+  }
+
+  const permanentSubjects = getAllowedSubjectsForAccount({
+    role: latestUser.role,
+    teacherAllowedSubjects: latestUser.allowedSubjects ?? null,
+    unlockedSubjects: latestUser.unlockedSubjects ?? null,
+    classSubject,
+    preferredSubject: latestUser.preferredSubject ?? null,
+    grade: latestUser.grade,
+  });
+
+  const settled = settlePaidOrderWallet({
+    coinBalance: latestUser.coinBalance ?? DEFAULT_WELCOME_COINS,
+    currentPermanentSubjects: permanentSubjects,
+    unlockedSubjects: latestUser.unlockedSubjects ?? [],
+    subjectPasses: latestUser.subjectPasses ?? {},
+    unlockedAvatars: latestUser.unlockedAvatars ?? [],
+    aiProCredits: latestUser.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+    order: {
+      packageId: order.packageId,
+      autoUnlockMode: order.autoUnlockMode,
+      targetSubject: order.targetSubject,
+      targetPassPlan: order.targetPassPlan,
+    },
+  });
+
+  if (!settled.ok) {
+    return { ok: false, errorVi: settled.errorVi };
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(userRef, {
+      coinBalance: settled.coinBalance,
+      unlockedSubjects: settled.unlockedSubjects,
+      subjectPasses: settled.subjectPasses,
+      unlockedAvatars: settled.unlockedAvatars,
+      aiProCredits: settled.aiProCredits,
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(orderRef, {
+      status: 'paid',
+      fulfilled: true,
+      paidAt: serverTimestamp(),
+      confirmedByUid: superadminUid,
+      ...(options?.webhookTxRef ? { webhookTxRef: options.webhookTxRef.slice(0, 128) } : {}),
+      note: settled.messageVi.slice(0, 300),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+    return { ok: true, messageVi: settled.messageVi };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `payment_orders/${order.id}`);
+  }
+}
+
+export async function superadminCancelPaymentOrder(
+  superadminUid: string,
+  orderId: string,
+  note = ''
+): Promise<void> {
+  const safeId = sanitizeId(orderId);
+  if (!safeId) return;
+  const path = `payment_orders/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'payment_orders', safeId), {
+      status: 'cancelled',
+      confirmedByUid: superadminUid,
+      note: note.trim().slice(0, 300) || 'Superadmin đã hủy đơn thanh toán.',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function superadminFetchWebhookMatches(): Promise<{
+  ok: boolean;
+  webhookSecretConfigured: boolean;
+  paidOrders: Array<{
+    orderId: string;
+    userId: string;
+    transferCode: string;
+    amountVnd: number;
+    webhookTxRef: string;
+    webhookPaidAt: string | null;
+    claimedByStudent: boolean;
+  }>;
+}> {
+  if (!auth.currentUser) {
+    return { ok: false, webhookSecretConfigured: false, paidOrders: [] };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/webhook-matches', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) {
+      return { ok: false, webhookSecretConfigured: false, paidOrders: [] };
+    }
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      webhookSecretConfigured?: boolean;
+      paidOrders?: Array<{
+        orderId: string;
+        userId: string;
+        transferCode: string;
+        amountVnd: number;
+        webhookTxRef: string;
+        webhookPaidAt: string | null;
+        claimedByStudent: boolean;
+      }>;
+    };
+    return {
+      ok: Boolean(data.ok),
+      webhookSecretConfigured: Boolean(data.webhookSecretConfigured),
+      paidOrders: Array.isArray(data.paidOrders) ? data.paidOrders : [],
+    };
+  } catch {
+    return { ok: false, webhookSecretConfigured: false, paidOrders: [] };
+  }
+}
+

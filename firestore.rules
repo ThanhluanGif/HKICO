@@ -91,7 +91,12 @@ service cloud.firestore {
 
     function teacherCanCreateClasses() {
       let acct = currentTeacherAccount();
-      return !('canCreateClasses' in acct) || acct.canCreateClasses == true;
+      return !('canCreateClasses' in acct) || acct.canCreateClasses == true || teacherCanAutoApproveClasses();
+    }
+
+    function teacherCanAutoApproveClasses() {
+      let acct = currentTeacherAccount();
+      return ('canAutoApproveClasses' in acct) && acct.canAutoApproveClasses == true;
     }
 
     function teacherCanManageStudents() {
@@ -102,7 +107,7 @@ service cloud.firestore {
     function isClassTeacherWithId(classData, tid) {
       return tid != '' && (
         (('teacherId' in classData) && classData.teacherId == tid) ||
-        (('teacherEmail' in classData) && classData.teacherEmail is string && classData.teacherEmail.lower() == request.auth.token.email.lower()) ||
+        (('teacherEmail' in classData) && classData.teacherEmail is string && classData.teacherEmail.trim().lower() == request.auth.token.email.lower()) ||
         (('createdByUid' in classData) && classData.createdByUid == request.auth.uid)
       );
     }
@@ -250,7 +255,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'teacherCode', 'email', 'emailHash', 'fullName', 'phone', 'school',
-          'allowedSubjects', 'canCreateClasses', 'canManageStudents', 'status',
+          'allowedSubjects', 'canCreateClasses', 'canAutoApproveClasses', 'canManageStudents', 'status',
           'notes', 'claimedUid', 'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id == teacherId && isValidId(data.id) &&
@@ -262,6 +267,7 @@ service cloud.firestore {
         data.school is string && data.school.size() >= 1 && data.school.size() <= 160 &&
         data.allowedSubjects is list && data.allowedSubjects.size() >= 1 && data.allowedSubjects.size() <= 3 &&
         data.canCreateClasses is bool &&
+        (!('canAutoApproveClasses' in data) || data.canAutoApproveClasses is bool) &&
         data.canManageStudents is bool &&
         data.status in ['active', 'suspended'] &&
         data.notes is string && data.notes.size() <= 300 &&
@@ -456,7 +462,8 @@ service cloud.firestore {
           'uid', 'email', 'phone', 'displayName', 'school', 'grade', 'gradeBaseYear', 'targetAward',
           'studentCode', 'accountId', 'teacherId', 'classId', 'classCode', 'preferredSubject',
           'allowedSubjects', 'avatarId', 'role', 'status', 'reminderSettings',
-          'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits',
+          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+          'unlockedAvatars', 'aiProCredits',
           'createdAt', 'updatedAt'
         ]) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
@@ -469,6 +476,15 @@ service cloud.firestore {
         (!('allowedSubjects' in data) || (data.allowedSubjects is list && data.allowedSubjects.size() <= 3)) &&
         (!('coinBalance' in data) || (data.coinBalance is int && data.coinBalance >= 0 && data.coinBalance <= 1000000)) &&
         (!('unlockedSubjects' in data) || (data.unlockedSubjects is list && data.unlockedSubjects.size() <= 3)) &&
+        (!('lastDailyCoinResetKey' in data) || (data.lastDailyCoinResetKey is string && data.lastDailyCoinResetKey.size() <= 16)) &&
+        (!('lastWeeklyCoinResetKey' in data) || (data.lastWeeklyCoinResetKey is string && data.lastWeeklyCoinResetKey.size() <= 16)) &&
+        (!('subjectPasses' in data) || (
+          data.subjectPasses is map &&
+          data.subjectPasses.keys().size() <= 3 &&
+          (!('scratch' in data.subjectPasses) || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
+          (!('blockly' in data.subjectPasses) || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
+          (!('python' in data.subjectPasses) || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+        )) &&
         (!('unlockedAvatars' in data) || (data.unlockedAvatars is list && data.unlockedAvatars.size() <= 40)) &&
         (!('aiProCredits' in data) || (data.aiProCredits is int && data.aiProCredits >= 0 && data.aiProCredits <= 10000)) &&
         data.uid == profileId && isValidId(data.uid) &&
@@ -484,6 +500,32 @@ service cloud.firestore {
         isValidReminderSettings(data.reminderSettings) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceSessionSlot(data, slotType) {
+      return data.keys().hasAll([
+          'slotType', 'accountId', 'deviceId', 'sessionNonce',
+          'deviceLabel', 'platformLabel', 'signedInAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'slotType', 'accountId', 'deviceId', 'sessionNonce',
+          'deviceLabel', 'platformLabel', 'signedInAt', 'updatedAt'
+        ]) &&
+        slotType in ['mobile_tablet', 'desktop'] &&
+        data.slotType == slotType &&
+        isValidId(data.accountId) &&
+        isValidId(data.deviceId) &&
+        isValidId(data.sessionNonce) &&
+        data.deviceLabel is string && data.deviceLabel.size() >= 1 && data.deviceLabel.size() <= 120 &&
+        data.platformLabel is string && data.platformLabel.size() >= 1 && data.platformLabel.size() <= 60 &&
+        data.signedInAt is string && data.signedInAt.size() >= 1 && data.signedInAt.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isOwnerDeviceSlot(profileId) {
+      return (isSuperadmin() && request.auth.uid == profileId) ||
+        hasValidCodeSessionForAccount(profileId) ||
+        (isActiveTeacher() && request.auth.uid == profileId);
     }
 
     function isValidAttempt(data, attemptId, profileId) {
@@ -726,6 +768,9 @@ service cloud.firestore {
                 convData.participantIds is list &&
                 actorId in convData.participantIds
               ) || (
+                ('createdByActorId' in convData) &&
+                convData.createdByActorId == actorId
+              ) || (
                 clsId != '' &&
                 exists(clsPath) &&
                 isClassTeacherWithId(get(clsPath).data, actorId)
@@ -737,7 +782,8 @@ service cloud.firestore {
             convData.type == 'teacher_superadmin' &&
             ('participantIds' in convData) &&
             convData.participantIds is list &&
-            convData.participantIds.size() == 2 &&
+            convData.participantIds.size() >= 2 &&
+            convData.participantIds.size() <= 4 &&
             actorId in convData.participantIds &&
             'SUPERADMIN' in convData.participantIds
           ) ||
@@ -746,7 +792,8 @@ service cloud.firestore {
             convData.type in ['teacher_teacher', 'student_teacher'] &&
             ('participantIds' in convData) &&
             convData.participantIds is list &&
-            convData.participantIds.size() == 2 &&
+            convData.participantIds.size() >= 1 &&
+            convData.participantIds.size() <= 4 &&
             actorId in convData.participantIds
           )
         )
@@ -765,7 +812,8 @@ service cloud.firestore {
             convData.type == 'student_teacher' &&
             ('participantIds' in convData) &&
             convData.participantIds is list &&
-            convData.participantIds.size() == 2 &&
+            convData.participantIds.size() >= 2 &&
+            convData.participantIds.size() <= 4 &&
             actorId in convData.participantIds && (
               'SUPERADMIN' in convData.participantIds ||
               (stuTeacherId != '' && stuTeacherId in convData.participantIds)
@@ -803,7 +851,11 @@ service cloud.firestore {
             actorId != '' &&
             canAccessConversationForActor(incoming(), actorId) &&
             incoming().createdByActorId == actorId &&
-            incoming().requestStatus in ['', 'pending']
+            incoming().requestStatus in ['', 'pending'] &&
+            (
+              !(incoming().type in ['teacher_superadmin', 'teacher_teacher', 'student_teacher']) ||
+              incoming().participantIds.size() == 2
+            )
           )
         );
     }
@@ -924,6 +976,81 @@ service cloud.firestore {
         isValidId(data.createdByUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentConfig(data, settingId) {
+      return settingId == 'payment_config' &&
+        data.keys().hasAll([
+          'id', 'bankCode', 'bankName', 'accountNumber', 'accountName',
+          'transferPrefix', 'autoUnlockEnabled', 'webhookInstructionsNote',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'bankCode', 'bankName', 'accountNumber', 'accountName',
+          'transferPrefix', 'autoUnlockEnabled', 'webhookInstructionsNote',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        data.id == 'payment_config' &&
+        data.bankCode is string && data.bankCode.size() >= 2 && data.bankCode.size() <= 24 && data.bankCode.matches('^[A-Z0-9]+$') &&
+        data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 120 &&
+        data.accountNumber is string && data.accountNumber.size() >= 4 && data.accountNumber.size() <= 32 && data.accountNumber.matches('^[A-Z0-9]+$') &&
+        data.accountName is string && data.accountName.size() >= 2 && data.accountName.size() <= 120 &&
+        data.transferPrefix is string && data.transferPrefix.size() >= 2 && data.transferPrefix.size() <= 12 && data.transferPrefix.matches('^[A-Z0-9]+$') &&
+        data.autoUnlockEnabled is bool &&
+        data.webhookInstructionsNote is string && data.webhookInstructionsNote.size() <= 300 &&
+        isValidId(data.updatedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentOrder(data, orderId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'ownerAuthUid', 'studentCode', 'userName', 'userEmail',
+          'packageId', 'packageTitle', 'coins', 'bonusCoins', 'amountVnd',
+          'transferCode', 'bankCode', 'bankAccountNumber', 'bankAccountName',
+          'autoUnlockMode', 'targetSubject', 'targetPassPlan', 'status',
+          'fulfilled', 'studentReportedPaidAt', 'paidAt', 'confirmedByUid',
+          'webhookTxRef', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'ownerAuthUid', 'studentCode', 'userName', 'userEmail',
+          'packageId', 'packageTitle', 'coins', 'bonusCoins', 'amountVnd',
+          'transferCode', 'bankCode', 'bankAccountNumber', 'bankAccountName',
+          'autoUnlockMode', 'targetSubject', 'targetPassPlan', 'status',
+          'fulfilled', 'studentReportedPaidAt', 'paidAt', 'confirmedByUid',
+          'webhookTxRef', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == orderId && isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.ownerAuthUid) &&
+        data.studentCode is string && data.studentCode.size() <= 32 &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userEmail is string && data.userEmail.size() <= 200 &&
+        data.packageId in ['starter_300', 'conqueror_900', 'champion_2200'] &&
+        data.packageTitle is string && data.packageTitle.size() >= 1 && data.packageTitle.size() <= 120 &&
+        data.coins is int && data.coins >= 1 && data.coins <= 100000 &&
+        data.bonusCoins is int && data.bonusCoins >= 0 && data.bonusCoins <= 100000 &&
+        data.amountVnd is int && data.amountVnd >= 1000 && data.amountVnd <= 100000000 &&
+        data.transferCode is string && data.transferCode.size() >= 6 && data.transferCode.size() <= 40 && data.transferCode.matches('^[A-Z0-9_\\-]+$') &&
+        data.bankCode is string && data.bankCode.size() >= 2 && data.bankCode.size() <= 24 &&
+        data.bankAccountNumber is string && data.bankAccountNumber.size() >= 4 && data.bankAccountNumber.size() <= 32 &&
+        data.bankAccountName is string && data.bankAccountName.size() >= 2 && data.bankAccountName.size() <= 120 &&
+        data.autoUnlockMode in ['coins_only', 'single_subject', 'all_subjects'] &&
+        data.targetSubject in ['', 'scratch', 'blockly', 'python'] &&
+        data.targetPassPlan in ['', 'pass_7d', 'pass_30d'] &&
+        data.status in ['pending', 'paid', 'cancelled'] &&
+        data.fulfilled is bool &&
+        (data.studentReportedPaidAt == null || data.studentReportedPaidAt is timestamp) &&
+        (data.paidAt == null || data.paidAt is timestamp) &&
+        data.confirmedByUid is string && data.confirmedByUid.size() <= 128 &&
+        data.webhookTxRef is string && data.webhookTxRef.size() <= 128 &&
+        data.note is string && data.note.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isPaymentOrderOwner(orderData) {
+      return hasValidCodeSessionForAccount(orderData.userId) ||
+        (isActiveTeacher() && orderData.userId == request.auth.uid);
     }
 
     function canReadConversationMessages(conversationId) {
@@ -1115,7 +1242,7 @@ service cloud.firestore {
       allow list: if isSuperadmin() || (
         isActiveTeacher() && (
           (('teacherId' in resource.data) && resource.data.teacherId == currentTeacherId()) ||
-          (('teacherEmail' in resource.data) && resource.data.teacherEmail is string && resource.data.teacherEmail.lower() == request.auth.token.email.lower()) ||
+          (('teacherEmail' in resource.data) && resource.data.teacherEmail is string && (resource.data.teacherEmail == request.auth.token.email.lower() || resource.data.teacherEmail == request.auth.token.email)) ||
           resource.data.createdByUid == request.auth.uid
         )
       );
@@ -1129,7 +1256,16 @@ service cloud.firestore {
           (
             isActiveTeacher() &&
             teacherCanCreateClasses() &&
-            incoming().status == 'pending_approval' &&
+            (
+              incoming().status == 'pending_approval' ||
+              (
+                teacherCanAutoApproveClasses() &&
+                incoming().status == 'active' &&
+                incoming().approvedByUid == request.auth.uid &&
+                incoming().approvedAt == request.time &&
+                (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
+              )
+            ) &&
             incoming().teacherId == currentTeacherId() &&
             incoming().teacherEmail.lower() == request.auth.token.email.lower() &&
             incoming().subject in teacherAllowedSubjects()
@@ -1160,6 +1296,24 @@ service cloud.firestore {
                 incoming().status == 'pending_approval' &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'className', 'schedule', 'description', 'status', 'rejectionReason', 'chatEnabled', 'teacherUid', 'updatedAt'
+                ])
+              ) ||
+              (
+                teacherCanAutoApproveClasses() &&
+                incoming().status == 'active' &&
+                incoming().approvedByUid == request.auth.uid &&
+                incoming().approvedAt == request.time &&
+                (!('rejectionReason' in incoming()) || incoming().rejectionReason == '') &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'className', 'schedule', 'description', 'status', 'approvedByUid', 'approvedAt', 'rejectionReason', 'chatEnabled', 'teacherUid', 'updatedAt'
+                ])
+              ) ||
+              (
+                teacherCanAutoApproveClasses() &&
+                existing().status == 'active' &&
+                incoming().status == 'archived' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'updatedAt'
                 ])
               )
             )
@@ -1457,7 +1611,8 @@ service cloud.firestore {
             incoming().studentCode == existing().studentCode &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'grade', 'targetAward', 'preferredSubject', 'avatarId', 'reminderSettings',
-              'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
+              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+              'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ]) &&
             (!('coinBalance' in incoming()) || incoming().coinBalance <= (('coinBalance' in existing()) ? existing().coinBalance : 0) + 10000) &&
             (!('aiProCredits' in incoming()) || incoming().aiProCredits <= (('aiProCredits' in existing()) ? existing().aiProCredits : 0) + 200)
@@ -1473,7 +1628,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'grade', 'gradeBaseYear', 'targetAward',
               'classId', 'classCode', 'teacherId', 'preferredSubject', 'status',
-              'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
+              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ])
           ) ||
           (
@@ -1487,7 +1642,8 @@ service cloud.firestore {
             incoming().grade == existing().grade &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'targetAward', 'avatarId', 'reminderSettings',
-              'coinBalance', 'unlockedSubjects', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
+              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+              'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ]) &&
             (!('coinBalance' in incoming()) || incoming().coinBalance <= (('coinBalance' in existing()) ? existing().coinBalance : 0) + 10000) &&
             (!('aiProCredits' in incoming()) || incoming().aiProCredits <= (('aiProCredits' in existing()) ? existing().aiProCredits : 0) + 200)
@@ -1535,6 +1691,21 @@ service cloud.firestore {
           (isActiveTeacher() && request.auth.uid == profileId)
         );
       }
+
+      match /device_slots/{slotType} {
+        allow get: if isValidId(profileId) &&
+          slotType in ['mobile_tablet', 'desktop'] &&
+          (isSuperadmin() || isOwnerDeviceSlot(profileId));
+        allow list: if false;
+        allow create, update: if isValidId(profileId) &&
+          slotType in ['mobile_tablet', 'desktop'] &&
+          isOwnerDeviceSlot(profileId) &&
+          isValidDeviceSessionSlot(incoming(), slotType) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(profileId) &&
+          slotType in ['mobile_tablet', 'desktop'] &&
+          (isSuperadmin() || isOwnerDeviceSlot(profileId));
+      }
     }
 
     match /leaderboard/{entryId} {
@@ -1561,8 +1732,8 @@ service cloud.firestore {
         (resource != null && canAccessProfile(existing().profileId))
       );
       allow list: if isSuperadmin() ||
-        hasValidCodeSessionForAccount(existing().profileId) ||
-        (isActiveTeacher() && existing().profileId == request.auth.uid);
+        hasValidCodeSessionForAccount(resource.data.profileId) ||
+        (isActiveTeacher() && resource.data.profileId == request.auth.uid);
       allow create: if isValidId(messageId) &&
         isValidSupportMessage(incoming(), messageId) &&
         incoming().status == 'open' &&
@@ -1755,6 +1926,94 @@ service cloud.firestore {
         isSuperadmin() ||
         (isActiveTeacher() && existing().authorId == currentTeacherId())
       );
+    }
+
+    match /app_settings/{settingId} {
+      allow get: if settingId == 'payment_config' && isSignedIn();
+      allow list: if isSuperadmin();
+      allow create, update: if settingId == 'payment_config' &&
+        isSuperadmin() &&
+        isValidPaymentConfig(incoming(), settingId) &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /payment_orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isSuperadmin() ||
+        (resource != null && isPaymentOrderOwner(existing()))
+      );
+      allow list: if isSuperadmin() ||
+        (hasAnyValidCodeSession() && resource.data.userId == activeStudentAccountId()) ||
+        (isActiveTeacher() && resource.data.userId == request.auth.uid);
+
+      allow create: if isValidId(orderId) &&
+        isValidPaymentOrder(incoming(), orderId) &&
+        incoming().status == 'pending' &&
+        incoming().fulfilled == false &&
+        incoming().studentReportedPaidAt == null &&
+        incoming().paidAt == null &&
+        incoming().confirmedByUid == '' &&
+        incoming().webhookTxRef == '' &&
+        incoming().ownerAuthUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isPaymentOrderOwner(incoming()) &&
+            isActiveUser(incoming().userId)
+          )
+        );
+
+      allow update: if isValidId(orderId) &&
+        isValidPaymentOrder(incoming(), orderId) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().ownerAuthUid == existing().ownerAuthUid &&
+        incoming().packageId == existing().packageId &&
+        incoming().coins == existing().coins &&
+        incoming().bonusCoins == existing().bonusCoins &&
+        incoming().amountVnd == existing().amountVnd &&
+        incoming().transferCode == existing().transferCode &&
+        incoming().bankCode == existing().bankCode &&
+        incoming().bankAccountNumber == existing().bankAccountNumber &&
+        incoming().bankAccountName == existing().bankAccountName &&
+        incoming().autoUnlockMode == existing().autoUnlockMode &&
+        incoming().targetSubject == existing().targetSubject &&
+        incoming().targetPassPlan == existing().targetPassPlan &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (
+            isSuperadmin() &&
+            (existing().status == 'pending' || incoming().status == existing().status)
+          ) ||
+          (
+            isPaymentOrderOwner(existing()) &&
+            existing().status == 'pending' && (
+              (
+                incoming().status == 'pending' &&
+                incoming().fulfilled == existing().fulfilled &&
+                incoming().paidAt == null &&
+                incoming().confirmedByUid == '' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'studentReportedPaidAt', 'webhookTxRef', 'note', 'updatedAt'
+                ])
+              ) ||
+              (
+                incoming().status == 'cancelled' &&
+                incoming().fulfilled == false &&
+                incoming().paidAt == null &&
+                incoming().confirmedByUid == '' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'note', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(orderId) && isSuperadmin();
     }
   }
 }

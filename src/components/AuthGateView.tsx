@@ -148,8 +148,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       </header>
 
       {/* Main Split Stage */}
-      <main className="flex-1 flex items-center px-4 sm:px-6 py-5 sm:py-6">
-        <div className="mx-auto max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-center">
+      <main className="flex-1 flex items-center px-4 sm:px-6 pt-4 pb-20 sm:pb-16">
+        <div className="mx-auto max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-start lg:items-center">
           {/* Left: Editorial Academic Overview + Visual Showcase (7 cols) */}
           <div className="lg:col-span-7 space-y-4">
             <div className="space-y-2.5">
@@ -309,7 +309,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 aria-hidden="true"
                 className="h-1.5 w-full bg-gradient-to-r from-[#0B2545] via-[#0284C7] to-[#F59E0B]"
               />
-              <div className="p-6 sm:p-8 space-y-6">
+              <div className="p-5 sm:p-6 space-y-4">
               {mode === 'loading' && (
                 <div className="py-12 text-center space-y-3.5">
                   <div className="h-8 w-8 rounded-full border-2 border-blue-700 border-t-transparent animate-spin mx-auto" />

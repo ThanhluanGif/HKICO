@@ -4,6 +4,7 @@ import {
   ExamAttempt,
   ReminderSettings,
   SUBJECT_ORDER,
+  UserAccountDoc,
   UserRole,
 } from '../types/exam';
 
@@ -143,6 +144,7 @@ export function getAllowedSubjectsForAccount(params: {
   role: UserRole | 'admin';
   teacherAllowedSubjects?: readonly CourseSubject[] | null;
   unlockedSubjects?: readonly CourseSubject[] | null;
+  activePassSubjects?: readonly CourseSubject[] | null;
   classSubject?: CourseSubject | null;
   preferredSubject?: CourseSubject | null;
   grade?: string;
@@ -153,13 +155,16 @@ export function getAllowedSubjectsForAccount(params: {
   const unlocked = Array.isArray(params.unlockedSubjects)
     ? params.unlockedSubjects.map((s) => normalizeSubject(s))
     : [];
+  const activePasses = Array.isArray(params.activePassSubjects)
+    ? params.activePassSubjects.map((s) => normalizeSubject(s))
+    : [];
 
   if (params.role === 'teacher') {
     const baseTeacher =
       params.teacherAllowedSubjects && params.teacherAllowedSubjects.length > 0
         ? params.teacherAllowedSubjects.map((s) => normalizeSubject(s))
         : [...SUBJECT_ORDER];
-    return Array.from(new Set([...baseTeacher, ...unlocked]));
+    return Array.from(new Set([...baseTeacher, ...unlocked, ...activePasses]));
   }
 
   const baseStudent: CourseSubject[] = params.classSubject
@@ -168,7 +173,7 @@ export function getAllowedSubjectsForAccount(params: {
       ? [normalizeSubject(params.preferredSubject)]
       : [getSubjectByGrade(params.grade ?? 'Lớp 6')];
 
-  return Array.from(new Set([...baseStudent, ...unlocked]));
+  return Array.from(new Set([...baseStudent, ...unlocked, ...activePasses]));
 }
 
 export function isSubjectAllowed(
@@ -513,6 +518,7 @@ export interface TeacherAccountDraftInput {
   school: string;
   allowedSubjects: CourseSubject[];
   canCreateClasses?: boolean;
+  canAutoApproveClasses?: boolean;
   canManageStudents?: boolean;
   notes?: string;
 }
@@ -528,9 +534,40 @@ export interface TeacherAccountValidationResult {
     school: string;
     allowedSubjects: CourseSubject[];
     canCreateClasses: boolean;
+    canAutoApproveClasses: boolean;
     canManageStudents: boolean;
     notes: string;
   };
+}
+
+export function normalizeTeacherCapabilities(input: {
+  canCreateClasses?: boolean;
+  canAutoApproveClasses?: boolean;
+  canManageStudents?: boolean;
+}): {
+  canCreateClasses: boolean;
+  canAutoApproveClasses: boolean;
+  canManageStudents: boolean;
+} {
+  const canAutoApproveClasses = Boolean(input.canAutoApproveClasses);
+  const canCreateClasses = canAutoApproveClasses
+    ? true
+    : (input.canCreateClasses ?? true);
+  const canManageStudents = input.canManageStudents ?? true;
+  return {
+    canCreateClasses,
+    canAutoApproveClasses,
+    canManageStudents,
+  };
+}
+
+export function matchTeacherByEmail<T extends { email: string }>(
+  teachers: readonly T[],
+  rawEmail: string | null | undefined
+): T | null {
+  const cleanEmail = normalizeEmail(rawEmail);
+  if (!cleanEmail) return null;
+  return teachers.find((t) => normalizeEmail(t.email) === cleanEmail) ?? null;
 }
 
 export function generateTeacherCode(sequenceHint?: number): string {
@@ -568,6 +605,7 @@ export function validateTeacherAccountInput(
   const allowedSubjects = Array.from(
     new Set((input.allowedSubjects ?? []).map((s) => normalizeSubject(s)))
   );
+  const capabilities = normalizeTeacherCapabilities(input);
 
   if (!BLUEPRINT_LIMITS.studentCodePattern.test(teacherCode)) {
     return {
@@ -610,8 +648,9 @@ export function validateTeacherAccountInput(
       phone: phoneCheck.phone,
       school: school || 'Trung tâm HKICO Arena',
       allowedSubjects,
-      canCreateClasses: input.canCreateClasses ?? true,
-      canManageStudents: input.canManageStudents ?? true,
+      canCreateClasses: capabilities.canCreateClasses,
+      canAutoApproveClasses: capabilities.canAutoApproveClasses,
+      canManageStudents: capabilities.canManageStudents,
       notes,
     },
   };
@@ -759,6 +798,63 @@ export function sanitizeReminderSettings(rs: ReminderSettings): ReminderSettings
 export function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, BLUEPRINT_LIMITS.idMaxLength);
   return cleaned || `id_${Date.now()}`;
+}
+
+export function sanitizeNonEmptyId(raw: string | null | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, BLUEPRINT_LIMITS.idMaxLength);
+}
+
+/**
+ * Merges a live `users/{uid}` snapshot onto the resolved in-memory account state
+ * without letting empty `teacherId` or legacy UID-based `accountId` overwrite
+ * authoritative teacher/superadmin identities resolved from `teacher_accounts`.
+ */
+export function mergeLiveUserProfile(
+  prev: UserAccountDoc,
+  latest: UserAccountDoc
+): UserAccountDoc {
+  const isStaff = isStaffRole(prev.role);
+  const preservedRole: UserRole = isSuperadminRole(prev.role)
+    ? 'superadmin'
+    : prev.role === 'teacher'
+    ? 'teacher'
+    : latest.role;
+
+  return {
+    ...prev,
+    displayName: latest.displayName,
+    phone: latest.phone,
+    school: latest.school,
+    grade: latest.grade,
+    ...(typeof latest.gradeBaseYear === 'number'
+      ? { gradeBaseYear: latest.gradeBaseYear }
+      : {}),
+    studentCode: isStaff
+      ? prev.studentCode || latest.studentCode
+      : latest.studentCode || prev.studentCode,
+    accountId: isStaff
+      ? prev.accountId || latest.accountId
+      : latest.accountId || prev.accountId,
+    teacherId: latest.teacherId || prev.teacherId || '',
+    classId: latest.classId ?? '',
+    classCode: latest.classCode ?? '',
+    preferredSubject: latest.preferredSubject ?? prev.preferredSubject,
+    targetAward: latest.targetAward,
+    reminderSettings: latest.reminderSettings,
+    role: preservedRole,
+    status: latest.status,
+    coinBalance: latest.coinBalance,
+    unlockedSubjects: latest.unlockedSubjects,
+    subjectPasses: latest.subjectPasses,
+    lastDailyCoinResetKey: latest.lastDailyCoinResetKey,
+    lastWeeklyCoinResetKey: latest.lastWeeklyCoinResetKey,
+    unlockedAvatars: latest.unlockedAvatars,
+    aiProCredits: latest.aiProCredits,
+    avatarId: latest.avatarId,
+    ...(latest.allowedSubjects ? { allowedSubjects: latest.allowedSubjects } : {}),
+  };
 }
 
 export function buildFirestoreAttemptFields(uid: string, attempt: ExamAttempt) {
