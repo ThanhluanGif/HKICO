@@ -114,6 +114,13 @@ export function formatFriendlyFirestoreError(
   if (raw.toLowerCase().includes('offline') || raw.toLowerCase().includes('unavailable')) {
     return `Không thể kết nối máy chủ để ${fallbackActionVi}. Vui lòng kiểm tra mạng và thử lại.`;
   }
+  if (
+    raw.startsWith('Không đủ quyền') ||
+    raw.startsWith('Hệ thống dữ liệu Firestore') ||
+    raw.startsWith('Không thể ')
+  ) {
+    return raw;
+  }
   return raw && !raw.startsWith('{')
     ? `Không thể ${fallbackActionVi}: ${raw}`
     : `Không thể ${fallbackActionVi}. Vui lòng thử lại.`;

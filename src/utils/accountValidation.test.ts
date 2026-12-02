@@ -469,16 +469,21 @@ test('mergeLiveUserProfile preserves authoritative teacherId and accountId when 
     studentCode: '',
     accountId: 'uid_teacher_1',
     teacherId: '',
+    allowedSubjects: ['scratch'] as ('scratch' | 'blockly' | 'python')[],
     coinBalance: 650,
     role: 'teacher' as const,
   };
 
-  const merged = mergeLiveUserProfile(baseTeacher, legacySnapshot);
+  const merged = mergeLiveUserProfile(
+    { ...baseTeacher, allowedSubjects: ['python'] },
+    legacySnapshot
+  );
   assert.equal(merged.teacherId, 'tch_1764000_ab12');
   assert.equal(merged.accountId, 'tch_1764000_ab12');
   assert.equal(merged.studentCode, 'GV-0001');
   assert.equal(merged.role, 'teacher');
   assert.equal(merged.canAutoApproveClasses, true);
+  assert.deepEqual(merged.allowedSubjects, ['python']);
   assert.equal(merged.displayName, 'Thầy Luân Teky');
   assert.equal(merged.coinBalance, 650);
 

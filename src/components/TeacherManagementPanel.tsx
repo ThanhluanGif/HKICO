@@ -56,7 +56,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
 
   useEffect(() => {
     if (!teacherCodeTouchedRef.current) {
-      setTeacherCode(generateUniqueTeacherCode(usedCodes));
+      setTeacherCode(generateUniqueTeacherCode(new Set(usedCodes)));
     }
   }, [usedCodes]);
   const [email, setEmail] = useState('');
@@ -88,6 +88,8 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
   const [editNotes, setEditNotes] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [confirmDeleteTeacher, setConfirmDeleteTeacher] =
     useState<TeacherAccount | null>(null);
 
@@ -159,6 +161,10 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
       nextSet.add(res.teacherCode);
       teacherCodeTouchedRef.current = false;
       setTeacherCode(generateUniqueTeacherCode(nextSet));
+    } catch (err) {
+      setFormError(
+        err instanceof Error ? err.message : 'Không thể cấp tài khoản giáo viên.'
+      );
     } finally {
       setSaving(false);
     }
@@ -199,24 +205,41 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
         return;
       }
       setEditingTeacher(null);
+    } catch (err) {
+      setEditError(
+        err instanceof Error ? err.message : 'Không thể cập nhật phân quyền giáo viên.'
+      );
     } finally {
       setEditSaving(false);
     }
   };
 
   const handleToggleStatus = async (t: TeacherAccount) => {
+    setListError(null);
+    setActionBusyId(t.id);
     const nextStatus = t.status === 'active' ? 'suspended' : 'active';
-    await superadminUpdateTeacherAccount(t, {
-      fullName: t.fullName,
-      phone: t.phone,
-      school: t.school,
-      allowedSubjects: t.allowedSubjects,
-      canCreateClasses: t.canCreateClasses,
-      canAutoApproveClasses: Boolean(t.canAutoApproveClasses),
-      canManageStudents: t.canManageStudents,
-      status: nextStatus,
-      notes: t.notes,
-    });
+    try {
+      const res = await superadminUpdateTeacherAccount(t, {
+        fullName: t.fullName,
+        phone: t.phone,
+        school: t.school,
+        allowedSubjects: t.allowedSubjects,
+        canCreateClasses: t.canCreateClasses,
+        canAutoApproveClasses: Boolean(t.canAutoApproveClasses),
+        canManageStudents: t.canManageStudents,
+        status: nextStatus,
+        notes: t.notes,
+      });
+      if (!res.ok) {
+        setListError(res.errorVi);
+      }
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : 'Không thể đổi trạng thái giáo viên.'
+      );
+    } finally {
+      setActionBusyId(null);
+    }
   };
 
   return (
@@ -447,6 +470,15 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
           </div>
         </div>
 
+        {listError && (
+          <div
+            role="alert"
+            className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700"
+          >
+            {listError}
+          </div>
+        )}
+
         {filteredTeachers.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
             Chưa có tài khoản giáo viên nào. Hãy cấp tài khoản Google cho giáo viên ở biểu mẫu phía trên.
@@ -545,8 +577,9 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
                     </button>
                     <button
                       type="button"
+                      disabled={actionBusyId === t.id}
                       onClick={() => void handleToggleStatus(t)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-amber-50 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
                     >
                       {t.status === 'active' ? (
                         <>
@@ -783,12 +816,25 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                disabled={actionBusyId === confirmDeleteTeacher.id}
+                onClick={async () => {
                   const target = confirmDeleteTeacher;
+                  setListError(null);
+                  setActionBusyId(target.id);
                   setConfirmDeleteTeacher(null);
-                  void superadminDeleteTeacherAccount(target);
+                  try {
+                    await superadminDeleteTeacherAccount(target);
+                  } catch (err) {
+                    setListError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Không thể xóa quyền giáo viên.'
+                    );
+                  } finally {
+                    setActionBusyId(null);
+                  }
                 }}
-                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 cursor-pointer"
+                className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50 cursor-pointer"
               >
                 Xóa quyền giáo viên
               </button>

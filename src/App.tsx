@@ -631,8 +631,7 @@ export default function App() {
       unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
       if (tid) {
         unsubMyTeacherAcc = subscribeMyTeacherAccount(tid, (teacherAcc) => {
-          if (!teacherAcc) return;
-          if (teacherAcc.status === 'suspended') {
+          if (!teacherAcc || teacherAcc.status === 'suspended') {
             setAuthPhase('suspended');
             setAccountDoc(null);
             return;
@@ -2668,7 +2667,10 @@ export default function App() {
                     fullName: accountDoc.displayName,
                     email: accountDoc.email,
                     teacherCode: accountDoc.studentCode,
-                    allowedSubjects,
+                    allowedSubjects:
+                      accountDoc.allowedSubjects && accountDoc.allowedSubjects.length > 0
+                        ? accountDoc.allowedSubjects
+                        : allowedSubjects,
                     canCreateClasses: accountDoc.canCreateClasses !== false,
                     canAutoApproveClasses: Boolean(accountDoc.canAutoApproveClasses),
                     canManageStudents: accountDoc.canManageStudents !== false,

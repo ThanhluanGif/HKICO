@@ -696,12 +696,17 @@ export async function resolveAuthenticatedAccount(
         ? mapped.preferredSubject
         : teacher.allowedSubjects[0] ?? 'blockly';
 
-    // Sync teacher-editable profile fields back to users/{uid} if Superadmin edited teacher_accounts
+    // Sync teacher-editable profile fields & unlockedSubjects back to users/{uid} if Superadmin edited teacher_accounts
+    const currentUnlocked = mapped.unlockedSubjects ?? [];
+    const subjectsOutOfSync =
+      currentUnlocked.length !== teacher.allowedSubjects.length ||
+      teacher.allowedSubjects.some((s) => !currentUnlocked.includes(s));
     if (
       resolvedDisplayName !== mapped.displayName ||
       resolvedSchool !== mapped.school ||
       resolvedPhone !== (mapped.phone ?? '') ||
-      resolvedPreferredSubject !== mapped.preferredSubject
+      resolvedPreferredSubject !== mapped.preferredSubject ||
+      subjectsOutOfSync
     ) {
       try {
         await updateDoc(doc(db, 'users', uid), {
@@ -709,6 +714,7 @@ export async function resolveAuthenticatedAccount(
           school: resolvedSchool,
           phone: resolvedPhone,
           preferredSubject: resolvedPreferredSubject,
+          unlockedSubjects: teacher.allowedSubjects,
           updatedAt: serverTimestamp(),
         });
       } catch {
@@ -1438,6 +1444,9 @@ export async function superadminUpdateTeacherAccount(
     const repairedClaimedUid =
       teacher.claimedUid || Array.from(linkedUserUids)[0] || null;
 
+    const inviteRef = doc(db, 'teacher_invites', emailHash);
+    const inviteSnap = await getDoc(inviteRef);
+
     const batch = writeBatch(db);
     batch.update(doc(db, 'teacher_accounts', teacher.id), {
       fullName: clean.fullName,
@@ -1454,14 +1463,27 @@ export async function superadminUpdateTeacherAccount(
         : {}),
       updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'teacher_invites', emailHash), {
-      status: updates.status,
-      allowedSubjects: clean.allowedSubjects,
-      ...(repairedClaimedUid && repairedClaimedUid !== teacher.claimedUid
-        ? { claimedUid: repairedClaimedUid }
-        : {}),
-      updatedAt: serverTimestamp(),
-    });
+    if (inviteSnap.exists()) {
+      batch.update(inviteRef, {
+        status: updates.status,
+        allowedSubjects: clean.allowedSubjects,
+        ...(repairedClaimedUid && repairedClaimedUid !== teacher.claimedUid
+          ? { claimedUid: repairedClaimedUid }
+          : {}),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(inviteRef, {
+        emailHash,
+        email: teacher.email,
+        teacherId: teacher.id,
+        status: updates.status,
+        allowedSubjects: clean.allowedSubjects,
+        claimedUid: repairedClaimedUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
     for (const linkedUid of linkedUserUids) {
       batch.update(doc(db, 'users', linkedUid), {
         displayName: clean.fullName,
@@ -1471,6 +1493,7 @@ export async function superadminUpdateTeacherAccount(
         accountId: teacher.id,
         teacherId: teacher.id,
         allowedSubjects: clean.allowedSubjects,
+        unlockedSubjects: clean.allowedSubjects,
         status: updates.status,
         updatedAt: serverTimestamp(),
       });
@@ -1535,6 +1558,7 @@ export async function superadminGrantTeacherClassCapability(
     canCreateClasses?: boolean;
     canAutoApproveClasses?: boolean;
     canManageStudents?: boolean;
+    allowedSubjects?: CourseSubject[];
   }
 ): Promise<void> {
   const safeId = sanitizeId(teacherId);
@@ -1542,19 +1566,89 @@ export async function superadminGrantTeacherClassCapability(
   const path = `teacher_accounts/${safeId}`;
   const effectiveCanCreateClasses =
     updates.canAutoApproveClasses === true ? true : updates.canCreateClasses;
+  const cleanSubjects = Array.isArray(updates.allowedSubjects)
+    ? Array.from(new Set(updates.allowedSubjects.map((s) => normalizeSubject(s))))
+    : undefined;
+  if (cleanSubjects && cleanSubjects.length === 0) {
+    throw new Error('Giáo viên phải được cấp quyền ít nhất 1 môn học.');
+  }
+
   try {
-    await updateDoc(doc(db, 'teacher_accounts', safeId), {
-      ...(typeof effectiveCanCreateClasses === 'boolean'
-        ? { canCreateClasses: effectiveCanCreateClasses }
-        : {}),
+    const teacherRef = doc(db, 'teacher_accounts', safeId);
+    const teacherSnap = await getDoc(teacherRef);
+    if (!teacherSnap.exists()) {
+      throw new Error('Không tìm thấy hồ sơ giáo viên để cập nhật quyền.');
+    }
+    const existingData = teacherSnap.data() as Record<string, unknown>;
+    const existingTeacher = mapTeacherAccount(teacherSnap.id, existingData);
+
+    const batch = writeBatch(db);
+    batch.update(teacherRef, {
+      // Ensure required blueprint fields exist even on legacy docs
+      canCreateClasses:
+        typeof effectiveCanCreateClasses === 'boolean'
+          ? effectiveCanCreateClasses
+          : existingTeacher.canCreateClasses,
+      canManageStudents:
+        typeof updates.canManageStudents === 'boolean'
+          ? updates.canManageStudents
+          : existingTeacher.canManageStudents,
       ...(typeof updates.canAutoApproveClasses === 'boolean'
         ? { canAutoApproveClasses: updates.canAutoApproveClasses }
         : {}),
-      ...(typeof updates.canManageStudents === 'boolean'
-        ? { canManageStudents: updates.canManageStudents }
-        : {}),
+      ...(cleanSubjects ? { allowedSubjects: cleanSubjects } : {}),
+      notes: typeof existingData.notes === 'string' ? existingData.notes : '',
       updatedAt: serverTimestamp(),
     });
+
+    if (cleanSubjects && existingTeacher.email) {
+      const emailHash =
+        existingTeacher.emailHash || (await computeEmailSha256Hex(existingTeacher.email));
+      const inviteRef = doc(db, 'teacher_invites', emailHash);
+      const inviteSnap = await getDoc(inviteRef);
+      if (inviteSnap.exists()) {
+        batch.update(inviteRef, {
+          allowedSubjects: cleanSubjects,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(inviteRef, {
+          emailHash,
+          email: existingTeacher.email,
+          teacherId: existingTeacher.id,
+          status: existingTeacher.status,
+          allowedSubjects: cleanSubjects,
+          claimedUid: existingTeacher.claimedUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const linkedUserUids = new Set<string>();
+      if (existingTeacher.claimedUid) {
+        const userSnap = await getDoc(doc(db, 'users', existingTeacher.claimedUid));
+        if (userSnap.exists()) {
+          linkedUserUids.add(existingTeacher.claimedUid);
+        }
+      }
+      if (linkedUserUids.size === 0) {
+        const byTeacherSnap = await getDocs(
+          query(collection(db, 'users'), where('teacherId', '==', safeId), limit(3))
+        );
+        for (const uDoc of byTeacherSnap.docs) {
+          linkedUserUids.add(uDoc.id);
+        }
+      }
+      for (const linkedUid of linkedUserUids) {
+        batch.update(doc(db, 'users', linkedUid), {
+          allowedSubjects: cleanSubjects,
+          unlockedSubjects: cleanSubjects,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2013,6 +2107,29 @@ export async function adminSaveClassGroup(
       status: createStatus,
     };
   } catch (error) {
+    const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+    const rawMsg = error instanceof Error ? error.message.toLowerCase() : '';
+    if (
+      options?.isTeacherActor &&
+      (code.includes('permission-denied') || rawMsg.includes('insufficient permissions'))
+    ) {
+      console.error('adminSaveClassGroup(create) permission-denied:', {
+        classId: clean.classId,
+        subject: clean.subject,
+        status: createStatus,
+        teacherId: resolvedTeacherId,
+        teacherEmail: clean.teacherEmail,
+        actorUid,
+        error,
+      });
+      return {
+        ok: false,
+        errorVi:
+          createStatus === 'active'
+            ? 'Không đủ quyền mở lớp trực tiếp trên máy chủ Firestore (trạng thái Hoạt động ngay). Vui lòng kiểm tra lại quyền Mở lớp trực tiếp do Superadmin cấp và đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.'
+            : 'Không đủ quyền tạo lớp học cho môn này trên Firestore. Vui lòng kiểm tra lại quyền Tạo lớp & Môn được cấp do Superadmin phân quyền hoặc đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.',
+      };
+    }
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
@@ -2111,7 +2228,10 @@ export async function teacherSetClassChatEnabled(
   }
 }
 
-export async function adminDeleteClassGroup(classId: string): Promise<void> {
+export async function adminDeleteClassGroup(
+  classId: string,
+  options?: { isTeacherActor?: boolean; teacherId?: string; actorUid?: string }
+): Promise<void> {
   const safeClassId = normalizeClassCode(classId);
   if (!safeClassId) return;
 
@@ -2123,13 +2243,40 @@ export async function adminDeleteClassGroup(classId: string): Promise<void> {
         where('classId', '==', safeClassId)
       )
     );
-    const accSnap = await getDocs(
-      query(collection(db, 'student_accounts'), where('classId', '==', safeClassId))
-    );
 
     const accById = new Map<string, ProvisionedStudentAccount>();
-    for (const d of accSnap.docs) {
-      accById.set(d.id, mapStudentAccount(d.id, d.data() as Record<string, unknown>));
+    if (options?.isTeacherActor) {
+      if (options.teacherId) {
+        const byTeacherSnap = await getDocs(
+          query(
+            collection(db, 'student_accounts'),
+            where('teacherId', '==', options.teacherId)
+          )
+        );
+        for (const d of byTeacherSnap.docs) {
+          const acc = mapStudentAccount(d.id, d.data() as Record<string, unknown>);
+          if (acc.classId === safeClassId) accById.set(d.id, acc);
+        }
+      }
+      if (options.actorUid) {
+        const byCreatorSnap = await getDocs(
+          query(
+            collection(db, 'student_accounts'),
+            where('createdByUid', '==', options.actorUid)
+          )
+        );
+        for (const d of byCreatorSnap.docs) {
+          const acc = mapStudentAccount(d.id, d.data() as Record<string, unknown>);
+          if (acc.classId === safeClassId) accById.set(d.id, acc);
+        }
+      }
+    } else {
+      const accSnap = await getDocs(
+        query(collection(db, 'student_accounts'), where('classId', '==', safeClassId))
+      );
+      for (const d of accSnap.docs) {
+        accById.set(d.id, mapStudentAccount(d.id, d.data() as Record<string, unknown>));
+      }
     }
 
     const existingUserProfileIds = new Set<string>();

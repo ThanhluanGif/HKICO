@@ -896,6 +896,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     attempts: ExamAttempt[];
     loading: boolean;
   } | null>(null);
+  const [studentListError, setStudentListError] = useState<string | null>(null);
 
   // Support chatbot inbox reply state
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -1023,6 +1024,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       nextUsed.add(res.studentCode);
       setStudentCode(generateUniqueStudentCode(nextUsed));
       setInitialPassword(DEFAULT_STUDENT_PASSWORD);
+    } catch (error) {
+      setFormError(
+        formatFriendlyFirestoreError(error, 'cấp tài khoản học sinh')
+      );
     } finally {
       setCreating(false);
     }
@@ -1168,6 +1173,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
       setNextPasswordInput(res.newPassword);
       setPasswordSavedValue(res.newPassword);
+    } catch (error) {
+      setPasswordModalError(
+        formatFriendlyFirestoreError(error, 'cập nhật mật khẩu học sinh')
+      );
     } finally {
       setPasswordSaving(false);
     }
@@ -1227,34 +1236,56 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
       setEditingAccount(null);
+    } catch (error) {
+      setEditError(
+        formatFriendlyFirestoreError(error, 'cập nhật thông tin học sinh')
+      );
     } finally {
       setSavingEdit(false);
     }
   };
 
   const handleToggleSuspend = async (acc: ProvisionedStudentAccount) => {
+    setStudentListError(null);
     const nextStatus = acc.status === 'active' ? 'suspended' : 'active';
-    await adminUpdateStudentAccount(
-      acc,
-      {
-        fullName: acc.fullName,
-        phone: acc.phone ?? '',
-        email: acc.email,
-        school: acc.school,
-        grade: resolveCurrentGrade(acc.grade, acc.gradeBaseYear, acc.createdAt),
-        classCode: acc.classCode ?? '',
-        targetAward: acc.targetAward,
-        notes: acc.notes,
-        status: nextStatus,
-      },
-      { isTeacherActor: isTeacher }
-    );
+    try {
+      const res = await adminUpdateStudentAccount(
+        acc,
+        {
+          fullName: acc.fullName,
+          phone: acc.phone ?? '',
+          email: acc.email,
+          school: acc.school,
+          grade: resolveCurrentGrade(acc.grade, acc.gradeBaseYear, acc.createdAt),
+          classCode: acc.classCode ?? '',
+          targetAward: acc.targetAward,
+          notes: acc.notes,
+          status: nextStatus,
+        },
+        { isTeacherActor: isTeacher }
+      );
+      if (!res.ok) {
+        setStudentListError(res.errorVi);
+      }
+    } catch (error) {
+      setStudentListError(
+        formatFriendlyFirestoreError(error, 'cập nhật trạng thái học sinh')
+      );
+    }
   };
 
   const handleInspectStudent = async (acc: ProvisionedStudentAccount) => {
+    setStudentListError(null);
     setInspectedStudent({ account: acc, attempts: [], loading: true });
-    const list = await adminLoadStudentAttempts(acc.id, acc.claimedUid);
-    setInspectedStudent({ account: acc, attempts: list, loading: false });
+    try {
+      const list = await adminLoadStudentAttempts(acc.id, acc.claimedUid);
+      setInspectedStudent({ account: acc, attempts: list, loading: false });
+    } catch (error) {
+      setInspectedStudent(null);
+      setStudentListError(
+        formatFriendlyFirestoreError(error, `tải lịch sử làm bài của ${acc.fullName}`)
+      );
+    }
   };
 
   const inspectedSubject = useMemo<CourseSubject>(() => {
@@ -1304,6 +1335,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
       setReplyDrafts((prev) => ({ ...prev, [msg.id]: '' }));
+    } catch (error) {
+      setReplyErrorById((prev) => ({
+        ...prev,
+        [msg.id]: formatFriendlyFirestoreError(error, 'gửi phản hồi hỗ trợ'),
+      }));
     } finally {
       setReplySendingId(null);
     }
@@ -1751,14 +1787,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     {onOpenMessaging && (
                       <button
                         type="button"
-                        onClick={() =>
+                        onClick={() => {
+                          const teacherPeerId = req.participantIds.find((p) => p !== 'SUPERADMIN');
+                          const teacherPeerLabel =
+                            (teacherPeerId && req.participantLabels[teacherPeerId]) ||
+                            req.title;
                           onOpenMessaging({
                             nonce: Date.now(),
                             kind: 'teacher_superadmin',
-                            peerId: req.participantIds.find((p) => p !== 'SUPERADMIN'),
-                            peerLabel: req.lastSenderName || req.title,
-                          })
-                        }
+                            peerId: teacherPeerId,
+                            peerLabel: teacherPeerLabel,
+                          });
+                        }}
                         className="rounded-lg bg-purple-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-purple-800 shrink-0 cursor-pointer"
                       >
                         Xem & Duyệt
@@ -2082,7 +2122,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 type="email"
                 readOnly={isTeacher}
                 value={clsTeacherEmail}
-                onChange={(e) => setClsTeacherEmail(e.target.value)}
+                onChange={(e) => {
+                  const nextEmail = e.target.value;
+                  setClsTeacherEmail(nextEmail);
+                  if (isSuperadmin) {
+                    const matched = matchTeacherByEmail(teachers, nextEmail);
+                    setClsTeacherId(matched?.id ?? '');
+                    setClsTeacherUid(matched?.claimedUid ?? '');
+                    if (matched && !clsTeacherName.trim()) {
+                      setClsTeacherName(matched.fullName);
+                    }
+                  }
+                }}
                 placeholder="giaovien@example.com"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 read-only:bg-slate-100 focus:border-blue-600 focus:outline-none"
               />
@@ -2404,6 +2455,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </div>
                   </div>
 
+                  {assignNotice && (
+                    <p
+                      role="status"
+                      className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900"
+                    >
+                      {assignNotice}
+                    </p>
+                  )}
+
                   {selectedClass.status !== 'active' && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                       {selectedClass.status === 'pending_approval'
@@ -2482,12 +2542,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
                       Thêm học sinh vào lớp {selectedClass.classCode}
                     </h4>
-
-                    {assignNotice && (
-                      <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900">
-                        {assignNotice}
-                      </p>
-                    )}
 
                     {/* Option A: Multi-select existing accounts */}
                     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
@@ -3246,6 +3300,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {/* Provisioned Student Accounts Table */}
       <section aria-labelledby="accounts-table-heading" className="space-y-4">
+        {studentListError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-semibold text-red-800"
+          >
+            {studentListError}
+          </div>
+        )}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <h2 id="accounts-table-heading" className="text-lg font-bold text-slate-900">
             Danh sách tài khoản học sinh ({filteredAccounts.length})
@@ -4614,10 +4676,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   const target = confirmDeleteAccount;
+                  setStudentListError(null);
                   setConfirmDeleteAccount(null);
-                  void adminDeleteStudentAccount(target);
+                  try {
+                    await adminDeleteStudentAccount(target);
+                  } catch (error) {
+                    setStudentListError(
+                      formatFriendlyFirestoreError(error, `xóa tài khoản ${target.studentCode}`)
+                    );
+                  }
                 }}
                 className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -4658,7 +4727,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setConfirmDeleteClass(null);
                   if (editingClass?.id === target.id) handleResetClassForm();
                   try {
-                    await adminDeleteClassGroup(target.id);
+                    await adminDeleteClassGroup(target.id, {
+                      isTeacherActor: isTeacher,
+                      teacherId,
+                      actorUid: adminUid,
+                    });
                     setClsSuccess(`Đã xóa lớp ${target.classCode}.`);
                   } catch (error) {
                     setClsError(formatFriendlyFirestoreError(error, `xóa lớp ${target.classCode}`));

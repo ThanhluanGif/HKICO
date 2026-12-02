@@ -571,14 +571,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 </span>
               </div>
               <p className="mt-1.5 text-sm font-bold text-slate-900">
-                {myTeacherRecord?.canAutoApproveClasses
+                {(myTeacherRecord?.canAutoApproveClasses ?? accountDoc?.canAutoApproveClasses)
                   ? 'Mở lớp trực tiếp'
-                  : (myTeacherRecord?.canCreateClasses ?? true)
+                  : (myTeacherRecord?.canCreateClasses ?? accountDoc?.canCreateClasses ?? true)
                   ? 'Mở lớp (cần duyệt)'
                   : 'Chỉ xem lớp'}
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                {(myTeacherRecord?.canManageStudents ?? true)
+                {(myTeacherRecord?.canManageStudents ?? accountDoc?.canManageStudents ?? true)
                   ? 'Được tạo & xếp lớp học sinh'
                   : 'Chưa mở quyền tạo HS'}
               </p>
@@ -821,7 +821,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 Hồ sơ Nghiệp vụ Giáo viên & Lớp học phụ trách
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Quyền giảng dạy do Superadmin cấp phép. Mọi lớp học mới tạo cần Superadmin phê duyệt trước khi mở hoạt động.
+                {myTeacherRecord?.canAutoApproveClasses
+                  ? 'Quyền giảng dạy do Superadmin cấp phép. Bạn có quyền mở lớp hoạt động ngay không cần chờ duyệt.'
+                  : 'Quyền giảng dạy do Superadmin cấp phép. Lớp học mới tạo sẽ gửi Superadmin phê duyệt trước khi mở hoạt động.'}
               </p>
             </div>
             {onOpenMessaging && (
@@ -864,9 +866,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span>
                     Quyền tạo &amp; mở lớp học:{' '}
                     <strong className="text-slate-900">
-                      {myTeacherRecord?.canAutoApproveClasses
+                      {(myTeacherRecord?.canAutoApproveClasses ?? accountDoc?.canAutoApproveClasses)
                         ? 'Mở lớp trực tiếp (hoạt động ngay)'
-                        : (myTeacherRecord?.canCreateClasses ?? true)
+                        : (myTeacherRecord?.canCreateClasses ?? accountDoc?.canCreateClasses ?? true)
                         ? 'Đã mở (chờ Superadmin duyệt)'
                         : 'Chưa bật'}
                     </strong>
@@ -877,7 +879,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <span>
                     Quyền tạo & xếp lớp học sinh:{' '}
                     <strong className="text-slate-900">
-                      {(myTeacherRecord?.canManageStudents ?? true) ? 'Đã mở' : 'Chưa bật'}
+                      {(myTeacherRecord?.canManageStudents ?? accountDoc?.canManageStudents ?? true)
+                        ? 'Đã mở'
+                        : 'Chưa bật'}
                     </strong>
                   </span>
                 </div>

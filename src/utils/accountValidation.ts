@@ -853,7 +853,13 @@ export function mergeLiveUserProfile(
     unlockedAvatars: latest.unlockedAvatars,
     aiProCredits: latest.aiProCredits,
     avatarId: latest.avatarId,
-    ...(latest.allowedSubjects ? { allowedSubjects: latest.allowedSubjects } : {}),
+    ...(prev.role === 'teacher'
+      ? prev.allowedSubjects
+        ? { allowedSubjects: prev.allowedSubjects }
+        : {}
+      : latest.allowedSubjects
+      ? { allowedSubjects: latest.allowedSubjects }
+      : {}),
   };
 }
 

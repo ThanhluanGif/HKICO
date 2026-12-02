@@ -126,7 +126,7 @@ export function getDirectConversationId(
 ): string {
   const a = sanitizeId(actorA);
   const b = sanitizeId(actorB);
-  const [first, second] = a.localeCompare(b) <= 0 ? [a, b] : [b, a];
+  const [first, second] = a <= b ? [a, b] : [b, a];
   const prefix =
     type === 'student_teacher'
       ? 'ST'
@@ -795,6 +795,8 @@ export async function sendChatMessage(params: {
   media?: Partial<ChatMediaPayload> | null;
   forwardedFromName?: string;
   forwardedFromMessageId?: string;
+  requestCategory?: PermissionRequestCategory;
+  requestStatus?: PermissionRequestStatus;
 }): Promise<{ ok: true; messageId: string } | { ok: false; errorVi: string }> {
   const mediaCheck = validateChatMediaPayload(params.media);
   if (!mediaCheck.valid || !mediaCheck.sanitized) {
@@ -881,6 +883,12 @@ export async function sendChatMessage(params: {
       lastSenderId: safeSenderId,
       lastSenderName: cleanSenderName,
       [`lastReadAtByParticipant.${safeSenderId}`]: serverTimestamp(),
+      ...(params.requestCategory !== undefined
+        ? { requestCategory: params.requestCategory }
+        : {}),
+      ...(params.requestStatus !== undefined
+        ? { requestStatus: params.requestStatus }
+        : {}),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
@@ -1106,7 +1114,7 @@ export async function superadminUpdatePermissionRequestStatus(params: {
       updatedAt: serverTimestamp(),
     });
     if (params.note && params.note.trim()) {
-      await sendChatMessage({
+      const msgRes = await sendChatMessage({
         conversationId: safeConvId,
         senderId: SUPERADMIN_ACTOR_ID,
         senderRole: 'superadmin',
@@ -1120,6 +1128,9 @@ export async function superadminUpdatePermissionRequestStatus(params: {
             ? 'Từ chối yêu cầu cấp quyền'
             : 'Đã xử lý yêu cầu',
       });
+      if (!msgRes.ok) {
+        throw new Error(msgRes.errorVi);
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
