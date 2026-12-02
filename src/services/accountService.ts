@@ -4617,9 +4617,17 @@ export async function superadminCancelPaymentOrder(
   }
 }
 
-export async function superadminFetchWebhookMatches(): Promise<{
+export interface WebhookMatchesStatusResult {
   ok: boolean;
   webhookSecretConfigured: boolean;
+  sepayApiConfigured: boolean;
+  lastSepaySyncAt: string | null;
+  recentOrphans: Array<{
+    txRef: string;
+    normalizedContent: string;
+    amountVnd: number;
+    receivedAt: string;
+  }>;
   paidOrders: Array<{
     orderId: string;
     userId: string;
@@ -4629,9 +4637,19 @@ export async function superadminFetchWebhookMatches(): Promise<{
     webhookPaidAt: string | null;
     claimedByStudent: boolean;
   }>;
-}> {
+}
+
+export async function superadminFetchWebhookMatches(): Promise<WebhookMatchesStatusResult> {
+  const empty: WebhookMatchesStatusResult = {
+    ok: false,
+    webhookSecretConfigured: false,
+    sepayApiConfigured: false,
+    lastSepaySyncAt: null,
+    recentOrphans: [],
+    paidOrders: [],
+  };
   if (!auth.currentUser) {
-    return { ok: false, webhookSecretConfigured: false, paidOrders: [] };
+    return empty;
   }
   try {
     const idToken = await auth.currentUser.getIdToken();
@@ -4639,28 +4657,121 @@ export async function superadminFetchWebhookMatches(): Promise<{
       headers: { Authorization: `Bearer ${idToken}` },
     });
     if (!resp.ok) {
-      return { ok: false, webhookSecretConfigured: false, paidOrders: [] };
+      return empty;
     }
-    const data = (await resp.json()) as {
-      ok?: boolean;
-      webhookSecretConfigured?: boolean;
-      paidOrders?: Array<{
-        orderId: string;
-        userId: string;
-        transferCode: string;
-        amountVnd: number;
-        webhookTxRef: string;
-        webhookPaidAt: string | null;
-        claimedByStudent: boolean;
-      }>;
-    };
+    const data = (await resp.json()) as Partial<WebhookMatchesStatusResult>;
     return {
       ok: Boolean(data.ok),
       webhookSecretConfigured: Boolean(data.webhookSecretConfigured),
+      sepayApiConfigured: Boolean(data.sepayApiConfigured),
+      lastSepaySyncAt: typeof data.lastSepaySyncAt === 'string' ? data.lastSepaySyncAt : null,
+      recentOrphans: Array.isArray(data.recentOrphans) ? data.recentOrphans : [],
       paidOrders: Array.isArray(data.paidOrders) ? data.paidOrders : [],
     };
   } catch {
-    return { ok: false, webhookSecretConfigured: false, paidOrders: [] };
+    return empty;
+  }
+}
+
+export async function superadminSyncSePayTransactions(accountNumber?: string): Promise<{
+  ok: boolean;
+  configured: boolean;
+  fetchedCount: number;
+  matchedCount: number;
+  matchedOrderIds: string[];
+  error?: string;
+}> {
+  if (!auth.currentUser) {
+    return {
+      ok: false,
+      configured: false,
+      fetchedCount: 0,
+      matchedCount: 0,
+      matchedOrderIds: [],
+      error: 'Chưa đăng nhập phiên Superadmin.',
+    };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/sepay/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ accountNumber: accountNumber ?? '' }),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      configured?: boolean;
+      fetchedCount?: number;
+      matchedCount?: number;
+      matchedOrderIds?: string[];
+      error?: string;
+    };
+    return {
+      ok: Boolean(data.ok),
+      configured: Boolean(data.configured),
+      fetchedCount: Number(data.fetchedCount ?? 0),
+      matchedCount: Number(data.matchedCount ?? 0),
+      matchedOrderIds: Array.isArray(data.matchedOrderIds) ? data.matchedOrderIds : [],
+      error: data.error,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: false,
+      fetchedCount: 0,
+      matchedCount: 0,
+      matchedOrderIds: [],
+      error: err instanceof Error ? err.message : 'Không thể kết nối máy chủ SePay Sync.',
+    };
+  }
+}
+
+export async function superadminSimulateSePayWebhook(params: {
+  transferCode: string;
+  amountVnd: number;
+}): Promise<{ ok: boolean; matchedCount: number; matchedOrderIds: string[]; error?: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, matchedCount: 0, matchedOrderIds: [], error: 'Chưa đăng nhập Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/sepay/test', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as {
+      success?: boolean;
+      matchedCount?: number;
+      matchedOrderIds?: string[];
+      error?: string;
+    };
+    if (!resp.ok) {
+      return {
+        ok: false,
+        matchedCount: 0,
+        matchedOrderIds: [],
+        error: data.error || `HTTP ${resp.status}`,
+      };
+    }
+    return {
+      ok: Boolean(data.success),
+      matchedCount: Number(data.matchedCount ?? 0),
+      matchedOrderIds: Array.isArray(data.matchedOrderIds) ? data.matchedOrderIds : [],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      matchedCount: 0,
+      matchedOrderIds: [],
+      error: err instanceof Error ? err.message : 'Lỗi test SePay giả lập.',
+    };
   }
 }
 

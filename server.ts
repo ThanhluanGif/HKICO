@@ -177,11 +177,25 @@ interface OrphanWebhookTransfer {
 const PAYMENT_LEDGER_PATH = path.join(os.tmpdir(), 'hkico-payment-ledger.json');
 const paymentOrdersMap = new Map<string, ServerPaymentOrderRecord>();
 const orphanWebhooks: OrphanWebhookTransfer[] = [];
+const processedProviderTxKeys: string[] = [];
+const processedProviderTxSet = new Set<string>();
+let lastSepaySyncAt: string | null = null;
+let lastSepaySyncMs = 0;
 
 function normalizeTransferTextForMatch(raw: string): string {
   return stripVietnameseDiacritics(raw)
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
+}
+
+function recordProcessedProviderKey(key: string): void {
+  if (!key || processedProviderTxSet.has(key)) return;
+  processedProviderTxSet.add(key);
+  processedProviderTxKeys.push(key);
+  while (processedProviderTxKeys.length > 500) {
+    const oldest = processedProviderTxKeys.shift();
+    if (oldest) processedProviderTxSet.delete(oldest);
+  }
 }
 
 function loadPaymentLedger(): void {
@@ -190,6 +204,8 @@ function loadPaymentLedger(): void {
     const raw = JSON.parse(fs.readFileSync(PAYMENT_LEDGER_PATH, 'utf8')) as {
       orders?: ServerPaymentOrderRecord[];
       orphanWebhooks?: OrphanWebhookTransfer[];
+      processedProviderTxKeys?: string[];
+      lastSepaySyncAt?: string | null;
     };
     if (Array.isArray(raw.orders)) {
       for (const ord of raw.orders) {
@@ -198,6 +214,14 @@ function loadPaymentLedger(): void {
     }
     if (Array.isArray(raw.orphanWebhooks)) {
       orphanWebhooks.push(...raw.orphanWebhooks.slice(-100));
+    }
+    if (Array.isArray(raw.processedProviderTxKeys)) {
+      for (const key of raw.processedProviderTxKeys.slice(-500)) {
+        if (typeof key === 'string' && key) recordProcessedProviderKey(key);
+      }
+    }
+    if (typeof raw.lastSepaySyncAt === 'string') {
+      lastSepaySyncAt = raw.lastSepaySyncAt;
     }
   } catch {
     // Ignore corrupt temp ledger
@@ -210,10 +234,214 @@ function savePaymentLedger(): void {
     const payload = JSON.stringify({
       orders,
       orphanWebhooks: orphanWebhooks.slice(-100),
+      processedProviderTxKeys: processedProviderTxKeys.slice(-500),
+      lastSepaySyncAt,
     });
     fs.writeFileSync(PAYMENT_LEDGER_PATH, payload, 'utf8');
   } catch {
     // Best-effort temp persistence
+  }
+}
+
+function getConfiguredWebhookSecrets(): string[] {
+  return [
+    process.env.PAYMENT_WEBHOOK_SECRET?.trim() ?? '',
+    process.env.SEPAY_WEBHOOK_API_KEY?.trim() ?? '',
+  ].filter(Boolean);
+}
+
+function reconcileBankTransfers(
+  rawItems: Array<Record<string, unknown>>,
+  source: 'webhook' | 'sepay_api' | 'sepay_test'
+): { matchedCount: number; matchedOrderIds: string[]; duplicateCount: number; processedCount: number } {
+  const expectedBankAccount = (process.env.SEPAY_BANK_ACCOUNT ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+
+  let matchedCount = 0;
+  let duplicateCount = 0;
+  let processedCount = 0;
+  const matchedOrderIds: string[] = [];
+
+  for (const item of rawItems.slice(0, 30)) {
+    const transferType =
+      typeof item.transferType === 'string' ? item.transferType.toLowerCase() : '';
+    if (transferType && transferType !== 'in') continue;
+
+    // Support both SePay webhook (transferAmount) and SePay User API (amount_in / amount_out)
+    const amountOutRaw = item.amount_out ?? 0;
+    const amountInRaw =
+      item.transferAmount ?? item.amount_in ?? item.amount ?? item.amountVnd ?? item.value ?? 0;
+    const amountVnd = Math.round(Number(amountInRaw) || 0);
+    if (amountVnd <= 0 || Number(amountOutRaw) > 0) continue;
+
+    if (expectedBankAccount) {
+      const itemAcct = String(item.accountNumber ?? item.account_number ?? '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '');
+      if (itemAcct && itemAcct !== expectedBankAccount) continue;
+    }
+
+    const contentParts = [
+      item.code,
+      item.transferCode,
+      item.content,
+      item.transaction_content,
+      item.description,
+      item.referenceCode,
+      item.reference_number,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .join(' ');
+    const normalizedContent = normalizeTransferTextForMatch(contentParts);
+    if (!normalizedContent) continue;
+
+    const providerNumericId =
+      item.id !== undefined && item.id !== null && String(item.id).trim() !== ''
+        ? String(item.id).trim()
+        : '';
+    const txRefRaw =
+      item.referenceCode ??
+      item.reference_number ??
+      item.tid ??
+      (providerNumericId ? `SEPAY_${providerNumericId}` : undefined) ??
+      item.txRef ??
+      `WH_${Date.now()}`;
+    const txRef = String(txRefRaw || `SEPAY_${Date.now()}`).trim().slice(0, 128);
+
+    const dedupKey = providerNumericId
+      ? `${source === 'sepay_test' ? 'test' : 'sepay_id'}:${providerNumericId}`
+      : source === 'webhook'
+      ? ''
+      : `tx:${txRef}`;
+    if (dedupKey && processedProviderTxSet.has(dedupKey)) {
+      duplicateCount += 1;
+      continue;
+    }
+
+    processedCount += 1;
+    let matched = false;
+    for (const order of paymentOrdersMap.values()) {
+      if (order.webhookPaid) continue;
+      const codeNorm = normalizeTransferTextForMatch(order.transferCode);
+      if (codeNorm && normalizedContent.includes(codeNorm) && amountVnd >= order.amountVnd) {
+        order.webhookPaid = true;
+        order.webhookTxRef = txRef;
+        order.webhookAmountVnd = amountVnd;
+        order.webhookPaidAt = new Date().toISOString();
+        matched = true;
+        matchedCount += 1;
+        matchedOrderIds.push(order.orderId);
+      }
+    }
+
+    if (!matched) {
+      const alreadyOrphan = orphanWebhooks.some(
+        (o) => o.txRef === txRef && o.normalizedContent === normalizedContent.slice(0, 240)
+      );
+      if (!alreadyOrphan) {
+        orphanWebhooks.push({
+          txRef,
+          normalizedContent: normalizedContent.slice(0, 240),
+          amountVnd,
+          receivedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    if (dedupKey && source !== 'sepay_test') {
+      recordProcessedProviderKey(dedupKey);
+    }
+  }
+
+  savePaymentLedger();
+  return { matchedCount, matchedOrderIds, duplicateCount, processedCount };
+}
+
+async function syncSePayTransactionsFromApi(
+  force = false,
+  accountNumberFilter?: string
+): Promise<{
+  ok: boolean;
+  configured: boolean;
+  fetchedCount: number;
+  matchedCount: number;
+  matchedOrderIds: string[];
+  error?: string;
+}> {
+  const token = process.env.SEPAY_API_TOKEN?.trim();
+  if (!token) {
+    return {
+      ok: false,
+      configured: false,
+      fetchedCount: 0,
+      matchedCount: 0,
+      matchedOrderIds: [],
+      error: 'SEPAY_API_TOKEN chưa được cấu hình trên máy chủ.',
+    };
+  }
+
+  const now = Date.now();
+  if (!force && now - lastSepaySyncMs < 4000) {
+    return {
+      ok: true,
+      configured: true,
+      fetchedCount: 0,
+      matchedCount: 0,
+      matchedOrderIds: [],
+    };
+  }
+  lastSepaySyncMs = now;
+
+  try {
+    const queryParams = new URLSearchParams({ limit: '30' });
+    const acct = (accountNumberFilter || process.env.SEPAY_BANK_ACCOUNT || '').trim();
+    if (acct) {
+      queryParams.set('account_number', acct);
+    }
+    const resp = await fetch(
+      `https://my.sepay.vn/userapi/transactions/list?${queryParams.toString()}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/json',
+        },
+      }
+    );
+    if (!resp.ok) {
+      return {
+        ok: false,
+        configured: true,
+        fetchedCount: 0,
+        matchedCount: 0,
+        matchedOrderIds: [],
+        error: `SePay API trả về HTTP ${resp.status}`,
+      };
+    }
+    const data = (await resp.json()) as {
+      transactions?: Array<Record<string, unknown>>;
+    };
+    const txs = Array.isArray(data.transactions) ? data.transactions : [];
+    lastSepaySyncAt = new Date().toISOString();
+    const res = reconcileBankTransfers(txs, 'sepay_api');
+    return {
+      ok: true,
+      configured: true,
+      fetchedCount: txs.length,
+      matchedCount: res.matchedCount,
+      matchedOrderIds: res.matchedOrderIds,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      fetchedCount: 0,
+      matchedCount: 0,
+      matchedOrderIds: [],
+      error: err instanceof Error ? err.message : 'Lỗi kết nối SePay API.',
+    };
   }
 }
 
@@ -1496,6 +1724,11 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
       return;
     }
 
+    // Active SePay User API fallback sync if webhook hasn't arrived yet
+    if (!record.webhookPaid && process.env.SEPAY_API_TOKEN?.trim()) {
+      await syncSePayTransactionsFromApi(false);
+    }
+
     res.json({
       ok: true,
       orderId: record.orderId,
@@ -1571,16 +1804,69 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
 
     res.json({
       ok: true,
-      webhookSecretConfigured: Boolean(process.env.PAYMENT_WEBHOOK_SECRET?.trim()),
+      webhookSecretConfigured: getConfiguredWebhookSecrets().length > 0,
+      sepayApiConfigured: Boolean(process.env.SEPAY_API_TOKEN?.trim()),
+      lastSepaySyncAt,
+      recentOrphans: orphanWebhooks
+        .filter((o) => !o.matchedOrderId)
+        .slice(-10)
+        .reverse(),
       paidOrders,
     });
   });
 
-  app.post('/api/payments/webhook', (req, res) => {
-    const expectedSecret = process.env.PAYMENT_WEBHOOK_SECRET?.trim();
-    if (!expectedSecret) {
+  app.post('/api/payments/sepay/sync', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền đồng bộ giao dịch SePay.' });
+      return;
+    }
+    const accountNumber =
+      typeof req.body?.accountNumber === 'string' ? req.body.accountNumber : undefined;
+    const result = await syncSePayTransactionsFromApi(true, accountNumber);
+    if (!result.configured) {
+      res.status(503).json(result);
+      return;
+    }
+    res.status(result.ok ? 200 : 502).json(result);
+  });
+
+  app.post('/api/payments/sepay/test', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền test webhook SePay.' });
+      return;
+    }
+    const transferCode =
+      typeof req.body?.transferCode === 'string' ? req.body.transferCode.trim() : '';
+    const amountVnd = Math.round(Number(req.body?.amountVnd) || 0);
+    if (!transferCode || amountVnd <= 0) {
+      res.status(400).json({ error: 'Cần cung cấp transferCode và amountVnd hợp lệ để test SePay.' });
+      return;
+    }
+    const simulatedPayload: Record<string, unknown> = {
+      id: Date.now(),
+      gateway: 'SePay Test Simulator',
+      transactionDate: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      accountNumber: process.env.SEPAY_BANK_ACCOUNT?.trim() || 'TEST',
+      code: transferCode,
+      content: `${transferCode} chuyen tien test SePay`,
+      transferType: 'in',
+      transferAmount: amountVnd,
+      referenceCode: `FT_TEST_${Date.now()}`,
+    };
+    const result = reconcileBankTransfers([simulatedPayload], 'sepay_test');
+    res.status(200).json({
+      success: true,
+      ...result,
+    });
+  });
+
+  const handlePaymentWebhook = (req: express.Request, res: express.Response) => {
+    const expectedSecrets = getConfiguredWebhookSecrets();
+    if (expectedSecrets.length === 0) {
       res.status(503).json({
-        error: 'PAYMENT_WEBHOOK_SECRET chưa được cấu hình trên máy chủ.',
+        error: 'PAYMENT_WEBHOOK_SECRET hoặc SEPAY_WEBHOOK_API_KEY chưa được cấu hình trên máy chủ.',
       });
       return;
     }
@@ -1596,7 +1882,10 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
         : '') ||
       bearerOrApikey;
 
-    if (!headerSecret || !constantTimeEquals(headerSecret, expectedSecret)) {
+    const authorized =
+      Boolean(headerSecret) &&
+      expectedSecrets.some((secret) => constantTimeEquals(headerSecret, secret));
+    if (!authorized) {
       res.status(401).json({ error: 'Webhook secret không hợp lệ.' });
       return;
     }
@@ -1606,67 +1895,17 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
       ? (payload.data as Array<Record<string, unknown>>)
       : [payload];
 
-    let matchedCount = 0;
-    const matchedOrderIds: string[] = [];
-
-    for (const item of rawItems.slice(0, 20)) {
-      const transferType =
-        typeof item.transferType === 'string' ? item.transferType.toLowerCase() : 'in';
-      if (transferType && transferType !== 'in') continue;
-
-      const amountRaw =
-        item.transferAmount ?? item.amount ?? item.amountVnd ?? item.value ?? 0;
-      const amountVnd = Math.round(Number(amountRaw) || 0);
-      if (amountVnd <= 0) continue;
-
-      const contentParts = [
-        item.code,
-        item.transferCode,
-        item.content,
-        item.description,
-        item.referenceCode,
-      ]
-        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
-        .join(' ');
-      const normalizedContent = normalizeTransferTextForMatch(contentParts);
-      if (!normalizedContent) continue;
-
-      const txRefRaw =
-        item.referenceCode ?? item.tid ?? item.id ?? item.txRef ?? `WH_${Date.now()}`;
-      const txRef = String(txRefRaw).trim().slice(0, 128);
-
-      let matched = false;
-      for (const order of paymentOrdersMap.values()) {
-        if (order.webhookPaid) continue;
-        const codeNorm = normalizeTransferTextForMatch(order.transferCode);
-        if (codeNorm && normalizedContent.includes(codeNorm) && amountVnd >= order.amountVnd) {
-          order.webhookPaid = true;
-          order.webhookTxRef = txRef;
-          order.webhookAmountVnd = amountVnd;
-          order.webhookPaidAt = new Date().toISOString();
-          matched = true;
-          matchedCount += 1;
-          matchedOrderIds.push(order.orderId);
-        }
-      }
-
-      if (!matched) {
-        orphanWebhooks.push({
-          txRef,
-          normalizedContent: normalizedContent.slice(0, 240),
-          amountVnd,
-          receivedAt: new Date().toISOString(),
-        });
-      }
-    }
-
-    savePaymentLedger();
+    const result = reconcileBankTransfers(rawItems, 'webhook');
     res.status(200).json({
       success: true,
-      matchedCount,
-      matchedOrderIds,
+      matchedCount: result.matchedCount,
+      matchedOrderIds: result.matchedOrderIds,
+      duplicateCount: result.duplicateCount,
     });
-  });
+  };
+
+  app.post('/api/payments/webhook', handlePaymentWebhook);
+  app.post('/api/payments/sepay/webhook', handlePaymentWebhook);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

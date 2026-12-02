@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   activatePracticePassWithCoins,
   applyCoinTopUpPackage,
+  buildSePayQrImageUrl,
   buildVietQrImageUrl,
   buyAiProPackWithCoins,
   calculateExamCoinReward,
@@ -283,6 +284,19 @@ test('VietQR URL builder, bank name normalization, and transfer code format', ()
   assert.ok(qrUrl.includes('amount=79000'));
   assert.ok(qrUrl.includes(`addInfo=${code}`));
   assert.ok(qrUrl.includes('accountName=NGUYEN+THANH+LUAN'));
+
+  const sepayQrUrl = buildSePayQrImageUrl({
+    bankCode: 'mb',
+    accountNumber: '0912 345 678',
+    amountVnd: 79000,
+    addInfo: code,
+  });
+  assert.ok(sepayQrUrl.startsWith('https://qr.sepay.vn/img?'));
+  assert.ok(sepayQrUrl.includes('acc=0912345678'));
+  assert.ok(sepayQrUrl.includes('bank=MB'));
+  assert.ok(sepayQrUrl.includes('amount=79000'));
+  assert.ok(sepayQrUrl.includes(`des=${code}`));
+  assert.ok(sepayQrUrl.includes('template=compact'));
 });
 
 test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student course passes', () => {

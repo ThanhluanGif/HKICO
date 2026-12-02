@@ -36,6 +36,7 @@ import {
 } from '../types/exam';
 import {
   AI_PRO_PACK_OFFERS,
+  buildSePayQrImageUrl,
   buildVietQrImageUrl,
   calculateOrderBundleBreakdown,
   COIN_TOPUP_PACKAGES,
@@ -151,7 +152,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   const [autoTargetPassPlan, setAutoTargetPassPlan] =
     useState<'pass_7d' | 'pass_30d'>('pass_7d');
   const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [qrImageError, setQrImageError] = useState(false);
+  const [qrSourceMode, setQrSourceMode] = useState<'sepay' | 'vietqr' | 'error'>('sepay');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [avatarFilter, setAvatarFilter] = useState<'all' | 'kid' | 'pro'>('all');
   const [revealedGiftAvatarId, setRevealedGiftAvatarId] = useState<AvatarId | null>(null);
@@ -170,7 +171,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
     if (isOpen) {
       setActiveTab(initialTab);
       setFeedback(null);
-      setQrImageError(false);
+      setQrSourceMode('sepay');
       setRevealedGiftAvatarId(null);
       setNowMs(Date.now());
       if (!paymentConfig.autoUnlockEnabled) {
@@ -180,7 +181,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   }, [isOpen, initialTab, paymentConfig.autoUnlockEnabled]);
 
   useEffect(() => {
-    setQrImageError(false);
+    setQrSourceMode('sepay');
   }, [activePendingOrder?.id]);
 
   useEffect(() => {
@@ -947,27 +948,42 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
                     <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
                       <div className="md:col-span-5 flex flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-3">
-                        {!qrImageError ? (
+                        {qrSourceMode !== 'error' ? (
                           <img
-                            src={buildVietQrImageUrl({
-                              bankCode: activePendingOrder.bankCode,
-                              accountNumber: activePendingOrder.bankAccountNumber,
-                              accountName: activePendingOrder.bankAccountName,
-                              amountVnd: activePendingOrder.amountVnd,
-                              addInfo: activePendingOrder.transferCode,
-                            })}
+                            src={
+                              qrSourceMode === 'sepay'
+                                ? buildSePayQrImageUrl({
+                                    bankCode: activePendingOrder.bankCode,
+                                    accountNumber: activePendingOrder.bankAccountNumber,
+                                    amountVnd: activePendingOrder.amountVnd,
+                                    addInfo: activePendingOrder.transferCode,
+                                    template: 'compact',
+                                  })
+                                : buildVietQrImageUrl({
+                                    bankCode: activePendingOrder.bankCode,
+                                    accountNumber: activePendingOrder.bankAccountNumber,
+                                    accountName: activePendingOrder.bankAccountName,
+                                    amountVnd: activePendingOrder.amountVnd,
+                                    addInfo: activePendingOrder.transferCode,
+                                  })
+                            }
                             alt={`Mã QR chuyển khoản ${activePendingOrder.transferCode}`}
-                            onError={() => setQrImageError(true)}
+                            onError={() =>
+                              setQrSourceMode((prev) =>
+                                prev === 'sepay' ? 'vietqr' : 'error'
+                              )
+                            }
                             className="w-52 h-auto rounded-lg object-contain"
                           />
                         ) : (
                           <div className="w-52 h-52 flex flex-col items-center justify-center text-center p-4 bg-slate-50 rounded-xl text-xs text-slate-500">
                             <QrCode className="h-8 w-8 mb-2 text-slate-400" aria-hidden="true" />
-                            Không tải được ảnh VietQR. Vui lòng chuyển khoản thủ công theo thông tin bên cạnh.
+                            Không tải được ảnh QR. Vui lòng chuyển khoản thủ công theo thông tin bên cạnh.
                           </div>
                         )}
-                        <span className="mt-2 text-[11px] font-semibold text-slate-500">
-                          Hỗ trợ mọi app Ngân hàng &amp; Ví điện tử tại Việt Nam
+                        <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[10.5px] font-bold text-blue-800">
+                          <ShieldCheck className="h-3 w-3 text-blue-700" aria-hidden="true" />
+                          Tích hợp SePay QR · Đối soát tự động 24/7
                         </span>
                       </div>
 

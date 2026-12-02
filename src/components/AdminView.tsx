@@ -73,9 +73,13 @@ import {
   subscribeClassMembers,
   superadminCancelPaymentOrder,
   superadminConfirmPaymentOrderPaid,
+  superadminFetchWebhookMatches,
   superadminSavePaymentConfig,
   superadminSetClassStatus,
+  superadminSimulateSePayWebhook,
+  superadminSyncSePayTransactions,
   teacherSetClassChatEnabled,
+  WebhookMatchesStatusResult,
 } from '../services/accountService';
 import {
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -98,6 +102,7 @@ import {
   parseSpreadsheetFile,
 } from '../utils/excelAccounts';
 import {
+  buildSePayQrImageUrl,
   buildVietQrImageUrl,
   calculateOrderBundleBreakdown,
   formatVnd,
@@ -240,6 +245,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
     orderId: string;
     type: 'paid' | 'cancelled';
   } | null>(null);
+  const [sepayStatus, setSepayStatus] = useState<WebhookMatchesStatusResult | null>(null);
+  const [sepaySyncBusy, setSepaySyncBusy] = useState(false);
+  const [sepayNotice, setSepayNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [previewQrFallback, setPreviewQrFallback] = useState(false);
+
+  const refreshSepayDiagnostics = async () => {
+    if (!isSuperadmin) return;
+    const res = await superadminFetchWebhookMatches();
+    if (res.ok) {
+      setSepayStatus(res);
+    }
+  };
+
+  useEffect(() => {
+    if (isSuperadmin && activeSection === 'payments') {
+      void refreshSepayDiagnostics();
+    }
+  }, [isSuperadmin, activeSection]);
+
+  useEffect(() => {
+    setPreviewQrFallback(false);
+  }, [payBankCode, payAccountNumber, payAccountName, payTransferPrefix]);
 
   const effectivePaymentOrders = useMemo(
     () =>
@@ -269,6 +296,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
     if (orderFilter === 'all') return effectivePaymentOrders;
     return effectivePaymentOrders.filter((o) => o.status === orderFilter);
   }, [effectivePaymentOrders, orderFilter]);
+
+  const previewSePayQrUrl = useMemo(
+    () =>
+      buildSePayQrImageUrl({
+        bankCode: payBankCode,
+        accountNumber: payAccountNumber,
+        amountVnd: 99000,
+        addInfo: `${payTransferPrefix || 'HKICO'}DEMO`,
+        template: 'compact',
+      }),
+    [payBankCode, payAccountNumber, payTransferPrefix]
+  );
 
   const previewVietQrUrl = useMemo(
     () =>
@@ -3943,22 +3982,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 </div>
               </form>
 
-              {/* Live VietQR preview + Webhook setup card */}
+              {/* Live SePay QR preview + Webhook & API setup card */}
               <div className="lg:col-span-4 space-y-4">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center space-y-2.5">
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
                     <QrCode className="h-4 w-4 text-blue-700" aria-hidden="true" />
-                    Xem trước mã VietQR nhận tiền
+                    Xem trước mã SePay QR nhận tiền
                   </div>
-                  {previewVietQrUrl ? (
+                  {(previewQrFallback ? previewVietQrUrl : previewSePayQrUrl) ? (
                     <img
-                      src={previewVietQrUrl}
-                      alt="Xem trước mã VietQR tài khoản Superadmin"
+                      src={previewQrFallback ? previewVietQrUrl : previewSePayQrUrl}
+                      alt="Xem trước mã SePay VietQR tài khoản Superadmin"
+                      onError={() => setPreviewQrFallback(true)}
                       className="mx-auto h-44 w-44 rounded-lg border border-slate-200 bg-white object-contain p-1"
                     />
                   ) : (
                     <div className="mx-auto flex h-44 w-44 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500">
-                      Nhập Số tài khoản để xem trước mã VietQR
+                      Nhập Số tài khoản để xem trước mã QR
                     </div>
                   )}
                   <p className="text-[11px] text-slate-600">
@@ -3969,19 +4009,114 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-1.5 text-[11px] text-blue-950">
-                  <div className="font-bold text-xs">Kết nối Webhook tự động (SePay / Casso)</div>
+                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2.5 text-[11px] text-blue-950">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-xs">Tích hợp SePay tự động</span>
+                    <button
+                      type="button"
+                      disabled={sepaySyncBusy}
+                      onClick={async () => {
+                        setSepaySyncBusy(true);
+                        setSepayNotice(null);
+                        try {
+                          const syncRes = await superadminSyncSePayTransactions(payAccountNumber);
+                          await refreshSepayDiagnostics();
+                          if (!syncRes.configured) {
+                            setSepayNotice({
+                              ok: false,
+                              text: 'SEPAY_API_TOKEN chưa cấu hình (tuỳ chọn). Webhook vẫn hoạt động bình thường khi bạn đặt PAYMENT_WEBHOOK_SECRET.',
+                            });
+                          } else if (syncRes.ok) {
+                            setSepayNotice({
+                              ok: true,
+                              text: `Đã quét ${syncRes.fetchedCount} giao dịch từ SePay · Khớp ${syncRes.matchedCount} đơn mới.`,
+                            });
+                          } else {
+                            setSepayNotice({
+                              ok: false,
+                              text: syncRes.error || 'Không thể đồng bộ từ SePay API.',
+                            });
+                          }
+                        } finally {
+                          setSepaySyncBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1 text-[10.5px] font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${sepaySyncBusy ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      {sepaySyncBusy ? 'Đang đồng bộ...' : 'Đồng bộ SePay'}
+                    </button>
+                  </div>
+
+                  {sepayStatus && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                          sepayStatus.webhookSecretConfigured
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
+                            : 'bg-amber-100 text-amber-900 border-amber-200'
+                        }`}
+                      >
+                        {sepayStatus.webhookSecretConfigured
+                          ? '✓ Webhook Key: Đã bật'
+                          : '! Webhook Key: Chưa đặt'}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
+                          sepayStatus.sepayApiConfigured
+                            ? 'bg-emerald-100 text-emerald-900 border-emerald-200'
+                            : 'bg-slate-100 text-slate-700 border-slate-200'
+                        }`}
+                      >
+                        {sepayStatus.sepayApiConfigured
+                          ? '✓ SePay API Sync: Đã bật'
+                          : 'SePay API Token: Chưa bật'}
+                      </span>
+                    </div>
+                  )}
+
+                  {sepayNotice && (
+                    <p
+                      role="status"
+                      className={`rounded-md px-2.5 py-1.5 text-[11px] font-semibold border ${
+                        sepayNotice.ok
+                          ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                          : 'bg-amber-50 text-amber-900 border-amber-200'
+                      }`}
+                    >
+                      {sepayNotice.text}
+                    </p>
+                  )}
+
                   <p className="text-blue-900">
-                    Trỏ webhook biến động số dư ngân hàng về Endpoint POST:
+                    Trỏ Webhook trên <strong>my.sepay.vn</strong> (loại tiền vào) về Endpoint POST:
                   </p>
                   <div className="rounded-md border border-blue-200 bg-white px-2.5 py-1.5 font-mono text-[11px] break-all text-slate-900">
                     {typeof window !== 'undefined'
-                      ? `${window.location.origin}/api/payments/webhook`
-                      : '/api/payments/webhook'}
+                      ? `${window.location.origin}/api/payments/sepay/webhook`
+                      : '/api/payments/sepay/webhook'}
                   </div>
                   <p className="text-blue-900">
-                    Header xác thực: <code className="font-mono font-semibold">Authorization: Apikey &lt;PAYMENT_WEBHOOK_SECRET&gt;</code> hoặc <code className="font-mono font-semibold">x-webhook-secret</code>.
+                    (Cũng hỗ trợ <code className="font-mono">/api/payments/webhook</code>) · Kiểu chứng thực trên SePay: <strong>API Key</strong> với giá trị <code className="font-mono font-semibold">&lt;PAYMENT_WEBHOOK_SECRET&gt;</code> (SePay tự gửi <code className="font-mono font-semibold">Authorization: Apikey ...</code>).
                   </p>
+
+                  {sepayStatus && sepayStatus.recentOrphans.length > 0 && (
+                    <div className="pt-1.5 border-t border-blue-200 space-y-1">
+                      <div className="font-bold text-[10.5px] text-amber-900">
+                        Giao dịch SePay gần đây chưa khớp đơn ({sepayStatus.recentOrphans.length}):
+                      </div>
+                      <div className="max-h-24 overflow-y-auto space-y-1">
+                        {sepayStatus.recentOrphans.slice(0, 4).map((orph, idx) => (
+                          <div
+                            key={`${orph.txRef}-${idx}`}
+                            className="rounded bg-white px-2 py-1 border border-blue-100 font-mono text-[10px] text-slate-700 truncate"
+                          >
+                            +{formatVnd(orph.amountVnd)} · {orph.normalizedContent}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -4178,6 +4313,35 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                   >
                                     <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                                     Xác nhận đã nhận tiền &amp; Mở gói
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={async () => {
+                                      setOrderActionNotice(null);
+                                      setOrderBusyId(order.id);
+                                      try {
+                                        const simRes = await superadminSimulateSePayWebhook({
+                                          transferCode: order.transferCode,
+                                          amountVnd: order.amountVnd,
+                                        });
+                                        if (!simRes.ok) {
+                                          setOrderActionNotice(
+                                            simRes.error || 'Không thể test SePay giả lập.'
+                                          );
+                                          return;
+                                        }
+                                        await refreshSepayDiagnostics();
+                                        setOrderActionNotice(
+                                          `Đã gửi webhook SePay giả lập cho mã ${order.transferCode} (${formatVnd(order.amountVnd)}) — khớp ${simRes.matchedCount} đơn trên máy chủ.`
+                                        );
+                                      } finally {
+                                        setOrderBusyId(null);
+                                      }
+                                    }}
+                                    className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Test SePay
                                   </button>
                                   <button
                                     type="button"

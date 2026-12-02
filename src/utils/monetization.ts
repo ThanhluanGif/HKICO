@@ -921,6 +921,36 @@ export function buildVietQrImageUrl(params: {
   return `https://img.vietqr.io/image/${encodeURIComponent(cleanBank)}-${encodeURIComponent(cleanAcct)}-compact2.png?${search.toString()}`;
 }
 
+export function buildSePayQrImageUrl(params: {
+  bankCode: string;
+  accountNumber: string;
+  amountVnd: number;
+  addInfo: string;
+  template?: 'compact' | 'qronly' | 'standee' | '';
+}): string {
+  const cleanBank = params.bankCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cleanAcct = normalizeBankAccountNumber(params.accountNumber);
+  if (!cleanBank || !cleanAcct) return '';
+  const amount = Math.max(1000, Math.round(params.amountVnd));
+  const cleanInfo = stripVietnameseDiacritics(params.addInfo)
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s\-_]/g, '')
+    .trim()
+    .slice(0, 50);
+
+  const search = new URLSearchParams({
+    acc: cleanAcct,
+    bank: cleanBank,
+    amount: String(amount),
+    des: cleanInfo,
+  });
+  const template = params.template ?? 'compact';
+  if (template) {
+    search.set('template', template);
+  }
+  return `https://qr.sepay.vn/img?${search.toString()}`;
+}
+
 export interface OrderBundleBreakdown {
   valid: boolean;
   errorVi?: string;
