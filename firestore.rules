@@ -63,14 +63,19 @@ service cloud.firestore {
         ? teacherEmailHash()
         : '';
       let invitePath = /databases/$(database)/documents/teacher_invites/$(emailHash != '' ? emailHash : '_none_');
-      let invite = emailHash != '' && exists(invitePath) ? get(invitePath).data : null;
-      let validInvite = invite != null &&
+      let invite = emailHash != '' && exists(invitePath) ? get(invitePath).data : {};
+      let validInvite = ('status' in invite) &&
         invite.status == 'active' &&
-        invite.email.lower() == request.auth.token.email.lower();
+        ('email' in invite) &&
+        invite.email is string &&
+        invite.email.lower() == request.auth.token.email.lower() &&
+        ('teacherId' in invite) &&
+        invite.teacherId is string &&
+        invite.teacherId != '';
       let tid = validInvite ? invite.teacherId : '_none_';
       let accPath = /databases/$(database)/documents/teacher_accounts/$(tid);
-      let acc = validInvite && exists(accPath) ? get(accPath).data : null;
-      return acc != null && acc.status == 'active' ? tid : '';
+      let acc = validInvite && exists(accPath) ? get(accPath).data : {};
+      return ('status' in acc) && acc.status == 'active' ? tid : '';
     }
 
     function isActiveTeacher() {
@@ -85,18 +90,50 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/teacher_accounts/$(activeTeacherId())).data;
     }
 
+    function teacherAccountAllowsAutoApprove(acct) {
+      return ('canAutoApproveClasses' in acct) && acct.canAutoApproveClasses == true;
+    }
+
+    function teacherAccountAllowsCreate(acct) {
+      return !('canCreateClasses' in acct) || acct.canCreateClasses == true || teacherAccountAllowsAutoApprove(acct);
+    }
+
     function teacherAllowedSubjects() {
       return currentTeacherAccount().allowedSubjects;
     }
 
     function teacherCanCreateClasses() {
-      let acct = currentTeacherAccount();
-      return !('canCreateClasses' in acct) || acct.canCreateClasses == true || teacherCanAutoApproveClasses();
+      return teacherAccountAllowsCreate(currentTeacherAccount());
     }
 
     function teacherCanAutoApproveClasses() {
-      let acct = currentTeacherAccount();
-      return ('canAutoApproveClasses' in acct) && acct.canAutoApproveClasses == true;
+      return teacherAccountAllowsAutoApprove(currentTeacherAccount());
+    }
+
+    function isTeacherCreatingClass(data) {
+      let tid = activeTeacherId();
+      let acct = tid != '' ? get(/databases/$(database)/documents/teacher_accounts/$(tid)).data : {};
+      let canAuto = tid != '' && teacherAccountAllowsAutoApprove(acct);
+      return tid != '' &&
+        teacherAccountAllowsCreate(acct) &&
+        (
+          data.status == 'pending_approval' ||
+          (
+            canAuto &&
+            data.status == 'active' &&
+            ('approvedByUid' in data) &&
+            data.approvedByUid == request.auth.uid &&
+            ('approvedAt' in data) &&
+            data.approvedAt == request.time &&
+            (!('rejectionReason' in data) || data.rejectionReason == '')
+          )
+        ) &&
+        ('teacherId' in data) &&
+        data.teacherId == tid &&
+        data.teacherEmail.trim().lower() == request.auth.token.email.lower() &&
+        ('allowedSubjects' in acct) &&
+        acct.allowedSubjects is list &&
+        data.subject in acct.allowedSubjects;
     }
 
     function teacherCanManageStudents() {
@@ -1253,23 +1290,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           isSuperadmin() ||
-          (
-            isActiveTeacher() &&
-            teacherCanCreateClasses() &&
-            (
-              incoming().status == 'pending_approval' ||
-              (
-                teacherCanAutoApproveClasses() &&
-                incoming().status == 'active' &&
-                incoming().approvedByUid == request.auth.uid &&
-                incoming().approvedAt == request.time &&
-                (!('rejectionReason' in incoming()) || incoming().rejectionReason == '')
-              )
-            ) &&
-            incoming().teacherId == currentTeacherId() &&
-            incoming().teacherEmail.lower() == request.auth.token.email.lower() &&
-            incoming().subject in teacherAllowedSubjects()
-          )
+          isTeacherCreatingClass(incoming())
         );
 
       allow update: if isValidClassCode(classId) &&

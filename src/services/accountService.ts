@@ -726,6 +726,7 @@ export async function resolveAuthenticatedAccount(
       state: 'ready',
       userDoc: {
         ...mapped,
+        email: email || mapped.email,
         displayName: resolvedDisplayName,
         school: resolvedSchool,
         phone: resolvedPhone,
@@ -2073,6 +2074,73 @@ export async function adminSaveClassGroup(
     }
   }
 
+  let teacherEmailToSave = clean.teacherEmail;
+  let teacherDiagnostic = '';
+  if (options?.isTeacherActor && auth.currentUser?.email) {
+    const authEmail = normalizeEmail(auth.currentUser.email);
+    if (authEmail) {
+      teacherEmailToSave = authEmail;
+      try {
+        const emailHash = await computeEmailSha256Hex(authEmail);
+        const inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
+        if (!inviteSnap.exists()) {
+          return {
+            ok: false,
+            errorVi: `Không tìm thấy lời mời giáo viên (teacher_invites) cho email ${authEmail} trên Firestore.`,
+          };
+        }
+        const inviteData = inviteSnap.data() as Record<string, unknown>;
+        const inviteTid = String(inviteData.teacherId ?? '');
+        if (inviteData.status !== 'active' || !inviteTid) {
+          return {
+            ok: false,
+            errorVi: `Lời mời giáo viên (${authEmail}) đang bị tạm khóa hoặc thiếu teacherId trên Firestore.`,
+          };
+        }
+        resolvedTeacherId = inviteTid;
+
+        const accSnap = await getDoc(doc(db, 'teacher_accounts', inviteTid));
+        if (!accSnap.exists()) {
+          return {
+            ok: false,
+            errorVi: `Không tìm thấy hồ sơ teacher_accounts/${inviteTid} trên Firestore.`,
+          };
+        }
+        const serverTeacher = mapTeacherAccount(
+          accSnap.id,
+          accSnap.data() as Record<string, unknown>
+        );
+        if (serverTeacher.status !== 'active') {
+          return {
+            ok: false,
+            errorVi: `Tài khoản giáo viên (${inviteTid}) hiện ở trạng thái "${serverTeacher.status}" trên Firestore.`,
+          };
+        }
+        if (!serverTeacher.canCreateClasses) {
+          return {
+            ok: false,
+            errorVi: `Hồ sơ teacher_accounts/${inviteTid} trên Firestore chưa bật quyền Tạo lớp học (canCreateClasses=false).`,
+          };
+        }
+        if (!serverTeacher.allowedSubjects.includes(clean.subject)) {
+          return {
+            ok: false,
+            errorVi: `Giáo viên (${inviteTid}) chưa được cấp quyền môn "${clean.subject}" trên Firestore (hiện có: ${serverTeacher.allowedSubjects.join(', ')}).`,
+          };
+        }
+        if (options.teacherAutoApprove && !serverTeacher.canAutoApproveClasses) {
+          return {
+            ok: false,
+            errorVi: `Hồ sơ teacher_accounts/${inviteTid} trên Firestore hiện chưa có cờ Mở lớp trực tiếp (canAutoApproveClasses=false). Vui lòng bấm Cập nhật lại quyền ở tài khoản Superadmin.`,
+          };
+        }
+        teacherDiagnostic = `tid=${inviteTid}, email=${authEmail}, subject=${clean.subject}, canAutoApprove=${String(serverTeacher.canAutoApproveClasses)}, allowed=[${serverTeacher.allowedSubjects.join(',')}]`;
+      } catch (diagErr) {
+        console.warn('Pre-create teacher capability check failed:', diagErr);
+      }
+    }
+  }
+
   const createStatus: ClassApprovalStatus = options?.isTeacherActor
     ? options.teacherAutoApprove
       ? 'active'
@@ -2088,7 +2156,7 @@ export async function adminSaveClassGroup(
       teacherId: resolvedTeacherId,
       teacherUid: resolvedTeacherUid,
       teacherName: resolvedTeacherName,
-      teacherEmail: clean.teacherEmail,
+      teacherEmail: teacherEmailToSave,
       schedule: clean.schedule,
       description: clean.description,
       status: createStatus,
@@ -2118,16 +2186,18 @@ export async function adminSaveClassGroup(
         subject: clean.subject,
         status: createStatus,
         teacherId: resolvedTeacherId,
-        teacherEmail: clean.teacherEmail,
+        teacherEmail: teacherEmailToSave,
         actorUid,
+        teacherDiagnostic,
         error,
       });
+      const detailSuffix = teacherDiagnostic ? ` [${teacherDiagnostic}]` : '';
       return {
         ok: false,
         errorVi:
           createStatus === 'active'
-            ? 'Không đủ quyền mở lớp trực tiếp trên máy chủ Firestore (trạng thái Hoạt động ngay). Vui lòng kiểm tra lại quyền Mở lớp trực tiếp do Superadmin cấp và đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.'
-            : 'Không đủ quyền tạo lớp học cho môn này trên Firestore. Vui lòng kiểm tra lại quyền Tạo lớp & Môn được cấp do Superadmin phân quyền hoặc đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.',
+            ? `Không đủ quyền mở lớp trực tiếp trên máy chủ Firestore (trạng thái Hoạt động ngay). Vui lòng kiểm tra lại quyền Mở lớp trực tiếp do Superadmin cấp và đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.${detailSuffix}`
+            : `Không đủ quyền tạo lớp học cho môn này trên Firestore. Vui lòng kiểm tra lại quyền Tạo lớp & Môn được cấp do Superadmin phân quyền hoặc đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.${detailSuffix}`,
       };
     }
     handleFirestoreError(error, OperationType.CREATE, path);

@@ -465,10 +465,11 @@ test('mergeLiveUserProfile preserves authoritative teacherId and accountId when 
   // Legacy users/{uid} snapshot missing teacherId and having UID as accountId
   const legacySnapshot = {
     ...baseTeacher,
+    email: '',
     displayName: 'Thầy Luân Teky',
     studentCode: '',
     accountId: 'uid_teacher_1',
-    teacherId: '',
+    teacherId: 'tch_stale_old',
     allowedSubjects: ['scratch'] as ('scratch' | 'blockly' | 'python')[],
     coinBalance: 650,
     role: 'teacher' as const,
@@ -478,6 +479,7 @@ test('mergeLiveUserProfile preserves authoritative teacherId and accountId when 
     { ...baseTeacher, allowedSubjects: ['python'] },
     legacySnapshot
   );
+  assert.equal(merged.email, baseTeacher.email);
   assert.equal(merged.teacherId, 'tch_1764000_ab12');
   assert.equal(merged.accountId, 'tch_1764000_ab12');
   assert.equal(merged.studentCode, 'GV-0001');

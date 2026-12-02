@@ -824,6 +824,7 @@ export function mergeLiveUserProfile(
 
   return {
     ...prev,
+    email: isStaff ? prev.email || latest.email : latest.email || prev.email,
     displayName: latest.displayName,
     phone: latest.phone,
     school: latest.school,
@@ -837,7 +838,9 @@ export function mergeLiveUserProfile(
     accountId: isStaff
       ? prev.accountId || latest.accountId
       : latest.accountId || prev.accountId,
-    teacherId: latest.teacherId || prev.teacherId || '',
+    teacherId: isStaff
+      ? prev.teacherId || latest.teacherId || ''
+      : latest.teacherId || prev.teacherId || '',
     classId: latest.classId ?? '',
     classCode: latest.classCode ?? '',
     preferredSubject: latest.preferredSubject ?? prev.preferredSubject,
