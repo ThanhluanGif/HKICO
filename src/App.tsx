@@ -98,6 +98,7 @@ import {
   updateUserWalletInCloud,
 } from './services/accountService';
 import {
+  activateAllPassesWithCoins,
   activatePracticePassWithCoins,
   buyAiProPackWithCoins,
   calculateExamCoinReward,
@@ -1449,6 +1450,33 @@ export default function App() {
     [accountDoc, myClass?.subject, applyWalletMutation]
   );
 
+  const handleActivateAllPasses = useCallback(
+    async (planId: PracticePassPlanId) => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để kích hoạt Combo Thẻ Luyện Tập.' };
+      }
+      const permSubjects = getAllowedSubjectsForAccount({
+        role: accountDoc.role,
+        teacherAllowedSubjects: accountDoc.allowedSubjects ?? null,
+        unlockedSubjects: accountDoc.unlockedSubjects ?? null,
+        classSubject: myClass?.subject ?? null,
+        preferredSubject: accountDoc.preferredSubject ?? null,
+        grade: accountDoc.grade,
+      });
+      const res = activateAllPassesWithCoins({
+        planId,
+        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+        currentPermanentSubjects: permSubjects,
+        unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+        subjectPasses: accountDoc.subjectPasses ?? {},
+        unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+        aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+      });
+      return applyWalletMutation(res);
+    },
+    [accountDoc, myClass?.subject, applyWalletMutation]
+  );
+
   const handleUnlockAvatar = useCallback(
     async (avatarId: AvatarId) => {
       if (!accountDoc) {
@@ -1599,7 +1627,7 @@ export default function App() {
           message: order.note || 'Đã nhận thanh toán tự động và cộng vào tài khoản của bạn.',
         };
       }
-      const statusRes = await checkOrderWebhookStatus(order.id);
+      const statusRes = await checkOrderWebhookStatus(order);
       if (!statusRes.ok || !statusRes.webhookPaid) {
         return {
           ok: false,
@@ -2847,10 +2875,12 @@ export default function App() {
         aiProCredits={profile.aiProCredits ?? 0}
         currentAvatarId={profile.avatarId}
         allowedSubjects={allowedSubjects}
+        permanentSubjects={permanentSubjects}
         unlockedSubjects={accountDoc?.unlockedSubjects ?? []}
         subjectPasses={accountDoc?.subjectPasses}
         unlockedAvatars={accountDoc?.unlockedAvatars ?? []}
         onActivatePracticePass={handleActivatePracticePass}
+        onActivateAllPracticePasses={handleActivateAllPasses}
         onUnlockAvatar={handleUnlockAvatar}
         onOpenMysteryGift={handleOpenMysteryGift}
         onEquipAvatar={handleEquipAvatar}

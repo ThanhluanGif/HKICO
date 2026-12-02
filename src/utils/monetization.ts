@@ -249,6 +249,13 @@ export interface AiProPackOffer {
 
 export const AI_PRO_PACK_OFFERS: AiProPackOffer[] = [
   {
+    id: 'ai_pack_5',
+    title: 'Gói Dùng Nhanh 5 lượt AI Tutor Pro',
+    credits: 5,
+    priceCoins: 25,
+    note: 'Phù hợp hỏi nhanh lời giải chi tiết bằng Xu miễn phí nhận mỗi ngày.',
+  },
+  {
     id: 'ai_pack_20',
     title: 'Gói 20 lượt AI Tutor Pro',
     credits: 20,
@@ -763,6 +770,83 @@ export function activatePracticePassWithCoins(params: {
     unlockedAvatars: [...params.unlockedAvatars],
     aiProCredits: params.aiProCredits,
     messageVi: `Đã kích hoạt ${tier.label} cho môn ${params.subject.toUpperCase()} (chỉ luyện tập & xem tài liệu bảo vệ trực tuyến)!`,
+  };
+}
+
+const COMBO_3_SUBJECT_PASS_PRICES: Record<PracticePassPlanId, number> = {
+  pass_24h: 150,
+  pass_7d: 450,
+  pass_30d: 990,
+};
+
+export function getComboAllPassesCoinPrice(
+  planId: PracticePassPlanId,
+  unownedSubjectsCount: number
+): number {
+  const tier = PRACTICE_PASS_TIERS.find((t) => t.planId === planId);
+  if (!tier || unownedSubjectsCount <= 0) return 0;
+  if (unownedSubjectsCount === 1) return tier.priceCoins;
+  if (unownedSubjectsCount >= 3) return COMBO_3_SUBJECT_PASS_PRICES[planId];
+  return Math.round((unownedSubjectsCount * tier.priceCoins * 0.85) / 5) * 5;
+}
+
+export function activateAllPassesWithCoins(params: {
+  planId: PracticePassPlanId;
+  coinBalance: number;
+  currentPermanentSubjects?: readonly CourseSubject[];
+  unlockedSubjects: readonly CourseSubject[];
+  subjectPasses?: SubjectPassMap;
+  unlockedAvatars: readonly AvatarId[];
+  aiProCredits: number;
+  nowMs?: number;
+}): WalletMutationResult & { activatedSubjects?: CourseSubject[] } {
+  const tier = PRACTICE_PASS_TIERS.find((t) => t.planId === params.planId);
+  if (!tier) {
+    return { ok: false, errorVi: 'Gói Combo Thẻ luyện tập không tồn tại.' };
+  }
+
+  const permanentSet = new Set<CourseSubject>([
+    ...(params.currentPermanentSubjects ?? []),
+    ...params.unlockedSubjects,
+  ]);
+  const targetSubjects: CourseSubject[] = (['scratch', 'blockly', 'python'] as const).filter(
+    (subj) => !permanentSet.has(subj)
+  );
+
+  if (targetSubjects.length === 0) {
+    return {
+      ok: false,
+      errorVi: 'Tài khoản của bạn đã mở toàn bộ 3 môn học rồi.',
+    };
+  }
+
+  const totalCost = getComboAllPassesCoinPrice(params.planId, targetSubjects.length);
+  if (params.coinBalance < totalCost) {
+    return {
+      ok: false,
+      errorVi: `Cần ${totalCost.toLocaleString('vi-VN')} Xu để mở Combo ${targetSubjects.length} môn (${tier.durationBadge}) — bạn đang có ${params.coinBalance.toLocaleString('vi-VN')} Xu.`,
+    };
+  }
+
+  const nowMs = params.nowMs ?? Date.now();
+  const prevMap = { ...(params.subjectPasses ?? {}) };
+  for (const subj of targetSubjects) {
+    const prevExpMs = prevMap[subj] ? Date.parse(prevMap[subj]!) : 0;
+    const anchorMs = Number.isFinite(prevExpMs) && prevExpMs > nowMs ? prevExpMs : nowMs;
+    prevMap[subj] = new Date(anchorMs + tier.durationHours * 3600_000).toISOString();
+  }
+
+  return {
+    ok: true,
+    coinBalance: params.coinBalance - totalCost,
+    unlockedSubjects: [...params.unlockedSubjects],
+    subjectPasses: prevMap,
+    unlockedAvatars: [...params.unlockedAvatars],
+    aiProCredits: params.aiProCredits,
+    activatedSubjects: targetSubjects,
+    messageVi: `Đã dùng ${totalCost.toLocaleString('vi-VN')} Xu kích hoạt Combo ${tier.label} cho ${targetSubjects
+      .map((s) => s.toUpperCase())
+      .join(', ')}!`,
   };
 }
 

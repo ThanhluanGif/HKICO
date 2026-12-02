@@ -4328,7 +4328,9 @@ export async function cancelStudentPaymentOrder(orderId: string): Promise<void> 
   }
 }
 
-export async function checkOrderWebhookStatus(orderId: string): Promise<{
+export async function checkOrderWebhookStatus(
+  orderOrId: string | PaymentOrder
+): Promise<{
   ok: boolean;
   webhookPaid: boolean;
   webhookTxRef: string;
@@ -4337,23 +4339,59 @@ export async function checkOrderWebhookStatus(orderId: string): Promise<{
   if (!auth.currentUser) {
     return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
   }
-  const safeId = sanitizeId(orderId);
+  const orderObj = typeof orderOrId === 'string' ? null : orderOrId;
+  const safeId = sanitizeId(typeof orderOrId === 'string' ? orderOrId : orderOrId.id);
   if (!safeId) {
     return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
   }
   try {
     const idToken = await auth.currentUser.getIdToken();
-    const resp = await fetch(`/api/payments/orders/${encodeURIComponent(safeId)}/status`, {
-      headers: { Authorization: `Bearer ${idToken}` },
-    });
-    if (!resp.ok) {
+    const fetchStatus = async () => {
+      const resp = await fetch(`/api/payments/orders/${encodeURIComponent(safeId)}/status`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      if (!resp.ok) return null;
+      return (await resp.json()) as {
+        registered?: boolean;
+        webhookPaid?: boolean;
+        webhookTxRef?: string;
+        claimedByStudent?: boolean;
+      };
+    };
+
+    let data = await fetchStatus();
+    if (!data) {
       return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
     }
-    const data = (await resp.json()) as {
-      webhookPaid?: boolean;
-      webhookTxRef?: string;
-      claimedByStudent?: boolean;
-    };
+
+    // Self-heal server ledger registration if server restarted or initial register failed
+    if (data.registered === false && orderObj) {
+      try {
+        await fetch('/api/payments/orders', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            orderId: safeId,
+            userId: orderObj.userId,
+            packageId: orderObj.packageId,
+            transferCode: orderObj.transferCode,
+            autoUnlockMode: orderObj.autoUnlockMode,
+            targetSubject: orderObj.targetSubject,
+            targetPassPlan: orderObj.targetPassPlan,
+          }),
+        });
+        const refreshed = await fetchStatus();
+        if (refreshed) {
+          data = refreshed;
+        }
+      } catch {
+        // Keep original status response on transient registration failure
+      }
+    }
+
     return {
       ok: true,
       webhookPaid: Boolean(data.webhookPaid),

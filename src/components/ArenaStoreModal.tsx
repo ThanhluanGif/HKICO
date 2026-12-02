@@ -45,6 +45,7 @@ import {
   EXCLUSIVE_3D_AVATAR_OFFERS,
   formatCountdownDurationVi,
   formatVnd,
+  getComboAllPassesCoinPrice,
   getNextDailyResetMs,
   getNextWeeklyResetMs,
   getSubjectPassRemainingLabel,
@@ -73,6 +74,7 @@ interface ArenaStoreModalProps {
   aiProCredits: number;
   currentAvatarId?: AvatarId;
   allowedSubjects: CourseSubject[];
+  permanentSubjects?: CourseSubject[];
   unlockedSubjects: CourseSubject[];
   subjectPasses?: SubjectPassMap;
   unlockedAvatars: AvatarId[];
@@ -80,6 +82,9 @@ interface ArenaStoreModalProps {
   paymentOrders: PaymentOrder[];
   onActivatePracticePass: (
     subject: CourseSubject,
+    planId: PracticePassPlanId
+  ) => Promise<{ ok: boolean; message: string }>;
+  onActivateAllPracticePasses?: (
     planId: PracticePassPlanId
   ) => Promise<{ ok: boolean; message: string }>;
   onUnlockAvatar: (avatarId: AvatarId) => Promise<{ ok: boolean; message: string }>;
@@ -117,12 +122,14 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   aiProCredits,
   currentAvatarId,
   allowedSubjects,
+  permanentSubjects,
   unlockedSubjects,
   subjectPasses,
   unlockedAvatars,
   paymentConfig,
   paymentOrders,
   onActivatePracticePass,
+  onActivateAllPracticePasses,
   onUnlockAvatar,
   onOpenMysteryGift,
   onEquipAvatar,
@@ -141,6 +148,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
     blockly: 'pass_7d',
     python: 'pass_7d',
   });
+  const [comboPlanId, setComboPlanId] = useState<PracticePassPlanId>('pass_7d');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [autoUnlockMode, setAutoUnlockMode] =
@@ -192,7 +200,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
     return () => window.clearInterval(timer);
   }, [isOpen]);
 
-  // Automatic quiet webhook check every 7s while the checkout QR card is visible
+  // Immediate check + quiet webhook check every 7s while the checkout QR card is visible
   useEffect(() => {
     if (!isOpen || activeTab !== 'topup' || isGuest || !activePendingOrder) return;
     let cancelled = false;
@@ -202,6 +210,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
         setFeedback({ ok: true, text: res.message });
       }
     };
+    void poll();
     const timer = window.setInterval(() => {
       void poll();
     }, 7000);
@@ -231,6 +240,17 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   );
   const weeklyResetCountdown = formatCountdownDurationVi(
     Math.max(0, getNextWeeklyResetMs(nowDate) - nowMs)
+  );
+  const effectivePermanentSubjects: CourseSubject[] = permanentSubjects
+    ? Array.from(new Set<CourseSubject>([...permanentSubjects, ...unlockedSubjects]))
+    : Array.from(
+        new Set<CourseSubject>([
+          ...unlockedSubjects,
+          ...allowedSubjects.filter((s) => !isSubjectPassActive(subjectPasses, s, nowMs)),
+        ])
+      );
+  const nonPermanentSubjects = SUBJECT_ORDER.filter(
+    (s) => !effectivePermanentSubjects.includes(s)
   );
 
   const handleAction = async (
@@ -349,7 +369,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
               [
                 { id: 'courses', label: 'Thẻ Luyện Môn Học', icon: BookOpen },
                 { id: 'avatars', label: 'Bộ sưu tập Avatar 3D', icon: Sparkles },
-                { id: 'topup', label: 'Nạp Xu & AI Tutor Pro', icon: Wallet },
+                { id: 'topup', label: 'Thanh toán & Đổi Xu', icon: Wallet },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -428,14 +448,13 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                     ? getSubjectPassRemainingLabel(subjectPasses, offer.subject, nowMs)
                     : null;
                   const permanentOwned =
-                    !isGuest &&
-                    (unlockedSubjects.includes(offer.subject) ||
-                      (allowedSubjects.includes(offer.subject) && !passActive));
+                    !isGuest && effectivePermanentSubjects.includes(offer.subject);
 
                   const selectedPlanId = selectedPlanBySubject[offer.subject] ?? 'pass_7d';
                   const selectedTier =
                     PRACTICE_PASS_TIERS.find((t) => t.planId === selectedPlanId) ??
                     PRACTICE_PASS_TIERS[1];
+                  const missingCoins = Math.max(0, selectedTier.priceCoins - coinBalance);
 
                   return (
                     <div
@@ -542,6 +561,21 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                           Đăng nhập để kích hoạt Thẻ
                         </button>
+                      ) : missingCoins > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('topup');
+                            setFeedback({
+                              ok: false,
+                              text: `Bạn cần thêm ${missingCoins.toLocaleString('vi-VN')} Xu để mở ${selectedTier.label} môn ${offer.subject.toUpperCase()}. Hãy nạp thêm Xu bên dưới hoặc tích lũy miễn phí mỗi ngày!`,
+                            });
+                          }}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2.5 text-xs font-extrabold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                          <Wallet className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                          Thiếu {missingCoins.toLocaleString('vi-VN')} Xu · Nạp thêm
+                        </button>
                       ) : (
                         <button
                           type="button"
@@ -557,14 +591,103 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           {busyId === `pass_${offer.subject}`
                             ? 'Đang kích hoạt...'
                             : passActive
-                            ? `Cộng dồn +${selectedTier.durationBadge} (${selectedTier.priceCoins} Xu)`
-                            : `Kích hoạt ${selectedTier.durationBadge} · ${selectedTier.priceCoins} Xu`}
+                            ? `Cộng dồn bằng Xu (+${selectedTier.durationBadge} · ${selectedTier.priceCoins} Xu)`
+                            : `Mua bằng Xu · ${selectedTier.priceCoins} Xu`}
                         </button>
                       )}
                     </div>
                   );
                 })}
               </div>
+
+              {/* Combo unlock all remaining subjects with Coins */}
+              {!isGuest && nonPermanentSubjects.length >= 2 && onActivateAllPracticePasses && (() => {
+                const comboTier =
+                  PRACTICE_PASS_TIERS.find((t) => t.planId === comboPlanId) ??
+                  PRACTICE_PASS_TIERS[1];
+                const singleSum = nonPermanentSubjects.length * comboTier.priceCoins;
+                const comboPrice = getComboAllPassesCoinPrice(
+                  comboPlanId,
+                  nonPermanentSubjects.length
+                );
+                const savedCoins = Math.max(0, singleSum - comboPrice);
+                const missingCombo = Math.max(0, comboPrice - coinBalance);
+                return (
+                  <div className="rounded-2xl border border-amber-300 bg-gradient-to-r from-amber-50 via-white to-blue-50 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xs">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10.5px] font-extrabold text-amber-900">
+                        <Sparkles className="h-3 w-3 text-amber-700" aria-hidden="true" />
+                        Ưu đãi Combo dùng Xu · Tiết kiệm {savedCoins.toLocaleString('vi-VN')} Xu
+                      </div>
+                      <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                        Mở đồng thời {nonPermanentSubjects.length} môn ({nonPermanentSubjects.map((s) => SUBJECT_INFO[s].label).join(' + ')}) bằng Xu
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Dùng số Xu trong ví kích hoạt cùng lúc toàn bộ kho đề &amp; tài liệu bảo vệ cho các môn chưa mở (cộng dồn thêm thời hạn nếu đang có thẻ).
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
+                      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
+                        {PRACTICE_PASS_TIERS.map((tier) => {
+                          const tierPrice = getComboAllPassesCoinPrice(
+                            tier.planId,
+                            nonPermanentSubjects.length
+                          );
+                          const active = comboPlanId === tier.planId;
+                          return (
+                            <button
+                              key={tier.planId}
+                              type="button"
+                              onClick={() => setComboPlanId(tier.planId)}
+                              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-blue-700 text-white'
+                                  : 'text-slate-700 hover:bg-slate-100'
+                              }`}
+                            >
+                              {tier.durationBadge} ({tierPrice} Xu)
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {missingCombo > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('topup');
+                            setFeedback({
+                              ok: false,
+                              text: `Cần thêm ${missingCombo.toLocaleString('vi-VN')} Xu để mua Combo ${nonPermanentSubjects.length} môn (${comboTier.durationBadge}).`,
+                            });
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-100 px-4 py-2.5 text-xs font-extrabold text-amber-950 hover:bg-amber-200 cursor-pointer whitespace-nowrap"
+                        >
+                          <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                          Thiếu {missingCombo.toLocaleString('vi-VN')} Xu · Nạp Xu
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId === 'pass_combo_all'}
+                          onClick={() =>
+                            void handleAction('pass_combo_all', () =>
+                              onActivateAllPracticePasses(comboPlanId)
+                            )
+                          }
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer whitespace-nowrap shadow-xs"
+                        >
+                          <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                          {busyId === 'pass_combo_all'
+                            ? 'Đang mở Combo...'
+                            : `Mua Combo · ${comboPrice.toLocaleString('vi-VN')} Xu`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -643,6 +766,22 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                       >
                         <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                         Đăng nhập mở quà
+                      </button>
+                    ) : coinBalance < KID_MYSTERY_GIFT_PRICE_COINS ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const missing = KID_MYSTERY_GIFT_PRICE_COINS - coinBalance;
+                          setActiveTab('topup');
+                          setFeedback({
+                            ok: false,
+                            text: `Cần thêm ${missing.toLocaleString('vi-VN')} Xu để mở Hộp Quà 3D Bí Ẩn (${KID_MYSTERY_GIFT_PRICE_COINS} Xu).`,
+                          });
+                        }}
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/15 border border-amber-300/60 px-4 py-2.5 text-xs font-extrabold text-amber-200 hover:bg-white/25 cursor-pointer"
+                      >
+                        <Wallet className="h-4 w-4" aria-hidden="true" />
+                        Thiếu {(KID_MYSTERY_GIFT_PRICE_COINS - coinBalance).toLocaleString('vi-VN')} Xu · Nạp thêm
                       </button>
                     ) : (
                       <button
@@ -807,6 +946,22 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
                             Cần tài khoản · {avatar.priceCoins} Xu
                           </button>
+                        ) : coinBalance < avatar.priceCoins ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const missing = avatar.priceCoins - coinBalance;
+                              setActiveTab('topup');
+                              setFeedback({
+                                ok: false,
+                                text: `Cần thêm ${missing.toLocaleString('vi-VN')} Xu để mở khóa ${avatar.name} (${avatar.priceCoins} Xu).`,
+                              });
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-extrabold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                          >
+                            <Wallet className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                            Thiếu {(avatar.priceCoins - coinBalance).toLocaleString('vi-VN')} Xu · Nạp thêm
+                          </button>
                         ) : (
                           <button
                             type="button"
@@ -821,7 +976,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                             <Coins className="h-3.5 w-3.5" aria-hidden="true" />
                             {busyId === `av_${avatar.id}`
                               ? 'Đang mở...'
-                              : `Mở khóa ${avatar.priceCoins} Xu`}
+                              : `Mua bằng Xu · ${avatar.priceCoins} Xu`}
                           </button>
                         )}
                       </div>
@@ -834,44 +989,87 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
           {activeTab === 'topup' && (
             <div className="space-y-6">
-              {/* AI Pro Packs */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
-                <div className="flex items-center gap-3">
-                  <BotMascot3D size="sm" mood="happy" />
-                  <div>
-                    <h3 className="text-sm font-extrabold text-slate-900">
-                      Đổi Xu lấy lượt AI Tutor Pro (Phân tích đề kèm hình ảnh)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Đảm bảo duy trì máy chủ AI Gemini Pro cho học viên khi luyện tập chuyên sâu.
-                    </p>
+              {/* Spend Coins Section: AI Tutor Pro & Quick Xu Wallet Links */}
+              <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/45 via-white to-blue-50/40 p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <BotMascot3D size="sm" mood="happy" />
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        Mua ngay bằng Ví Xu HKICO (AI Tutor Pro &amp; Tài nguyên)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Dùng Xu tích lũy hoặc Xu đã nạp để đổi lượt AI Tutor Pro, mở Thẻ Luyện Môn &amp; Avatar 3D ngay lập tức.
+                      </p>
+                    </div>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {AI_PRO_PACK_OFFERS.map((pack) => (
-                    <div
-                      key={pack.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex items-center justify-between gap-3"
-                    >
-                      <div className="space-y-0.5">
-                        <div className="text-xs sm:text-sm font-extrabold text-slate-900">
-                          {pack.title}
-                        </div>
-                        <p className="text-[11px] text-slate-600">{pack.note}</p>
-                      </div>
+                  {!isGuest && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-950">
+                        <Coins className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                        Số dư: {coinBalance.toLocaleString('vi-VN')} Xu
+                      </span>
                       <button
                         type="button"
-                        disabled={isGuest || busyId === pack.id}
-                        onClick={() =>
-                          void handleAction(pack.id, () => onBuyAiProPack(pack.id))
-                        }
-                        className="shrink-0 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                        onClick={() => setActiveTab('courses')}
+                        className="rounded-xl border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-50 cursor-pointer"
                       >
-                        {pack.priceCoins} Xu
+                        Dùng Xu mở môn →
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('avatars')}
+                        className="rounded-xl border border-purple-200 bg-white px-2.5 py-1 text-[11px] font-bold text-purple-700 hover:bg-purple-50 cursor-pointer"
+                      >
+                        Dùng Xu đổi Avatar 3D →
                       </button>
                     </div>
-                  ))}
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {AI_PRO_PACK_OFFERS.map((pack) => {
+                    const affordable = isGuest || coinBalance >= pack.priceCoins;
+                    const missing = Math.max(0, pack.priceCoins - coinBalance);
+                    return (
+                      <div
+                        key={pack.id}
+                        className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                              {pack.title}
+                            </span>
+                            <span className="rounded-lg bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-900 shrink-0">
+                              {pack.priceCoins} Xu
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">{pack.note}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isGuest || busyId === pack.id || !affordable}
+                          onClick={() =>
+                            void handleAction(pack.id, () => onBuyAiProPack(pack.id))
+                          }
+                          className={`w-full rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                            !affordable
+                              ? 'border border-amber-200 bg-amber-50 text-amber-800 cursor-not-allowed'
+                              : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer'
+                          }`}
+                        >
+                          {isGuest
+                            ? 'Đăng nhập để đổi'
+                            : busyId === pack.id
+                            ? 'Đang đổi...'
+                            : affordable
+                            ? `Mua bằng ${pack.priceCoins} Xu`
+                            : `Thiếu ${missing.toLocaleString('vi-VN')} Xu`}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -927,7 +1125,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                               autoUnlockMode: activePendingOrder.autoUnlockMode,
                               targetSubject: activePendingOrder.targetSubject,
                               targetPassPlan: activePendingOrder.targetPassPlan,
-                              permanentSubjects: allowedSubjects,
+                              permanentSubjects: effectivePermanentSubjects,
                             }).summaryVi}
                           </p>
                         </div>
@@ -1044,8 +1242,13 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                         </div>
 
                         <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                          Giữ nguyên nội dung <strong>{activePendingOrder.transferCode}</strong> khi chuyển để hệ thống nhận diện tự động và tự mở gói ngay khi tiền vào tài khoản.
+                          Giữ nguyên nội dung <strong>{activePendingOrder.transferCode}</strong> khi chuyển để SePay nhận diện tự động và tự mở gói ngay khi tiền vào tài khoản.
                         </p>
+                        {paymentConfig.webhookInstructionsNote.trim() && (
+                          <p className="text-[11px] text-blue-900 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2">
+                            {paymentConfig.webhookInstructionsNote}
+                          </p>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
@@ -1225,7 +1428,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                         effectiveMode === 'single_subject' ? autoTargetSubject : '',
                       targetPassPlan:
                         effectiveMode === 'coins_only' ? '' : autoTargetPassPlan,
-                      permanentSubjects: allowedSubjects,
+                      permanentSubjects: effectivePermanentSubjects,
                     });
                     return (
                       <div
@@ -1361,7 +1564,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           </div>
                           <span
                             className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold shrink-0 ${
-                              ord.status === 'paid'
+                              ord.status === 'paid' || Boolean(ord.webhookTxRef.trim())
                                 ? 'bg-emerald-100 text-emerald-800'
                                 : ord.status === 'cancelled'
                                 ? 'bg-slate-200 text-slate-600'
@@ -1370,6 +1573,8 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                           >
                             {ord.status === 'paid'
                               ? 'Đã thanh toán & Mở gói'
+                              : ord.webhookTxRef.trim()
+                              ? 'Đã nhận tự động (SePay)'
                               : ord.status === 'cancelled'
                               ? 'Đã hủy'
                               : ord.studentReportedPaidAt

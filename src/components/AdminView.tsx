@@ -3899,6 +3899,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       placeholder="Ví dụ: 0123456789"
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                     />
+                    {payBankCode === 'BIDV' && (
+                      <p className="text-[11px] text-amber-800">
+                        Lưu ý SePay + BIDV: Cần điền đúng <strong>Số tài khoản ảo (VA)</strong> trên SePay để tự động bắn webhook khi có tiền vào.
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-1">
@@ -4253,6 +4258,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 <XCircle className="h-3 w-3" aria-hidden="true" />
                                 Đã hủy
                               </span>
+                            ) : order.webhookTxRef.trim() ? (
+                              <div className="space-y-1">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                  SePay đã nhận · Chờ chốt sổ
+                                </span>
+                                <div className="text-[10px] font-semibold text-emerald-700">
+                                  Xu &amp; gói học đã tự động cộng
+                                </div>
+                              </div>
                             ) : (
                               <div className="space-y-1">
                                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
@@ -4312,37 +4327,41 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                     className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                                   >
                                     <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                                    Xác nhận đã nhận tiền &amp; Mở gói
+                                    {order.webhookTxRef.trim()
+                                      ? 'Chốt hoàn tất đơn'
+                                      : 'Xác nhận đã nhận tiền & Mở gói'}
                                   </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={async () => {
-                                      setOrderActionNotice(null);
-                                      setOrderBusyId(order.id);
-                                      try {
-                                        const simRes = await superadminSimulateSePayWebhook({
-                                          transferCode: order.transferCode,
-                                          amountVnd: order.amountVnd,
-                                        });
-                                        if (!simRes.ok) {
+                                  {!order.webhookTxRef.trim() && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={async () => {
+                                        setOrderActionNotice(null);
+                                        setOrderBusyId(order.id);
+                                        try {
+                                          const simRes = await superadminSimulateSePayWebhook({
+                                            transferCode: order.transferCode,
+                                            amountVnd: order.amountVnd,
+                                          });
+                                          if (!simRes.ok) {
+                                            setOrderActionNotice(
+                                              simRes.error || 'Không thể test SePay giả lập.'
+                                            );
+                                            return;
+                                          }
+                                          await refreshSepayDiagnostics();
                                           setOrderActionNotice(
-                                            simRes.error || 'Không thể test SePay giả lập.'
+                                            `Đã gửi webhook SePay giả lập cho mã ${order.transferCode} (${formatVnd(order.amountVnd)}) — khớp ${simRes.matchedCount} đơn trên máy chủ.`
                                           );
-                                          return;
+                                        } finally {
+                                          setOrderBusyId(null);
                                         }
-                                        await refreshSepayDiagnostics();
-                                        setOrderActionNotice(
-                                          `Đã gửi webhook SePay giả lập cho mã ${order.transferCode} (${formatVnd(order.amountVnd)}) — khớp ${simRes.matchedCount} đơn trên máy chủ.`
-                                        );
-                                      } finally {
-                                        setOrderBusyId(null);
-                                      }
-                                    }}
-                                    className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                                  >
-                                    Test SePay
-                                  </button>
+                                      }}
+                                      className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                    >
+                                      Test SePay
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     disabled={isBusy}

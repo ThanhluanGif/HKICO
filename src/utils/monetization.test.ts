@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  activateAllPassesWithCoins,
   activatePracticePassWithCoins,
   applyCoinTopUpPackage,
   buildSePayQrImageUrl,
@@ -16,6 +17,7 @@ import {
   formatCountdownDurationVi,
   generatePaymentTransferCode,
   getActivePassSubjects,
+  getComboAllPassesCoinPrice,
   getGmt7DateKey,
   getGmt7WeekKey,
   getGuestRemainingQuotas,
@@ -386,6 +388,77 @@ test('openKidMysteryGiftBox unlocks kid 3D avatars and falls back to AI credits 
     assert.equal(giftAllOwned.bonusAiCredits, KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS);
     assert.equal(giftAllOwned.aiProCredits, 5 + KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS);
   }
+});
+
+test('Combo all-subject Xu purchase and starter AI Tutor Pro pack work cleanly', () => {
+  const baseNow = Date.parse('2026-12-01T00:00:00.000Z');
+
+  // Starter 5 AI Tutor Pro credits for 25 Xu
+  const aiStarter = buyAiProPackWithCoins({
+    packId: 'ai_pack_5',
+    coinBalance: 40,
+    unlockedSubjects: [],
+    subjectPasses: {},
+    unlockedAvatars: [],
+    aiProCredits: 5,
+  });
+  assert.equal(aiStarter.ok, true);
+  if (aiStarter.ok) {
+    assert.equal(aiStarter.coinBalance, 15);
+    assert.equal(aiStarter.aiProCredits, 10);
+  }
+
+  // Discounted combo prices
+  assert.equal(getComboAllPassesCoinPrice('pass_24h', 3), 150);
+  assert.equal(getComboAllPassesCoinPrice('pass_7d', 3), 450);
+  assert.equal(getComboAllPassesCoinPrice('pass_30d', 3), 990);
+  assert.equal(getComboAllPassesCoinPrice('pass_24h', 2), 100);
+
+  // Insufficient coins fails cleanly
+  const lowCombo = activateAllPassesWithCoins({
+    planId: 'pass_24h',
+    coinBalance: 90,
+    currentPermanentSubjects: ['blockly'],
+    unlockedSubjects: [],
+    subjectPasses: {},
+    unlockedAvatars: [],
+    aiProCredits: 5,
+    nowMs: baseNow,
+  });
+  assert.equal(lowCombo.ok, false);
+
+  // 2 unowned subjects (scratch + python) 24h combo costs 100 Xu and opens both
+  const combo2 = activateAllPassesWithCoins({
+    planId: 'pass_24h',
+    coinBalance: 120,
+    currentPermanentSubjects: ['blockly'],
+    unlockedSubjects: [],
+    subjectPasses: {},
+    unlockedAvatars: [],
+    aiProCredits: 5,
+    nowMs: baseNow,
+  });
+  assert.equal(combo2.ok, true);
+  if (combo2.ok) {
+    assert.equal(combo2.coinBalance, 20);
+    assert.deepEqual(combo2.activatedSubjects, ['scratch', 'python']);
+    assert.equal(isSubjectPassActive(combo2.subjectPasses, 'scratch', baseNow + 1000), true);
+    assert.equal(isSubjectPassActive(combo2.subjectPasses, 'python', baseNow + 1000), true);
+    assert.equal(combo2.subjectPasses.blockly, undefined);
+  }
+
+  // All 3 permanent -> rejected cleanly
+  const allOwned = activateAllPassesWithCoins({
+    planId: 'pass_7d',
+    coinBalance: 1000,
+    currentPermanentSubjects: ['scratch', 'blockly', 'python'],
+    unlockedSubjects: [],
+    subjectPasses: {},
+    unlockedAvatars: [],
+    aiProCredits: 5,
+    nowMs: baseNow,
+  });
+  assert.equal(allOwned.ok, false);
 });
 
 
