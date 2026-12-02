@@ -1,8 +1,10 @@
 import {
   AvatarId,
   CourseSubject,
+  EconomyPricingConfig,
   GuestUsageState,
   PaymentAutoUnlockMode,
+  PaymentOrder,
   PaymentPassPlanChoice,
   SubjectPassMap,
   UserRole,
@@ -20,13 +22,14 @@ export const GUEST_STORAGE_KEY = 'hkico_guest_usage_v1';
 export const DEFAULT_WELCOME_COINS = 120;
 export const DEFAULT_WELCOME_AI_CREDITS = 5;
 export const MAX_COIN_BALANCE = 1_000_000;
+export const DEFAULT_REFERRAL_BONUS_COINS = 25;
 
 // Daily & Weekly Xu Reset Economy (GMT+7 / Asia/Ho_Chi_Minh)
 export const GMT7_OFFSET_MS = 7 * 60 * 60 * 1000;
 export const DAILY_REFILL_TRIGGER_BELOW = 30;
-export const DAILY_REFILL_AMOUNT = 25;
+export const DAILY_REFILL_AMOUNT = 20;
 export const DAILY_REFILL_CAP = 30;
-export const WEEKLY_BONUS_AMOUNT = 80;
+export const WEEKLY_BONUS_AMOUNT = 60;
 export const WEEKLY_FLOOR_TARGET = 100;
 
 export interface Store3DAvatarOffer {
@@ -187,7 +190,7 @@ export const PRACTICE_PASS_TIERS: PracticePassTier[] = [
     label: 'Thẻ Ôn Tập 24 Giờ',
     durationHours: 24,
     durationBadge: '24 giờ',
-    priceCoins: 60,
+    priceCoins: 90,
     description:
       'Mở khóa toàn bộ kho đề luyện tập & trình xem tài liệu trực tuyến có bảo vệ trong 24 giờ.',
   },
@@ -196,7 +199,7 @@ export const PRACTICE_PASS_TIERS: PracticePassTier[] = [
     label: 'Gói Tăng Tốc 7 Ngày',
     durationHours: 24 * 7,
     durationBadge: '7 ngày',
-    priceCoins: 180,
+    priceCoins: 260,
     description:
       'Luyện chuyên sâu trộn đề, sinh đề phản xạ & xem giáo trình trên web suốt 7 ngày.',
   },
@@ -205,7 +208,7 @@ export const PRACTICE_PASS_TIERS: PracticePassTier[] = [
     label: 'Gói Đội Tuyển 30 Ngày',
     durationHours: 24 * 30,
     durationBadge: '30 ngày',
-    priceCoins: 390,
+    priceCoins: 590,
     description:
       'Đồng hành trọn tháng ôn đội tuyển HKICO (không cho phép tải/mang tài liệu gốc ra ngoài).',
   },
@@ -252,27 +255,27 @@ export const AI_PRO_PACK_OFFERS: AiProPackOffer[] = [
     id: 'ai_pack_5',
     title: 'Gói Dùng Nhanh 5 lượt AI Tutor Pro',
     credits: 5,
-    priceCoins: 25,
+    priceCoins: 40,
     note: 'Phù hợp hỏi nhanh lời giải chi tiết bằng Xu miễn phí nhận mỗi ngày.',
   },
   {
     id: 'ai_pack_20',
     title: 'Gói 20 lượt AI Tutor Pro',
     credits: 20,
-    priceCoins: 90,
+    priceCoins: 140,
     note: 'Hỏi sâu kèm ảnh đề & gợi ý từng bước không giới hạn độ dài.',
   },
   {
     id: 'ai_pack_50',
     title: 'Gói 50 lượt AI Tutor Pro',
     credits: 50,
-    priceCoins: 200,
-    note: 'Tiết kiệm 12% Xu · Phù hợp luyện nước rút trước kỳ thi.',
+    priceCoins: 320,
+    note: 'Tiết kiệm Xu · Phù hợp luyện nước rút & duy trì AI Tutor Pro.',
   },
 ];
 
 export interface CoinTopUpPackage {
-  id: string;
+  id: 'starter_300' | 'conqueror_900' | 'champion_2200';
   title: string;
   coins: number;
   bonusCoins: number;
@@ -284,32 +287,170 @@ export interface CoinTopUpPackage {
 export const COIN_TOPUP_PACKAGES: CoinTopUpPackage[] = [
   {
     id: 'starter_300',
-    title: 'Gói Khởi Động Nhỏ',
-    coins: 300,
+    title: 'Gói Khởi Động',
+    coins: 350,
     bonusCoins: 30,
-    priceVnd: 29_000,
+    priceVnd: 49_000,
     badge: 'Nhẹ ví',
-    description: 'Tổng 330 Xu · Đủ kích hoạt Thẻ Luyện 7 Ngày + 1 gói AI Tutor Pro.',
+    description: 'Tổng 380 Xu · Đủ mở Thẻ Luyện 7 Ngày + gói AI Tutor Pro dùng ngay.',
   },
   {
     id: 'conqueror_900',
     title: 'Gói Tăng Tốc Tuần/Tháng',
-    coins: 900,
-    bonusCoins: 150,
-    priceVnd: 79_000,
+    coins: 1000,
+    bonusCoins: 180,
+    priceVnd: 119_000,
     badge: 'Phổ biến nhất',
-    description: 'Tổng 1.050 Xu · Kích hoạt Thẻ Đội Tuyển 30 Ngày + Avatar 3D + AI Tutor.',
+    description: 'Tổng 1.180 Xu · Đủ Thẻ Đội Tuyển 30 Ngày + Avatar 3D + AI Tutor.',
   },
   {
     id: 'champion_2200',
     title: 'Gói Quán Quân Mùa Giải',
-    coins: 2200,
-    bonusCoins: 450,
-    priceVnd: 169_000,
+    coins: 2500,
+    bonusCoins: 500,
+    priceVnd: 249_000,
     badge: 'Tiết kiệm nhất',
-    description: 'Tổng 2.650 Xu · Gia hạn thẻ luyện 3 môn dài hạn & sưu tầm Avatar 3D.',
+    description: 'Tổng 3.000 Xu · Mở Combo 3 môn dài hạn & sưu tầm full Avatar 3D.',
   },
 ];
+
+export const DEFAULT_ECONOMY_PRICING: EconomyPricingConfig = {
+  packages: COIN_TOPUP_PACKAGES.map((p) => ({
+    id: p.id,
+    title: p.title,
+    coins: p.coins,
+    bonusCoins: p.bonusCoins,
+    priceVnd: p.priceVnd,
+    badge: p.badge,
+    description: p.description,
+  })),
+  passPricesCoins: {
+    pass_24h: 90,
+    pass_7d: 260,
+    pass_30d: 590,
+  },
+  aiPackPricesCoins: {
+    ai_pack_5: 40,
+    ai_pack_20: 140,
+    ai_pack_50: 320,
+  },
+  referralBonusCoins: DEFAULT_REFERRAL_BONUS_COINS,
+};
+
+export function sanitizeEconomyPricing(raw: unknown): EconomyPricingConfig {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<EconomyPricingConfig>;
+  const rawPackages = Array.isArray(input.packages) ? input.packages : [];
+
+  const packages = COIN_TOPUP_PACKAGES.map((def) => {
+    const match = rawPackages.find((p) => p && p.id === def.id);
+    if (!match) {
+      return {
+        id: def.id,
+        title: def.title,
+        coins: def.coins,
+        bonusCoins: def.bonusCoins,
+        priceVnd: def.priceVnd,
+        badge: def.badge,
+        description: def.description,
+      };
+    }
+    const coins =
+      typeof match.coins === 'number' && Number.isFinite(match.coins)
+        ? Math.max(10, Math.min(100_000, Math.round(match.coins)))
+        : def.coins;
+    const bonusCoins =
+      typeof match.bonusCoins === 'number' && Number.isFinite(match.bonusCoins)
+        ? Math.max(0, Math.min(100_000, Math.round(match.bonusCoins)))
+        : def.bonusCoins;
+    const priceVnd =
+      typeof match.priceVnd === 'number' && Number.isFinite(match.priceVnd)
+        ? Math.max(1_000, Math.min(100_000_000, Math.round(match.priceVnd)))
+        : def.priceVnd;
+    const title =
+      typeof match.title === 'string' && match.title.trim().length > 0
+        ? match.title.trim().slice(0, 80)
+        : def.title;
+    const total = coins + bonusCoins;
+    return {
+      id: def.id,
+      title,
+      coins,
+      bonusCoins,
+      priceVnd,
+      badge: typeof match.badge === 'string' && match.badge.trim() ? match.badge.trim().slice(0, 32) : def.badge,
+      description:
+        typeof match.description === 'string' && match.description.trim()
+          ? match.description.trim().slice(0, 180)
+          : `Tổng ${total.toLocaleString('vi-VN')} Xu vào ví HKICO (${coins.toLocaleString('vi-VN')} + ${bonusCoins.toLocaleString('vi-VN')} thưởng).`,
+    };
+  });
+
+  const rawPass = (input.passPricesCoins ?? {}) as Partial<EconomyPricingConfig['passPricesCoins']>;
+  const clampCoin = (val: unknown, fallback: number, min = 10, max = 50_000) =>
+    typeof val === 'number' && Number.isFinite(val)
+      ? Math.max(min, Math.min(max, Math.round(val)))
+      : fallback;
+
+  const rawAi = (input.aiPackPricesCoins ?? {}) as Partial<EconomyPricingConfig['aiPackPricesCoins']>;
+
+  return {
+    packages,
+    passPricesCoins: {
+      pass_24h: clampCoin(rawPass.pass_24h, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_24h),
+      pass_7d: clampCoin(rawPass.pass_7d, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_7d),
+      pass_30d: clampCoin(rawPass.pass_30d, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_30d),
+    },
+    aiPackPricesCoins: {
+      ai_pack_5: clampCoin(rawAi.ai_pack_5, DEFAULT_ECONOMY_PRICING.aiPackPricesCoins.ai_pack_5),
+      ai_pack_20: clampCoin(rawAi.ai_pack_20, DEFAULT_ECONOMY_PRICING.aiPackPricesCoins.ai_pack_20),
+      ai_pack_50: clampCoin(rawAi.ai_pack_50, DEFAULT_ECONOMY_PRICING.aiPackPricesCoins.ai_pack_50),
+    },
+    referralBonusCoins: clampCoin(
+      input.referralBonusCoins,
+      DEFAULT_REFERRAL_BONUS_COINS,
+      5,
+      1000
+    ),
+    updatedAt: typeof input.updatedAt === 'string' ? input.updatedAt : undefined,
+  };
+}
+
+export function resolveCoinTopUpPackages(pricing?: EconomyPricingConfig | null): CoinTopUpPackage[] {
+  if (!pricing) return COIN_TOPUP_PACKAGES;
+  const clean = sanitizeEconomyPricing(pricing);
+  return COIN_TOPUP_PACKAGES.map((def) => {
+    const ov = clean.packages.find((p) => p.id === def.id);
+    if (!ov) return def;
+    return {
+      ...def,
+      title: ov.title,
+      coins: ov.coins,
+      bonusCoins: ov.bonusCoins,
+      priceVnd: ov.priceVnd,
+      badge: ov.badge ?? def.badge,
+      description: `Tổng ${(ov.coins + ov.bonusCoins).toLocaleString('vi-VN')} Xu vào ví HKICO (${ov.coins.toLocaleString('vi-VN')} + ${ov.bonusCoins.toLocaleString('vi-VN')} Xu thưởng).`,
+    };
+  });
+}
+
+export function resolvePracticePassTiers(pricing?: EconomyPricingConfig | null): PracticePassTier[] {
+  if (!pricing) return PRACTICE_PASS_TIERS;
+  const clean = sanitizeEconomyPricing(pricing);
+  return PRACTICE_PASS_TIERS.map((tier) => ({
+    ...tier,
+    priceCoins: clean.passPricesCoins[tier.planId] ?? tier.priceCoins,
+  }));
+}
+
+export function resolveAiProPackOffers(pricing?: EconomyPricingConfig | null): AiProPackOffer[] {
+  if (!pricing) return AI_PRO_PACK_OFFERS;
+  const clean = sanitizeEconomyPricing(pricing);
+  return AI_PRO_PACK_OFFERS.map((pack) => {
+    const key = pack.id as keyof EconomyPricingConfig['aiPackPricesCoins'];
+    const price = clean.aiPackPricesCoins[key];
+    return typeof price === 'number' ? { ...pack, priceCoins: price } : pack;
+  });
+}
 
 export function formatVnd(amount: number): string {
   return `${Math.max(0, Math.round(amount)).toLocaleString('vi-VN')}đ`;
@@ -735,8 +876,10 @@ export function activatePracticePassWithCoins(params: {
   unlockedAvatars: readonly AvatarId[];
   aiProCredits: number;
   nowMs?: number;
+  pricing?: EconomyPricingConfig | null;
 }): WalletMutationResult {
-  const tier = PRACTICE_PASS_TIERS.find((t) => t.planId === params.planId);
+  const tiers = resolvePracticePassTiers(params.pricing);
+  const tier = tiers.find((t) => t.planId === params.planId);
   if (!tier) {
     return { ok: false, errorVi: 'Gói Thẻ luyện tập không tồn tại.' };
   }
@@ -774,19 +917,26 @@ export function activatePracticePassWithCoins(params: {
 }
 
 const COMBO_3_SUBJECT_PASS_PRICES: Record<PracticePassPlanId, number> = {
-  pass_24h: 150,
-  pass_7d: 450,
-  pass_30d: 990,
+  pass_24h: 220,
+  pass_7d: 650,
+  pass_30d: 1490,
 };
 
 export function getComboAllPassesCoinPrice(
   planId: PracticePassPlanId,
-  unownedSubjectsCount: number
+  unownedSubjectsCount: number,
+  pricing?: EconomyPricingConfig | null
 ): number {
-  const tier = PRACTICE_PASS_TIERS.find((t) => t.planId === planId);
+  const tiers = resolvePracticePassTiers(pricing);
+  const tier = tiers.find((t) => t.planId === planId);
   if (!tier || unownedSubjectsCount <= 0) return 0;
   if (unownedSubjectsCount === 1) return tier.priceCoins;
-  if (unownedSubjectsCount >= 3) return COMBO_3_SUBJECT_PASS_PRICES[planId];
+  if (
+    unownedSubjectsCount >= 3 &&
+    tier.priceCoins === PRACTICE_PASS_TIERS.find((t) => t.planId === planId)?.priceCoins
+  ) {
+    return COMBO_3_SUBJECT_PASS_PRICES[planId];
+  }
   return Math.round((unownedSubjectsCount * tier.priceCoins * 0.85) / 5) * 5;
 }
 
@@ -799,8 +949,10 @@ export function activateAllPassesWithCoins(params: {
   unlockedAvatars: readonly AvatarId[];
   aiProCredits: number;
   nowMs?: number;
+  pricing?: EconomyPricingConfig | null;
 }): WalletMutationResult & { activatedSubjects?: CourseSubject[] } {
-  const tier = PRACTICE_PASS_TIERS.find((t) => t.planId === params.planId);
+  const tiers = resolvePracticePassTiers(params.pricing);
+  const tier = tiers.find((t) => t.planId === params.planId);
   if (!tier) {
     return { ok: false, errorVi: 'Gói Combo Thẻ luyện tập không tồn tại.' };
   }
@@ -820,7 +972,11 @@ export function activateAllPassesWithCoins(params: {
     };
   }
 
-  const totalCost = getComboAllPassesCoinPrice(params.planId, targetSubjects.length);
+  const totalCost = getComboAllPassesCoinPrice(
+    params.planId,
+    targetSubjects.length,
+    params.pricing
+  );
   if (params.coinBalance < totalCost) {
     return {
       ok: false,
@@ -857,8 +1013,10 @@ export function buyAiProPackWithCoins(params: {
   subjectPasses?: SubjectPassMap;
   unlockedAvatars: readonly AvatarId[];
   aiProCredits: number;
+  pricing?: EconomyPricingConfig | null;
 }): WalletMutationResult {
-  const pack = AI_PRO_PACK_OFFERS.find((p) => p.id === params.packId);
+  const offers = resolveAiProPackOffers(params.pricing);
+  const pack = offers.find((p) => p.id === params.packId);
   if (!pack) {
     return { ok: false, errorVi: 'Gói AI Tutor Pro không tồn tại.' };
   }
@@ -1052,8 +1210,12 @@ export function calculateOrderBundleBreakdown(params: {
   targetSubject?: CourseSubject | '';
   targetPassPlan?: PaymentPassPlanChoice;
   permanentSubjects?: readonly CourseSubject[];
+  pricing?: EconomyPricingConfig | null;
+  orderGrossCoins?: number;
 }): OrderBundleBreakdown {
-  const pkg = COIN_TOPUP_PACKAGES.find((p) => p.id === params.packageId);
+  const packages = resolveCoinTopUpPackages(params.pricing);
+  const tiers = resolvePracticePassTiers(params.pricing);
+  const pkg = packages.find((p) => p.id === params.packageId);
   if (!pkg) {
     return {
       valid: false,
@@ -1067,7 +1229,10 @@ export function calculateOrderBundleBreakdown(params: {
     };
   }
 
-  const grossCoins = pkg.coins + pkg.bonusCoins;
+  const grossCoins =
+    typeof params.orderGrossCoins === 'number' && params.orderGrossCoins > 0
+      ? Math.round(params.orderGrossCoins)
+      : pkg.coins + pkg.bonusCoins;
   if (params.autoUnlockMode === 'coins_only') {
     return {
       valid: true,
@@ -1082,7 +1247,7 @@ export function calculateOrderBundleBreakdown(params: {
 
   const planId: 'pass_7d' | 'pass_30d' =
     params.targetPassPlan === 'pass_30d' ? 'pass_30d' : 'pass_7d';
-  const tier = PRACTICE_PASS_TIERS.find((t) => t.planId === planId)!;
+  const tier = tiers.find((t) => t.planId === planId)!;
   const permanentSet = new Set(params.permanentSubjects ?? []);
 
   let requestedSubjects: CourseSubject[] = [];
@@ -1154,26 +1319,37 @@ export function settlePaidOrderWallet(params: {
   aiProCredits: number;
   order: {
     packageId: string;
+    coins?: number;
+    bonusCoins?: number;
     autoUnlockMode: PaymentAutoUnlockMode;
     targetSubject?: CourseSubject | '';
     targetPassPlan?: PaymentPassPlanChoice;
   };
   nowMs?: number;
+  pricing?: EconomyPricingConfig | null;
 }): WalletMutationResult & { unlockedPassSubjects?: CourseSubject[]; passPlanApplied?: PaymentPassPlanChoice } {
+  const packages = resolveCoinTopUpPackages(params.pricing);
+  const pkg = packages.find((p) => p.id === params.order.packageId);
+  if (!pkg) {
+    return { ok: false, errorVi: 'Gói nạp Xu không hợp lệ.' };
+  }
+
+  const orderGrossCoins =
+    typeof params.order.coins === 'number' && params.order.coins > 0
+      ? Math.round(params.order.coins) + Math.max(0, Math.round(params.order.bonusCoins ?? 0))
+      : pkg.coins + pkg.bonusCoins;
+
   const breakdown = calculateOrderBundleBreakdown({
     packageId: params.order.packageId,
     autoUnlockMode: params.order.autoUnlockMode,
     targetSubject: params.order.targetSubject,
     targetPassPlan: params.order.targetPassPlan,
     permanentSubjects: params.currentPermanentSubjects,
+    pricing: params.pricing,
+    orderGrossCoins,
   });
 
-  const pkg = COIN_TOPUP_PACKAGES.find((p) => p.id === params.order.packageId);
-  if (!pkg) {
-    return { ok: false, errorVi: 'Gói nạp Xu không hợp lệ.' };
-  }
-
-  const totalGross = pkg.coins + pkg.bonusCoins;
+  const totalGross = orderGrossCoins;
   let workingCoins = Math.min(MAX_COIN_BALANCE, Math.max(0, Math.round(params.coinBalance)) + totalGross);
   let workingPasses: SubjectPassMap = sanitizeSubjectPasses(params.subjectPasses);
   const unlockedPassSubjects: CourseSubject[] = [];
@@ -1191,6 +1367,7 @@ export function settlePaidOrderWallet(params: {
         unlockedAvatars: params.unlockedAvatars,
         aiProCredits: params.aiProCredits,
         nowMs,
+        pricing: params.pricing,
       });
       if (passRes.ok) {
         workingCoins = passRes.coinBalance;
@@ -1223,6 +1400,179 @@ export function settlePaidOrderWallet(params: {
     unlockedPassSubjects,
     passPlanApplied: breakdown.passPlan,
     messageVi,
+  };
+}
+
+// --- Micro-Missions (Low-Amount Motivational Quests) ---
+
+export type CoinMissionId = 'daily_checkin' | 'daily_exam' | 'weekly_high_score';
+
+export interface CoinMissionDefinition {
+  id: CoinMissionId;
+  title: string;
+  description: string;
+  rewardCoins: number;
+  cadenceLabel: string;
+}
+
+export const COIN_MISSIONS: CoinMissionDefinition[] = [
+  {
+    id: 'daily_checkin',
+    title: 'Điểm danh học tập hôm nay',
+    description: 'Vào HKICO Arena điểm danh mỗi ngày để nhận quà động lực nhỏ.',
+    rewardCoins: 5,
+    cadenceLabel: '1 lần / ngày',
+  },
+  {
+    id: 'daily_exam',
+    title: 'Hoàn thành 1 đề luyện tập hôm nay',
+    description: 'Nộp tối thiểu 1 bài luyện hoặc thi thử trong ngày (GMT+7).',
+    rewardCoins: 10,
+    cadenceLabel: '1 lần / ngày',
+  },
+  {
+    id: 'weekly_high_score',
+    title: 'Đạt ≥ 80% chính xác trong tuần',
+    description: 'Giữ phong độ cao với ít nhất 1 bài đạt từ 80% trở lên trong tuần.',
+    rewardCoins: 15,
+    cadenceLabel: '1 lần / tuần',
+  },
+];
+
+export function getMissionPeriodKey(missionId: CoinMissionId, now: Date = new Date()): string {
+  if (missionId === 'weekly_high_score') {
+    return `${missionId}:${getGmt7WeekKey(now)}`;
+  }
+  return `${missionId}:${getGmt7DateKey(now)}`;
+}
+
+export function generatePersonalReferralCode(seed: string): string {
+  const cleaned = stripVietnameseDiacritics(seed)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const tail = (cleaned || 'HKICO1').slice(0, 8);
+  return `REF-${tail}`;
+}
+
+export interface MonthlyRevenueBucket {
+  yearMonth: string; // YYYY-MM
+  label: string; // MM/YYYY
+  revenueVnd: number;
+  orderCount: number;
+  coinsGranted: number;
+}
+
+export interface RevenueReportSummary {
+  todayVnd: number;
+  todayCount: number;
+  selectedMonthKey: string;
+  selectedMonthVnd: number;
+  selectedMonthCount: number;
+  selectedYear: number;
+  yearVnd: number;
+  yearCount: number;
+  autoMatchedCount: number;
+  monthlyBuckets: MonthlyRevenueBucket[];
+  availableMonths: string[];
+  recentSettledOrders: PaymentOrder[];
+}
+
+export function computeRevenueReport(
+  orders: readonly PaymentOrder[],
+  selectedMonthKey?: string,
+  now: Date = new Date()
+): RevenueReportSummary {
+  const todayKey = getGmt7DateKey(now);
+  const currentMonthKey = todayKey.slice(0, 7); // YYYY-MM
+  const activeMonthKey =
+    selectedMonthKey && /^\d{4}-\d{2}$/.test(selectedMonthKey)
+      ? selectedMonthKey
+      : currentMonthKey;
+  const activeYear = Number(activeMonthKey.slice(0, 4)) || Number(todayKey.slice(0, 4));
+
+  const paidOrders = orders.filter(
+    (o) => o.status === 'paid' || Boolean(o.webhookTxRef.trim())
+  );
+
+  let todayVnd = 0;
+  let todayCount = 0;
+  let selectedMonthVnd = 0;
+  let selectedMonthCount = 0;
+  let yearVnd = 0;
+  let yearCount = 0;
+  let autoMatchedCount = 0;
+
+  const bucketMap = new Map<string, MonthlyRevenueBucket>();
+  const monthsSet = new Set<string>([currentMonthKey]);
+
+  for (const ord of paidOrders) {
+    const rawTime = ord.paidAt || ord.updatedAt || ord.createdAt;
+    const parsedMs = rawTime ? Date.parse(rawTime) : now.getTime();
+    const ordDate = Number.isFinite(parsedMs) ? new Date(parsedMs) : now;
+    const ordDayKey = getGmt7DateKey(ordDate);
+    const ordMonthKey = ordDayKey.slice(0, 7);
+    const ordYear = Number(ordMonthKey.slice(0, 4));
+    const coinsGranted = Math.max(0, Math.round(ord.coins + ord.bonusCoins));
+
+    monthsSet.add(ordMonthKey);
+
+    if (ord.webhookTxRef.trim()) {
+      autoMatchedCount += 1;
+    }
+    if (ordDayKey === todayKey) {
+      todayVnd += ord.amountVnd;
+      todayCount += 1;
+    }
+    if (ordMonthKey === activeMonthKey) {
+      selectedMonthVnd += ord.amountVnd;
+      selectedMonthCount += 1;
+    }
+    if (ordYear === activeYear) {
+      yearVnd += ord.amountVnd;
+      yearCount += 1;
+      const existing = bucketMap.get(ordMonthKey);
+      if (existing) {
+        existing.revenueVnd += ord.amountVnd;
+        existing.orderCount += 1;
+        existing.coinsGranted += coinsGranted;
+      } else {
+        const mm = ordMonthKey.slice(5, 7);
+        bucketMap.set(ordMonthKey, {
+          yearMonth: ordMonthKey,
+          label: `Tháng ${mm}/${activeYear}`,
+          revenueVnd: ord.amountVnd,
+          orderCount: 1,
+          coinsGranted,
+        });
+      }
+    }
+  }
+
+  const monthlyBuckets = Array.from(bucketMap.values()).sort((a, b) =>
+    b.yearMonth.localeCompare(a.yearMonth)
+  );
+  const availableMonths = Array.from(monthsSet).sort((a, b) => b.localeCompare(a));
+  const recentSettledOrders = [...paidOrders]
+    .sort((a, b) =>
+      (b.paidAt || b.updatedAt || b.createdAt).localeCompare(
+        a.paidAt || a.updatedAt || a.createdAt
+      )
+    )
+    .slice(0, 20);
+
+  return {
+    todayVnd,
+    todayCount,
+    selectedMonthKey: activeMonthKey,
+    selectedMonthVnd,
+    selectedMonthCount,
+    selectedYear: activeYear,
+    yearVnd,
+    yearCount,
+    autoMatchedCount,
+    monthlyBuckets,
+    availableMonths,
+    recentSettledOrders,
   };
 }
 

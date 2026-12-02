@@ -64,12 +64,17 @@ import {
 import {
   cancelStudentPaymentOrder,
   checkOrderWebhookStatus,
+  claimCoinMissionOnServer,
   claimOrderWebhookPayment,
+  claimPendingReferralBonus,
   clearActiveSessionFromCloud,
   createStudentPaymentOrder,
   DEFAULT_PAYMENT_CONFIG,
   deleteUserAttemptFromCloud,
+  fetchEconomyState,
+  isPaymentConfigReady,
   markOrderStudentReportedPaid,
+  redeemPromoOrReferralCode,
   resolveAuthenticatedAccount,
   saveActiveSessionToCloud,
   saveCompletedAttemptToCloud,
@@ -103,10 +108,14 @@ import {
   buyAiProPackWithCoins,
   calculateExamCoinReward,
   canGuestOpenLesson,
+  CoinMissionId,
+  DEFAULT_ECONOMY_PRICING,
   DEFAULT_WELCOME_AI_CREDITS,
   DEFAULT_WELCOME_COINS,
   evaluateAutomaticCoinResets,
   getActivePassSubjects,
+  getGmt7DateKey,
+  getGmt7WeekKey,
   getGuestRemainingQuotas,
   GUEST_QUOTAS,
   loadGuestUsage,
@@ -115,6 +124,7 @@ import {
   saveGuestUsage,
   unlockAvatarWithCoins,
 } from './utils/monetization';
+import type { EconomyPricingConfig, ServerBankConfigFallback } from './types/exam';
 import {
   checkDeviceSlotBeforeEnter,
   claimDeviceSlot,
@@ -305,8 +315,16 @@ export default function App() {
   const [guestActiveSession, setGuestActiveSession] =
     useState<ActiveExamSession | null>(null);
   const [storeOpen, setStoreOpen] = useState(false);
-  const [storeTab, setStoreTab] = useState<StoreTabId>('courses');
+  const [storeTab, setStoreTab] = useState<StoreTabId>('topup');
   const [coinRewardBanner, setCoinRewardBanner] = useState<string | null>(null);
+  const [economyPricing, setEconomyPricing] = useState<EconomyPricingConfig>(
+    DEFAULT_ECONOMY_PRICING
+  );
+  const [serverBankFallback, setServerBankFallback] =
+    useState<ServerBankConfigFallback | null>(null);
+  const [myReferralCode, setMyReferralCode] = useState('');
+  const [redeemedReferralCode, setRedeemedReferralCode] = useState<string | null>(null);
+  const [claimedMissions, setClaimedMissions] = useState<string[]>([]);
   const [studyDocModal, setStudyDocModal] = useState<{
     url: string;
     title: string;
@@ -768,6 +786,7 @@ export default function App() {
           await superadminConfirmPaymentOrderPaid(accountUid, target, {
             webhookTxRef: match.webhookTxRef,
             claimOnServerFirst: !match.claimedByStudent,
+            pricing: economyPricing,
           });
         } catch {
           reconcilingWebhookIdsRef.current.delete(target.id);
@@ -782,7 +801,60 @@ export default function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [authPhase, isSuperadmin, accountUid, adminPaymentOrders]);
+  }, [authPhase, isSuperadmin, accountUid, adminPaymentOrders, economyPricing]);
+
+  // Fetch server economy pricing, bank config fallback, referral code & missions state
+  useEffect(() => {
+    let cancelled = false;
+    const refSeed =
+      accountDoc?.studentCode || accountDoc?.accountId || accountDoc?.uid || '';
+    const syncEconomy = async () => {
+      const snap = await fetchEconomyState(refSeed || undefined);
+      if (cancelled) return;
+      if (snap.ok) {
+        setEconomyPricing(snap.pricing);
+        if (snap.bankConfig) setServerBankFallback(snap.bankConfig);
+        if (snap.myReferralCode) setMyReferralCode(snap.myReferralCode);
+        setRedeemedReferralCode(snap.redeemedReferral?.referralCode ?? null);
+        setClaimedMissions(snap.claimedMissions);
+        if (snap.pendingReferralCoins > 0 && accountDoc) {
+          const bonusRes = await claimPendingReferralBonus();
+          if (!cancelled && bonusRes.ok && bonusRes.coinsGranted > 0) {
+            const nextBal = Math.min(
+              1_000_000,
+              (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + bonusRes.coinsGranted
+            );
+            setAccountDoc((prev) =>
+              prev ? { ...prev, coinBalance: nextBal } : prev
+            );
+            await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextBal });
+            if (bonusRes.message) setCoinRewardBanner(bonusRes.message);
+          }
+        }
+      }
+    };
+    void syncEconomy();
+    return () => {
+      cancelled = true;
+    };
+  }, [authPhase, accountUid, accountDoc?.studentCode, storeOpen]);
+
+  const effectivePaymentConfig = useMemo(() => {
+    if (isPaymentConfigReady(paymentConfig)) return paymentConfig;
+    if (serverBankFallback && serverBankFallback.accountNumber.trim().length >= 4 && serverBankFallback.bankCode.trim().length >= 2) {
+      return {
+        ...paymentConfig,
+        bankCode: serverBankFallback.bankCode,
+        bankName: serverBankFallback.bankName || serverBankFallback.bankCode,
+        accountNumber: serverBankFallback.accountNumber,
+        accountName: serverBankFallback.accountName,
+        transferPrefix: serverBankFallback.transferPrefix || paymentConfig.transferPrefix || 'HKICO',
+        autoUnlockEnabled: serverBankFallback.autoUnlockEnabled,
+        webhookInstructionsNote: serverBankFallback.webhookInstructionsNote || paymentConfig.webhookInstructionsNote,
+      };
+    }
+    return paymentConfig;
+  }, [paymentConfig, serverBankFallback]);
 
   const actorId = useMemo(() => {
     if (!accountUid || !accountRole) return '';
@@ -1444,10 +1516,11 @@ export default function App() {
         subjectPasses: accountDoc.subjectPasses ?? {},
         unlockedAvatars: accountDoc.unlockedAvatars ?? [],
         aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+        pricing: economyPricing,
       });
       return applyWalletMutation(res);
     },
-    [accountDoc, myClass?.subject, applyWalletMutation]
+    [accountDoc, myClass?.subject, applyWalletMutation, economyPricing]
   );
 
   const handleActivateAllPasses = useCallback(
@@ -1471,10 +1544,11 @@ export default function App() {
         subjectPasses: accountDoc.subjectPasses ?? {},
         unlockedAvatars: accountDoc.unlockedAvatars ?? [],
         aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+        pricing: economyPricing,
       });
       return applyWalletMutation(res);
     },
-    [accountDoc, myClass?.subject, applyWalletMutation]
+    [accountDoc, myClass?.subject, applyWalletMutation, economyPricing]
   );
 
   const handleUnlockAvatar = useCallback(
@@ -1534,10 +1608,89 @@ export default function App() {
         subjectPasses: accountDoc.subjectPasses ?? {},
         unlockedAvatars: accountDoc.unlockedAvatars ?? [],
         aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+        pricing: economyPricing,
       });
       return applyWalletMutation(res);
     },
-    [accountDoc, applyWalletMutation]
+    [accountDoc, applyWalletMutation, economyPricing]
+  );
+
+  const handleRedeemCode = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; message: string }> => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để nhập mã tặng Xu.' };
+      }
+      const mySeed = accountDoc.studentCode || accountDoc.accountId || accountDoc.uid;
+      const res = await redeemPromoOrReferralCode({ code: rawCode, myRefSeed: mySeed });
+      if (!res.ok || !res.coinsGranted) {
+        return { ok: false, message: res.message };
+      }
+      const nextCoins = Math.min(
+        1_000_000,
+        (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + res.coinsGranted
+      );
+      setAccountDoc((prev) => (prev ? { ...prev, coinBalance: nextCoins } : prev));
+      await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+      if (res.kind === 'referral') {
+        setRedeemedReferralCode(rawCode.trim().toUpperCase());
+      }
+      setCoinRewardBanner(res.message);
+      return { ok: true, message: res.message };
+    },
+    [accountDoc]
+  );
+
+  const { dailyExamDoneToday, weeklyHighAccuracyDone } = useMemo(() => {
+    const now = new Date();
+    const todayKey = getGmt7DateKey(now);
+    const weekKey = getGmt7WeekKey(now);
+    let examToday = false;
+    let highAccWeek = false;
+    for (const att of attempts) {
+      const ts = att.completedAt || att.startedAt;
+      if (!ts) continue;
+      const d = new Date(ts);
+      if (!Number.isFinite(d.getTime())) continue;
+      if (getGmt7DateKey(d) === todayKey) examToday = true;
+      if (
+        getGmt7WeekKey(d) === weekKey &&
+        att.score.accuracyPercent >= 80 &&
+        att.score.totalQuestions >= 5
+      ) {
+        highAccWeek = true;
+      }
+    }
+    return { dailyExamDoneToday: examToday, weeklyHighAccuracyDone: highAccWeek };
+  }, [attempts]);
+
+  const handleClaimMission = useCallback(
+    async (missionId: CoinMissionId): Promise<{ ok: boolean; message: string }> => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để nhận thưởng nhiệm vụ.' };
+      }
+      const eligible =
+        missionId === 'daily_checkin'
+          ? true
+          : missionId === 'daily_exam'
+          ? dailyExamDoneToday
+          : weeklyHighAccuracyDone;
+      const res = await claimCoinMissionOnServer({ missionId, eligible });
+      if (!res.ok || !res.coinsGranted) {
+        return { ok: false, message: res.message };
+      }
+      if (res.claimedMissions) {
+        setClaimedMissions(res.claimedMissions);
+      }
+      const nextCoins = Math.min(
+        1_000_000,
+        (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + res.coinsGranted
+      );
+      setAccountDoc((prev) => (prev ? { ...prev, coinBalance: nextCoins } : prev));
+      await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+      setCoinRewardBanner(res.message);
+      return { ok: true, message: res.message };
+    },
+    [accountDoc, dailyExamDoneToday, weeklyHighAccuracyDone]
   );
 
   const permanentSubjects = useMemo<CourseSubject[]>(() => {
@@ -1572,7 +1725,8 @@ export default function App() {
           autoUnlockMode: params.autoUnlockMode,
           targetSubject: params.targetSubject,
           targetPassPlan: params.targetPassPlan,
-          paymentConfig,
+          paymentConfig: effectivePaymentConfig,
+          pricing: economyPricing,
         });
         if (!res.ok) {
           return { ok: false, message: res.errorVi };
@@ -1582,6 +1736,7 @@ export default function App() {
             userDoc: accountDoc,
             order: res.order,
             permanentSubjects,
+            pricing: economyPricing,
           });
           if (claimRes.ok) {
             setCoinRewardBanner(claimRes.messageVi);
@@ -1597,7 +1752,7 @@ export default function App() {
         };
       }
     },
-    [accountDoc, paymentConfig, permanentSubjects]
+    [accountDoc, effectivePaymentConfig, permanentSubjects, economyPricing]
   );
 
   const handleReportPaymentPaid = useCallback(async (orderId: string) => {
@@ -1640,6 +1795,7 @@ export default function App() {
         userDoc: accountDoc,
         order,
         permanentSubjects,
+        pricing: economyPricing,
       });
       if (!claimRes.ok) {
         return { ok: false, paid: false, message: claimRes.errorVi };
@@ -1647,7 +1803,7 @@ export default function App() {
       setCoinRewardBanner(claimRes.messageVi);
       return { ok: true, paid: true, message: claimRes.messageVi };
     },
-    [accountDoc, permanentSubjects]
+    [accountDoc, permanentSubjects, economyPricing]
   );
 
   const handleSelectSubject = useCallback(
@@ -2461,7 +2617,7 @@ export default function App() {
         userLabel={profile.name}
         avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
-        onOpenStore={() => handleOpenStore('courses')}
+        onOpenStore={() => handleOpenStore('topup')}
         onRequestSignIn={() => handleRequestSignInFromGuest()}
         onSignOut={() => void handleSignOut()}
       />
@@ -2733,8 +2889,10 @@ export default function App() {
             exams={allowedExams}
             supportMessages={adminSupportMessages}
             conversations={conversations}
-            paymentConfig={paymentConfig}
+            paymentConfig={effectivePaymentConfig}
             paymentOrders={adminPaymentOrders}
+            economyPricing={economyPricing}
+            onEconomyPricingSaved={(nextPricing) => setEconomyPricing(nextPricing)}
             onOpenMessaging={handleOpenMessaging}
             onOpenRoadmapStudio={handleOpenRoadmapStudio}
           />
@@ -2886,8 +3044,16 @@ export default function App() {
         onEquipAvatar={handleEquipAvatar}
         onBuyAiProPack={handleBuyAiProPack}
         studentCode={accountDoc?.studentCode ?? ''}
-        paymentConfig={paymentConfig}
+        paymentConfig={effectivePaymentConfig}
         paymentOrders={myPaymentOrders}
+        pricingConfig={economyPricing}
+        myReferralCode={myReferralCode}
+        redeemedReferralCode={redeemedReferralCode}
+        claimedMissions={claimedMissions}
+        dailyExamDoneToday={dailyExamDoneToday}
+        weeklyHighAccuracyDone={weeklyHighAccuracyDone}
+        onRedeemCode={handleRedeemCode}
+        onClaimMission={handleClaimMission}
         onCreatePaymentOrder={handleCreatePaymentOrder}
         onReportOrderPaid={handleReportPaymentPaid}
         onCancelPaymentOrder={handleCancelPaymentOrder}

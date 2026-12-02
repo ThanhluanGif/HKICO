@@ -815,3 +815,54 @@ export interface PaymentOrder {
   updatedAt: string;
 }
 
+export interface EconomyPackageOverride {
+  id: 'starter_300' | 'conqueror_900' | 'champion_2200';
+  title: string;
+  coins: number;
+  bonusCoins: number;
+  priceVnd: number;
+  badge?: string;
+  description?: string;
+}
+
+export interface EconomyPassPriceOverride {
+  pass_24h: number;
+  pass_7d: number;
+  pass_30d: number;
+}
+
+export interface EconomyAiPackPriceOverride {
+  ai_pack_5: number;
+  ai_pack_20: number;
+  ai_pack_50: number;
+}
+
+export interface EconomyPricingConfig {
+  packages: EconomyPackageOverride[];
+  passPricesCoins: EconomyPassPriceOverride;
+  aiPackPricesCoins: EconomyAiPackPriceOverride;
+  referralBonusCoins: number;
+  updatedAt?: string;
+}
+
+export interface GiftCodeSummary {
+  code: string;
+  coins: number;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  note: string;
+  createdAt: string;
+}
+
+export interface ServerBankConfigFallback {
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  transferPrefix: string;
+  autoUnlockEnabled: boolean;
+  webhookInstructionsNote: string;
+}
+
+

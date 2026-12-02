@@ -43,9 +43,11 @@ import {
   ClassGroup,
   ClassMember,
   CourseSubject,
+  EconomyPricingConfig,
   ExamAttempt,
   ExamPaper,
   getTopicLabelForSubject,
+  GiftCodeSummary,
   PaymentConfig,
   PaymentOrder,
   ProvisionedStudentAccount,
@@ -69,8 +71,13 @@ import {
   adminSetOrResetStudentPassword,
   adminUpdateStudentAccount,
   DEFAULT_PAYMENT_CONFIG,
+  deleteSuperadminGiftCode,
+  fetchSuperadminGiftCodes,
   isPaymentConfigReady,
+  saveServerEconomyConfig,
+  saveSuperadminGiftCode,
   subscribeClassMembers,
+  superadminAdjustUserWallet,
   superadminCancelPaymentOrder,
   superadminConfirmPaymentOrderPaid,
   superadminFetchWebhookMatches,
@@ -105,7 +112,10 @@ import {
   buildSePayQrImageUrl,
   buildVietQrImageUrl,
   calculateOrderBundleBreakdown,
+  computeRevenueReport,
+  DEFAULT_ECONOMY_PRICING,
   formatVnd,
+  sanitizeEconomyPricing,
   VIETQR_BANKS,
 } from '../utils/monetization';
 import {
@@ -150,6 +160,8 @@ interface AdminViewProps {
   conversations?: ChatConversation[];
   paymentConfig?: PaymentConfig;
   paymentOrders?: PaymentOrder[];
+  economyPricing?: EconomyPricingConfig;
+  onEconomyPricingSaved?: (next: EconomyPricingConfig) => void;
   onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
   onOpenRoadmapStudio?: (target: {
     targetType: 'class' | 'student';
@@ -173,6 +185,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   conversations = [],
   paymentConfig = DEFAULT_PAYMENT_CONFIG,
   paymentOrders = [],
+  economyPricing = DEFAULT_ECONOMY_PRICING,
+  onEconomyPricingSaved,
   onOpenMessaging,
   onOpenRoadmapStudio,
 }) => {
@@ -249,13 +263,41 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [sepaySyncBusy, setSepaySyncBusy] = useState(false);
   const [sepayNotice, setSepayNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [previewQrFallback, setPreviewQrFallback] = useState(false);
+  const [selectedRevenueMonth, setSelectedRevenueMonth] = useState<string>('');
+  const [pricingDraft, setPricingDraft] = useState<EconomyPricingConfig>(() =>
+    sanitizeEconomyPricing(economyPricing)
+  );
+  const [pricingSaving, setPricingSaving] = useState(false);
+  const [pricingNotice, setPricingNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [giftCodes, setGiftCodes] = useState<GiftCodeSummary[]>([]);
+  const [giftCodeInput, setGiftCodeInput] = useState('');
+  const [giftCoinsInput, setGiftCoinsInput] = useState(30);
+  const [giftMaxUsesInput, setGiftMaxUsesInput] = useState(100);
+  const [giftNoteInput, setGiftNoteInput] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftNotice, setGiftNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [walletSearch, setWalletSearch] = useState('');
+  const [walletTargetUid, setWalletTargetUid] = useState('');
+  const [walletMode, setWalletMode] = useState<'add' | 'subtract' | 'set'>('add');
+  const [walletCoinsInput, setWalletCoinsInput] = useState(100);
+  const [walletAiDeltaInput, setWalletAiDeltaInput] = useState(0);
+  const [walletBusy, setWalletBusy] = useState(false);
+  const [walletNotice, setWalletNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setPricingDraft(sanitizeEconomyPricing(economyPricing));
+  }, [economyPricing]);
 
   const refreshSepayDiagnostics = async () => {
     if (!isSuperadmin) return;
-    const res = await superadminFetchWebhookMatches();
+    const [res, codes] = await Promise.all([
+      superadminFetchWebhookMatches(),
+      fetchSuperadminGiftCodes(),
+    ]);
     if (res.ok) {
       setSepayStatus(res);
     }
+    setGiftCodes(codes);
   };
 
   useEffect(() => {
@@ -285,12 +327,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
     () => pendingPaymentOrders.filter((o) => Boolean(o.studentReportedPaidAt)),
     [pendingPaymentOrders]
   );
-  const totalPaidVnd = useMemo(
-    () =>
-      effectivePaymentOrders
-        .filter((o) => o.status === 'paid')
-        .reduce((sum, o) => sum + (o.amountVnd || 0), 0),
-    [effectivePaymentOrders]
+  const revenueReport = useMemo(
+    () => computeRevenueReport(effectivePaymentOrders, selectedRevenueMonth),
+    [effectivePaymentOrders, selectedRevenueMonth]
+  );
+  const walletMatchingUsers = useMemo(() => {
+    const q = walletSearch.trim().toLowerCase();
+    const list = users.filter((u) => {
+      if (!q) return true;
+      return (
+        u.displayName.toLowerCase().includes(q) ||
+        u.studentCode.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q)
+      );
+    });
+    return list.slice(0, 60);
+  }, [users, walletSearch]);
+  const selectedWalletUser = useMemo(
+    () => users.find((u) => u.uid === walletTargetUid) ?? walletMatchingUsers[0] ?? null,
+    [users, walletTargetUid, walletMatchingUsers]
   );
   const filteredPaymentOrders = useMemo(() => {
     if (orderFilter === 'all') return effectivePaymentOrders;
@@ -355,6 +411,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     try {
       const res = await superadminConfirmPaymentOrderPaid(adminUid, order, {
         claimOnServerFirst: true,
+        pricing: economyPricing,
       });
       if (!res.ok) {
         setOrderActionNotice(res.errorVi);
@@ -3782,37 +3839,61 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* PAYMENTS & AUTO-UNLOCK TAB (Superadmin only) */}
       {activeSection === 'payments' && isSuperadmin && (
         <div className="space-y-6">
-          {/* Summary metrics */}
-          <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Doanh thu đã xác nhận</span>
-                <Wallet className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+          {/* Revenue Analytics & Month/Year KPI Strip */}
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-xl border border-emerald-200 bg-white p-4">
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
+                <span>Doanh thu tháng</span>
+                <select
+                  aria-label="Chọn tháng xem doanh thu"
+                  value={revenueReport.selectedMonthKey}
+                  onChange={(e) => setSelectedRevenueMonth(e.target.value)}
+                  className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-bold text-slate-800"
+                >
+                  {revenueReport.availableMonths.map((ym) => (
+                    <option key={ym} value={ym}>
+                      {ym.slice(5, 7)}/{ym.slice(0, 4)}
+                    </option>
+                  ))}
+                </select>
               </div>
               <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
-                {formatVnd(totalPaidVnd)}
+                {formatVnd(revenueReport.selectedMonthVnd)}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {paymentOrders.filter((o) => o.status === 'paid').length} đơn đã đối soát về tài khoản
+                {revenueReport.selectedMonthCount} đơn thành công trong tháng
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-blue-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Tổng doanh thu năm {revenueReport.selectedYear}</span>
+                <Wallet className="h-4 w-4 text-blue-600" aria-hidden="true" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold text-blue-700 tabular-nums">
+                {formatVnd(revenueReport.yearVnd)}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {revenueReport.yearCount} đơn năm {revenueReport.selectedYear} · Hôm nay: {formatVnd(revenueReport.todayVnd)} ({revenueReport.todayCount} đơn)
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Đơn đang chờ thanh toán</span>
+                <span>Đơn chờ &amp; Tự động SePay</span>
                 <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
               </div>
               <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
                 {pendingPaymentOrders.length}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {reportedPaymentOrders.length} đơn học sinh đã bấm báo chuyển khoản
+                {reportedPaymentOrders.length} đã báo CK · {revenueReport.autoMatchedCount} đơn khớp tự động
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                <span>Trạng thái VietQR nhận tiền</span>
+                <span>Trạng thái SePay QR nhận tiền</span>
                 <Building2 className="h-4 w-4 text-blue-600" aria-hidden="true" />
               </div>
               <p className="mt-2 text-sm font-bold text-slate-900">
@@ -3822,9 +3903,91 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 {paymentConfig.autoUnlockEnabled
-                  ? 'Tự động mở gói khóa học cho HS sau khi thanh toán: BẬT'
-                  : 'Tự động mở gói khóa học: TẮT'}
+                  ? 'Tự động cộng Xu & mở gói: BẬT'
+                  : 'Chỉ cộng Xu tự động'}
               </p>
+            </div>
+          </section>
+
+          {/* Monthly Breakdown & Who Paid + Auto Coin Credit Audit */}
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+              <h2 className="text-sm font-bold text-slate-900">
+                Thống kê doanh thu năm {revenueReport.selectedYear} theo tháng
+              </h2>
+              {revenueReport.monthlyBuckets.length === 0 ? (
+                <p className="text-xs text-slate-500">Chưa có giao dịch hoàn tất trong năm {revenueReport.selectedYear}.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden text-xs">
+                  {revenueReport.monthlyBuckets.map((b) => (
+                    <div
+                      key={b.yearMonth}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white hover:bg-slate-50"
+                    >
+                      <div>
+                        <span className="font-bold text-slate-900">{b.label}</span>
+                        <span className="ml-2 text-[11px] text-slate-500">
+                          {b.orderCount} đơn · +{b.coinsGranted.toLocaleString('vi-VN')} Xu
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-700 tabular-nums">
+                        {formatVnd(b.revenueVnd)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Ai vừa thanh toán &amp; Trạng thái tự động tăng Xu
+                </h2>
+                <span className="text-[11px] font-semibold text-emerald-700">
+                  {revenueReport.recentSettledOrders.length} giao dịch gần nhất
+                </span>
+              </div>
+              {revenueReport.recentSettledOrders.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Khi học sinh hoặc giáo viên thanh toán qua SePay QR hoặc bạn duyệt đơn, biến động tăng Xu sẽ hiện tại đây.
+                </p>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 text-xs">
+                  {revenueReport.recentSettledOrders.map((ord) => {
+                    const grossXu = ord.coins + ord.bonusCoins;
+                    const settledTime = ord.paidAt || ord.updatedAt || ord.createdAt;
+                    const viaWebhook = Boolean(ord.webhookTxRef.trim());
+                    return (
+                      <div
+                        key={`settled-${ord.id}`}
+                        className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-white"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{ord.userName}</span>
+                            <span className="font-mono text-[11px] text-slate-500">
+                              ({ord.studentCode || ord.userId.slice(0, 8)})
+                            </span>
+                            <span className="font-mono font-bold text-emerald-700">
+                              +{formatVnd(ord.amountVnd)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {viaWebhook ? '✓ Tự động qua SePay' : '✓ Superadmin duyệt'} ·{' '}
+                            <strong className="text-amber-700">+{grossXu.toLocaleString('vi-VN')} Xu</strong>{' '}
+                            {ord.autoUnlockMode !== 'coins_only' ? '(đã tự động trừ Xu mở thẻ gói)' : 'vào ví'}
+                            {ord.webhookTxRef ? ` · Ref: ${ord.webhookTxRef}` : ''}
+                          </div>
+                        </div>
+                        <span className="text-[10.5px] font-mono text-slate-500 shrink-0">
+                          {settledTime ? new Date(settledTime).toLocaleString('vi-VN') : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </section>
 
@@ -4127,6 +4290,552 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </section>
 
+          {/* Editable Pricing Config + Direct User Wallet Fix + Gift Codes */}
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Pricing Editor */}
+            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6 space-y-4">
+              <div className="border-b border-slate-100 pb-3">
+                <h2 className="text-base font-bold text-slate-900">
+                  Bảng giá Nạp Xu (VNĐ) &amp; Giá mở gói theo mốc thời gian
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Chỉnh giá tiền VNĐ, số Xu nhận được và giá các gói theo mốc thời gian (24h / 7 ngày / 30 ngày). Mã SePay QR sẽ tự động tạo đúng theo giá tiền mới ngay lập tức.
+                </p>
+              </div>
+
+              {pricingNotice && (
+                <p
+                  role="status"
+                  className={`rounded-lg border px-3.5 py-2 text-xs font-semibold ${
+                    pricingNotice.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-red-200 bg-red-50 text-red-800'
+                  }`}
+                >
+                  {pricingNotice.text}
+                </p>
+              )}
+
+              <div className="space-y-3">
+                <div className="text-xs font-bold text-slate-800">
+                  1. Các gói Nạp Xu chuyển khoản QR (VNĐ)
+                </div>
+                <div className="space-y-2.5">
+                  {pricingDraft.packages.map((pkg, idx) => (
+                    <div
+                      key={pkg.id}
+                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                    >
+                      <div className="sm:col-span-4 space-y-1">
+                        <label className="text-[10.5px] font-semibold text-slate-500 block">
+                          Tên gói ({pkg.id})
+                        </label>
+                        <input
+                          type="text"
+                          value={pkg.title}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              packages: prev.packages.map((p, i) =>
+                                i === idx ? { ...p, title: val } : p
+                              ),
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900"
+                        />
+                      </div>
+                      <div className="sm:col-span-3 space-y-1">
+                        <label className="text-[10.5px] font-semibold text-slate-500 block">
+                          Giá tiền (VNĐ)
+                        </label>
+                        <input
+                          type="number"
+                          min={1000}
+                          step={1000}
+                          value={pkg.priceVnd}
+                          onChange={(e) => {
+                            const val = Math.max(1000, Number(e.target.value) || 0);
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              packages: prev.packages.map((p, i) =>
+                                i === idx ? { ...p, priceVnd: val } : p
+                              ),
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-rose-700"
+                        />
+                      </div>
+                      <div className="sm:col-span-3 space-y-1">
+                        <label className="text-[10.5px] font-semibold text-slate-500 block">
+                          Xu gốc
+                        </label>
+                        <input
+                          type="number"
+                          min={10}
+                          value={pkg.coins}
+                          onChange={(e) => {
+                            const val = Math.max(10, Number(e.target.value) || 0);
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              packages: prev.packages.map((p, i) =>
+                                i === idx ? { ...p, coins: val } : p
+                              ),
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-amber-700"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 space-y-1">
+                        <label className="text-[10.5px] font-semibold text-slate-500 block">
+                          +Thưởng
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={pkg.bonusCoins}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            setPricingDraft((prev) => ({
+                              ...prev,
+                              packages: prev.packages.map((p, i) =>
+                                i === idx ? { ...p, bonusCoins: val } : p
+                              ),
+                            }));
+                          }}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-bold text-emerald-700"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Thẻ 24 Giờ (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.passPricesCoins.pass_24h}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          passPricesCoins: {
+                            ...prev.passPricesCoins,
+                            pass_24h: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Thẻ 7 Ngày (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.passPricesCoins.pass_7d}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          passPricesCoins: {
+                            ...prev.passPricesCoins,
+                            pass_7d: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Thẻ 30 Ngày (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.passPricesCoins.pass_30d}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          passPricesCoins: {
+                            ...prev.passPricesCoins,
+                            pass_30d: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      AI Pro 5 lượt (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      value={pricingDraft.aiPackPricesCoins.ai_pack_5}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          aiPackPricesCoins: {
+                            ...prev.aiPackPricesCoins,
+                            ai_pack_5: Math.max(5, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      AI Pro 20 lượt (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.aiPackPricesCoins.ai_pack_20}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          aiPackPricesCoins: {
+                            ...prev.aiPackPricesCoins,
+                            ai_pack_20: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      AI Pro 50 lượt (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.aiPackPricesCoins.ai_pack_50}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          aiPackPricesCoins: {
+                            ...prev.aiPackPricesCoins,
+                            ai_pack_50: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Thưởng giới thiệu (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={5}
+                      value={pricingDraft.referralBonusCoins}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          referralBonusCoins: Math.max(5, Number(e.target.value) || 0),
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold text-emerald-700"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap justify-between items-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setPricingDraft(DEFAULT_ECONOMY_PRICING)}
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Khôi phục mặc định
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pricingSaving}
+                    onClick={async () => {
+                      setPricingSaving(true);
+                      setPricingNotice(null);
+                      try {
+                        const clean = sanitizeEconomyPricing(pricingDraft);
+                        const saveRes = await saveServerEconomyConfig({ pricing: clean });
+                        if (!saveRes.ok) {
+                          setPricingNotice({
+                            ok: false,
+                            text: saveRes.error || 'Không thể lưu bảng giá.',
+                          });
+                          return;
+                        }
+                        const applied = saveRes.pricing ?? clean;
+                        setPricingDraft(applied);
+                        onEconomyPricingSaved?.(applied);
+                        setPricingNotice({
+                          ok: true,
+                          text: 'Đã cập nhật bảng giá kinh doanh mới! Đơn hàng và mã SePay QR mới sẽ dùng đúng mức giá này.',
+                        });
+                      } finally {
+                        setPricingSaving(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    {pricingSaving ? 'Đang lưu bảng giá...' : 'Lưu bảng giá & Áp dụng ngay'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Direct Wallet Adjustment + Gift Code Manager */}
+            <div className="lg:col-span-5 space-y-5">
+              {/* Superadmin Adjust/Fix User Wallet */}
+              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Fix / Điều chỉnh Xu trực tiếp (Học sinh &amp; Giáo viên)
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Cộng bù, trừ nhầm lẫn hoặc đặt chính xác số dư Xu &amp; AI Tutor Pro cho bất kỳ tài khoản nào.
+                  </p>
+                </div>
+
+                {walletNotice && (
+                  <p
+                    role="status"
+                    className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                      walletNotice.ok
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-red-200 bg-red-50 text-red-800'
+                    }`}
+                  >
+                    {walletNotice.text}
+                  </p>
+                )}
+
+                <input
+                  type="text"
+                  value={walletSearch}
+                  onChange={(e) => setWalletSearch(e.target.value)}
+                  placeholder="Tìm theo tên, mã HS (TE-...), email..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+                />
+
+                <select
+                  aria-label="Chọn tài khoản cần điều chỉnh Xu"
+                  value={selectedWalletUser?.uid ?? ''}
+                  onChange={(e) => setWalletTargetUid(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 bg-white"
+                >
+                  {walletMatchingUsers.length === 0 ? (
+                    <option value="">Không tìm thấy tài khoản nào</option>
+                  ) : (
+                    walletMatchingUsers.map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        [{u.role.toUpperCase()}] {u.displayName} ({u.studentCode || u.email}) · {(u.coinBalance ?? 0).toLocaleString('vi-VN')} Xu · {u.aiProCredits ?? 0} AI
+                      </option>
+                    ))
+                  )}
+                </select>
+
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <select
+                    value={walletMode}
+                    onChange={(e) =>
+                      setWalletMode(e.target.value as 'add' | 'subtract' | 'set')
+                    }
+                    className="rounded-lg border border-slate-300 px-2 py-1.5 font-semibold bg-white"
+                  >
+                    <option value="add">+ Cộng Xu</option>
+                    <option value="subtract">- Trừ Xu</option>
+                    <option value="set">= Đặt số dư</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    value={walletCoinsInput}
+                    onChange={(e) => setWalletCoinsInput(Math.max(0, Number(e.target.value) || 0))}
+                    placeholder="Số Xu"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                  <input
+                    type="number"
+                    value={walletAiDeltaInput}
+                    onChange={(e) => setWalletAiDeltaInput(Number(e.target.value) || 0)}
+                    placeholder="+/- AI"
+                    title="Điều chỉnh thêm/bớt lượt AI Tutor Pro"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!selectedWalletUser || walletBusy}
+                  onClick={async () => {
+                    if (!selectedWalletUser) return;
+                    setWalletBusy(true);
+                    setWalletNotice(null);
+                    try {
+                      const res = await superadminAdjustUserWallet({
+                        targetUid: selectedWalletUser.uid,
+                        mode: walletMode,
+                        amountCoins: walletCoinsInput,
+                        aiDelta: walletAiDeltaInput,
+                      });
+                      if (!res.ok) {
+                        setWalletNotice({ ok: false, text: res.errorVi });
+                        return;
+                      }
+                      setWalletNotice({
+                        ok: true,
+                        text: `Đã cập nhật ví ${selectedWalletUser.displayName}: ${res.nextCoins.toLocaleString('vi-VN')} Xu · ${res.nextAiCredits} lượt AI Pro.`,
+                      });
+                    } catch (err) {
+                      setWalletNotice({
+                        ok: false,
+                        text: formatFriendlyFirestoreError(err, 'điều chỉnh Xu người dùng'),
+                      });
+                    } finally {
+                      setWalletBusy(false);
+                    }
+                  }}
+                  className="w-full rounded-lg bg-blue-700 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {walletBusy ? 'Đang cập nhật ví...' : 'Cập nhật Xu & AI Pro ngay'}
+                </button>
+              </div>
+
+              {/* Gift Code Manager (1x per account) */}
+              <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Mã Tặng Xu (Gift Code · 1 lần / tài khoản)
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Tạo mã quà tặng khuyến khích cho sự kiện hoặc lớp học. Mỗi tài khoản chỉ nhập được 1 lần/mã.
+                  </p>
+                </div>
+
+                {giftNotice && (
+                  <p
+                    role="status"
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
+                      giftNotice.ok
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-red-200 bg-red-50 text-red-800'
+                    }`}
+                  >
+                    {giftNotice.text}
+                  </p>
+                )}
+
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={giftCodeInput}
+                    onChange={(e) => setGiftCodeInput(e.target.value.toUpperCase())}
+                    placeholder="Mã (VD: TET2026)"
+                    className="col-span-1 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold uppercase"
+                  />
+                  <input
+                    type="number"
+                    min={5}
+                    value={giftCoinsInput}
+                    onChange={(e) => setGiftCoinsInput(Math.max(5, Number(e.target.value) || 0))}
+                    placeholder="Số Xu"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                  <input
+                    type="number"
+                    min={1}
+                    value={giftMaxUsesInput}
+                    onChange={(e) => setGiftMaxUsesInput(Math.max(1, Number(e.target.value) || 1))}
+                    placeholder="Số lượt"
+                    className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={giftNoteInput}
+                    onChange={(e) => setGiftNoteInput(e.target.value)}
+                    placeholder="Ghi chú sự kiện (tuỳ chọn)"
+                    className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    disabled={giftBusy || giftCodeInput.trim().length < 4}
+                    onClick={async () => {
+                      setGiftBusy(true);
+                      setGiftNotice(null);
+                      try {
+                        const res = await saveSuperadminGiftCode({
+                          code: giftCodeInput,
+                          coins: giftCoinsInput,
+                          maxUses: giftMaxUsesInput,
+                          active: true,
+                          note: giftNoteInput,
+                        });
+                        if (!res.ok) {
+                          setGiftNotice({ ok: false, text: res.error || 'Không thể tạo mã.' });
+                          return;
+                        }
+                        if (res.giftCodes) setGiftCodes(res.giftCodes);
+                        setGiftCodeInput('');
+                        setGiftNoteInput('');
+                        setGiftNotice({ ok: true, text: 'Đã tạo/cập nhật mã tặng Xu thành công!' });
+                      } finally {
+                        setGiftBusy(false);
+                      }
+                    }}
+                    className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    + Lưu mã
+                  </button>
+                </div>
+
+                {giftCodes.length > 0 && (
+                  <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 text-xs">
+                    {giftCodes.map((g) => (
+                      <div
+                        key={g.code}
+                        className="px-2.5 py-2 flex items-center justify-between gap-2 bg-slate-50/40"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold text-blue-700">{g.code}</span>
+                          <span className="ml-2 font-bold text-amber-700">+{g.coins} Xu</span>
+                          <span className="ml-2 text-[10.5px] text-slate-500">
+                            ({g.usedCount}/{g.maxUses} lượt)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await deleteSuperadminGiftCode(g.code);
+                            setGiftCodes((prev) => prev.filter((item) => item.code !== g.code));
+                          }}
+                          className="text-[11px] font-semibold text-rose-600 hover:text-rose-800 cursor-pointer shrink-0"
+                        >
+                          Xóa
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
           {/* Payment Orders List */}
           <section
             aria-labelledby="payment-orders-heading"
@@ -4209,6 +4918,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         autoUnlockMode: order.autoUnlockMode,
                         targetSubject: order.targetSubject,
                         targetPassPlan: order.targetPassPlan,
+                        pricing: economyPricing,
+                        orderGrossCoins: order.coins + order.bonusCoins,
                       });
                       const isBusy = orderBusyId === order.id;
                       return (

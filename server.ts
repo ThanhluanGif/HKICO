@@ -25,9 +25,17 @@ import {
   RoadmapTelemetrySummary,
 } from './src/utils/knowledgeRoadmapUtils';
 import {
+  COIN_MISSIONS,
   COIN_TOPUP_PACKAGES,
+  CoinMissionId,
+  DEFAULT_ECONOMY_PRICING,
+  generatePersonalReferralCode,
+  getMissionPeriodKey,
+  resolveCoinTopUpPackages,
+  sanitizeEconomyPricing,
   stripVietnameseDiacritics,
 } from './src/utils/monetization';
+import type { EconomyPricingConfig, ServerBankConfigFallback } from './src/types/exam';
 
 dotenv.config();
 
@@ -446,6 +454,133 @@ async function syncSePayTransactionsFromApi(
 }
 
 loadPaymentLedger();
+
+interface ServerGiftCodeRecord {
+  code: string;
+  coins: number;
+  maxUses: number;
+  usedByUids: string[];
+  active: boolean;
+  note: string;
+  createdAt: string;
+}
+
+interface ServerEconomyState {
+  bankConfig: ServerBankConfigFallback;
+  pricing: EconomyPricingConfig;
+  giftCodes: ServerGiftCodeRecord[];
+  referralOwnersByCode: Record<string, string>;
+  redeemedReferralByUid: Record<
+    string,
+    { referrerUid: string; referralCode: string; coins: number; claimedAt: string }
+  >;
+  pendingReferralBonusByUid: Record<string, number>;
+  claimedMissionsByUid: Record<string, string[]>;
+}
+
+const ECONOMY_STATE_PATH = path.join(os.tmpdir(), 'hkico-economy-state.json');
+let economyState: ServerEconomyState = {
+  bankConfig: {
+    bankCode: '',
+    bankName: '',
+    accountNumber: '',
+    accountName: '',
+    transferPrefix: 'HKICO',
+    autoUnlockEnabled: true,
+    webhookInstructionsNote: '',
+  },
+  pricing: sanitizeEconomyPricing(DEFAULT_ECONOMY_PRICING),
+  giftCodes: [
+    {
+      code: 'HKICO2026',
+      coins: 30,
+      maxUses: 500,
+      usedByUids: [],
+      active: true,
+      note: 'Mã quà tặng khởi động mùa giải HKICO 2026 (1 lần/tài khoản)',
+      createdAt: new Date().toISOString(),
+    },
+  ],
+  referralOwnersByCode: {},
+  redeemedReferralByUid: {},
+  pendingReferralBonusByUid: {},
+  claimedMissionsByUid: {},
+};
+
+function sanitizeBankConfigFallback(raw: unknown): ServerBankConfigFallback {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<ServerBankConfigFallback>;
+  const bankCode = String(input.bankCode ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
+  const accountNumber = String(input.accountNumber ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
+  const accountName = stripVietnameseDiacritics(String(input.accountName ?? ''))
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  const prefixRaw = stripVietnameseDiacritics(String(input.transferPrefix ?? 'HKICO'))
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+  return {
+    bankCode,
+    bankName: String(input.bankName ?? '').trim().slice(0, 120),
+    accountNumber,
+    accountName,
+    transferPrefix: prefixRaw.length >= 2 ? prefixRaw : 'HKICO',
+    autoUnlockEnabled: input.autoUnlockEnabled !== false,
+    webhookInstructionsNote: String(input.webhookInstructionsNote ?? '').trim().slice(0, 300),
+  };
+}
+
+function loadEconomyState(): void {
+  try {
+    if (!fs.existsSync(ECONOMY_STATE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(ECONOMY_STATE_PATH, 'utf8')) as Partial<ServerEconomyState>;
+    if (raw.bankConfig) {
+      economyState.bankConfig = sanitizeBankConfigFallback(raw.bankConfig);
+    }
+    if (raw.pricing) {
+      economyState.pricing = sanitizeEconomyPricing(raw.pricing);
+    }
+    if (Array.isArray(raw.giftCodes)) {
+      economyState.giftCodes = raw.giftCodes
+        .filter((g) => g && typeof g.code === 'string' && g.code.trim().length >= 3)
+        .map((g) => ({
+          code: g.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 32),
+          coins: Math.max(5, Math.min(5000, Math.round(Number(g.coins) || 20))),
+          maxUses: Math.max(1, Math.min(100000, Math.round(Number(g.maxUses) || 100))),
+          usedByUids: Array.isArray(g.usedByUids) ? g.usedByUids.map(String) : [],
+          active: g.active !== false,
+          note: typeof g.note === 'string' ? g.note.slice(0, 160) : '',
+          createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString(),
+        }));
+    }
+    if (raw.referralOwnersByCode && typeof raw.referralOwnersByCode === 'object') {
+      economyState.referralOwnersByCode = raw.referralOwnersByCode;
+    }
+    if (raw.redeemedReferralByUid && typeof raw.redeemedReferralByUid === 'object') {
+      economyState.redeemedReferralByUid = raw.redeemedReferralByUid;
+    }
+    if (raw.pendingReferralBonusByUid && typeof raw.pendingReferralBonusByUid === 'object') {
+      economyState.pendingReferralBonusByUid = raw.pendingReferralBonusByUid;
+    }
+    if (raw.claimedMissionsByUid && typeof raw.claimedMissionsByUid === 'object') {
+      economyState.claimedMissionsByUid = raw.claimedMissionsByUid;
+    }
+  } catch {
+    // Ignore corrupt economy state
+  }
+}
+
+function saveEconomyState(): void {
+  try {
+    fs.writeFileSync(ECONOMY_STATE_PATH, JSON.stringify(economyState), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+loadEconomyState();
 
 interface IncomingChatTurn {
   role: 'user' | 'assistant';
@@ -1634,7 +1769,9 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
       return;
     }
 
-    const pkg = COIN_TOPUP_PACKAGES.find((p) => p.id === packageId);
+    const activePackages = resolveCoinTopUpPackages(economyState.pricing);
+    const pkg = activePackages.find((p) => p.id === packageId) ??
+      COIN_TOPUP_PACKAGES.find((p) => p.id === packageId);
     if (!pkg) {
       res.status(400).json({ error: 'Gói nạp Xu không tồn tại.' });
       return;
@@ -1906,6 +2043,300 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
 
   app.post('/api/payments/webhook', handlePaymentWebhook);
   app.post('/api/payments/sepay/webhook', handlePaymentWebhook);
+
+  app.get('/api/payments/economy-config', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const decoded = authHeader ? await verifyFirebaseIdToken(authHeader) : null;
+    const mySeed = typeof req.query.refSeed === 'string' ? req.query.refSeed : decoded?.uid ?? '';
+    let myReferralCode = '';
+    if (decoded && mySeed) {
+      myReferralCode = generatePersonalReferralCode(mySeed);
+      if (economyState.referralOwnersByCode[myReferralCode] !== decoded.uid) {
+        economyState.referralOwnersByCode[myReferralCode] = decoded.uid;
+        saveEconomyState();
+      }
+    }
+
+    res.json({
+      ok: true,
+      bankConfig: economyState.bankConfig,
+      pricing: economyState.pricing,
+      ...(decoded
+        ? {
+            myReferralCode,
+            redeemedReferral: economyState.redeemedReferralByUid[decoded.uid] ?? null,
+            pendingReferralCoins: economyState.pendingReferralBonusByUid[decoded.uid] ?? 0,
+            claimedMissions: economyState.claimedMissionsByUid[decoded.uid] ?? [],
+          }
+        : {}),
+    });
+  });
+
+  app.put('/api/payments/economy-config', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền cập nhật bảng giá & cấu hình Xu.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      bankConfig?: unknown;
+      pricing?: unknown;
+    };
+    if (body.bankConfig !== undefined) {
+      economyState.bankConfig = sanitizeBankConfigFallback(body.bankConfig);
+    }
+    if (body.pricing !== undefined) {
+      const nextPricing = sanitizeEconomyPricing(body.pricing);
+      nextPricing.updatedAt = new Date().toISOString();
+      economyState.pricing = nextPricing;
+    }
+    saveEconomyState();
+    res.json({
+      ok: true,
+      bankConfig: economyState.bankConfig,
+      pricing: economyState.pricing,
+    });
+  });
+
+  app.get('/api/payments/gift-codes', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền xem danh sách mã tặng Xu.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      giftCodes: economyState.giftCodes.map((g) => ({
+        code: g.code,
+        coins: g.coins,
+        maxUses: g.maxUses,
+        usedCount: g.usedByUids.length,
+        active: g.active,
+        note: g.note,
+        createdAt: g.createdAt,
+      })),
+    });
+  });
+
+  app.post('/api/payments/gift-codes', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền tạo mã tặng Xu.' });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      code?: unknown;
+      coins?: unknown;
+      maxUses?: unknown;
+      active?: unknown;
+      note?: unknown;
+    };
+    const cleanCode = stripVietnameseDiacritics(String(body.code ?? ''))
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32);
+    if (cleanCode.length < 4) {
+      res.status(400).json({ error: 'Mã quà tặng cần tối thiểu 4 ký tự chữ/số.' });
+      return;
+    }
+    if (cleanCode.startsWith('REF-')) {
+      res.status(400).json({ error: 'Mã quà tặng không được trùng tiền tố REF- của mã giới thiệu.' });
+      return;
+    }
+    const coins = Math.max(5, Math.min(2000, Math.round(Number(body.coins) || 25)));
+    const maxUses = Math.max(1, Math.min(100000, Math.round(Number(body.maxUses) || 100)));
+    const active = body.active !== false;
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 160) : '';
+
+    const existing = economyState.giftCodes.find((g) => g.code === cleanCode);
+    if (existing) {
+      existing.coins = coins;
+      existing.maxUses = maxUses;
+      existing.active = active;
+      existing.note = note || existing.note;
+    } else {
+      economyState.giftCodes.unshift({
+        code: cleanCode,
+        coins,
+        maxUses,
+        usedByUids: [],
+        active,
+        note: note || `Mã tặng ${coins} Xu HKICO (1 lần/tài khoản)`,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    saveEconomyState();
+    res.json({
+      ok: true,
+      giftCodes: economyState.giftCodes.map((g) => ({
+        code: g.code,
+        coins: g.coins,
+        maxUses: g.maxUses,
+        usedCount: g.usedByUids.length,
+        active: g.active,
+        note: g.note,
+        createdAt: g.createdAt,
+      })),
+    });
+  });
+
+  app.delete('/api/payments/gift-codes/:code', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền xóa mã tặng Xu.' });
+      return;
+    }
+    const targetCode = String(req.params.code ?? '').trim().toUpperCase();
+    economyState.giftCodes = economyState.giftCodes.filter((g) => g.code !== targetCode);
+    saveEconomyState();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/payments/redeem-code', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để nhập mã tặng Xu hoặc mã giới thiệu.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { code?: unknown; myRefSeed?: unknown };
+    const cleanCode = stripVietnameseDiacritics(String(body.code ?? ''))
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, '')
+      .slice(0, 32);
+    if (cleanCode.length < 4) {
+      res.status(400).json({ error: 'Vui lòng nhập mã hợp lệ (tối thiểu 4 ký tự).' });
+      return;
+    }
+
+    // 1) Check Referral Code first if formatted REF-...
+    if (cleanCode.startsWith('REF-')) {
+      const existingRef = economyState.redeemedReferralByUid[decoded.uid];
+      if (existingRef) {
+        res.status(409).json({
+          error: `Mỗi tài khoản chỉ được nhập Mã giới thiệu 1 lần (bạn đã dùng mã ${existingRef.referralCode}).`,
+        });
+        return;
+      }
+      const myOwnRef =
+        typeof body.myRefSeed === 'string' && body.myRefSeed.trim()
+          ? generatePersonalReferralCode(body.myRefSeed)
+          : '';
+      const ownerUid = economyState.referralOwnersByCode[cleanCode];
+      if ((myOwnRef && cleanCode === myOwnRef) || ownerUid === decoded.uid) {
+        res.status(400).json({ error: 'Không thể tự nhập mã giới thiệu của chính mình.' });
+        return;
+      }
+      if (!ownerUid) {
+        res.status(404).json({
+          error: 'Không tìm thấy Mã giới thiệu này (bạn hãy nhờ bạn bè mở Cửa hàng Xu một lần để kích hoạt mã).',
+        });
+        return;
+      }
+      const bonusCoins = economyState.pricing.referralBonusCoins || 25;
+      economyState.redeemedReferralByUid[decoded.uid] = {
+        referrerUid: ownerUid,
+        referralCode: cleanCode,
+        coins: bonusCoins,
+        claimedAt: new Date().toISOString(),
+      };
+      economyState.pendingReferralBonusByUid[ownerUid] = Math.min(
+        5000,
+        (economyState.pendingReferralBonusByUid[ownerUid] ?? 0) + bonusCoins
+      );
+      saveEconomyState();
+      res.json({
+        ok: true,
+        kind: 'referral',
+        coinsGranted: bonusCoins,
+        message: `Nhập mã giới thiệu ${cleanCode} thành công! Bạn nhận +${bonusCoins} Xu (người giới thiệu cũng nhận +${bonusCoins} Xu).`,
+      });
+      return;
+    }
+
+    // 2) Otherwise look up Superadmin Gift Code (1x per account)
+    const gift = economyState.giftCodes.find((g) => g.code === cleanCode);
+    if (!gift) {
+      res.status(404).json({ error: 'Mã quà tặng không tồn tại hoặc đã hết hạn.' });
+      return;
+    }
+    if (!gift.active) {
+      res.status(400).json({ error: 'Mã quà tặng này đang tạm khóa.' });
+      return;
+    }
+    if (gift.usedByUids.includes(decoded.uid)) {
+      res.status(409).json({
+        error: `Mỗi tài khoản chỉ dùng mã ${gift.code} được 1 lần duy nhất.`,
+      });
+      return;
+    }
+    if (gift.usedByUids.length >= gift.maxUses) {
+      res.status(409).json({ error: `Mã ${gift.code} đã hết lượt sử dụng.` });
+      return;
+    }
+    gift.usedByUids.push(decoded.uid);
+    saveEconomyState();
+    res.json({
+      ok: true,
+      kind: 'gift',
+      coinsGranted: gift.coins,
+      message: `Áp dụng mã ${gift.code} thành công! Bạn vừa nhận +${gift.coins} Xu HKICO.`,
+    });
+  });
+
+  app.post('/api/payments/missions/claim', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để nhận thưởng nhiệm vụ.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { missionId?: unknown; eligible?: unknown };
+    const missionId = String(body.missionId ?? '') as CoinMissionId;
+    const mission = COIN_MISSIONS.find((m) => m.id === missionId);
+    if (!mission) {
+      res.status(400).json({ error: 'Nhiệm vụ không hợp lệ.' });
+      return;
+    }
+    if (missionId !== 'daily_checkin' && body.eligible !== true) {
+      res.status(400).json({ error: 'Bạn chưa đạt điều kiện hoàn thành nhiệm vụ này.' });
+      return;
+    }
+    const periodKey = getMissionPeriodKey(missionId, new Date());
+    const claimedList = economyState.claimedMissionsByUid[decoded.uid] ?? [];
+    if (claimedList.includes(periodKey)) {
+      res.status(409).json({ error: 'Bạn đã nhận thưởng nhiệm vụ này trong kỳ hiện tại rồi.' });
+      return;
+    }
+    economyState.claimedMissionsByUid[decoded.uid] = [...claimedList.slice(-30), periodKey];
+    saveEconomyState();
+    res.json({
+      ok: true,
+      missionId,
+      periodKey,
+      coinsGranted: mission.rewardCoins,
+      claimedMissions: economyState.claimedMissionsByUid[decoded.uid],
+      message: `Hoàn thành "${mission.title}" · Nhận +${mission.rewardCoins} Xu động lực!`,
+    });
+  });
+
+  app.post('/api/payments/referrals/claim-bonus', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Chưa xác thực tài khoản.' });
+      return;
+    }
+    const pending = Math.max(0, Math.round(economyState.pendingReferralBonusByUid[decoded.uid] ?? 0));
+    if (pending <= 0) {
+      res.json({ ok: true, coinsGranted: 0 });
+      return;
+    }
+    economyState.pendingReferralBonusByUid[decoded.uid] = 0;
+    saveEconomyState();
+    res.json({
+      ok: true,
+      coinsGranted: pending,
+      message: `Bạn vừa nhận +${pending} Xu thưởng giới thiệu bạn bè!`,
+    });
+  });
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

@@ -10,17 +10,22 @@ import {
   calculateExamCoinReward,
   calculateOrderBundleBreakdown,
   canGuestOpenLesson,
+  computeRevenueReport,
   createEmptyGuestUsage,
+  DAILY_REFILL_AMOUNT,
   DAILY_REFILL_CAP,
+  DEFAULT_ECONOMY_PRICING,
   evaluateAutomaticCoinResets,
   EXCLUSIVE_3D_AVATAR_OFFERS,
   formatCountdownDurationVi,
   generatePaymentTransferCode,
+  generatePersonalReferralCode,
   getActivePassSubjects,
   getComboAllPassesCoinPrice,
   getGmt7DateKey,
   getGmt7WeekKey,
   getGuestRemainingQuotas,
+  getMissionPeriodKey,
   getNextDailyResetMs,
   getNextWeeklyResetMs,
   getSubjectPassRemainingLabel,
@@ -31,10 +36,13 @@ import {
   KID_MYSTERY_GIFT_PRICE_COINS,
   normalizeBankAccountName,
   openKidMysteryGiftBox,
+  resolveCoinTopUpPackages,
+  sanitizeEconomyPricing,
   sanitizeSubjectPasses,
   settlePaidOrderWallet,
   unlockAvatarWithCoins,
 } from './monetization';
+import type { PaymentOrder } from '../types/exam';
 
 test('Guest usage quota calculations enforce trial caps cleanly', () => {
   const usage = createEmptyGuestUsage();
@@ -79,7 +87,7 @@ test('GMT+7 daily & weekly Xu reset boundaries and auto-refill rules', () => {
   assert.equal(nextWeekly - sunNightGmt7.getTime(), 1000);
   assert.equal(formatCountdownDurationVi(90061_000), '1 ngày 01:01:01');
 
-  // Daily refill restores up to 30 Xu when below threshold
+  // Daily refill restores up to 30 Xu when below threshold (+20 max)
   const dailyRefill = evaluateAutomaticCoinResets({
     coinBalance: 5,
     lastDailyCoinResetKey: '2026-12-01',
@@ -87,8 +95,8 @@ test('GMT+7 daily & weekly Xu reset boundaries and auto-refill rules', () => {
     now: new Date('2026-12-02T03:00:00.000Z'),
   });
   assert.equal(dailyRefill.didChange, true);
-  assert.equal(dailyRefill.dailyAdded, 25);
-  assert.equal(dailyRefill.nextCoinBalance, DAILY_REFILL_CAP);
+  assert.equal(dailyRefill.dailyAdded, DAILY_REFILL_AMOUNT);
+  assert.equal(dailyRefill.nextCoinBalance, 25);
 
   // Does not daily-refill when balance >= 30
   const noRefillNeeded = evaluateAutomaticCoinResets({
@@ -101,7 +109,7 @@ test('GMT+7 daily & weekly Xu reset boundaries and auto-refill rules', () => {
   assert.equal(noRefillNeeded.dailyAdded, 0);
   assert.equal(noRefillNeeded.nextCoinBalance, 50);
 
-  // Weekly reset awards +80 Xu (and lifts low wallets to >= 100 Xu)
+  // Weekly reset awards +60 Xu (and lifts low wallets to >= 100 Xu)
   const weeklyReset = evaluateAutomaticCoinResets({
     coinBalance: 10,
     lastDailyCoinResetKey: '2026-12-06',
@@ -111,6 +119,7 @@ test('GMT+7 daily & weekly Xu reset boundaries and auto-refill rules', () => {
   assert.equal(weeklyReset.weeklyAdded, 90);
   assert.equal(weeklyReset.dailyAdded, 0);
   assert.equal(weeklyReset.nextCoinBalance, 100);
+  assert.equal(DAILY_REFILL_CAP, 30);
 
   // Legacy account baseline (>= 120 Xu, no keys yet) records keys cleanly without double bonus
   const legacyBaseline = evaluateAutomaticCoinResets({
@@ -154,11 +163,11 @@ test('Timed Practice Passes activate, stack duration, expire, and reject low bal
   });
   assert.equal(alreadyPermanent.ok, false);
 
-  // Activate 24h Python pass
+  // Activate 24h Python pass (90 Xu)
   const firstPass = activatePracticePassWithCoins({
     subject: 'python',
     planId: 'pass_24h',
-    coinBalance: 300,
+    coinBalance: 400,
     currentPermanentSubjects: ['blockly'],
     unlockedSubjects: [],
     subjectPasses: {},
@@ -168,12 +177,12 @@ test('Timed Practice Passes activate, stack duration, expire, and reject low bal
   });
   assert.equal(firstPass.ok, true);
   if (!firstPass.ok) return;
-  assert.equal(firstPass.coinBalance, 240);
+  assert.equal(firstPass.coinBalance, 310);
   assert.equal(isSubjectPassActive(firstPass.subjectPasses, 'python', baseNow + 1000), true);
   assert.deepEqual(getActivePassSubjects(firstPass.subjectPasses, baseNow + 1000), ['python']);
   assert.ok(getSubjectPassRemainingLabel(firstPass.subjectPasses, 'python', baseNow + 1000));
 
-  // Stack another 7d pass on top of remaining 24h
+  // Stack another 7d pass (260 Xu) on top of remaining 24h
   const extendedPass = activatePracticePassWithCoins({
     subject: 'python',
     planId: 'pass_7d',
@@ -187,7 +196,7 @@ test('Timed Practice Passes activate, stack duration, expire, and reject low bal
   });
   assert.equal(extendedPass.ok, true);
   if (!extendedPass.ok) return;
-  assert.equal(extendedPass.coinBalance, 60);
+  assert.equal(extendedPass.coinBalance, 50);
   const expMs = Date.parse(extendedPass.subjectPasses.python!);
   assert.equal(expMs - baseNow, 8 * 24 * 3600_000);
 
@@ -224,7 +233,7 @@ test('Wallet mutations deduct coins for avatars, AI Pro packs, and top-up packag
 
   const aiPack = buyAiProPackWithCoins({
     packId: 'ai_pack_20',
-    coinBalance: 100,
+    coinBalance: 150,
     unlockedSubjects: [],
     subjectPasses: {},
     unlockedAvatars: [],
@@ -246,7 +255,7 @@ test('Wallet mutations deduct coins for avatars, AI Pro packs, and top-up packag
   });
   assert.equal(topUp.ok, true);
   if (topUp.ok) {
-    assert.equal(topUp.coinBalance, 1100);
+    assert.equal(topUp.coinBalance, 1230);
   }
 });
 
@@ -304,7 +313,7 @@ test('VietQR URL builder, bank name normalization, and transfer code format', ()
 test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student course passes', () => {
   const baseNow = Date.parse('2026-12-01T00:00:00.000Z');
 
-  // Starter 300 (330 Xu) + 7d single subject (180 Xu) -> leaves +150 Xu & unlocks Python 7d
+  // Starter 300 (380 Xu) + 7d single subject (260 Xu) -> leaves +120 Xu & unlocks Python 7d
   const starter7d = calculateOrderBundleBreakdown({
     packageId: 'starter_300',
     autoUnlockMode: 'single_subject',
@@ -313,10 +322,10 @@ test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student cours
     permanentSubjects: ['blockly'],
   });
   assert.equal(starter7d.valid, true);
-  assert.equal(starter7d.passCostCoins, 180);
-  assert.equal(starter7d.netWalletCoins, 150);
+  assert.equal(starter7d.passCostCoins, 260);
+  assert.equal(starter7d.netWalletCoins, 120);
 
-  // Starter 300 cannot afford 30d pass (390 Xu > 330 Xu)
+  // Starter 300 cannot afford 30d pass (590 Xu > 380 Xu)
   const starter30d = calculateOrderBundleBreakdown({
     packageId: 'starter_300',
     autoUnlockMode: 'single_subject',
@@ -326,7 +335,7 @@ test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student cours
   });
   assert.equal(starter30d.valid, false);
 
-  // Champion 2200 (2650 Xu) + all 3 subjects 30d where blockly is permanent -> only charges 2 subjects (780 Xu)
+  // Champion 2200 (3000 Xu) + all 3 subjects 30d where blockly is permanent -> only charges 2 subjects (1180 Xu)
   const settled = settlePaidOrderWallet({
     coinBalance: 50,
     currentPermanentSubjects: ['blockly'],
@@ -344,8 +353,8 @@ test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student cours
   });
   assert.equal(settled.ok, true);
   if (!settled.ok) return;
-  // 50 + 2650 - (390 * 2) = 1920 Xu
-  assert.equal(settled.coinBalance, 1920);
+  // 50 + 3000 - (590 * 2) = 1870 Xu
+  assert.equal(settled.coinBalance, 1870);
   assert.equal(isSubjectPassActive(settled.subjectPasses, 'scratch', baseNow + 1000), true);
   assert.equal(isSubjectPassActive(settled.subjectPasses, 'python', baseNow + 1000), true);
   assert.equal(settled.subjectPasses.blockly, undefined);
@@ -393,10 +402,10 @@ test('openKidMysteryGiftBox unlocks kid 3D avatars and falls back to AI credits 
 test('Combo all-subject Xu purchase and starter AI Tutor Pro pack work cleanly', () => {
   const baseNow = Date.parse('2026-12-01T00:00:00.000Z');
 
-  // Starter 5 AI Tutor Pro credits for 25 Xu
+  // Starter 5 AI Tutor Pro credits for 40 Xu
   const aiStarter = buyAiProPackWithCoins({
     packId: 'ai_pack_5',
-    coinBalance: 40,
+    coinBalance: 55,
     unlockedSubjects: [],
     subjectPasses: {},
     unlockedAvatars: [],
@@ -409,15 +418,15 @@ test('Combo all-subject Xu purchase and starter AI Tutor Pro pack work cleanly',
   }
 
   // Discounted combo prices
-  assert.equal(getComboAllPassesCoinPrice('pass_24h', 3), 150);
-  assert.equal(getComboAllPassesCoinPrice('pass_7d', 3), 450);
-  assert.equal(getComboAllPassesCoinPrice('pass_30d', 3), 990);
-  assert.equal(getComboAllPassesCoinPrice('pass_24h', 2), 100);
+  assert.equal(getComboAllPassesCoinPrice('pass_24h', 3), 220);
+  assert.equal(getComboAllPassesCoinPrice('pass_7d', 3), 650);
+  assert.equal(getComboAllPassesCoinPrice('pass_30d', 3), 1490);
+  assert.equal(getComboAllPassesCoinPrice('pass_24h', 2), 155);
 
   // Insufficient coins fails cleanly
   const lowCombo = activateAllPassesWithCoins({
     planId: 'pass_24h',
-    coinBalance: 90,
+    coinBalance: 140,
     currentPermanentSubjects: ['blockly'],
     unlockedSubjects: [],
     subjectPasses: {},
@@ -427,10 +436,10 @@ test('Combo all-subject Xu purchase and starter AI Tutor Pro pack work cleanly',
   });
   assert.equal(lowCombo.ok, false);
 
-  // 2 unowned subjects (scratch + python) 24h combo costs 100 Xu and opens both
+  // 2 unowned subjects (scratch + python) 24h combo costs 155 Xu and opens both
   const combo2 = activateAllPassesWithCoins({
     planId: 'pass_24h',
-    coinBalance: 120,
+    coinBalance: 175,
     currentPermanentSubjects: ['blockly'],
     unlockedSubjects: [],
     subjectPasses: {},
@@ -459,6 +468,83 @@ test('Combo all-subject Xu purchase and starter AI Tutor Pro pack work cleanly',
     nowMs: baseNow,
   });
   assert.equal(allOwned.ok, false);
+});
+
+test('Editable pricing overrides, revenue reporting, referral codes, and mission keys work cleanly', () => {
+  const customPricing = sanitizeEconomyPricing({
+    ...DEFAULT_ECONOMY_PRICING,
+    packages: [
+      { id: 'starter_300', title: 'Gói Tết Nhí', coins: 400, bonusCoins: 50, priceVnd: 59000 },
+    ],
+    passPricesCoins: { pass_24h: 100, pass_7d: 300, pass_30d: 680 },
+  });
+  const pkgs = resolveCoinTopUpPackages(customPricing);
+  const starter = pkgs.find((p) => p.id === 'starter_300')!;
+  assert.equal(starter.priceVnd, 59000);
+  assert.equal(starter.coins, 400);
+  assert.equal(starter.bonusCoins, 50);
+
+  const customBreakdown = calculateOrderBundleBreakdown({
+    packageId: 'starter_300',
+    autoUnlockMode: 'single_subject',
+    targetSubject: 'python',
+    targetPassPlan: 'pass_7d',
+    permanentSubjects: [],
+    pricing: customPricing,
+  });
+  assert.equal(customBreakdown.valid, true);
+  assert.equal(customBreakdown.passCostCoins, 300);
+  assert.equal(customBreakdown.netWalletCoins, 150);
+
+  assert.equal(generatePersonalReferralCode('te-210404'), 'REF-TE210404');
+  const now = new Date('2026-12-03T05:00:00.000Z');
+  assert.equal(getMissionPeriodKey('daily_checkin', now), 'daily_checkin:2026-12-03');
+  assert.equal(getMissionPeriodKey('weekly_high_score', now), 'weekly_high_score:2026-W49');
+
+  const mkOrder = (id: string, amountVnd: number, paidAt: string, status: 'paid' | 'pending', txRef = ''): PaymentOrder => ({
+    id,
+    userId: 'u1',
+    studentCode: 'TE-100001',
+    userName: 'Hoc Sinh A',
+    userEmail: '',
+    packageId: 'conqueror_900',
+    packageTitle: 'Gói Tăng Tốc',
+    coins: 1000,
+    bonusCoins: 180,
+    amountVnd,
+    transferCode: 'HKICOTEST1',
+    bankCode: 'BIDV',
+    bankAccountNumber: '8810638188',
+    bankAccountName: 'NGUYEN THANH LUAN',
+    autoUnlockMode: 'coins_only',
+    targetSubject: '',
+    targetPassPlan: '',
+    status,
+    fulfilled: status === 'paid',
+    studentReportedPaidAt: null,
+    paidAt,
+    confirmedByUid: 'admin',
+    webhookTxRef: txRef,
+    note: '',
+    createdAt: paidAt,
+    updatedAt: paidAt,
+  });
+
+  const report = computeRevenueReport(
+    [
+      mkOrder('o1', 119000, '2026-12-03T04:00:00.000Z', 'paid', 'SP_1'),
+      mkOrder('o2', 49000, '2026-11-15T04:00:00.000Z', 'paid', ''),
+      mkOrder('o3', 249000, '2026-12-02T04:00:00.000Z', 'pending', ''),
+    ],
+    '2026-12',
+    now
+  );
+  assert.equal(report.todayVnd, 119000);
+  assert.equal(report.selectedMonthVnd, 119000);
+  assert.equal(report.yearVnd, 168000);
+  assert.equal(report.yearCount, 2);
+  assert.equal(report.autoMatchedCount, 1);
+  assert.equal(report.monthlyBuckets.length, 2);
 });
 
 

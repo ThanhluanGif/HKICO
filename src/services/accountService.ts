@@ -25,6 +25,9 @@ import {
   reportFirestoreListenerError,
 } from '../firebase';
 import {
+  COIN_TOPUP_PACKAGES,
+  CoinMissionId,
+  DEFAULT_ECONOMY_PRICING,
   DEFAULT_WELCOME_AI_CREDITS,
   DEFAULT_WELCOME_COINS,
   generatePaymentTransferCode,
@@ -33,10 +36,11 @@ import {
   normalizeBankAccountName,
   normalizeBankAccountNumber,
   normalizeTransferPrefix,
+  resolveCoinTopUpPackages,
+  sanitizeEconomyPricing,
   sanitizeSubjectPasses,
   settlePaidOrderWallet,
   VIETQR_BANKS,
-  COIN_TOPUP_PACKAGES,
 } from '../utils/monetization';
 import {
   AccountStatus,
@@ -46,7 +50,9 @@ import {
   ClassGroup,
   ClassMember,
   CourseSubject,
+  EconomyPricingConfig,
   ExamAttempt,
+  GiftCodeSummary,
   LeaderboardEntry,
   PaymentAutoUnlockMode,
   PaymentConfig,
@@ -55,6 +61,7 @@ import {
   PaymentPassPlanChoice,
   ProvisionedStudentAccount,
   ReminderSettings,
+  ServerBankConfigFallback,
   SubjectPassMap,
   SupportChatTurn,
   SupportMessage,
@@ -4094,10 +4101,37 @@ export async function superadminSavePaymentConfig(
       updatedByUid: superadminUid,
       updatedAt: serverTimestamp(),
     });
-    return { ok: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+
+  // Mirror bank config onto server economy-config so clients never hit unconfigured fallback gaps
+  if (auth.currentUser) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      await fetch('/api/payments/economy-config', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          bankConfig: {
+            bankCode,
+            bankName,
+            accountNumber,
+            accountName,
+            transferPrefix,
+            autoUnlockEnabled: Boolean(input.autoUnlockEnabled),
+            webhookInstructionsNote: (input.webhookInstructionsNote ?? '').trim().slice(0, 300),
+          },
+        }),
+      });
+    } catch {
+      // Non-fatal server mirror
+    }
+  }
+  return { ok: true };
 }
 
 export function subscribeMyPaymentOrders(
@@ -4133,7 +4167,7 @@ export function subscribeAllPaymentOrders(
   onData: (orders: PaymentOrder[]) => void
 ): () => void {
   const path = 'payment_orders';
-  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(150));
+  const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(300));
   return onSnapshot(
     q,
     (snap) => {
@@ -4154,6 +4188,7 @@ export async function createStudentPaymentOrder(params: {
   targetSubject?: '' | CourseSubject;
   targetPassPlan?: PaymentPassPlanChoice;
   paymentConfig: PaymentConfig;
+  pricing?: EconomyPricingConfig | null;
 }): Promise<
   | { ok: true; order: PaymentOrder; immediateWebhookPaid: boolean }
   | { ok: false; errorVi: string }
@@ -4168,7 +4203,10 @@ export async function createStudentPaymentOrder(params: {
         'Superadmin chưa cấu hình tài khoản ngân hàng nhận thanh toán. Vui lòng liên hệ Quản trị viên.',
     };
   }
-  const pkg = COIN_TOPUP_PACKAGES.find((p) => p.id === params.packageId);
+  const activePackages = resolveCoinTopUpPackages(params.pricing);
+  const pkg =
+    activePackages.find((p) => p.id === params.packageId) ??
+    COIN_TOPUP_PACKAGES.find((p) => p.id === params.packageId);
   if (!pkg) {
     return { ok: false, errorVi: 'Gói nạp Xu không tồn tại.' };
   }
@@ -4407,6 +4445,7 @@ export async function claimOrderWebhookPayment(params: {
   userDoc: UserAccountDoc;
   order: PaymentOrder;
   permanentSubjects: readonly CourseSubject[];
+  pricing?: EconomyPricingConfig | null;
 }): Promise<{ ok: true; messageVi: string } | { ok: false; errorVi: string }> {
   if (!auth.currentUser) {
     return { ok: false, errorVi: 'Phiên đăng nhập không hợp lệ.' };
@@ -4459,10 +4498,13 @@ export async function claimOrderWebhookPayment(params: {
     aiProCredits: latestUser.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
     order: {
       packageId: params.order.packageId,
+      coins: params.order.coins,
+      bonusCoins: params.order.bonusCoins,
       autoUnlockMode: params.order.autoUnlockMode,
       targetSubject: params.order.targetSubject,
       targetPassPlan: params.order.targetPassPlan,
     },
+    pricing: params.pricing,
   });
 
   if (!settled.ok) {
@@ -4496,7 +4538,11 @@ export async function claimOrderWebhookPayment(params: {
 export async function superadminConfirmPaymentOrderPaid(
   superadminUid: string,
   order: PaymentOrder,
-  options?: { webhookTxRef?: string; claimOnServerFirst?: boolean }
+  options?: {
+    webhookTxRef?: string;
+    claimOnServerFirst?: boolean;
+    pricing?: EconomyPricingConfig | null;
+  }
 ): Promise<{ ok: true; messageVi: string } | { ok: false; errorVi: string }> {
   if (order.fulfilled || order.status !== 'pending') {
     return { ok: false, errorVi: 'Đơn thanh toán này đã được xử lý trước đó.' };
@@ -4599,10 +4645,13 @@ export async function superadminConfirmPaymentOrderPaid(
     aiProCredits: latestUser.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
     order: {
       packageId: order.packageId,
+      coins: order.coins,
+      bonusCoins: order.bonusCoins,
       autoUnlockMode: order.autoUnlockMode,
       targetSubject: order.targetSubject,
       targetPassPlan: order.targetPassPlan,
     },
+    pricing: options?.pricing,
   });
 
   if (!settled.ok) {
@@ -4812,4 +4861,311 @@ export async function superadminSimulateSePayWebhook(params: {
     };
   }
 }
+
+// --- Economy Pricing, Gift Codes, Referrals, Micro-Missions & Admin Wallet Fix ---
+
+export interface ServerEconomySnapshot {
+  ok: boolean;
+  bankConfig: ServerBankConfigFallback | null;
+  pricing: EconomyPricingConfig;
+  myReferralCode: string;
+  redeemedReferral: { referralCode: string; coins: number; claimedAt: string } | null;
+  pendingReferralCoins: number;
+  claimedMissions: string[];
+}
+
+export async function fetchEconomyState(refSeed?: string): Promise<ServerEconomySnapshot> {
+  const empty: ServerEconomySnapshot = {
+    ok: false,
+    bankConfig: null,
+    pricing: DEFAULT_ECONOMY_PRICING,
+    myReferralCode: '',
+    redeemedReferral: null,
+    pendingReferralCoins: 0,
+    claimedMissions: [],
+  };
+  try {
+    const headers: Record<string, string> = {};
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    const qs = refSeed ? `?refSeed=${encodeURIComponent(refSeed)}` : '';
+    const resp = await fetch(`/api/payments/economy-config${qs}`, { headers });
+    if (!resp.ok) return empty;
+    const data = (await resp.json()) as Partial<ServerEconomySnapshot>;
+    return {
+      ok: Boolean(data.ok),
+      bankConfig: data.bankConfig ?? null,
+      pricing: sanitizeEconomyPricing(data.pricing),
+      myReferralCode: typeof data.myReferralCode === 'string' ? data.myReferralCode : '',
+      redeemedReferral: data.redeemedReferral ?? null,
+      pendingReferralCoins: Number(data.pendingReferralCoins ?? 0),
+      claimedMissions: Array.isArray(data.claimedMissions) ? data.claimedMissions : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+export async function saveServerEconomyConfig(params: {
+  bankConfig?: ServerBankConfigFallback;
+  pricing?: EconomyPricingConfig;
+}): Promise<{ ok: boolean; pricing?: EconomyPricingConfig; error?: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, error: 'Chưa đăng nhập Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/economy-config', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      pricing?: EconomyPricingConfig;
+      error?: string;
+    };
+    if (!resp.ok) {
+      return { ok: false, error: data.error || `HTTP ${resp.status}` };
+    }
+    return {
+      ok: Boolean(data.ok),
+      pricing: data.pricing ? sanitizeEconomyPricing(data.pricing) : undefined,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Không thể lưu cấu hình bảng giá lên máy chủ.',
+    };
+  }
+}
+
+export async function fetchSuperadminGiftCodes(): Promise<GiftCodeSummary[]> {
+  if (!auth.currentUser) return [];
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/gift-codes', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as { giftCodes?: GiftCodeSummary[] };
+    return Array.isArray(data.giftCodes) ? data.giftCodes : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSuperadminGiftCode(params: {
+  code: string;
+  coins: number;
+  maxUses: number;
+  active?: boolean;
+  note?: string;
+}): Promise<{ ok: boolean; giftCodes?: GiftCodeSummary[]; error?: string }> {
+  if (!auth.currentUser) return { ok: false, error: 'Chưa đăng nhập Superadmin.' };
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/gift-codes', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      giftCodes?: GiftCodeSummary[];
+      error?: string;
+    };
+    if (!resp.ok) {
+      return { ok: false, error: data.error || `HTTP ${resp.status}` };
+    }
+    return { ok: Boolean(data.ok), giftCodes: data.giftCodes ?? [] };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Lỗi lưu mã tặng Xu.' };
+  }
+}
+
+export async function deleteSuperadminGiftCode(code: string): Promise<boolean> {
+  if (!auth.currentUser) return false;
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch(`/api/payments/gift-codes/${encodeURIComponent(code)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function redeemPromoOrReferralCode(params: {
+  code: string;
+  myRefSeed?: string;
+}): Promise<{ ok: boolean; coinsGranted?: number; message: string; kind?: 'gift' | 'referral' }> {
+  if (!auth.currentUser) {
+    return { ok: false, message: 'Vui lòng đăng nhập để nhập mã tặng Xu.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/redeem-code', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      coinsGranted?: number;
+      message?: string;
+      error?: string;
+      kind?: 'gift' | 'referral';
+    };
+    if (!resp.ok || !data.ok) {
+      return {
+        ok: false,
+        message: data.error || 'Không thể áp dụng mã này.',
+      };
+    }
+    return {
+      ok: true,
+      coinsGranted: Number(data.coinsGranted ?? 0),
+      message: data.message || `Đã cộng +${data.coinsGranted ?? 0} Xu vào ví!`,
+      kind: data.kind,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Không thể kết nối máy chủ kiểm tra mã.',
+    };
+  }
+}
+
+export async function claimCoinMissionOnServer(params: {
+  missionId: CoinMissionId;
+  eligible: boolean;
+}): Promise<{
+  ok: boolean;
+  coinsGranted?: number;
+  claimedMissions?: string[];
+  message: string;
+}> {
+  if (!auth.currentUser) {
+    return { ok: false, message: 'Vui lòng đăng nhập để nhận thưởng nhiệm vụ.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/missions/claim', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      coinsGranted?: number;
+      claimedMissions?: string[];
+      message?: string;
+      error?: string;
+    };
+    if (!resp.ok || !data.ok) {
+      return { ok: false, message: data.error || 'Không thể nhận thưởng nhiệm vụ lúc này.' };
+    }
+    return {
+      ok: true,
+      coinsGranted: Number(data.coinsGranted ?? 0),
+      claimedMissions: Array.isArray(data.claimedMissions) ? data.claimedMissions : undefined,
+      message: data.message || `Nhận +${data.coinsGranted ?? 0} Xu thành công!`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ nhiệm vụ.',
+    };
+  }
+}
+
+export async function claimPendingReferralBonus(): Promise<{
+  ok: boolean;
+  coinsGranted: number;
+  message?: string;
+}> {
+  if (!auth.currentUser) return { ok: false, coinsGranted: 0 };
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/referrals/claim-bonus', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (!resp.ok) return { ok: false, coinsGranted: 0 };
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      coinsGranted?: number;
+      message?: string;
+    };
+    return {
+      ok: Boolean(data.ok),
+      coinsGranted: Number(data.coinsGranted ?? 0),
+      message: data.message,
+    };
+  } catch {
+    return { ok: false, coinsGranted: 0 };
+  }
+}
+
+export async function superadminAdjustUserWallet(params: {
+  targetUid: string;
+  mode: 'add' | 'subtract' | 'set';
+  amountCoins: number;
+  aiDelta?: number;
+}): Promise<{ ok: true; nextCoins: number; nextAiCredits: number } | { ok: false; errorVi: string }> {
+  const safeUid = sanitizeId(params.targetUid);
+  if (!safeUid) {
+    return { ok: false, errorVi: 'Tài khoản mục tiêu không hợp lệ.' };
+  }
+  const cleanAmount = Math.max(0, Math.min(1_000_000, Math.round(params.amountCoins)));
+  const cleanAiDelta = Math.round(params.aiDelta ?? 0);
+
+  const userRef = doc(db, 'users', safeUid);
+  const snap = await getDoc(userRef);
+  if (!snap.exists()) {
+    return {
+      ok: false,
+      errorVi: 'Tài khoản này chưa đăng nhập lần đầu nên chưa có hồ sơ ví trên Firestore.',
+    };
+  }
+  const current = mapUserProfile(snap.id, snap.data() as Record<string, unknown>);
+  const prevCoins = current.coinBalance ?? DEFAULT_WELCOME_COINS;
+  const nextCoins =
+    params.mode === 'set'
+      ? cleanAmount
+      : params.mode === 'subtract'
+      ? Math.max(0, prevCoins - cleanAmount)
+      : Math.min(1_000_000, prevCoins + cleanAmount);
+  const prevAi = current.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS;
+  const nextAiCredits = Math.max(0, Math.min(10_000, prevAi + cleanAiDelta));
+
+  try {
+    await updateDoc(userRef, {
+      coinBalance: nextCoins,
+      aiProCredits: nextAiCredits,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true, nextCoins, nextAiCredits };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${safeUid}`);
+  }
+}
+
 

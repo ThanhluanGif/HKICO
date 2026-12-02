@@ -25,6 +25,7 @@ import {
 import {
   AvatarId,
   CourseSubject,
+  EconomyPricingConfig,
   PaymentAutoUnlockMode,
   PaymentConfig,
   PaymentOrder,
@@ -35,25 +36,28 @@ import {
   UserRole,
 } from '../types/exam';
 import {
-  AI_PRO_PACK_OFFERS,
   buildSePayQrImageUrl,
   buildVietQrImageUrl,
   calculateOrderBundleBreakdown,
-  COIN_TOPUP_PACKAGES,
+  COIN_MISSIONS,
+  CoinMissionId,
   DAILY_REFILL_AMOUNT,
   DAILY_REFILL_TRIGGER_BELOW,
   EXCLUSIVE_3D_AVATAR_OFFERS,
   formatCountdownDurationVi,
   formatVnd,
   getComboAllPassesCoinPrice,
+  getMissionPeriodKey,
   getNextDailyResetMs,
   getNextWeeklyResetMs,
   getSubjectPassRemainingLabel,
   isAvatarUnlocked,
   isSubjectPassActive,
   KID_MYSTERY_GIFT_PRICE_COINS,
-  PRACTICE_PASS_TIERS,
   PracticePassPlanId,
+  resolveAiProPackOffers,
+  resolveCoinTopUpPackages,
+  resolvePracticePassTiers,
   SUBJECT_PASS_CATALOG,
   WEEKLY_BONUS_AMOUNT,
 } from '../utils/monetization';
@@ -80,6 +84,14 @@ interface ArenaStoreModalProps {
   unlockedAvatars: AvatarId[];
   paymentConfig: PaymentConfig;
   paymentOrders: PaymentOrder[];
+  pricingConfig?: EconomyPricingConfig | null;
+  myReferralCode?: string;
+  redeemedReferralCode?: string | null;
+  claimedMissions?: string[];
+  dailyExamDoneToday?: boolean;
+  weeklyHighAccuracyDone?: boolean;
+  onRedeemCode?: (code: string) => Promise<{ ok: boolean; message: string }>;
+  onClaimMission?: (missionId: CoinMissionId) => Promise<{ ok: boolean; message: string }>;
   onActivatePracticePass: (
     subject: CourseSubject,
     planId: PracticePassPlanId
@@ -128,6 +140,14 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   unlockedAvatars,
   paymentConfig,
   paymentOrders,
+  pricingConfig,
+  myReferralCode = '',
+  redeemedReferralCode = null,
+  claimedMissions = [],
+  dailyExamDoneToday = false,
+  weeklyHighAccuracyDone = false,
+  onRedeemCode,
+  onClaimMission,
   onActivatePracticePass,
   onActivateAllPracticePasses,
   onUnlockAvatar,
@@ -164,6 +184,20 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [avatarFilter, setAvatarFilter] = useState<'all' | 'kid' | 'pro'>('all');
   const [revealedGiftAvatarId, setRevealedGiftAvatarId] = useState<AvatarId | null>(null);
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+
+  const livePackages = useMemo(
+    () => resolveCoinTopUpPackages(pricingConfig),
+    [pricingConfig]
+  );
+  const livePassTiers = useMemo(
+    () => resolvePracticePassTiers(pricingConfig),
+    [pricingConfig]
+  );
+  const liveAiPacks = useMemo(
+    () => resolveAiProPackOffers(pricingConfig),
+    [pricingConfig]
+  );
 
   const bankReady = isPaymentConfigReady(paymentConfig);
 
@@ -367,9 +401,9 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: 'courses', label: 'Thẻ Luyện Môn Học', icon: BookOpen },
-                { id: 'avatars', label: 'Bộ sưu tập Avatar 3D', icon: Sparkles },
-                { id: 'topup', label: 'Thanh toán & Đổi Xu', icon: Wallet },
+                { id: 'topup', label: 'Nạp Xu & Thanh toán', icon: Wallet },
+                { id: 'courses', label: 'Mua Môn Học (Xu)', icon: BookOpen },
+                { id: 'avatars', label: 'Avatar 3D (Xu)', icon: Sparkles },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -434,7 +468,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                     <strong>Thẻ Luyện Tập Theo Thời Hạn (Bảo vệ bản quyền tài liệu):</strong> Thay vì mở vĩnh viễn để tránh tải/tuồn tài liệu ra ngoài, bạn dùng Xu kích hoạt quyền luyện đề & xem tài liệu trực tuyến có đóng dấu tài khoản (24 giờ / 7 ngày / 30 ngày).
                   </div>
                   <div className="text-xs text-blue-800/90">
-                    Khi hết hạn hoặc dùng hết Xu, ví tự động hồi <strong>+25 Xu mỗi ngày</strong> (khi dưới 30 Xu) và thưởng <strong>+80 Xu mỗi Thứ 2</strong> để bạn luôn có thể quay lại luyện tiếp!
+                    Khi hết hạn hoặc dùng hết Xu, ví tự động hồi <strong>+{DAILY_REFILL_AMOUNT} Xu mỗi ngày</strong> (khi dưới {DAILY_REFILL_TRIGGER_BELOW} Xu) và thưởng <strong>+{WEEKLY_BONUS_AMOUNT} Xu mỗi Thứ 2</strong>.
                   </div>
                 </div>
               </div>
@@ -452,8 +486,8 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
                   const selectedPlanId = selectedPlanBySubject[offer.subject] ?? 'pass_7d';
                   const selectedTier =
-                    PRACTICE_PASS_TIERS.find((t) => t.planId === selectedPlanId) ??
-                    PRACTICE_PASS_TIERS[1];
+                    livePassTiers.find((t) => t.planId === selectedPlanId) ??
+                    livePassTiers[1];
                   const missingCoins = Math.max(0, selectedTier.priceCoins - coinBalance);
 
                   return (
@@ -483,7 +517,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                               ? 'Theo lớp học'
                               : passActive
                               ? 'Thẻ đang hoạt động'
-                              : `Từ ${PRACTICE_PASS_TIERS[0].priceCoins} Xu`}
+                              : `Từ ${livePassTiers[0].priceCoins} Xu`}
                           </span>
                         </div>
                         <h3 className="text-base font-extrabold text-slate-900">
@@ -512,7 +546,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                               Chọn gói thời hạn:
                             </div>
                             <div className="grid grid-cols-3 gap-1.5">
-                              {PRACTICE_PASS_TIERS.map((tier) => {
+                              {livePassTiers.map((tier) => {
                                 const isChosen = selectedPlanId === tier.planId;
                                 return (
                                   <button
@@ -603,12 +637,13 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
               {/* Combo unlock all remaining subjects with Coins */}
               {!isGuest && nonPermanentSubjects.length >= 2 && onActivateAllPracticePasses && (() => {
                 const comboTier =
-                  PRACTICE_PASS_TIERS.find((t) => t.planId === comboPlanId) ??
-                  PRACTICE_PASS_TIERS[1];
+                  livePassTiers.find((t) => t.planId === comboPlanId) ??
+                  livePassTiers[1];
                 const singleSum = nonPermanentSubjects.length * comboTier.priceCoins;
                 const comboPrice = getComboAllPassesCoinPrice(
                   comboPlanId,
-                  nonPermanentSubjects.length
+                  nonPermanentSubjects.length,
+                  pricingConfig
                 );
                 const savedCoins = Math.max(0, singleSum - comboPrice);
                 const missingCombo = Math.max(0, comboPrice - coinBalance);
@@ -629,10 +664,11 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
                       <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
-                        {PRACTICE_PASS_TIERS.map((tier) => {
+                        {livePassTiers.map((tier) => {
                           const tierPrice = getComboAllPassesCoinPrice(
                             tier.planId,
-                            nonPermanentSubjects.length
+                            nonPermanentSubjects.length,
+                            pricingConfig
                           );
                           const active = comboPlanId === tier.planId;
                           return (
@@ -989,91 +1025,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
           {activeTab === 'topup' && (
             <div className="space-y-6">
-              {/* Spend Coins Section: AI Tutor Pro & Quick Xu Wallet Links */}
-              <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/45 via-white to-blue-50/40 p-4 sm:p-5 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <BotMascot3D size="sm" mood="happy" />
-                    <div>
-                      <h3 className="text-sm font-extrabold text-slate-900">
-                        Mua ngay bằng Ví Xu HKICO (AI Tutor Pro &amp; Tài nguyên)
-                      </h3>
-                      <p className="text-xs text-slate-500">
-                        Dùng Xu tích lũy hoặc Xu đã nạp để đổi lượt AI Tutor Pro, mở Thẻ Luyện Môn &amp; Avatar 3D ngay lập tức.
-                      </p>
-                    </div>
-                  </div>
-                  {!isGuest && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-950">
-                        <Coins className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
-                        Số dư: {coinBalance.toLocaleString('vi-VN')} Xu
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('courses')}
-                        className="rounded-xl border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-50 cursor-pointer"
-                      >
-                        Dùng Xu mở môn →
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('avatars')}
-                        className="rounded-xl border border-purple-200 bg-white px-2.5 py-1 text-[11px] font-bold text-purple-700 hover:bg-purple-50 cursor-pointer"
-                      >
-                        Dùng Xu đổi Avatar 3D →
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {AI_PRO_PACK_OFFERS.map((pack) => {
-                    const affordable = isGuest || coinBalance >= pack.priceCoins;
-                    const missing = Math.max(0, pack.priceCoins - coinBalance);
-                    return (
-                      <div
-                        key={pack.id}
-                        className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs sm:text-sm font-extrabold text-slate-900">
-                              {pack.title}
-                            </span>
-                            <span className="rounded-lg bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-900 shrink-0">
-                              {pack.priceCoins} Xu
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-600 leading-relaxed">{pack.note}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isGuest || busyId === pack.id || !affordable}
-                          onClick={() =>
-                            void handleAction(pack.id, () => onBuyAiProPack(pack.id))
-                          }
-                          className={`w-full rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                            !affordable
-                              ? 'border border-amber-200 bg-amber-50 text-amber-800 cursor-not-allowed'
-                              : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer'
-                          }`}
-                        >
-                          {isGuest
-                            ? 'Đăng nhập để đổi'
-                            : busyId === pack.id
-                            ? 'Đang đổi...'
-                            : affordable
-                            ? `Mua bằng ${pack.priceCoins} Xu`
-                            : `Thiếu ${missing.toLocaleString('vi-VN')} Xu`}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Coin Top-Up Tiers & Real VietQR Bank Transfer Checkout */}
+              {/* 1. Coin Top-Up Tiers & Real SePay QR Checkout (PRIORITY) */}
               <div className="space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
@@ -1126,6 +1078,9 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                               targetSubject: activePendingOrder.targetSubject,
                               targetPassPlan: activePendingOrder.targetPassPlan,
                               permanentSubjects: effectivePermanentSubjects,
+                              pricing: pricingConfig,
+                              orderGrossCoins:
+                                activePendingOrder.coins + activePendingOrder.bonusCoins,
                             }).summaryVi}
                           </p>
                         </div>
@@ -1390,25 +1345,24 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                         <div className="flex items-center gap-1.5">
                           <span className="text-xs font-semibold text-slate-700">Thời hạn gói:</span>
                           <div className="flex gap-1">
-                            {(
-                              [
-                                { id: 'pass_7d' as const, label: '7 ngày (180 Xu/môn)' },
-                                { id: 'pass_30d' as const, label: '30 ngày (390 Xu/môn)' },
-                              ] as const
-                            ).map((plan) => (
-                              <button
-                                key={plan.id}
-                                type="button"
-                                onClick={() => setAutoTargetPassPlan(plan.id)}
-                                className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                                  autoTargetPassPlan === plan.id
-                                    ? 'border-emerald-600 bg-emerald-700 text-white'
-                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                {plan.label}
-                              </button>
-                            ))}
+                            {livePassTiers
+                              .filter((t) => t.planId === 'pass_7d' || t.planId === 'pass_30d')
+                              .map((plan) => (
+                                <button
+                                  key={plan.planId}
+                                  type="button"
+                                  onClick={() =>
+                                    setAutoTargetPassPlan(plan.planId as 'pass_7d' | 'pass_30d')
+                                  }
+                                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                                    autoTargetPassPlan === plan.planId
+                                      ? 'border-emerald-600 bg-emerald-700 text-white'
+                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {plan.durationBadge} ({plan.priceCoins} Xu/môn)
+                                </button>
+                              ))}
                           </div>
                         </div>
                       </div>
@@ -1417,7 +1371,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                 )}
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {COIN_TOPUP_PACKAGES.map((pkg) => {
+                  {livePackages.map((pkg) => {
                     const effectiveMode: PaymentAutoUnlockMode = paymentConfig.autoUnlockEnabled
                       ? autoUnlockMode
                       : 'coins_only';
@@ -1429,6 +1383,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                       targetPassPlan:
                         effectiveMode === 'coins_only' ? '' : autoTargetPassPlan,
                       permanentSubjects: effectivePermanentSubjects,
+                      pricing: pricingConfig,
                     });
                     return (
                       <div
@@ -1586,6 +1541,236 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* 2. Gift Codes & Referral Code (1x per account) */}
+              {!isGuest && (onRedeemCode || myReferralCode) && (
+                <div className="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/55 via-white to-teal-50/40 p-4 sm:p-5 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <Gift className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                        Mã Tặng Xu &amp; Mã Giới Thiệu (1 lần / tài khoản)
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Nhập mã quà tặng từ Ban tổ chức hoặc mã giới thiệu <code className="font-mono font-bold">REF-...</code> của bạn bè để nhận Xu thưởng động lực.
+                      </p>
+                    </div>
+                    {myReferralCode && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText('my_ref', myReferralCode)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-50 cursor-pointer"
+                      >
+                        <span>Mã của bạn: <strong className="font-mono">{myReferralCode}</strong></span>
+                        {copiedField === 'my_ref' ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {onRedeemCode && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const trimmed = promoCodeInput.trim();
+                        if (!trimmed) return;
+                        void handleAction('redeem_code', async () => {
+                          const res = await onRedeemCode(trimmed);
+                          if (res.ok) setPromoCodeInput('');
+                          return res;
+                        });
+                      }}
+                      className="flex flex-col sm:flex-row gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={promoCodeInput}
+                        onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Nhập mã quà tặng (VD: HKICO2026) hoặc mã REF-..."
+                        className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 font-mono text-xs font-bold uppercase text-slate-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyId === 'redeem_code' || promoCodeInput.trim().length < 4}
+                        className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                      >
+                        {busyId === 'redeem_code' ? 'Đang kiểm tra...' : 'Áp dụng nhận Xu'}
+                      </button>
+                    </form>
+                  )}
+
+                  {redeemedReferralCode && (
+                    <p className="text-[11px] font-semibold text-emerald-800">
+                      ✓ Tài khoản đã kích hoạt mã giới thiệu <strong>{redeemedReferralCode}</strong> (tối đa 1 lần/tài khoản).
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* 3. Low-Amount Motivational Missions */}
+              {!isGuest && onClaimMission && (
+                <div className="rounded-2xl border border-sky-200 bg-white p-4 sm:p-5 space-y-3">
+                  <div>
+                    <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <Sparkles className="h-4 w-4 text-sky-600" aria-hidden="true" />
+                      Nhiệm vụ Kiếm Xu Tạo Động Lực
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      Thưởng Xu khích lệ nhỏ khi luyện tập đều đặn mỗi ngày &amp; mỗi tuần (GMT+7).
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {COIN_MISSIONS.map((m) => {
+                      const periodKey = getMissionPeriodKey(m.id, nowDate);
+                      const alreadyClaimed = claimedMissions.includes(periodKey);
+                      const eligible =
+                        m.id === 'daily_checkin'
+                          ? true
+                          : m.id === 'daily_exam'
+                          ? dailyExamDoneToday
+                          : weeklyHighAccuracyDone;
+                      return (
+                        <div
+                          key={m.id}
+                          className={`rounded-xl border p-3.5 flex flex-col justify-between gap-2.5 ${
+                            alreadyClaimed
+                              ? 'border-emerald-200 bg-emerald-50/40'
+                              : 'border-slate-200 bg-slate-50/70'
+                          }`}
+                        >
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[10.5px] font-bold text-slate-500 uppercase">
+                                {m.cadenceLabel}
+                              </span>
+                              <span className="rounded-lg bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-900">
+                                +{m.rewardCoins} Xu
+                              </span>
+                            </div>
+                            <div className="text-xs font-extrabold text-slate-900">
+                              {m.title}
+                            </div>
+                            <p className="text-[11px] text-slate-600 leading-relaxed">
+                              {m.description}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={
+                              alreadyClaimed || !eligible || busyId === `mission_${m.id}`
+                            }
+                            onClick={() =>
+                              void handleAction(`mission_${m.id}`, () => onClaimMission(m.id))
+                            }
+                            className={`w-full rounded-xl py-2 text-xs font-bold transition-colors ${
+                              alreadyClaimed
+                                ? 'bg-emerald-100 text-emerald-800 cursor-default'
+                                : !eligible
+                                ? 'bg-slate-200 text-slate-600 cursor-not-allowed'
+                                : 'bg-sky-700 text-white hover:bg-sky-800 cursor-pointer'
+                            }`}
+                          >
+                            {alreadyClaimed
+                              ? '✓ Đã nhận thưởng'
+                              : busyId === `mission_${m.id}`
+                              ? 'Đang nhận...'
+                              : !eligible
+                              ? 'Chưa đạt điều kiện'
+                              : `Nhận +${m.rewardCoins} Xu`}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 4. Spend Coins for AI Tutor Pro */}
+              <div className="rounded-2xl border border-amber-200/90 bg-gradient-to-br from-amber-50/45 via-white to-blue-50/40 p-4 sm:p-5 space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <BotMascot3D size="sm" mood="happy" />
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900">
+                        Mua ngay bằng Ví Xu HKICO (AI Tutor Pro &amp; Tài nguyên)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Dùng Xu tích lũy hoặc Xu đã nạp để đổi lượt AI Tutor Pro, mở Thẻ Luyện Môn &amp; Avatar 3D ngay lập tức.
+                      </p>
+                    </div>
+                  </div>
+                  {!isGuest && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-extrabold text-amber-950">
+                        <Coins className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+                        Số dư: {coinBalance.toLocaleString('vi-VN')} Xu
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('courses')}
+                        className="rounded-xl border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-50 cursor-pointer"
+                      >
+                        Dùng Xu mở môn →
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('avatars')}
+                        className="rounded-xl border border-purple-200 bg-white px-2.5 py-1 text-[11px] font-bold text-purple-700 hover:bg-purple-50 cursor-pointer"
+                      >
+                        Dùng Xu đổi Avatar 3D →
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {liveAiPacks.map((pack) => {
+                    const affordable = isGuest || coinBalance >= pack.priceCoins;
+                    const missing = Math.max(0, pack.priceCoins - coinBalance);
+                    return (
+                      <div
+                        key={pack.id}
+                        className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                              {pack.title}
+                            </span>
+                            <span className="rounded-lg bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-900 shrink-0">
+                              {pack.priceCoins} Xu
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600 leading-relaxed">{pack.note}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isGuest || busyId === pack.id || !affordable}
+                          onClick={() =>
+                            void handleAction(pack.id, () => onBuyAiProPack(pack.id))
+                          }
+                          className={`w-full rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+                            !affordable
+                              ? 'border border-amber-200 bg-amber-50 text-amber-800 cursor-not-allowed'
+                              : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer'
+                          }`}
+                        >
+                          {isGuest
+                            ? 'Đăng nhập để đổi'
+                            : busyId === pack.id
+                            ? 'Đang đổi...'
+                            : affordable
+                            ? `Mua bằng ${pack.priceCoins} Xu`
+                            : `Thiếu ${missing.toLocaleString('vi-VN')} Xu`}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
