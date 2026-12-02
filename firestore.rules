@@ -49,18 +49,21 @@ service cloud.firestore {
     }
 
     function teacherEmailHash() {
-      return hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower();
+      return hashing.sha256(request.auth.token.email.trim().lower().toUtf8()).toHexString().lower();
     }
 
     function hasTeacherInviteDoc() {
       return isVerifiedUser() &&
-        request.auth.token.email.lower() != 'nluan5517@gmail.com' &&
+        request.auth.token.email.trim().lower() != 'nluan5517@gmail.com' &&
         exists(/databases/$(database)/documents/teacher_invites/$(teacherEmailHash()));
     }
 
-    function activeTeacherId() {
-      let emailHash = isVerifiedUser() && request.auth.token.email.lower() != 'nluan5517@gmail.com'
-        ? teacherEmailHash()
+    function activeTeacherContext() {
+      let normalizedEmail = isVerifiedUser()
+        ? request.auth.token.email.trim().lower()
+        : '';
+      let emailHash = normalizedEmail != '' && normalizedEmail != 'nluan5517@gmail.com'
+        ? hashing.sha256(normalizedEmail.toUtf8()).toHexString().lower()
         : '';
       let invitePath = /databases/$(database)/documents/teacher_invites/$(emailHash != '' ? emailHash : '_none_');
       let invite = emailHash != '' && exists(invitePath) ? get(invitePath).data : {};
@@ -68,14 +71,22 @@ service cloud.firestore {
         invite.status == 'active' &&
         ('email' in invite) &&
         invite.email is string &&
-        invite.email.lower() == request.auth.token.email.lower() &&
+        invite.email.trim().lower() == normalizedEmail &&
         ('teacherId' in invite) &&
         invite.teacherId is string &&
         invite.teacherId != '';
       let tid = validInvite ? invite.teacherId : '_none_';
       let accPath = /databases/$(database)/documents/teacher_accounts/$(tid);
       let acc = validInvite && exists(accPath) ? get(accPath).data : {};
-      return ('status' in acc) && acc.status == 'active' ? tid : '';
+      let isActive = ('status' in acc) && acc.status == 'active';
+      return {
+        'tid': isActive ? tid : '',
+        'acct': isActive ? acc : {}
+      };
+    }
+
+    function activeTeacherId() {
+      return activeTeacherContext().tid;
     }
 
     function isActiveTeacher() {
@@ -87,7 +98,7 @@ service cloud.firestore {
     }
 
     function currentTeacherAccount() {
-      return get(/databases/$(database)/documents/teacher_accounts/$(activeTeacherId())).data;
+      return activeTeacherContext().acct;
     }
 
     function teacherAccountAllowsAutoApprove(acct) {
@@ -96,6 +107,10 @@ service cloud.firestore {
 
     function teacherAccountAllowsCreate(acct) {
       return !('canCreateClasses' in acct) || acct.canCreateClasses == true || teacherAccountAllowsAutoApprove(acct);
+    }
+
+    function teacherAccountAllowsManageStudents(acct) {
+      return !('canManageStudents' in acct) || acct.canManageStudents == true;
     }
 
     function teacherAllowedSubjects() {
@@ -111,8 +126,9 @@ service cloud.firestore {
     }
 
     function isTeacherCreatingClass(data) {
-      let tid = activeTeacherId();
-      let acct = tid != '' ? get(/databases/$(database)/documents/teacher_accounts/$(tid)).data : {};
+      let ctx = activeTeacherContext();
+      let tid = ctx.tid;
+      let acct = ctx.acct;
       let canAuto = tid != '' && teacherAccountAllowsAutoApprove(acct);
       return tid != '' &&
         teacherAccountAllowsCreate(acct) &&
@@ -130,21 +146,20 @@ service cloud.firestore {
         ) &&
         ('teacherId' in data) &&
         data.teacherId == tid &&
-        data.teacherEmail.trim().lower() == request.auth.token.email.lower() &&
+        data.teacherEmail.trim().lower() == request.auth.token.email.trim().lower() &&
         ('allowedSubjects' in acct) &&
         acct.allowedSubjects is list &&
         data.subject in acct.allowedSubjects;
     }
 
     function teacherCanManageStudents() {
-      let acct = currentTeacherAccount();
-      return !('canManageStudents' in acct) || acct.canManageStudents == true;
+      return teacherAccountAllowsManageStudents(currentTeacherAccount());
     }
 
     function isClassTeacherWithId(classData, tid) {
       return tid != '' && (
         (('teacherId' in classData) && classData.teacherId == tid) ||
-        (('teacherEmail' in classData) && classData.teacherEmail is string && classData.teacherEmail.trim().lower() == request.auth.token.email.lower()) ||
+        (('teacherEmail' in classData) && classData.teacherEmail is string && classData.teacherEmail.trim().lower() == request.auth.token.email.trim().lower()) ||
         (('createdByUid' in classData) && classData.createdByUid == request.auth.uid)
       );
     }
@@ -177,15 +192,16 @@ service cloud.firestore {
       return activeStudentAccountId() != '';
     }
 
-    function isStudentMemberOfClass(classId, accountId) {
+    function isStudentAccountInClass(accountId, classId) {
       let accPath = /databases/$(database)/documents/student_accounts/$(accountId);
+      let acc = exists(accPath) ? get(accPath).data : null;
+      return acc != null && ('classId' in acc) && acc.classId == classId;
+    }
+
+    function isStudentMemberOfClass(classId, accountId) {
       return accountId != '' && (
         exists(/databases/$(database)/documents/classes/$(classId)/members/$(accountId)) ||
-        (
-          exists(accPath) &&
-          'classId' in get(accPath).data &&
-          get(accPath).data.classId == classId
-        )
+        isStudentAccountInClass(accountId, classId)
       );
     }
 
@@ -201,18 +217,28 @@ service cloud.firestore {
       return acc != null && ('classId' in acc) && acc.classId is string ? acc.classId : '';
     }
 
-    function isTeacherOfStudentAccount(accData) {
-      let tid = activeTeacherId();
+    function isClassTeacherById(classId, tid) {
+      let clsPath = /databases/$(database)/documents/classes/$(classId);
+      return classId != '' &&
+        exists(clsPath) &&
+        isClassTeacherWithId(get(clsPath).data, tid);
+    }
+
+    function isTeacherOfStudentAccountWithId(accData, tid) {
       return tid != '' && (
         (('teacherId' in accData) && accData.teacherId == tid) ||
         (('createdByUid' in accData) && accData.createdByUid == request.auth.uid) ||
         (
           ('classId' in accData) &&
+          accData.classId is string &&
           accData.classId != '' &&
-          exists(/databases/$(database)/documents/classes/$(accData.classId)) &&
-          isClassTeacherWithId(get(/databases/$(database)/documents/classes/$(accData.classId)).data, tid)
+          isClassTeacherById(accData.classId, tid)
         )
       );
+    }
+
+    function isTeacherOfStudentAccount(accData) {
+      return isTeacherOfStudentAccountWithId(accData, activeTeacherId());
     }
 
     function isTeacherOfProfile(profileId) {
@@ -225,15 +251,135 @@ service cloud.firestore {
           userData != null && (
             (('teacherId' in userData) && userData.teacherId == tid) ||
             (('classId' in userData) &&
+              userData.classId is string &&
               userData.classId != '' &&
-              exists(/databases/$(database)/documents/classes/$(userData.classId)) &&
-              isClassTeacherWithId(get(/databases/$(database)/documents/classes/$(userData.classId)).data, tid))
+              isClassTeacherById(userData.classId, tid))
           )
         ) || (
           exists(stuPath) &&
-          isTeacherOfStudentAccount(get(stuPath).data)
+          isTeacherOfStudentAccountWithId(get(stuPath).data, tid)
         )
       );
+    }
+
+    function isActiveClassTeacherById(classId, tid) {
+      let clsPath = /databases/$(database)/documents/classes/$(classId);
+      let cls = exists(clsPath) ? get(clsPath).data : null;
+      return cls != null &&
+        ('status' in cls) &&
+        cls.status == 'active' &&
+        isClassTeacherWithId(cls, tid);
+    }
+
+    function canTeacherTargetStudentClass(data, tid) {
+      return !('classId' in data) ||
+        data.classId == '' ||
+        (
+          data.classId is string &&
+          isActiveClassTeacherById(data.classId, tid)
+        );
+    }
+
+    function canTeacherManageStudentDoc(stuData) {
+      let ctx = activeTeacherContext();
+      return ctx.tid != '' &&
+        teacherAccountAllowsManageStudents(ctx.acct) &&
+        isTeacherOfStudentAccountWithId(stuData, ctx.tid);
+    }
+
+    function canTeacherManageExistingStudentId(accountId) {
+      let stuPath = /databases/$(database)/documents/student_accounts/$(accountId);
+      return isValidId(accountId) &&
+        exists(stuPath) &&
+        canTeacherManageStudentDoc(get(stuPath).data);
+    }
+
+    function canTeacherListStudentAccounts() {
+      let tid = activeTeacherId();
+      return tid != '' && (
+        (('teacherId' in resource.data) && resource.data.teacherId == tid) ||
+        resource.data.createdByUid == request.auth.uid
+      );
+    }
+
+    function canTeacherCreateStudentAccount(data) {
+      let ctx = activeTeacherContext();
+      return ctx.tid != '' &&
+        teacherAccountAllowsManageStudents(ctx.acct) &&
+        ('teacherId' in data) &&
+        data.teacherId == ctx.tid &&
+        canTeacherTargetStudentClass(data, ctx.tid);
+    }
+
+    function canTeacherUpdateStudentAccount() {
+      let ctx = activeTeacherContext();
+      return ctx.tid != '' &&
+        teacherAccountAllowsManageStudents(ctx.acct) &&
+        isTeacherOfStudentAccountWithId(existing(), ctx.tid) &&
+        canTeacherTargetStudentClass(incoming(), ctx.tid);
+    }
+
+    function canTeacherDeleteStudentAccount() {
+      let ctx = activeTeacherContext();
+      return ctx.tid != '' &&
+        teacherAccountAllowsManageStudents(ctx.acct) &&
+        isTeacherOfStudentAccountWithId(existing(), ctx.tid);
+    }
+
+    function canWriteLinkedStudentCodeDocAfter(accountId, code) {
+      let stuPath = /databases/$(database)/documents/student_accounts/$(accountId);
+      let stu = existsAfter(stuPath) ? getAfter(stuPath).data : null;
+      return stu != null && (
+        isSuperadmin() ||
+        (
+          ('studentCode' in stu) &&
+          stu.studentCode == code &&
+          canTeacherManageStudentDoc(stu)
+        )
+      );
+    }
+
+    function canTeacherGetStudentCredential() {
+      let tid = activeTeacherId();
+      return tid != '' && (
+        resource == null ||
+        (
+          ('accountId' in existing()) &&
+          isValidId(existing().accountId) &&
+          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
+          isTeacherOfStudentAccountWithId(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data, tid)
+        )
+      );
+    }
+
+    function canAccessClassMembers(classId) {
+      let clsPath = /databases/$(database)/documents/classes/$(classId);
+      return exists(clsPath) && (
+        isSuperadmin() ||
+        (isVerifiedUser() && isClassTeacher(get(clsPath).data)) ||
+        isMemberOfClass(classId)
+      );
+    }
+
+    function canTeacherWriteClassMemberAfter(classId) {
+      let ctx = activeTeacherContext();
+      let clsPath = /databases/$(database)/documents/classes/$(classId);
+      let cls = existsAfter(clsPath) ? getAfter(clsPath).data : null;
+      return ctx.tid != '' &&
+        teacherAccountAllowsManageStudents(ctx.acct) &&
+        cls != null &&
+        ('status' in cls) &&
+        cls.status == 'active' &&
+        isClassTeacherWithId(cls, ctx.tid);
+    }
+
+    function canTeacherDeleteClassMember(classId) {
+      let ctx = activeTeacherContext();
+      let clsPath = /databases/$(database)/documents/classes/$(classId);
+      return ctx.tid != '' &&
+        teacherAccountAllowsManageStudents(ctx.acct) &&
+        exists(clsPath) &&
+        isClassTeacherWithId(get(clsPath).data, ctx.tid);
     }
 
     function canAccessProfile(profileId) {
@@ -1349,39 +1495,24 @@ service cloud.firestore {
       match /members/{accountId} {
         allow get: if isValidClassCode(classId) &&
           isValidId(accountId) &&
-          exists(/databases/$(database)/documents/classes/$(classId)) &&
-          (
-            isSuperadmin() ||
-            isClassTeacher(get(/databases/$(database)/documents/classes/$(classId)).data) ||
-            isMemberOfClass(classId)
-          );
+          canAccessClassMembers(classId);
 
         allow list: if isValidClassCode(classId) &&
           resource.data.classId == classId &&
-          (
-            isSuperadmin() ||
-            isClassTeacher(get(/databases/$(database)/documents/classes/$(classId)).data) ||
-            isMemberOfClass(classId)
-          );
+          canAccessClassMembers(classId);
 
         allow create, update: if isValidClassCode(classId) &&
           isValidId(accountId) &&
           isValidClassMember(incoming(), classId, accountId) &&
-          incoming().joinedAt == request.time &&
-          existsAfter(/databases/$(database)/documents/classes/$(classId)) && (
-            isSuperadmin() ||
-            (
-              isActiveTeacher() &&
-              teacherCanManageStudents() &&
-              getAfter(/databases/$(database)/documents/classes/$(classId)).data.status == 'active' &&
-              isClassTeacher(getAfter(/databases/$(database)/documents/classes/$(classId)).data)
-            )
+          incoming().joinedAt == request.time && (
+            (isSuperadmin() && existsAfter(/databases/$(database)/documents/classes/$(classId))) ||
+            canTeacherWriteClassMemberAfter(classId)
           );
 
         allow delete: if isValidClassCode(classId) &&
           isValidId(accountId) && (
             isSuperadmin() ||
-            isClassTeacher(get(/databases/$(database)/documents/classes/$(classId)).data)
+            canTeacherDeleteClassMember(classId)
           );
       }
     }
@@ -1393,12 +1524,7 @@ service cloud.firestore {
         (resource == null && isActiveTeacher()) ||
         (resource != null && isTeacherOfStudentAccount(existing()))
       );
-      allow list: if isSuperadmin() || (
-        isActiveTeacher() && (
-          (('teacherId' in resource.data) && resource.data.teacherId == currentTeacherId()) ||
-          resource.data.createdByUid == request.auth.uid
-        )
-      );
+      allow list: if isSuperadmin() || canTeacherListStudentAccounts();
 
       allow create: if isValidId(accountId) &&
         isValidStudentAccount(incoming(), accountId) &&
@@ -1406,20 +1532,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           isSuperadmin() ||
-          (
-            isActiveTeacher() &&
-            teacherCanManageStudents() &&
-            incoming().teacherId == currentTeacherId() &&
-            (
-              !('classId' in incoming()) ||
-              incoming().classId == '' ||
-              (
-                exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
-                get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'active' &&
-                isClassTeacher(get(/databases/$(database)/documents/classes/$(incoming().classId)).data)
-              )
-            )
-          )
+          canTeacherCreateStudentAccount(incoming())
         );
 
       allow update: if isValidId(accountId) &&
@@ -1429,25 +1542,12 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isSuperadmin() ||
-          (
-            isActiveTeacher() &&
-            teacherCanManageStudents() &&
-            isTeacherOfStudentAccount(existing()) &&
-            (
-              !('classId' in incoming()) ||
-              incoming().classId == '' ||
-              (
-                exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
-                get(/databases/$(database)/documents/classes/$(incoming().classId)).data.status == 'active' &&
-                isClassTeacher(get(/databases/$(database)/documents/classes/$(incoming().classId)).data)
-              )
-            )
-          )
+          canTeacherUpdateStudentAccount()
         );
 
       allow delete: if isValidId(accountId) && (
         isSuperadmin() ||
-        (isActiveTeacher() && teacherCanManageStudents() && isTeacherOfStudentAccount(existing()))
+        canTeacherDeleteStudentAccount()
       );
     }
 
@@ -1458,14 +1558,7 @@ service cloud.firestore {
         isValidAccountCodeLookup(incoming(), code) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) && (
-          isSuperadmin() ||
-          (
-            isActiveTeacher() &&
-            teacherCanManageStudents() &&
-            isTeacherOfStudentAccount(getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data)
-          )
-        );
+        canWriteLinkedStudentCodeDocAfter(incoming().accountId, code);
 
       allow update: if isValidCode(code) &&
         isValidAccountCodeLookup(incoming(), code) &&
@@ -1474,57 +1567,38 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isSuperadmin() ||
-          (
-            isActiveTeacher() &&
-            teacherCanManageStudents() &&
-            exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
-            isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
-          )
+          canTeacherManageExistingStudentId(existing().accountId)
         );
 
       allow delete: if isValidCode(code) && (
         isSuperadmin() ||
-        (
-          isActiveTeacher() &&
-          teacherCanManageStudents() &&
-          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
-          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
-        )
+        canTeacherManageExistingStudentId(existing().accountId)
       );
     }
 
     match /student_credentials/{code} {
       allow get: if isValidCode(code) && (
         isSuperadmin() ||
-        (resource == null && isActiveTeacher()) ||
-        (
-          resource != null &&
-          isActiveTeacher() &&
-          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
-          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
-        )
+        canTeacherGetStudentCredential()
       );
       allow list: if isSuperadmin();
-      allow create, update: if isValidCode(code) &&
+      allow create: if isValidCode(code) &&
         isValidStudentCredential(incoming(), code) &&
         incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time && (
-          isSuperadmin() ||
-          (
-            isActiveTeacher() &&
-            teacherCanManageStudents() &&
-            existsAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)) &&
-            isTeacherOfStudentAccount(getAfter(/databases/$(database)/documents/student_accounts/$(incoming().accountId)).data)
-          )
-        );
+        incoming().updatedAt == request.time &&
+        canWriteLinkedStudentCodeDocAfter(incoming().accountId, code);
+
+      allow update: if isValidCode(code) &&
+        isValidStudentCredential(incoming(), code) &&
+        incoming().code == existing().code &&
+        incoming().accountId == existing().accountId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        canWriteLinkedStudentCodeDocAfter(incoming().accountId, code);
+
       allow delete: if isValidCode(code) && (
         isSuperadmin() ||
-        (
-          isActiveTeacher() &&
-          teacherCanManageStudents() &&
-          exists(/databases/$(database)/documents/student_accounts/$(existing().accountId)) &&
-          isTeacherOfStudentAccount(get(/databases/$(database)/documents/student_accounts/$(existing().accountId)).data)
-        )
+        canTeacherManageExistingStudentId(existing().accountId)
       );
     }
 

@@ -2879,69 +2879,102 @@ export async function adminProvisionStudentAccount(
 
   const accountId = `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const gradeBaseYear = getSchoolYearStartYear();
-  const path = `student_accounts/${accountId}`;
+  const studentAccountPayload = {
+    id: accountId,
+    studentCode: clean.studentCode,
+    email: clean.email,
+    phone: clean.phone,
+    fullName: clean.fullName,
+    school: clean.school,
+    grade: clean.grade,
+    gradeBaseYear,
+    targetAward: clean.targetAward,
+    notes: clean.notes,
+    classId: clean.classId,
+    classCode: clean.classCode,
+    teacherId: resolvedTeacherId,
+    preferredSubject,
+    avatarId: defaultAvatarId,
+    status: 'active',
+    credentialVersion: 1,
+    hasPassword: true,
+    claimedUid: null,
+    createdByUid: actorUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const accountCodePayload = {
+    code: clean.studentCode,
+    accountId,
+    status: 'active',
+    credentialVersion: 1,
+    claimedUid: null,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  const credentialPayload = {
+    code: clean.studentCode,
+    accountId,
+    verifierHash,
+    credentialVersion: 1,
+    updatedByUid: actorUid,
+    updatedAt: serverTimestamp(),
+  };
+  const memberPayload =
+    clean.classId && targetClass
+      ? {
+          accountId,
+          studentCode: clean.studentCode,
+          fullName: clean.fullName,
+          school: clean.school,
+          grade: clean.grade,
+          gradeBaseYear,
+          avatarId: defaultAvatarId,
+          classId: clean.classId,
+          classCode: targetClass.classCode,
+          joinedAt: serverTimestamp(),
+        }
+      : null;
+
+  const createdRefs: Array<ReturnType<typeof doc>> = [];
+  let activeStep = `student_accounts/${accountId}`;
   try {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'student_accounts', accountId), {
-      id: accountId,
-      studentCode: clean.studentCode,
-      email: clean.email,
-      phone: clean.phone,
-      fullName: clean.fullName,
-      school: clean.school,
-      grade: clean.grade,
-      gradeBaseYear,
-      targetAward: clean.targetAward,
-      notes: clean.notes,
-      classId: clean.classId,
-      classCode: clean.classCode,
-      teacherId: resolvedTeacherId,
-      preferredSubject,
-      avatarId: defaultAvatarId,
-      status: 'active',
-      credentialVersion: 1,
-      hasPassword: true,
-      claimedUid: null,
-      createdByUid: actorUid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'account_codes', clean.studentCode), {
-      code: clean.studentCode,
-      accountId,
-      status: 'active',
-      credentialVersion: 1,
-      claimedUid: null,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    batch.set(doc(db, 'student_credentials', clean.studentCode), {
-      code: clean.studentCode,
-      accountId,
-      verifierHash,
-      credentialVersion: 1,
-      updatedByUid: actorUid,
-      updatedAt: serverTimestamp(),
-    });
-    if (clean.classId && targetClass) {
-      batch.set(doc(db, 'classes', clean.classId, 'members', accountId), {
-        accountId,
-        studentCode: clean.studentCode,
-        fullName: clean.fullName,
-        school: clean.school,
-        grade: clean.grade,
-        gradeBaseYear,
-        avatarId: defaultAvatarId,
-        classId: clean.classId,
-        classCode: targetClass.classCode,
-        joinedAt: serverTimestamp(),
-      });
+    // Write each document individually so Firestore Rules never exceed the 20-call
+    // get/exists/getAfter/existsAfter limit per multi-document writeBatch.
+    const accountRef = doc(db, 'student_accounts', accountId);
+    activeStep = `student_accounts/${accountId}`;
+    await setDoc(accountRef, studentAccountPayload);
+    createdRefs.push(accountRef);
+
+    const codeRef = doc(db, 'account_codes', clean.studentCode);
+    activeStep = `account_codes/${clean.studentCode}`;
+    await setDoc(codeRef, accountCodePayload);
+    createdRefs.push(codeRef);
+
+    const credRef = doc(db, 'student_credentials', clean.studentCode);
+    activeStep = `student_credentials/${clean.studentCode}`;
+    await setDoc(credRef, credentialPayload);
+    createdRefs.push(credRef);
+
+    if (clean.classId && targetClass && memberPayload) {
+      const memberRef = doc(db, 'classes', clean.classId, 'members', accountId);
+      activeStep = `classes/${clean.classId}/members/${accountId}`;
+      await setDoc(memberRef, memberPayload);
+      createdRefs.push(memberRef);
     }
-    await batch.commit();
   } catch (error) {
+    // Best-effort rollback of any partial documents from earlier steps
+    for (const ref of [...createdRefs].reverse()) {
+      try {
+        await deleteDoc(ref);
+      } catch {
+        // Ignore rollback failure
+      }
+    }
     const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
     if (options?.isTeacherActor && code.includes('permission-denied')) {
       console.error('adminProvisionStudentAccount permission-denied:', {
+        activeStep,
         studentCode: clean.studentCode,
         classId: clean.classId,
         resolvedTeacherId,
@@ -2952,14 +2985,14 @@ export async function adminProvisionStudentAccount(
         error,
       });
       const detailSuffix = teacherDiagnostic
-        ? ` [${teacherDiagnostic}${clean.classId ? `, class=${clean.classId}` : ''}]`
-        : '';
+        ? ` [step=${activeStep}, ${teacherDiagnostic}${clean.classId ? `, class=${clean.classId}` : ''}]`
+        : ` [step=${activeStep}]`;
       return {
         ok: false,
         errorVi: `Không đủ quyền cấp tài khoản học sinh trên máy chủ Firestore. Vui lòng kiểm tra lại quyền Giáo viên (canManageStudents) hoặc đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.${detailSuffix}`,
       };
     }
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.WRITE, activeStep);
   }
 
   return {
@@ -3060,11 +3093,12 @@ export async function adminBatchProvisionStudentAccounts(
     handleFirestoreError(error, OperationType.LIST, 'classes');
   }
 
-  // Process in chunks of 80 students (up to 320 writes per batch, under Firestore's 500 write limit)
-  const CHUNK_SIZE = 80;
+  // Process in chunks of 8 students for Superadmin (up to 16 existsAfter calls <= 20 limit)
+  // and sequentially per-doc for Teachers so rules never exceed per-batch get/exists limits.
+  const CHUNK_SIZE = options?.isTeacherActor ? 1 : 8;
   for (let start = 0; start < items.length; start += CHUNK_SIZE) {
     const chunk = items.slice(start, start + CHUNK_SIZE);
-    const batch = writeBatch(db);
+    const batch = options?.isTeacherActor ? null : writeBatch(db);
     let batchCount = 0;
 
     for (let idx = 0; idx < chunk.length; idx += 1) {
@@ -3125,7 +3159,7 @@ export async function adminBatchProvisionStudentAccounts(
         .slice(2, 5)}`;
       const gradeBaseYear = getSchoolYearStartYear();
 
-      batch.set(doc(db, 'student_accounts', accountId), {
+      const studentAccData = {
         id: accountId,
         studentCode: clean.studentCode,
         email: clean.email,
@@ -3148,8 +3182,8 @@ export async function adminBatchProvisionStudentAccounts(
         createdByUid: actorUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'account_codes', clean.studentCode), {
+      };
+      const codeData = {
         code: clean.studentCode,
         accountId,
         status: 'active',
@@ -3157,29 +3191,76 @@ export async function adminBatchProvisionStudentAccounts(
         claimedUid: null,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'student_credentials', clean.studentCode), {
+      };
+      const credData = {
         code: clean.studentCode,
         accountId,
         verifierHash,
         credentialVersion: 1,
         updatedByUid: actorUid,
         updatedAt: serverTimestamp(),
-      });
+      };
+      const memberData =
+        clean.classId && targetClass
+          ? {
+              accountId,
+              studentCode: clean.studentCode,
+              fullName: clean.fullName,
+              school: clean.school,
+              grade: clean.grade,
+              gradeBaseYear,
+              avatarId: defaultAvatarId,
+              classId: clean.classId,
+              classCode: targetClass.classCode,
+              joinedAt: serverTimestamp(),
+            }
+          : null;
 
-      if (clean.classId && targetClass) {
-        batch.set(doc(db, 'classes', clean.classId, 'members', accountId), {
-          accountId,
-          studentCode: clean.studentCode,
-          fullName: clean.fullName,
-          school: clean.school,
-          grade: clean.grade,
-          gradeBaseYear,
-          avatarId: defaultAvatarId,
-          classId: clean.classId,
-          classCode: targetClass.classCode,
-          joinedAt: serverTimestamp(),
-        });
+      if (options?.isTeacherActor) {
+        const createdRefs: Array<ReturnType<typeof doc>> = [];
+        try {
+          const accRef = doc(db, 'student_accounts', accountId);
+          await setDoc(accRef, studentAccData);
+          createdRefs.push(accRef);
+
+          const codeRef = doc(db, 'account_codes', clean.studentCode);
+          await setDoc(codeRef, codeData);
+          createdRefs.push(codeRef);
+
+          const credRef = doc(db, 'student_credentials', clean.studentCode);
+          await setDoc(credRef, credData);
+          createdRefs.push(credRef);
+
+          if (clean.classId && memberData) {
+            const memRef = doc(db, 'classes', clean.classId, 'members', accountId);
+            await setDoc(memRef, memberData);
+            createdRefs.push(memRef);
+          }
+        } catch (error) {
+          for (const ref of [...createdRefs].reverse()) {
+            try {
+              await deleteDoc(ref);
+            } catch {
+              // Ignore rollback failure
+            }
+          }
+          const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+          if (code.includes('permission-denied')) {
+            const suffix = teacherDiagnostic ? ` [${teacherDiagnostic}]` : '';
+            throw new Error(
+              `Không đủ quyền nhập danh sách học sinh trên máy chủ Firestore. Vui lòng kiểm tra quyền canManageStudents hoặc mã lớp phụ trách.${suffix}`
+            );
+          }
+          handleFirestoreError(error, OperationType.WRITE, `student_accounts/${accountId}`);
+        }
+      } else if (batch) {
+        batch.set(doc(db, 'student_accounts', accountId), studentAccData);
+        batch.set(doc(db, 'account_codes', clean.studentCode), codeData);
+        batch.set(doc(db, 'student_credentials', clean.studentCode), credData);
+        if (clean.classId && memberData) {
+          batch.set(doc(db, 'classes', clean.classId, 'members', accountId), memberData);
+        }
+        batchCount += 1;
       }
 
       created.push({
@@ -3195,20 +3276,12 @@ export async function adminBatchProvisionStudentAccounts(
         targetAward: clean.targetAward,
         notes: clean.notes,
       });
-      batchCount += 1;
     }
 
-    if (batchCount > 0) {
+    if (batch && batchCount > 0) {
       try {
         await batch.commit();
       } catch (error) {
-        const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
-        if (options?.isTeacherActor && code.includes('permission-denied')) {
-          const suffix = teacherDiagnostic ? ` [${teacherDiagnostic}]` : '';
-          throw new Error(
-            `Không đủ quyền nhập danh sách học sinh trên máy chủ Firestore. Vui lòng kiểm tra quyền canManageStudents hoặc mã lớp phụ trách.${suffix}`
-          );
-        }
         handleFirestoreError(error, OperationType.WRITE, 'student_accounts/batch');
       }
     }
