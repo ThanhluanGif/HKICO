@@ -2389,10 +2389,20 @@ export async function adminDeleteClassGroup(
 
 export async function adminAssignStudentsToClass(
   classGroup: ClassGroup,
-  accountsToAssign: ProvisionedStudentAccount[]
+  accountsToAssign: ProvisionedStudentAccount[],
+  options?: { isTeacherActor?: boolean; teacherId?: string }
 ): Promise<{ assignedCount: number }> {
   if (accountsToAssign.length === 0) {
     return { assignedCount: 0 };
+  }
+
+  let authoritativeTeacherId = options?.teacherId ?? '';
+  if (options?.isTeacherActor) {
+    const teacherCheck = await resolveAuthoritativeTeacherForStudentManage(options.teacherId);
+    if (!teacherCheck.ok) {
+      throw new Error(teacherCheck.errorVi);
+    }
+    authoritativeTeacherId = teacherCheck.teacherId;
   }
 
   const safeClassId = normalizeClassCode(classGroup.classCode || classGroup.id);
@@ -2423,10 +2433,13 @@ export async function adminAssignStudentsToClass(
           batch.delete(doc(db, 'classes', acc.classId, 'members', acc.id));
         }
 
+        const resolvedTeacherId =
+          classGroup.teacherId || authoritativeTeacherId || acc.teacherId || '';
+
         batch.update(doc(db, 'student_accounts', acc.id), {
           classId: safeClassId,
           classCode: classGroup.classCode,
-          teacherId: classGroup.teacherId ?? acc.teacherId ?? '',
+          teacherId: resolvedTeacherId,
           preferredSubject: classGroup.subject,
           updatedAt: serverTimestamp(),
         });
@@ -2435,7 +2448,7 @@ export async function adminAssignStudentsToClass(
           batch.update(doc(db, 'users', pid), {
             classId: safeClassId,
             classCode: classGroup.classCode,
-            teacherId: classGroup.teacherId ?? acc.teacherId ?? '',
+            teacherId: resolvedTeacherId,
             preferredSubject: classGroup.subject,
             updatedAt: serverTimestamp(),
           });
@@ -2645,6 +2658,94 @@ export function subscribeTeacherUserProfiles(
   );
 }
 
+async function resolveAuthoritativeTeacherForStudentManage(
+  fallbackTeacherId?: string
+): Promise<
+  | { ok: true; teacherId: string; authEmail: string; diagnostic: string }
+  | { ok: false; errorVi: string }
+> {
+  const rawEmail = auth.currentUser?.email;
+  const authEmail = rawEmail ? normalizeEmail(rawEmail) : '';
+  if (!authEmail) {
+    if (fallbackTeacherId) {
+      return {
+        ok: true,
+        teacherId: fallbackTeacherId,
+        authEmail: '',
+        diagnostic: `tid=${fallbackTeacherId}, email=(none)`,
+      };
+    }
+    return {
+      ok: false,
+      errorVi: 'Tài khoản Giáo viên chưa đồng bộ email xác thực. Vui lòng tải lại trang rồi thử lại.',
+    };
+  }
+
+  try {
+    const emailHash = await computeEmailSha256Hex(authEmail);
+    const inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
+    if (!inviteSnap.exists()) {
+      return {
+        ok: false,
+        errorVi: `Không tìm thấy lời mời giáo viên (teacher_invites) cho email ${authEmail} trên Firestore.`,
+      };
+    }
+    const inviteData = inviteSnap.data() as Record<string, unknown>;
+    const inviteTid = String(inviteData.teacherId ?? '');
+    if (inviteData.status !== 'active' || !inviteTid) {
+      return {
+        ok: false,
+        errorVi: `Lời mời giáo viên (${authEmail}) đang bị tạm khóa hoặc thiếu teacherId trên Firestore.`,
+      };
+    }
+
+    const accSnap = await getDoc(doc(db, 'teacher_accounts', inviteTid));
+    if (!accSnap.exists()) {
+      return {
+        ok: false,
+        errorVi: `Không tìm thấy hồ sơ teacher_accounts/${inviteTid} trên Firestore.`,
+      };
+    }
+    const serverTeacher = mapTeacherAccount(
+      accSnap.id,
+      accSnap.data() as Record<string, unknown>
+    );
+    if (serverTeacher.status !== 'active') {
+      return {
+        ok: false,
+        errorVi: `Tài khoản giáo viên (${inviteTid}) hiện ở trạng thái "${serverTeacher.status}" trên Firestore.`,
+      };
+    }
+    if (!serverTeacher.canManageStudents) {
+      return {
+        ok: false,
+        errorVi: `Hồ sơ teacher_accounts/${inviteTid} trên Firestore hiện chưa bật quyền Cấp tài khoản & Quản lý học sinh (canManageStudents=false). Vui lòng nhờ Superadmin kiểm tra và Lưu lại phân quyền.`,
+      };
+    }
+
+    return {
+      ok: true,
+      teacherId: inviteTid,
+      authEmail,
+      diagnostic: `tid=${inviteTid}, email=${authEmail}, canManageStudents=true`,
+    };
+  } catch (err) {
+    console.warn('Pre-provision teacher capability check failed:', err);
+    if (fallbackTeacherId) {
+      return {
+        ok: true,
+        teacherId: fallbackTeacherId,
+        authEmail,
+        diagnostic: `tid=${fallbackTeacherId}, email=${authEmail}, fallback=true`,
+      };
+    }
+    return {
+      ok: false,
+      errorVi: 'Không thể xác minh quyền Giáo viên trên Firestore. Vui lòng tải lại trang rồi thử lại.',
+    };
+  }
+}
+
 export async function adminProvisionStudentAccount(
   actorUid: string,
   draft: StudentAccountDraftInput,
@@ -2669,11 +2770,17 @@ export async function adminProvisionStudentAccount(
   const clean = validation.sanitized;
   const finalPassword = clean.password ?? passwordInput;
 
-  if (options?.isTeacherActor && !options.teacherId) {
-    return {
-      ok: false,
-      errorVi: 'Tài khoản Giáo viên chưa đồng bộ mã định danh. Vui lòng tải lại trang rồi thử lại.',
-    };
+  let authoritativeTeacherId = options?.teacherId ?? '';
+  let teacherAuthEmail = '';
+  let teacherDiagnostic = '';
+  if (options?.isTeacherActor) {
+    const teacherCheck = await resolveAuthoritativeTeacherForStudentManage(options.teacherId);
+    if (!teacherCheck.ok) {
+      return teacherCheck;
+    }
+    authoritativeTeacherId = teacherCheck.teacherId;
+    teacherAuthEmail = teacherCheck.authEmail;
+    teacherDiagnostic = teacherCheck.diagnostic;
   }
 
   // Verify studentCode doesn't already exist
@@ -2681,6 +2788,13 @@ export async function adminProvisionStudentAccount(
   try {
     existingCodeSnap = await getDoc(doc(db, 'account_codes', clean.studentCode));
   } catch (error) {
+    const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+    if (options?.isTeacherActor && code.includes('permission-denied')) {
+      return {
+        ok: false,
+        errorVi: `Không đủ quyền kiểm tra mã học sinh account_codes/${clean.studentCode} trên Firestore [${teacherDiagnostic || 'teacher'}].`,
+      };
+    }
     handleFirestoreError(error, OperationType.GET, `account_codes/${clean.studentCode}`);
   }
   if (existingCodeSnap.exists()) {
@@ -2711,7 +2825,27 @@ export async function adminProvisionStudentAccount(
           errorVi: `Lớp "${targetClass.classCode}" chưa được Superadmin duyệt hoạt động nên chưa thể thêm học sinh.`,
         };
       }
+      if (options?.isTeacherActor) {
+        const ownsClass =
+          (targetClass.teacherId && targetClass.teacherId === authoritativeTeacherId) ||
+          (teacherAuthEmail &&
+            normalizeEmail(targetClass.teacherEmail) === teacherAuthEmail) ||
+          targetClass.createdByUid === actorUid;
+        if (!ownsClass) {
+          return {
+            ok: false,
+            errorVi: `Lớp "${targetClass.classCode}" trên Firestore hiện không khớp giáo viên phụ trách (${authoritativeTeacherId} / ${teacherAuthEmail}). Vui lòng nhờ Superadmin kiểm tra lại email/giáo viên của lớp.`,
+          };
+        }
+      }
     } catch (error) {
+      const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+      if (options?.isTeacherActor && code.includes('permission-denied')) {
+        return {
+          ok: false,
+          errorVi: `Không đủ quyền truy cập lớp "${clean.classCode}" trên Firestore [${teacherDiagnostic || 'teacher'}]. Vui lòng kiểm tra lại giáo viên phụ trách lớp.`,
+        };
+      }
       handleFirestoreError(error, OperationType.GET, `classes/${clean.classId}`);
     }
   }
@@ -2739,8 +2873,9 @@ export async function adminProvisionStudentAccount(
   const preferredSubject = targetClass
     ? targetClass.subject
     : clean.preferredSubject ?? getSubjectByGrade(clean.grade);
-  const resolvedTeacherId =
-    options?.teacherId || targetClass?.teacherId || '';
+  const resolvedTeacherId = options?.isTeacherActor
+    ? authoritativeTeacherId
+    : options?.teacherId || targetClass?.teacherId || '';
 
   const accountId = `acc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const gradeBaseYear = getSchoolYearStartYear();
@@ -2804,6 +2939,26 @@ export async function adminProvisionStudentAccount(
     }
     await batch.commit();
   } catch (error) {
+    const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+    if (options?.isTeacherActor && code.includes('permission-denied')) {
+      console.error('adminProvisionStudentAccount permission-denied:', {
+        studentCode: clean.studentCode,
+        classId: clean.classId,
+        resolvedTeacherId,
+        targetClassTeacherId: targetClass?.teacherId,
+        targetClassTeacherEmail: targetClass?.teacherEmail,
+        actorUid,
+        teacherDiagnostic,
+        error,
+      });
+      const detailSuffix = teacherDiagnostic
+        ? ` [${teacherDiagnostic}${clean.classId ? `, class=${clean.classId}` : ''}]`
+        : '';
+      return {
+        ok: false,
+        errorVi: `Không đủ quyền cấp tài khoản học sinh trên máy chủ Firestore. Vui lòng kiểm tra lại quyền Giáo viên (canManageStudents) hoặc đảm bảo bản firestore.rules mới nhất đã được deploy lên Firebase.${detailSuffix}`,
+      };
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 
@@ -2861,13 +3016,29 @@ export async function adminBatchProvisionStudentAccounts(
   }> = [];
   const skipped: Array<{ studentCode: string; fullName: string; reasonVi: string }> = [];
 
+  let authoritativeTeacherId = options?.teacherId ?? '';
+  let teacherAuthEmail = '';
+  let teacherDiagnostic = '';
+  if (options?.isTeacherActor) {
+    const teacherCheck = await resolveAuthoritativeTeacherForStudentManage(options.teacherId);
+    if (!teacherCheck.ok) {
+      throw new Error(teacherCheck.errorVi);
+    }
+    authoritativeTeacherId = teacherCheck.teacherId;
+    teacherAuthEmail = teacherCheck.authEmail;
+    teacherDiagnostic = teacherCheck.diagnostic;
+  }
+
   // Preload existing classrooms scoped to caller role
   const classMap = new Map<string, ClassGroup>();
   try {
     if (options?.isTeacherActor) {
       const snaps = await Promise.all([
-        options.teacherId
-          ? getDocs(query(collection(db, 'classes'), where('teacherId', '==', options.teacherId)))
+        authoritativeTeacherId
+          ? getDocs(query(collection(db, 'classes'), where('teacherId', '==', authoritativeTeacherId)))
+          : Promise.resolve(null),
+        teacherAuthEmail
+          ? getDocs(query(collection(db, 'classes'), where('teacherEmail', '==', teacherAuthEmail)))
           : Promise.resolve(null),
         getDocs(query(collection(db, 'classes'), where('createdByUid', '==', actorUid))),
       ]);
@@ -2945,8 +3116,9 @@ export async function adminBatchProvisionStudentAccounts(
       const preferredSubject = targetClass
         ? targetClass.subject
         : getSubjectByGrade(clean.grade);
-      const resolvedTeacherId =
-        options?.teacherId || targetClass?.teacherId || '';
+      const resolvedTeacherId = options?.isTeacherActor
+        ? authoritativeTeacherId
+        : options?.teacherId || targetClass?.teacherId || '';
 
       const accountId = `acc_${Date.now()}_${start + idx}_${Math.random()
         .toString(36)
@@ -3030,6 +3202,13 @@ export async function adminBatchProvisionStudentAccounts(
       try {
         await batch.commit();
       } catch (error) {
+        const code = String((error as { code?: unknown })?.code ?? '').toLowerCase();
+        if (options?.isTeacherActor && code.includes('permission-denied')) {
+          const suffix = teacherDiagnostic ? ` [${teacherDiagnostic}]` : '';
+          throw new Error(
+            `Không đủ quyền nhập danh sách học sinh trên máy chủ Firestore. Vui lòng kiểm tra quyền canManageStudents hoặc mã lớp phụ trách.${suffix}`
+          );
+        }
         handleFirestoreError(error, OperationType.WRITE, 'student_accounts/batch');
       }
     }
@@ -3136,12 +3315,21 @@ export async function adminUpdateStudentAccount(
     }
   }
 
+  let authoritativeTeacherId = '';
+  if (options?.isTeacherActor) {
+    const teacherCheck = await resolveAuthoritativeTeacherForStudentManage(account.teacherId);
+    if (!teacherCheck.ok) {
+      return teacherCheck;
+    }
+    authoritativeTeacherId = teacherCheck.teacherId;
+  }
+
   const preferredSubject = targetClass
     ? targetClass.subject
     : clean.preferredSubject ?? account.preferredSubject ?? getSubjectByGrade(clean.grade);
   const nextTeacherId = targetClass
-    ? (targetClass.teacherId ?? account.teacherId ?? '')
-    : (account.teacherId ?? '');
+    ? targetClass.teacherId || authoritativeTeacherId || account.teacherId || ''
+    : authoritativeTeacherId || account.teacherId || '';
   const gradeBaseYear = getSchoolYearStartYear();
 
   const path = `student_accounts/${account.id}`;

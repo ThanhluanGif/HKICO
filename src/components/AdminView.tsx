@@ -233,9 +233,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
     paymentConfig.webhookInstructionsNote,
   ]);
 
+  const [locallyResolvedOrderStatus, setLocallyResolvedOrderStatus] = useState<
+    Record<string, 'paid' | 'cancelled'>
+  >({});
+  const [confirmOrderAction, setConfirmOrderAction] = useState<{
+    orderId: string;
+    type: 'paid' | 'cancelled';
+  } | null>(null);
+
+  const effectivePaymentOrders = useMemo(
+    () =>
+      paymentOrders.map((o) => {
+        const localStatus = locallyResolvedOrderStatus[o.id];
+        return localStatus ? { ...o, status: localStatus } : o;
+      }),
+    [paymentOrders, locallyResolvedOrderStatus]
+  );
+
   const pendingPaymentOrders = useMemo(
-    () => paymentOrders.filter((o) => o.status === 'pending'),
-    [paymentOrders]
+    () => effectivePaymentOrders.filter((o) => o.status === 'pending'),
+    [effectivePaymentOrders]
   );
   const reportedPaymentOrders = useMemo(
     () => pendingPaymentOrders.filter((o) => Boolean(o.studentReportedPaidAt)),
@@ -243,15 +260,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
   );
   const totalPaidVnd = useMemo(
     () =>
-      paymentOrders
+      effectivePaymentOrders
         .filter((o) => o.status === 'paid')
         .reduce((sum, o) => sum + (o.amountVnd || 0), 0),
-    [paymentOrders]
+    [effectivePaymentOrders]
   );
   const filteredPaymentOrders = useMemo(() => {
-    if (orderFilter === 'all') return paymentOrders;
-    return paymentOrders.filter((o) => o.status === orderFilter);
-  }, [paymentOrders, orderFilter]);
+    if (orderFilter === 'all') return effectivePaymentOrders;
+    return effectivePaymentOrders.filter((o) => o.status === orderFilter);
+  }, [effectivePaymentOrders, orderFilter]);
 
   const previewVietQrUrl = useMemo(
     () =>
@@ -304,6 +321,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         setOrderActionNotice(res.errorVi);
         return;
       }
+      setLocallyResolvedOrderStatus((prev) => ({ ...prev, [order.id]: 'paid' }));
+      setConfirmOrderAction(null);
       setOrderActionNotice(`Đã xác nhận đơn ${order.transferCode}: ${res.messageVi}`);
     } catch (error) {
       setOrderActionNotice(
@@ -323,6 +342,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         order.id,
         'Superadmin đã hủy đơn thanh toán chưa đối soát.'
       );
+      setLocallyResolvedOrderStatus((prev) => ({ ...prev, [order.id]: 'cancelled' }));
+      setConfirmOrderAction(null);
       setOrderActionNotice(`Đã hủy đơn ${order.transferCode}.`);
     } catch (error) {
       setOrderActionNotice(
@@ -426,6 +447,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [pasteCodesText, setPasteCodesText] = useState('');
   const [assignBusy, setAssignBusy] = useState(false);
   const [assignNotice, setAssignNotice] = useState<string | null>(null);
+  const [quickStuFullName, setQuickStuFullName] = useState('');
+  const [quickStuSchool, setQuickStuSchool] = useState('THCS FPT Cầu Giấy');
+  const [quickStuGrade, setQuickStuGrade] = useState('Lớp 6');
+  const [quickStuPassword, setQuickStuPassword] = useState(DEFAULT_STUDENT_PASSWORD);
+  const [quickStuBusy, setQuickStuBusy] = useState(false);
+  const [quickStuError, setQuickStuError] = useState<string | null>(null);
+  const [quickStuCreated, setQuickStuCreated] = useState<{
+    studentCode: string;
+    password: string;
+    fullName: string;
+    classCode: string;
+  } | null>(null);
 
   // Auto-select first class when classes list loads
   useEffect(() => {
@@ -758,7 +791,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
       const targets = selectedAssignIds
         .map((id) => accountsById.get(id))
         .filter((a): a is ProvisionedStudentAccount => Boolean(a));
-      const res = await adminAssignStudentsToClass(selectedClass, targets);
+      const res = await adminAssignStudentsToClass(selectedClass, targets, {
+        isTeacherActor: isTeacher,
+        teacherId,
+      });
       setSelectedAssignIds([]);
       setAssignNotice(
         `Đã thêm ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} (${selectedClass.className}).`
@@ -798,7 +834,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setAssignBusy(true);
     setAssignNotice(null);
     try {
-      const res = await adminAssignStudentsToClass(selectedClass, matched);
+      const res = await adminAssignStudentsToClass(selectedClass, matched, {
+        isTeacherActor: isTeacher,
+        teacherId,
+      });
       setPasteCodesText('');
       setAssignNotice(
         notFound.length > 0
@@ -2540,8 +2579,142 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   {selectedClass.status === 'active' && teacherCanManageStudents && (
                   <div className="space-y-3 pt-2 border-t border-slate-200">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Thêm học sinh vào lớp {selectedClass.classCode}
+                      Tạo tài khoản mới &amp; Thêm học sinh vào lớp {selectedClass.classCode}
                     </h4>
+
+                    {/* Quick Inline Student Provisioning directly into this class */}
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        setQuickStuError(null);
+                        setQuickStuCreated(null);
+                        setQuickStuBusy(true);
+                        try {
+                          const nextCode = generateUniqueStudentCode(new Set(existingCodesSet));
+                          const res = await adminProvisionStudentAccount(
+                            adminUid,
+                            {
+                              studentCode: nextCode,
+                              password: quickStuPassword || DEFAULT_STUDENT_PASSWORD,
+                              email: '',
+                              phone: '',
+                              fullName: quickStuFullName,
+                              school: quickStuSchool,
+                              grade: quickStuGrade,
+                              classCode: selectedClass.classCode,
+                              preferredSubject: selectedClass.subject,
+                              targetAward: 'Huy chương Vàng HKICO',
+                              notes: `Cấp nhanh trong lớp ${selectedClass.classCode}`,
+                            },
+                            {
+                              isTeacherActor: isTeacher,
+                              teacherId,
+                            }
+                          );
+                          if (!res.ok) {
+                            setQuickStuError(res.errorVi);
+                            return;
+                          }
+                          setQuickStuCreated({
+                            studentCode: res.studentCode,
+                            password: res.password,
+                            fullName: quickStuFullName.trim(),
+                            classCode: selectedClass.classCode,
+                          });
+                          setQuickStuFullName('');
+                          setQuickStuPassword(DEFAULT_STUDENT_PASSWORD);
+                        } catch (error) {
+                          setQuickStuError(
+                            formatFriendlyFirestoreError(error, 'cấp nhanh tài khoản học sinh')
+                          );
+                        } finally {
+                          setQuickStuBusy(false);
+                        }
+                      }}
+                      className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-blue-950 inline-flex items-center gap-1.5">
+                          <UserPlus className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                          Cấp nhanh tài khoản học sinh mới trực tiếp vào lớp {selectedClass.classCode}
+                        </span>
+                        <span className="text-[11px] text-blue-800">
+                          Tự sinh mã TE-XXXXXX · Mở khóa {SUBJECT_INFO[selectedClass.subject].label}
+                        </span>
+                      </div>
+
+                      {quickStuError && (
+                        <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-800">
+                          {quickStuError}
+                        </p>
+                      )}
+
+                      {quickStuCreated && (
+                        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-950">
+                          <span>
+                            Đã cấp TK cho <strong>{quickStuCreated.fullName}</strong>: Mã{' '}
+                            <strong className="font-mono">{quickStuCreated.studentCode}</strong> · MK{' '}
+                            <strong className="font-mono">{quickStuCreated.password}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCredentials(quickStuCreated)}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2 py-1 font-semibold text-white hover:bg-emerald-800 cursor-pointer"
+                          >
+                            <Copy className="h-3 w-3" aria-hidden="true" />
+                            {copiedKey === quickStuCreated.studentCode ? 'Đã sao chép' : 'Sao chép'}
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={quickStuFullName}
+                          onChange={(e) => setQuickStuFullName(e.target.value)}
+                          placeholder="Họ và tên học sinh *"
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={quickStuSchool}
+                          onChange={(e) => setQuickStuSchool(e.target.value)}
+                          placeholder="Trường học *"
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                        <select
+                          value={quickStuGrade}
+                          onChange={(e) => setQuickStuGrade(e.target.value)}
+                          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                        >
+                          {GRADE_OPTIONS.map((g) => (
+                            <option key={g} value={g}>
+                              {g}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            required
+                            value={quickStuPassword}
+                            onChange={(e) => setQuickStuPassword(e.target.value)}
+                            placeholder="Mật khẩu *"
+                            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={quickStuBusy}
+                            className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                            {quickStuBusy ? 'Đang tạo...' : 'Tạo & Thêm'}
+                          </button>
+                        </div>
+                      </div>
+                    </form>
 
                     {/* Option A: Multi-select existing accounts */}
                     <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
@@ -3835,15 +4008,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { id: 'all' as const, label: `Tất cả (${paymentOrders.length})` },
+                    { id: 'all' as const, label: `Tất cả (${effectivePaymentOrders.length})` },
                     { id: 'pending' as const, label: `Chờ duyệt (${pendingPaymentOrders.length})` },
                     {
                       id: 'paid' as const,
-                      label: `Đã nhận (${paymentOrders.filter((o) => o.status === 'paid').length})`,
+                      label: `Đã nhận (${effectivePaymentOrders.filter((o) => o.status === 'paid').length})`,
                     },
                     {
                       id: 'cancelled' as const,
-                      label: `Đã hủy (${paymentOrders.filter((o) => o.status === 'cancelled').length})`,
+                      label: `Đã hủy (${effectivePaymentOrders.filter((o) => o.status === 'cancelled').length})`,
                     },
                   ] as const
                 ).map((f) => (
@@ -3961,25 +4134,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           </td>
                           <td className="px-3.5 py-3 align-top text-right">
                             {order.status === 'pending' ? (
-                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleConfirmOrderPaid(order)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                                >
-                                  <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-                                  {isBusy ? 'Đang xử lý...' : 'Xác nhận đã nhận tiền & Mở gói'}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => void handleCancelOrder(order)}
-                                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-red-700 hover:border-red-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                                >
-                                  Hủy đơn
-                                </button>
-                              </div>
+                              confirmOrderAction?.orderId === order.id ? (
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px]">
+                                  <span className="font-semibold text-amber-950">
+                                    {confirmOrderAction.type === 'paid'
+                                      ? 'Xác nhận đã nhận tiền?'
+                                      : 'Xác nhận hủy đơn?'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void (confirmOrderAction.type === 'paid'
+                                        ? handleConfirmOrderPaid(order)
+                                        : handleCancelOrder(order))
+                                    }
+                                    className={`rounded-md px-2 py-0.5 font-bold text-white disabled:opacity-50 cursor-pointer ${
+                                      confirmOrderAction.type === 'paid'
+                                        ? 'bg-emerald-700 hover:bg-emerald-800'
+                                        : 'bg-red-600 hover:bg-red-700'
+                                    }`}
+                                  >
+                                    {isBusy ? 'Đang lưu...' : 'Xác nhận'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => setConfirmOrderAction(null)}
+                                    className="rounded-md border border-slate-300 bg-white px-2 py-0.5 font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    Hủy
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setConfirmOrderAction({ orderId: order.id, type: 'paid' })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                  >
+                                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                    Xác nhận đã nhận tiền &amp; Mở gói
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      setConfirmOrderAction({
+                                        orderId: order.id,
+                                        type: 'cancelled',
+                                      })
+                                    }
+                                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-red-700 hover:border-red-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Hủy đơn
+                                  </button>
+                                </div>
+                              )
                             ) : (
                               <span className="text-[11px] text-slate-400">—</span>
                             )}

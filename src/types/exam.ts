@@ -420,7 +420,13 @@ export type AvatarId =
   | 'astro_panda_3d'
   | 'quantum_bot_3d'
   | 'dragon_coder_3d'
-  | 'holo_champion_3d';
+  | 'holo_champion_3d'
+  | 'kid_ninja_3d'
+  | 'kid_dino_3d'
+  | 'kid_unicorn_3d'
+  | 'kid_shiba_3d'
+  | 'kid_astronaut_3d'
+  | 'kid_phoenix_3d';
 
 export interface TeacherAccount {
   id: string;

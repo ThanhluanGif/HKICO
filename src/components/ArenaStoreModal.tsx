@@ -12,6 +12,7 @@ import {
   Coins,
   Copy,
   Crown,
+  Gift,
   Lock,
   QrCode,
   RefreshCw,
@@ -48,6 +49,7 @@ import {
   getSubjectPassRemainingLabel,
   isAvatarUnlocked,
   isSubjectPassActive,
+  KID_MYSTERY_GIFT_PRICE_COINS,
   PRACTICE_PASS_TIERS,
   PracticePassPlanId,
   SUBJECT_PASS_CATALOG,
@@ -80,6 +82,11 @@ interface ArenaStoreModalProps {
     planId: PracticePassPlanId
   ) => Promise<{ ok: boolean; message: string }>;
   onUnlockAvatar: (avatarId: AvatarId) => Promise<{ ok: boolean; message: string }>;
+  onOpenMysteryGift?: () => Promise<{
+    ok: boolean;
+    message: string;
+    rewardAvatarId?: AvatarId;
+  }>;
   onEquipAvatar: (avatarId: AvatarId) => Promise<void>;
   onBuyAiProPack: (packId: string) => Promise<{ ok: boolean; message: string }>;
   onCreatePaymentOrder: (params: {
@@ -116,6 +123,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   paymentOrders,
   onActivatePracticePass,
   onUnlockAvatar,
+  onOpenMysteryGift,
   onEquipAvatar,
   onBuyAiProPack,
   onCreatePaymentOrder,
@@ -145,6 +153,8 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [qrImageError, setQrImageError] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [avatarFilter, setAvatarFilter] = useState<'all' | 'kid' | 'pro'>('all');
+  const [revealedGiftAvatarId, setRevealedGiftAvatarId] = useState<AvatarId | null>(null);
 
   const bankReady = isPaymentConfigReady(paymentConfig);
 
@@ -161,6 +171,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
       setActiveTab(initialTab);
       setFeedback(null);
       setQrImageError(false);
+      setRevealedGiftAvatarId(null);
       setNowMs(Date.now());
       if (!paymentConfig.autoUnlockEnabled) {
         setAutoUnlockMode('coins_only');
@@ -556,90 +567,269 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
             </div>
           )}
 
-          {activeTab === 'avatars' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {EXCLUSIVE_3D_AVATAR_OFFERS.map((avatar) => {
-                const owned = isAvatarUnlocked(avatar.id, unlockedAvatars, role);
-                const equipped = currentAvatarId === avatar.id;
-                return (
-                  <div
-                    key={avatar.id}
-                    className={`rounded-2xl border p-4 flex flex-col justify-between gap-4 transition-all ${
-                      equipped
-                        ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-500/20'
-                        : 'border-slate-200 bg-white hover:shadow-md'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3.5">
-                      <StudentAvatar
-                        avatarId={avatar.id}
-                        role={role}
-                        size="lg"
-                        interactive3D
-                        locked={!owned}
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <span
-                          className={`inline-block rounded-lg bg-gradient-to-r ${avatar.accentGradient} px-2 py-0.5 text-[10px] font-extrabold text-white`}
-                        >
-                          {avatar.rarityLabel}
-                        </span>
-                        <h3 className="text-sm font-extrabold text-slate-900 truncate">
-                          {avatar.name}
-                        </h3>
-                        <p className="text-[11px] text-slate-600 leading-relaxed">
-                          {avatar.tagline}
-                        </p>
-                      </div>
-                    </div>
+          {activeTab === 'avatars' && (() => {
+            const kidOffers = EXCLUSIVE_3D_AVATAR_OFFERS.filter(
+              (a) => a.collectionTag === 'kid'
+            );
+            const proOffers = EXCLUSIVE_3D_AVATAR_OFFERS.filter(
+              (a) => a.collectionTag !== 'kid'
+            );
+            const displayedOffers =
+              avatarFilter === 'kid'
+                ? kidOffers
+                : avatarFilter === 'pro'
+                ? proOffers
+                : EXCLUSIVE_3D_AVATAR_OFFERS;
+            const unownedCount = EXCLUSIVE_3D_AVATAR_OFFERS.filter(
+              (a) => !isAvatarUnlocked(a.id, unlockedAvatars, role)
+            ).length;
+            const revealedOffer = revealedGiftAvatarId
+              ? EXCLUSIVE_3D_AVATAR_OFFERS.find((a) => a.id === revealedGiftAvatarId) ?? null
+              : null;
 
-                    {owned ? (
-                      <button
-                        type="button"
-                        disabled={equipped}
-                        onClick={() => void onEquipAvatar(avatar.id)}
-                        className={`w-full rounded-xl py-2 text-xs font-bold transition-colors ${
-                          equipped
-                            ? 'bg-blue-700 text-white cursor-default'
-                            : 'bg-slate-900 text-white hover:bg-slate-800 cursor-pointer'
-                        }`}
-                      >
-                        {equipped ? 'Đang trang bị' : 'Trang bị Avatar 3D'}
-                      </button>
-                    ) : isGuest ? (
+            return (
+              <div className="space-y-4">
+                {/* 3D Kid Mystery Gift Box Banner */}
+                <div className="surface-3d-sheen rounded-2xl border border-fuchsia-200 bg-gradient-to-r from-indigo-950 via-purple-900 to-fuchsia-900 p-4 sm:p-5 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="relative h-16 w-16 shrink-0 flex items-center justify-center rounded-2xl bg-white/10 border border-white/20 shadow-inner">
+                      <svg viewBox="0 0 64 64" className="h-13 w-13 drop-shadow-[0_4px_10px_rgba(250,204,21,0.45)]" aria-hidden="true">
+                        <defs>
+                          <linearGradient id="gift-box-3d" x1="0" y1="0" x2="1" y2="1">
+                            <stop offset="0%" stopColor="#F472B6" />
+                            <stop offset="100%" stopColor="#9333EA" />
+                          </linearGradient>
+                          <linearGradient id="gift-rib-3d" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#FEF08A" />
+                            <stop offset="100%" stopColor="#F59E0B" />
+                          </linearGradient>
+                        </defs>
+                        <rect x="12" y="24" width="40" height="30" rx="6" fill="url(#gift-box-3d)" />
+                        <rect x="9" y="17" width="46" height="10" rx="4" fill="#EC4899" stroke="#FBCFE8" strokeWidth="1" />
+                        <rect x="28" y="17" width="8" height="37" rx="2" fill="url(#gift-rib-3d)" />
+                        <rect x="12" y="34" width="40" height="6" fill="url(#gift-rib-3d)" opacity="0.9" />
+                        <path d="M32 17 C24 8, 16 14, 24 18 Z" fill="#FDE047" />
+                        <path d="M32 17 C40 8, 48 14, 40 18 Z" fill="#FBBF24" />
+                        <circle cx="52" cy="11" r="2.2" fill="#FEF08A" />
+                        <circle cx="14" cy="12" r="1.6" fill="#7DD3FC" />
+                      </svg>
+                    </div>
+                    <div className="min-w-0 space-y-1">
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-300/40 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-200">
+                        <Gift className="h-3 w-3" aria-hidden="true" />
+                        Quà tặng 3D Học Sinh · Tiết kiệm tới 73% Xu
+                      </div>
+                      <h3 className="text-sm sm:text-base font-extrabold tracking-tight">
+                        Rương Quà Bí Ẩn 3D ({KID_MYSTERY_GIFT_PRICE_COINS} Xu / lượt)
+                      </h3>
+                      <p className="text-[11px] sm:text-xs text-purple-100/90 leading-relaxed">
+                        {unownedCount > 0
+                          ? `Mở ngẫu nhiên 1 Avatar 3D chưa sở hữu (ưu tiên bộ Kid 3D mới — còn ${unownedCount}/${EXCLUSIVE_3D_AVATAR_OFFERS.length} nhân vật chưa mở).`
+                          : 'Bạn đã sưu tầm đủ bộ Avatar 3D! Mở rương để nhận ngay +15 lượt AI Tutor Pro.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0">
+                    {isGuest ? (
                       <button
                         type="button"
                         onClick={() => {
                           onClose();
                           onRequestSignIn();
                         }}
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
                       >
                         <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        Cần tài khoản · {avatar.priceCoins} Xu
+                        Đăng nhập mở quà
                       </button>
                     ) : (
                       <button
                         type="button"
-                        disabled={busyId === `av_${avatar.id}`}
-                        onClick={() =>
-                          void handleAction(`av_${avatar.id}`, () =>
-                            onUnlockAvatar(avatar.id)
-                          )
-                        }
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer"
+                        disabled={busyId === 'mystery_gift' || !onOpenMysteryGift}
+                        onClick={async () => {
+                          if (!onOpenMysteryGift) return;
+                          setBusyId('mystery_gift');
+                          setFeedback(null);
+                          try {
+                            const res = await onOpenMysteryGift();
+                            setFeedback({ ok: res.ok, text: res.message });
+                            if (res.ok && res.rewardAvatarId) {
+                              setRevealedGiftAvatarId(res.rewardAvatarId);
+                            }
+                          } catch (err) {
+                            setFeedback({
+                              ok: false,
+                              text:
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Không thể mở Hộp Quà 3D Bí Ẩn.',
+                            });
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-300 px-4 py-2.5 text-xs font-extrabold text-slate-950 shadow-sm hover:from-amber-300 hover:to-yellow-200 disabled:opacity-60 cursor-pointer"
                       >
-                        <Coins className="h-3.5 w-3.5" aria-hidden="true" />
-                        {busyId === `av_${avatar.id}`
-                          ? 'Đang mở...'
-                          : `Mở khóa ${avatar.priceCoins} Xu`}
+                        <Gift className="h-4 w-4" aria-hidden="true" />
+                        {busyId === 'mystery_gift'
+                          ? 'Đang mở rương...'
+                          : `Mở Hộp Quà · ${KID_MYSTERY_GIFT_PRICE_COINS} Xu`}
                       </button>
                     )}
                   </div>
-                );
-              })}
-            </div>
-          )}
+                </div>
+
+                {/* Revealed Gift Spotlight */}
+                {revealedOffer && (
+                  <div className="rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-50 via-white to-yellow-50 p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                    <div className="flex items-center gap-3">
+                      <StudentAvatar
+                        avatarId={revealedOffer.id}
+                        role={role}
+                        size="lg"
+                        interactive3D
+                      />
+                      <div>
+                        <div className="text-[11px] font-extrabold text-amber-700 uppercase">
+                          Quà mới vừa mở khóa!
+                        </div>
+                        <div className="text-sm font-extrabold text-slate-900">
+                          {revealedOffer.name}
+                        </div>
+                        <div className="text-xs text-slate-600">{revealedOffer.tagline}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void onEquipAvatar(revealedOffer.id)}
+                      disabled={currentAvatarId === revealedOffer.id}
+                      className={`rounded-xl px-4 py-2 text-xs font-extrabold cursor-pointer ${
+                        currentAvatarId === revealedOffer.id
+                          ? 'bg-blue-700 text-white cursor-default'
+                          : 'bg-slate-900 text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      {currentAvatarId === revealedOffer.id ? 'Đang trang bị' : 'Trang bị ngay'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Collection Filter Pills */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+                    {(
+                      [
+                        { id: 'all' as const, label: `Tất cả (${EXCLUSIVE_3D_AVATAR_OFFERS.length})` },
+                        { id: 'kid' as const, label: `Bộ Kid 3D mới (${kidOffers.length})` },
+                        { id: 'pro' as const, label: `Bộ Pro Arena (${proOffers.length})` },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setAvatarFilter(f.id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                          avatarFilter === f.id
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-xs text-slate-500 font-medium">
+                    Đã mở: <strong>{EXCLUSIVE_3D_AVATAR_OFFERS.length - unownedCount}</strong>/{EXCLUSIVE_3D_AVATAR_OFFERS.length} nhân vật 3D
+                  </span>
+                </div>
+
+                {/* 3D Avatar Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {displayedOffers.map((avatar) => {
+                    const owned = isAvatarUnlocked(avatar.id, unlockedAvatars, role);
+                    const equipped = currentAvatarId === avatar.id;
+                    return (
+                      <div
+                        key={avatar.id}
+                        className={`surface-3d-sheen rounded-2xl border p-4 flex flex-col justify-between gap-4 transition-all duration-200 hover:-translate-y-0.5 ${
+                          equipped
+                            ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-500/20 shadow-sm'
+                            : 'border-slate-200 bg-white hover:shadow-md'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3.5">
+                          <StudentAvatar
+                            avatarId={avatar.id}
+                            role={role}
+                            size="lg"
+                            interactive3D
+                            locked={!owned}
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <span
+                              className={`inline-block rounded-lg bg-gradient-to-r ${avatar.accentGradient} px-2 py-0.5 text-[10px] font-extrabold text-white shadow-2xs`}
+                            >
+                              {avatar.rarityLabel}
+                            </span>
+                            <h3 className="text-sm font-extrabold text-slate-900 truncate">
+                              {avatar.name}
+                            </h3>
+                            <p className="text-[11px] text-slate-600 leading-relaxed">
+                              {avatar.tagline}
+                            </p>
+                          </div>
+                        </div>
+
+                        {owned ? (
+                          <button
+                            type="button"
+                            disabled={equipped}
+                            onClick={() => void onEquipAvatar(avatar.id)}
+                            className={`w-full rounded-xl py-2 text-xs font-bold transition-colors ${
+                              equipped
+                                ? 'bg-blue-700 text-white cursor-default'
+                                : 'bg-slate-900 text-white hover:bg-slate-800 cursor-pointer'
+                            }`}
+                          >
+                            {equipped ? 'Đang trang bị' : 'Trang bị Avatar 3D'}
+                          </button>
+                        ) : isGuest ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onRequestSignIn();
+                            }}
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-slate-100 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
+                          >
+                            <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                            Cần tài khoản · {avatar.priceCoins} Xu
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyId === `av_${avatar.id}`}
+                            onClick={() =>
+                              void handleAction(`av_${avatar.id}`, () =>
+                                onUnlockAvatar(avatar.id)
+                              )
+                            }
+                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-60 cursor-pointer"
+                          >
+                            <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                            {busyId === `av_${avatar.id}`
+                              ? 'Đang mở...'
+                              : `Mở khóa ${avatar.priceCoins} Xu`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
 
           {activeTab === 'topup' && (
             <div className="space-y-6">

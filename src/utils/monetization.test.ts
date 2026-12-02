@@ -11,6 +11,7 @@ import {
   createEmptyGuestUsage,
   DAILY_REFILL_CAP,
   evaluateAutomaticCoinResets,
+  EXCLUSIVE_3D_AVATAR_OFFERS,
   formatCountdownDurationVi,
   generatePaymentTransferCode,
   getActivePassSubjects,
@@ -23,7 +24,10 @@ import {
   GUEST_QUOTAS,
   isAvatarUnlocked,
   isSubjectPassActive,
+  KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS,
+  KID_MYSTERY_GIFT_PRICE_COINS,
   normalizeBankAccountName,
+  openKidMysteryGiftBox,
   sanitizeSubjectPasses,
   settlePaidOrderWallet,
   unlockAvatarWithCoins,
@@ -331,4 +335,43 @@ test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student cours
   assert.equal(settled.subjectPasses.blockly, undefined);
   assert.deepEqual(settled.unlockedPassSubjects, ['scratch', 'python']);
 });
+
+test('openKidMysteryGiftBox unlocks kid 3D avatars and falls back to AI credits when all owned', () => {
+  const insufficient = openKidMysteryGiftBox({
+    coinBalance: KID_MYSTERY_GIFT_PRICE_COINS - 1,
+    unlockedAvatars: [],
+    unlockedSubjects: [],
+    aiProCredits: 5,
+    randomSeed: 0.1,
+  });
+  assert.equal(insufficient.ok, false);
+
+  const gift1 = openKidMysteryGiftBox({
+    coinBalance: 200,
+    unlockedAvatars: [],
+    unlockedSubjects: [],
+    aiProCredits: 5,
+    randomSeed: 0.0,
+  });
+  assert.equal(gift1.ok, true);
+  if (gift1.ok) {
+    assert.equal(gift1.coinBalance, 200 - KID_MYSTERY_GIFT_PRICE_COINS);
+    assert.equal(gift1.rewardAvatarId, 'kid_ninja_3d');
+    assert.ok(gift1.unlockedAvatars.includes('kid_ninja_3d'));
+  }
+
+  const allAvatarIds = EXCLUSIVE_3D_AVATAR_OFFERS.map((a) => a.id);
+  const giftAllOwned = openKidMysteryGiftBox({
+    coinBalance: 150,
+    unlockedAvatars: allAvatarIds,
+    unlockedSubjects: [],
+    aiProCredits: 5,
+  });
+  assert.equal(giftAllOwned.ok, true);
+  if (giftAllOwned.ok) {
+    assert.equal(giftAllOwned.bonusAiCredits, KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS);
+    assert.equal(giftAllOwned.aiProCredits, 5 + KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS);
+  }
+});
+
 

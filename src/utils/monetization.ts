@@ -37,9 +37,73 @@ export interface Store3DAvatarOffer {
   priceCoins: number;
   tagline: string;
   accentGradient: string;
+  collectionTag?: 'kid' | 'pro';
 }
 
+export const KID_MYSTERY_GIFT_PRICE_COINS = 95;
+export const KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS = 15;
+
 export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
+  {
+    id: 'kid_ninja_3d',
+    name: 'Code Ninja Nhí 3D',
+    rarity: 'rare',
+    rarityLabel: 'Kid Fun · 3D Clay',
+    priceCoins: 80,
+    tagline: 'Ninja nhí đeo băng đô LED xanh cực ngầu, giải thuật siêu tốc!',
+    accentGradient: 'from-sky-500 to-cyan-500',
+    collectionTag: 'kid',
+  },
+  {
+    id: 'kid_dino_3d',
+    name: 'Dino Blockly 3D',
+    rarity: 'rare',
+    rarityLabel: 'Kid Fun · 3D Clay',
+    priceCoins: 100,
+    tagline: 'Khủng long con đeo kính cam mê lắp ghép khối lệnh Blockly.',
+    accentGradient: 'from-emerald-500 to-teal-500',
+    collectionTag: 'kid',
+  },
+  {
+    id: 'kid_unicorn_3d',
+    name: 'Kỳ Lân Sáng Tạo 3D',
+    rarity: 'epic',
+    rarityLabel: 'Kid Star · 3D Pastel',
+    priceCoins: 140,
+    tagline: 'Kỳ lân cầu vồng lấp lánh tỏa sáng trong sân chơi Scratch!',
+    accentGradient: 'from-pink-500 via-fuchsia-500 to-violet-500',
+    collectionTag: 'kid',
+  },
+  {
+    id: 'kid_shiba_3d',
+    name: 'Shiba Siêu Sao 3D',
+    rarity: 'epic',
+    rarityLabel: 'Kid Star · 3D Clay',
+    priceCoins: 160,
+    tagline: 'Cún Shiba đeo tai nghe gaming & huy hiệu ngôi sao Vàng.',
+    accentGradient: 'from-amber-500 to-orange-500',
+    collectionTag: 'kid',
+  },
+  {
+    id: 'kid_astronaut_3d',
+    name: 'Phi Hành Gia Nhí 3D',
+    rarity: 'legendary',
+    rarityLabel: 'Kid Hero · 3D Space',
+    priceCoins: 220,
+    tagline: 'Nhà thám hiểm vũ trụ nhí với mũ kính phi thuyền phản quang.',
+    accentGradient: 'from-indigo-500 via-blue-600 to-cyan-500',
+    collectionTag: 'kid',
+  },
+  {
+    id: 'kid_phoenix_3d',
+    name: 'Phượng Hoàng Lửa 3D',
+    rarity: 'mythic',
+    rarityLabel: 'Legend Kid · 3D Mythic',
+    priceCoins: 360,
+    tagline: 'Linh thú Phượng Hoàng rực sáng chinh phục Huy chương Vàng!',
+    accentGradient: 'from-orange-500 via-rose-500 to-amber-500',
+    collectionTag: 'kid',
+  },
   {
     id: 'mecha_fox_3d',
     name: 'Mecha Fox 3D',
@@ -48,6 +112,7 @@ export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
     priceCoins: 120,
     tagline: 'Cáo cơ khí phản xạ siêu nhanh với kính quang học cam.',
     accentGradient: 'from-orange-500 to-amber-500',
+    collectionTag: 'pro',
   },
   {
     id: 'cyber_owl_3d',
@@ -57,6 +122,7 @@ export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
     priceCoins: 180,
     tagline: 'Cú công nghệ quét ma trận thuật toán Blockly & Scratch.',
     accentGradient: 'from-sky-500 to-indigo-600',
+    collectionTag: 'pro',
   },
   {
     id: 'astro_panda_3d',
@@ -66,6 +132,7 @@ export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
     priceCoins: 240,
     tagline: 'Phi hành gia Gấu Trúc với mũ kính không gian phản chiếu 3D.',
     accentGradient: 'from-indigo-500 to-violet-600',
+    collectionTag: 'pro',
   },
   {
     id: 'quantum_bot_3d',
@@ -75,6 +142,7 @@ export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
     priceCoins: 300,
     tagline: 'Robot lõi lượng tử đồng hành cùng thí sinh vòng Chung kết.',
     accentGradient: 'from-cyan-500 to-teal-600',
+    collectionTag: 'pro',
   },
   {
     id: 'dragon_coder_3d',
@@ -84,6 +152,7 @@ export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
     priceCoins: 420,
     tagline: 'Rồng Lập trình vảy ngọc lục bảo chuyên trị bài toán Python khó.',
     accentGradient: 'from-emerald-500 to-teal-700',
+    collectionTag: 'pro',
   },
   {
     id: 'holo_champion_3d',
@@ -93,6 +162,7 @@ export const EXCLUSIVE_3D_AVATAR_OFFERS: Store3DAvatarOffer[] = [
     priceCoins: 550,
     tagline: 'Chiến binh Vàng HKICO với vương miện Hologram danh giá.',
     accentGradient: 'from-amber-500 via-yellow-500 to-orange-600',
+    collectionTag: 'pro',
   },
 ];
 
@@ -551,11 +621,70 @@ export type WalletMutationResult =
       unlockedAvatars: AvatarId[];
       aiProCredits: number;
       messageVi: string;
+      rewardAvatarId?: AvatarId;
+      bonusAiCredits?: number;
     }
   | {
       ok: false;
       errorVi: string;
     };
+
+export function openKidMysteryGiftBox(params: {
+  coinBalance: number;
+  unlockedAvatars: readonly AvatarId[];
+  unlockedSubjects: readonly CourseSubject[];
+  subjectPasses?: SubjectPassMap;
+  aiProCredits: number;
+  randomSeed?: number;
+}): WalletMutationResult {
+  if (params.coinBalance < KID_MYSTERY_GIFT_PRICE_COINS) {
+    return {
+      ok: false,
+      errorVi: `Cần ${KID_MYSTERY_GIFT_PRICE_COINS} Xu để mở Hộp Quà 3D Bí Ẩn (bạn đang có ${params.coinBalance} Xu).`,
+    };
+  }
+
+  const ownedSet = new Set(params.unlockedAvatars);
+  const unownedOffers = EXCLUSIVE_3D_AVATAR_OFFERS.filter(
+    (offer) => !ownedSet.has(offer.id)
+  );
+
+  if (unownedOffers.length === 0) {
+    const nextAiCredits = Math.min(
+      10000,
+      params.aiProCredits + KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS
+    );
+    return {
+      ok: true,
+      coinBalance: params.coinBalance - KID_MYSTERY_GIFT_PRICE_COINS,
+      unlockedAvatars: [...params.unlockedAvatars],
+      unlockedSubjects: [...params.unlockedSubjects],
+      subjectPasses: { ...(params.subjectPasses ?? {}) },
+      aiProCredits: nextAiCredits,
+      bonusAiCredits: KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS,
+      messageVi: `Bạn đã sưu tầm trọn bộ Avatar 3D! Hộp Quà tặng thêm +${KID_MYSTERY_GIFT_ALL_OWNED_AI_BONUS} lượt AI Tutor Pro!`,
+    };
+  }
+
+  const unownedKidOffers = unownedOffers.filter((o) => o.collectionTag === 'kid');
+  const pool = unownedKidOffers.length > 0 ? unownedKidOffers : unownedOffers;
+  const roll =
+    typeof params.randomSeed === 'number' && Number.isFinite(params.randomSeed)
+      ? Math.abs(params.randomSeed) % 1
+      : Math.random();
+  const picked = pool[Math.floor(roll * pool.length) % pool.length];
+
+  return {
+    ok: true,
+    coinBalance: params.coinBalance - KID_MYSTERY_GIFT_PRICE_COINS,
+    unlockedAvatars: Array.from(new Set([...params.unlockedAvatars, picked.id])),
+    unlockedSubjects: [...params.unlockedSubjects],
+    subjectPasses: { ...(params.subjectPasses ?? {}) },
+    aiProCredits: params.aiProCredits,
+    rewardAvatarId: picked.id,
+    messageVi: `Chúc mừng! Hộp Quà 3D Bí Ẩn đã mở ra ${picked.name} (${picked.rarityLabel})!`,
+  };
+}
 
 export function unlockAvatarWithCoins(params: {
   avatarId: AvatarId;

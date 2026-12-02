@@ -24,13 +24,23 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
   superadminUid,
   classes,
 }) => {
+  const [locallyProcessedIds, setLocallyProcessedIds] = useState<string[]>([]);
+  const [approveConfirmTarget, setApproveConfirmTarget] = useState<ClassGroup | null>(null);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
+
   const pendingClasses = useMemo(
-    () => classes.filter((c) => c.status === 'pending_approval'),
-    [classes]
+    () =>
+      classes.filter(
+        (c) => c.status === 'pending_approval' && !locallyProcessedIds.includes(c.id)
+      ),
+    [classes, locallyProcessedIds]
   );
   const rejectedClasses = useMemo(
-    () => classes.filter((c) => c.status === 'rejected'),
-    [classes]
+    () =>
+      classes.filter(
+        (c) => c.status === 'rejected' && !locallyProcessedIds.includes(c.id)
+      ),
+    [classes, locallyProcessedIds]
   );
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -38,15 +48,20 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
   const [rejectReason, setRejectReason] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
 
-  if (pendingClasses.length === 0 && rejectedClasses.length === 0) {
+  if (pendingClasses.length === 0 && rejectedClasses.length === 0 && !successNotice && !actionError) {
     return null;
   }
 
-  const handleApprove = async (cls: ClassGroup) => {
+  const handleConfirmApprove = async (cls: ClassGroup) => {
     setBusyId(cls.id);
     setActionError(null);
     try {
       await superadminApproveClassGroup(superadminUid, cls.id);
+      setLocallyProcessedIds((prev) => (prev.includes(cls.id) ? prev : [...prev, cls.id]));
+      setApproveConfirmTarget(null);
+      setSuccessNotice(
+        `Đã xác nhận duyệt mở lớp ${cls.classCode} (${cls.className}) sang Hoạt động và ẩn khỏi hàng chờ.`
+      );
     } catch (err) {
       setActionError(
         formatFriendlyFirestoreError(err, `phê duyệt lớp ${cls.classCode}`)
@@ -59,15 +74,20 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
   const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rejectTarget) return;
-    setBusyId(rejectTarget.id);
+    const target = rejectTarget;
+    setBusyId(target.id);
     setActionError(null);
     try {
-      await superadminRejectClassGroup(superadminUid, rejectTarget.id, rejectReason);
+      await superadminRejectClassGroup(superadminUid, target.id, rejectReason);
+      setLocallyProcessedIds((prev) =>
+        prev.includes(target.id) ? prev : [...prev, target.id]
+      );
       setRejectTarget(null);
       setRejectReason('');
+      setSuccessNotice(`Đã từ chối lớp ${target.classCode} và ẩn khỏi hàng chờ duyệt.`);
     } catch (err) {
       setActionError(
-        formatFriendlyFirestoreError(err, `từ chối lớp ${rejectTarget.classCode}`)
+        formatFriendlyFirestoreError(err, `từ chối lớp ${target.classCode}`)
       );
     } finally {
       setBusyId(null);
@@ -76,6 +96,25 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
 
   return (
     <div className="space-y-4">
+      {successNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900"
+        >
+          <span className="inline-flex items-center gap-2 font-semibold">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            {successNotice}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSuccessNotice(null)}
+            aria-label="Đóng thông báo duyệt lớp"
+            className="text-emerald-700 hover:text-emerald-950 cursor-pointer"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
       {actionError && (
         <div
           role="alert"
@@ -133,27 +172,52 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={busyId === cls.id}
-                    onClick={() => void handleApprove(cls)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Duyệt hoạt động
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyId === cls.id}
-                    onClick={() => {
-                      setRejectTarget(cls);
-                      setRejectReason('');
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
-                  >
-                    <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                    Từ chối
-                  </button>
+                  {approveConfirmTarget?.id === cls.id ? (
+                    <div className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs">
+                      <span className="font-semibold text-emerald-900">Xác nhận mở lớp?</span>
+                      <button
+                        type="button"
+                        disabled={busyId === cls.id}
+                        onClick={() => void handleConfirmApprove(cls)}
+                        className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {busyId === cls.id ? 'Đang duyệt...' : 'Xác nhận'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === cls.id}
+                        onClick={() => setApproveConfirmTarget(null)}
+                        className="rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyId === cls.id}
+                        onClick={() => setApproveConfirmTarget(cls)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Duyệt hoạt động
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === cls.id}
+                        onClick={() => {
+                          setApproveConfirmTarget(null);
+                          setRejectTarget(cls);
+                          setRejectReason('');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 cursor-pointer"
+                      >
+                        <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        Từ chối
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}
@@ -181,14 +245,35 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
                     Lý do: {cls.rejectionReason || 'Chưa đạt yêu cầu'}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  disabled={busyId === cls.id}
-                  onClick={() => void handleApprove(cls)}
-                  className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
-                >
-                  Duyệt lại
-                </button>
+                {approveConfirmTarget?.id === cls.id ? (
+                  <div className="inline-flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busyId === cls.id}
+                      onClick={() => void handleConfirmApprove(cls)}
+                      className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      {busyId === cls.id ? 'Đang duyệt...' : 'Xác nhận'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === cls.id}
+                      onClick={() => setApproveConfirmTarget(null)}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busyId === cls.id}
+                    onClick={() => setApproveConfirmTarget(cls)}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 shrink-0 cursor-pointer"
+                  >
+                    Duyệt lại
+                  </button>
+                )}
               </div>
             ))}
           </div>

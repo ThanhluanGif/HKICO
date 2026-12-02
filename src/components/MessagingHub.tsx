@@ -151,6 +151,22 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
   const [selectedConvId, setSelectedConvId] = useState<string>('');
   const [openedConvCache, setOpenedConvCache] = useState<ChatConversation | null>(null);
   const [approvingClassOrPermId, setApprovingClassOrPermId] = useState<string | null>(null);
+  const [pendingPermDecision, setPendingPermDecision] = useState<'approved' | 'rejected' | null>(null);
+  const [handledRequestIds, setHandledRequestIds] = useState<
+    Record<string, PermissionRequestStatus | undefined>
+  >({});
+  const [handledClassIds, setHandledClassIds] = useState<string[]>([]);
+  const [grantedTeacherCaps, setGrantedTeacherCaps] = useState<
+    Record<
+      string,
+      {
+        allowedSubjects?: CourseSubject[];
+        canCreateClasses?: boolean;
+        canAutoApproveClasses?: boolean;
+        canManageStudents?: boolean;
+      }
+    >
+  >({});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
@@ -375,10 +391,13 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
     return activeConv.participantIds.find((id) => id !== SUPERADMIN_ACTOR_ID) ?? '';
   }, [activeConv]);
 
-  const threadTeacher = useMemo(
-    () => (threadTeacherId ? teachers.find((t) => t.id === threadTeacherId) ?? null : null),
-    [teachers, threadTeacherId]
-  );
+  const threadTeacher = useMemo(() => {
+    if (!threadTeacherId) return null;
+    const base = teachers.find((t) => t.id === threadTeacherId) ?? null;
+    if (!base) return null;
+    const override = grantedTeacherCaps[base.id];
+    return override ? { ...base, ...override } : base;
+  }, [teachers, threadTeacherId, grantedTeacherCaps]);
 
   const threadPendingClasses = useMemo(() => {
     if (!threadTeacherId) return [];
@@ -386,10 +405,19 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
     return classes.filter(
       (c) =>
         c.status === 'pending_approval' &&
+        !handledClassIds.includes(c.id) &&
         (c.teacherId === threadTeacherId ||
           (teacherEmail && c.teacherEmail.trim().toLowerCase() === teacherEmail))
     );
-  }, [classes, threadTeacherId, threadTeacher?.email]);
+  }, [classes, threadTeacherId, threadTeacher?.email, handledClassIds]);
+
+  const effectiveActiveRequestStatus: PermissionRequestStatus = activeConv
+    ? handledRequestIds[activeConv.id] ?? activeConv.requestStatus
+    : '';
+
+  useEffect(() => {
+    setPendingPermDecision(null);
+  }, [activeConvId]);
 
   const threadMissingSubjects = useMemo<CourseSubject[]>(() => {
     if (!threadTeacher) return [];
@@ -1216,14 +1244,19 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                         {unread && (
                           <span className="h-2 w-2 rounded-full bg-blue-600" />
                         )}
-                        {conv.requestStatus === 'pending' && (
+                        {(handledRequestIds[conv.id] ?? conv.requestStatus) === 'pending' && (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                             Chờ duyệt
                           </span>
                         )}
-                        {conv.requestStatus === 'approved' && (
+                        {(handledRequestIds[conv.id] ?? conv.requestStatus) === 'approved' && (
                           <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
                             Đã duyệt
+                          </span>
+                        )}
+                        {(handledRequestIds[conv.id] ?? conv.requestStatus) === 'rejected' && (
+                          <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-800">
+                            Đã từ chối
                           </span>
                         )}
                       </div>
@@ -1279,23 +1312,23 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                     <h2 className="text-sm font-bold text-slate-900">
                       {activeConv.title}
                     </h2>
-                    {activeConv.type === 'teacher_superadmin' && activeConv.requestStatus && (
+                    {activeConv.type === 'teacher_superadmin' && effectiveActiveRequestStatus && (
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          activeConv.requestStatus === 'pending'
+                          effectiveActiveRequestStatus === 'pending'
                             ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                            : activeConv.requestStatus === 'approved'
+                            : effectiveActiveRequestStatus === 'approved'
                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                            : activeConv.requestStatus === 'rejected'
+                            : effectiveActiveRequestStatus === 'rejected'
                             ? 'bg-red-100 text-red-800 border border-red-200'
                             : 'bg-slate-100 text-slate-700 border border-slate-200'
                         }`}
                       >
-                        {activeConv.requestStatus === 'pending'
+                        {effectiveActiveRequestStatus === 'pending'
                           ? 'Chờ Superadmin duyệt'
-                          : activeConv.requestStatus === 'approved'
+                          : effectiveActiveRequestStatus === 'approved'
                           ? 'Đã duyệt'
-                          : activeConv.requestStatus === 'rejected'
+                          : effectiveActiveRequestStatus === 'rejected'
                           ? 'Đã từ chối'
                           : 'Đã xử lý'}
                       </span>
@@ -1370,103 +1403,139 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                     </button>
                   )}
 
-                  {/* Superadmin Permission Request Decision Buttons */}
+                  {/* Superadmin Permission Request Decision Buttons (only shown while pending; auto-hidden after confirmation) */}
                   {role === 'superadmin' &&
-                    activeConv.type === 'teacher_superadmin' && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={
-                            approvingClassOrPermId !== null ||
-                            activeConv.requestStatus === 'approved'
-                          }
-                          onClick={async () => {
-                            setApprovingClassOrPermId('perm_approve');
-                            setActionError(null);
-                            try {
-                              if (
-                                activeConv.requestCategory === 'class_approval' &&
-                                threadTeacherId &&
-                                !threadTeacher?.canCreateClasses
-                              ) {
-                                await superadminGrantTeacherClassCapability(threadTeacherId, {
-                                  canCreateClasses: true,
-                                });
-                              } else if (
-                                activeConv.requestCategory === 'student_quota' &&
-                                threadTeacherId &&
-                                !threadTeacher?.canManageStudents
-                              ) {
-                                await superadminGrantTeacherClassCapability(threadTeacherId, {
-                                  canManageStudents: true,
-                                });
-                              }
-                              await superadminUpdatePermissionRequestStatus({
-                                conversationId: activeConv.id,
-                                requestStatus: 'approved',
-                                superadminName: actorName,
-                                note: 'Superadmin đã duyệt yêu cầu cấp quyền này.',
-                              });
-                              setOpenedConvCache((prev) =>
-                                prev && prev.id === activeConv.id
-                                  ? { ...prev, requestStatus: 'approved' }
-                                  : prev
-                              );
-                              setShareSuccessBanner(
-                                `Đã duyệt yêu cầu cấp quyền cho ${threadTeacher?.fullName ?? 'giáo viên'}.`
-                              );
-                            } catch (err) {
-                              setActionError(
-                                err instanceof Error ? err.message : 'Không thể duyệt yêu cầu.'
-                              );
-                            } finally {
-                              setApprovingClassOrPermId(null);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          {approvingClassOrPermId === 'perm_approve'
-                            ? 'Đang duyệt...'
-                            : activeConv.requestStatus === 'approved'
-                            ? 'Đã duyệt'
-                            : 'Duyệt yêu cầu'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={
-                            approvingClassOrPermId !== null ||
-                            activeConv.requestStatus === 'rejected'
-                          }
-                          onClick={async () => {
-                            setApprovingClassOrPermId('perm_reject');
-                            setActionError(null);
-                            try {
-                              await superadminUpdatePermissionRequestStatus({
-                                conversationId: activeConv.id,
-                                requestStatus: 'rejected',
-                                superadminName: actorName,
-                                note: 'Yêu cầu chưa phù hợp ở thời điểm hiện tại. Vui lòng trao đổi thêm.',
-                              });
-                              setOpenedConvCache((prev) =>
-                                prev && prev.id === activeConv.id
-                                  ? { ...prev, requestStatus: 'rejected' }
-                                  : prev
-                              );
-                              setShareSuccessBanner('Đã phản hồi từ chối yêu cầu cấp quyền.');
-                            } catch (err) {
-                              setActionError(
-                                err instanceof Error ? err.message : 'Không thể từ chối yêu cầu.'
-                              );
-                            } finally {
-                              setApprovingClassOrPermId(null);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
-                        >
-                          <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                          {approvingClassOrPermId === 'perm_reject' ? 'Đang xử lý...' : 'Từ chối'}
-                        </button>
+                    activeConv.type === 'teacher_superadmin' &&
+                    effectiveActiveRequestStatus === 'pending' && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {pendingPermDecision ? (
+                          <div className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs">
+                            <span className="font-semibold text-amber-950">
+                              {pendingPermDecision === 'approved'
+                                ? 'Xác nhận duyệt yêu cầu này?'
+                                : 'Xác nhận từ chối yêu cầu này?'}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={approvingClassOrPermId !== null}
+                              onClick={async () => {
+                                const decision = pendingPermDecision;
+                                setApprovingClassOrPermId(
+                                  decision === 'approved' ? 'perm_approve' : 'perm_reject'
+                                );
+                                setActionError(null);
+                                try {
+                                  if (decision === 'approved') {
+                                    if (
+                                      activeConv.requestCategory === 'class_approval' &&
+                                      threadTeacherId &&
+                                      !threadTeacher?.canCreateClasses
+                                    ) {
+                                      await superadminGrantTeacherClassCapability(threadTeacherId, {
+                                        canCreateClasses: true,
+                                      });
+                                      setGrantedTeacherCaps((prev) => ({
+                                        ...prev,
+                                        [threadTeacherId]: {
+                                          ...prev[threadTeacherId],
+                                          canCreateClasses: true,
+                                        },
+                                      }));
+                                    } else if (
+                                      activeConv.requestCategory === 'student_quota' &&
+                                      threadTeacherId &&
+                                      !threadTeacher?.canManageStudents
+                                    ) {
+                                      await superadminGrantTeacherClassCapability(threadTeacherId, {
+                                        canManageStudents: true,
+                                      });
+                                      setGrantedTeacherCaps((prev) => ({
+                                        ...prev,
+                                        [threadTeacherId]: {
+                                          ...prev[threadTeacherId],
+                                          canManageStudents: true,
+                                        },
+                                      }));
+                                    }
+                                    await superadminUpdatePermissionRequestStatus({
+                                      conversationId: activeConv.id,
+                                      requestStatus: 'approved',
+                                      superadminName: actorName,
+                                      note: 'Superadmin đã duyệt yêu cầu cấp quyền này.',
+                                    });
+                                  } else {
+                                    await superadminUpdatePermissionRequestStatus({
+                                      conversationId: activeConv.id,
+                                      requestStatus: 'rejected',
+                                      superadminName: actorName,
+                                      note: 'Yêu cầu chưa phù hợp ở thời điểm hiện tại. Vui lòng trao đổi thêm.',
+                                    });
+                                  }
+                                  setHandledRequestIds((prev) => ({
+                                    ...prev,
+                                    [activeConv.id]: decision,
+                                  }));
+                                  setOpenedConvCache((prev) =>
+                                    prev && prev.id === activeConv.id
+                                      ? { ...prev, requestStatus: decision }
+                                      : prev
+                                  );
+                                  setPendingPermDecision(null);
+                                  setShareSuccessBanner(
+                                    decision === 'approved'
+                                      ? `Đã xác nhận duyệt yêu cầu cho ${threadTeacher?.fullName ?? 'giáo viên'} và cập nhật trạng thái.`
+                                      : 'Đã xác nhận từ chối yêu cầu cấp quyền.'
+                                  );
+                                } catch (err) {
+                                  setActionError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Không thể xử lý yêu cầu.'
+                                  );
+                                } finally {
+                                  setApprovingClassOrPermId(null);
+                                }
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50 cursor-pointer ${
+                                pendingPermDecision === 'approved'
+                                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                                  : 'bg-red-600 hover:bg-red-700'
+                              }`}
+                            >
+                              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                              {approvingClassOrPermId !== null ? 'Đang lưu...' : 'Xác nhận'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={approvingClassOrPermId !== null}
+                              onClick={() => setPendingPermDecision(null)}
+                              className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled={approvingClassOrPermId !== null}
+                              onClick={() => setPendingPermDecision('approved')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Duyệt yêu cầu
+                            </button>
+                            <button
+                              type="button"
+                              disabled={approvingClassOrPermId !== null}
+                              onClick={() => setPendingPermDecision('rejected')}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                              Từ chối
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                 </div>
@@ -1508,6 +1577,13 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                                 await superadminGrantTeacherClassCapability(threadTeacher.id, {
                                   allowedSubjects: nextSubjects,
                                 });
+                                setGrantedTeacherCaps((prev) => ({
+                                  ...prev,
+                                  [threadTeacher.id]: {
+                                    ...prev[threadTeacher.id],
+                                    allowedSubjects: nextSubjects,
+                                  },
+                                }));
                                 setShareSuccessBanner(
                                   `Đã mở thêm môn ${SUBJECT_INFO[subj].label} cho giáo viên ${threadTeacher.fullName}.`
                                 );
@@ -1540,6 +1616,13 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                               await superadminGrantTeacherClassCapability(threadTeacher.id, {
                                 canCreateClasses: true,
                               });
+                              setGrantedTeacherCaps((prev) => ({
+                                ...prev,
+                                [threadTeacher.id]: {
+                                  ...prev[threadTeacher.id],
+                                  canCreateClasses: true,
+                                },
+                              }));
                               setShareSuccessBanner(
                                 `Đã bật quyền Tạo lớp mới cho giáo viên ${threadTeacher.fullName}.`
                               );
@@ -1571,6 +1654,14 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                                 canCreateClasses: true,
                                 canAutoApproveClasses: true,
                               });
+                              setGrantedTeacherCaps((prev) => ({
+                                ...prev,
+                                [threadTeacher.id]: {
+                                  ...prev[threadTeacher.id],
+                                  canCreateClasses: true,
+                                  canAutoApproveClasses: true,
+                                },
+                              }));
                               setShareSuccessBanner(
                                 `Đã bật quyền Mở lớp trực tiếp cho giáo viên ${threadTeacher.fullName}.`
                               );
@@ -1601,6 +1692,13 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                               await superadminGrantTeacherClassCapability(threadTeacher.id, {
                                 canManageStudents: true,
                               });
+                              setGrantedTeacherCaps((prev) => ({
+                                ...prev,
+                                [threadTeacher.id]: {
+                                  ...prev[threadTeacher.id],
+                                  canManageStudents: true,
+                                },
+                              }));
                               setShareSuccessBanner(
                                 `Đã bật quyền Cấp TK & Quản lý HS cho giáo viên ${threadTeacher.fullName}.`
                               );
@@ -1631,6 +1729,9 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                               setActionError(null);
                               try {
                                 await superadminApproveClassGroup(superadminUid, cls.id);
+                                setHandledClassIds((prev) =>
+                                  prev.includes(cls.id) ? prev : [...prev, cls.id]
+                                );
                                 await sendChatMessage({
                                   conversationId: activeConv.id,
                                   senderId: SUPERADMIN_ACTOR_ID,
@@ -1641,7 +1742,7 @@ export const MessagingHub: React.FC<MessagingHubProps> = ({
                                   attachmentLabel: `Đã mở lớp ${cls.classCode}`,
                                 });
                                 setShareSuccessBanner(
-                                  `Đã duyệt mở lớp ${cls.classCode} (${cls.className}).`
+                                  `Đã duyệt mở lớp ${cls.classCode} (${cls.className}) và ẩn khỏi hàng chờ.`
                                 );
                               } catch (err) {
                                 setActionError(

@@ -109,6 +109,7 @@ import {
   getGuestRemainingQuotas,
   GUEST_QUOTAS,
   loadGuestUsage,
+  openKidMysteryGiftBox,
   PracticePassPlanId,
   saveGuestUsage,
   unlockAvatarWithCoins,
@@ -644,6 +645,8 @@ export default function App() {
                   phone: teacherAcc.phone ?? prev.phone,
                   school: teacherAcc.school || prev.school,
                   studentCode: teacherAcc.teacherCode || prev.studentCode,
+                  accountId: teacherAcc.id || prev.accountId,
+                  teacherId: teacherAcc.id || prev.teacherId,
                   allowedSubjects: teacherAcc.allowedSubjects,
                   canCreateClasses: teacherAcc.canCreateClasses,
                   canAutoApproveClasses: Boolean(teacherAcc.canAutoApproveClasses),
@@ -1463,6 +1466,24 @@ export default function App() {
     },
     [accountDoc, applyWalletMutation]
   );
+
+  const handleOpenMysteryGift = useCallback(async () => {
+    if (!accountDoc) {
+      return { ok: false, message: 'Vui lòng đăng nhập để mở Hộp Quà 3D Bí Ẩn.' };
+    }
+    const res = openKidMysteryGiftBox({
+      coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+      unlockedAvatars: accountDoc.unlockedAvatars ?? [],
+      unlockedSubjects: accountDoc.unlockedSubjects ?? [],
+      subjectPasses: accountDoc.subjectPasses ?? {},
+      aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+    });
+    const applied = await applyWalletMutation(res);
+    return {
+      ...applied,
+      rewardAvatarId: res.ok ? res.rewardAvatarId : undefined,
+    };
+  }, [accountDoc, applyWalletMutation]);
 
   const handleEquipAvatar = useCallback(
     async (avatarId: AvatarId) => {
@@ -2831,6 +2852,7 @@ export default function App() {
         unlockedAvatars={accountDoc?.unlockedAvatars ?? []}
         onActivatePracticePass={handleActivatePracticePass}
         onUnlockAvatar={handleUnlockAvatar}
+        onOpenMysteryGift={handleOpenMysteryGift}
         onEquipAvatar={handleEquipAvatar}
         onBuyAiProPack={handleBuyAiProPack}
         studentCode={accountDoc?.studentCode ?? ''}

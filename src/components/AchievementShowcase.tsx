@@ -26,55 +26,80 @@ import {
 
 interface MedalVisualTheme {
   outerGradStart: string;
+  outerGradMid: string;
   outerGradEnd: string;
   innerBg: string;
+  innerEdge: string;
   rimStroke: string;
+  ribbonStart: string;
+  ribbonEnd: string;
   iconColor: string;
   accentText: string;
   progressBar: string;
   surfaceTint: string;
+  glowClass: string;
 }
 
 const TIER_VISUALS: Record<AchievementTier, MedalVisualTheme> = {
   bronze: {
-    outerGradStart: '#D97706',
-    outerGradEnd: '#92400E',
-    innerBg: '#FEF3C7',
+    outerGradStart: '#FBBF24',
+    outerGradMid: '#D97706',
+    outerGradEnd: '#78350F',
+    innerBg: '#FFFBEB',
+    innerEdge: '#FDE68A',
     rimStroke: '#F59E0B',
+    ribbonStart: '#EF4444',
+    ribbonEnd: '#991B1B',
     iconColor: '#92400E',
     accentText: 'text-amber-800',
-    progressBar: 'bg-amber-600',
-    surfaceTint: 'bg-amber-50/55 border-amber-200/80',
+    progressBar: 'bg-gradient-to-r from-amber-500 to-orange-600',
+    surfaceTint: 'bg-gradient-to-br from-amber-50/85 via-white to-orange-50/70 border-amber-300/80',
+    glowClass: 'drop-shadow-[0_6px_10px_rgba(217,119,6,0.28)]',
   },
   silver: {
-    outerGradStart: '#64748B',
+    outerGradStart: '#E2E8F0',
+    outerGradMid: '#94A3B8',
     outerGradEnd: '#334155',
-    innerBg: '#F1F5F9',
-    rimStroke: '#94A3B8',
+    innerBg: '#F8FAFC',
+    innerEdge: '#E2E8F0',
+    rimStroke: '#CBD5E1',
+    ribbonStart: '#3B82F6',
+    ribbonEnd: '#1E40AF',
     iconColor: '#1E293B',
     accentText: 'text-slate-700',
-    progressBar: 'bg-slate-700',
-    surfaceTint: 'bg-slate-50/75 border-slate-200/90',
+    progressBar: 'bg-gradient-to-r from-slate-500 to-slate-700',
+    surfaceTint: 'bg-gradient-to-br from-slate-50/90 via-white to-sky-50/60 border-slate-300/90',
+    glowClass: 'drop-shadow-[0_6px_10px_rgba(51,65,85,0.24)]',
   },
   gold: {
-    outerGradStart: '#EAB308',
+    outerGradStart: '#FEF08A',
+    outerGradMid: '#F59E0B',
     outerGradEnd: '#B45309',
-    innerBg: '#FEF9C3',
+    innerBg: '#FEFCE8',
+    innerEdge: '#FDE047',
     rimStroke: '#FACC15',
+    ribbonStart: '#F43F5E',
+    ribbonEnd: '#BE123C',
     iconColor: '#854D0E',
     accentText: 'text-amber-700',
-    progressBar: 'bg-amber-500',
-    surfaceTint: 'bg-amber-50/60 border-amber-300/80',
+    progressBar: 'bg-gradient-to-r from-yellow-400 via-amber-500 to-orange-500',
+    surfaceTint: 'bg-gradient-to-br from-yellow-50/85 via-white to-amber-50/75 border-amber-300/90',
+    glowClass: 'drop-shadow-[0_6px_12px_rgba(245,158,11,0.34)]',
   },
   platinum: {
-    outerGradStart: '#2563EB',
-    outerGradEnd: '#0F172A',
+    outerGradStart: '#93C5FD',
+    outerGradMid: '#3B82F6',
+    outerGradEnd: '#1E1B4B',
     innerBg: '#EFF6FF',
+    innerEdge: '#BFDBFE',
     rimStroke: '#60A5FA',
+    ribbonStart: '#8B5CF6',
+    ribbonEnd: '#4338CA',
     iconColor: '#1D4ED8',
     accentText: 'text-blue-700',
-    progressBar: 'bg-blue-700',
-    surfaceTint: 'bg-blue-50/55 border-blue-200/90',
+    progressBar: 'bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600',
+    surfaceTint: 'bg-gradient-to-br from-sky-50/85 via-white to-indigo-50/75 border-blue-300/90',
+    glowClass: 'drop-shadow-[0_6px_14px_rgba(37,99,235,0.34)]',
   },
 };
 
@@ -113,63 +138,127 @@ export const AchievementMedalIcon: React.FC<{
   size?: 'sm' | 'md' | 'lg';
 }> = ({ id, tier, unlocked, size = 'md' }) => {
   const theme = TIER_VISUALS[tier];
-  const gradId = `medal-grad-${id}-${tier}-${size}`;
+  const uid = `${id}-${tier}-${size}`;
+  const gradId = `medal-grad-${uid}`;
+  const domeId = `medal-dome-${uid}`;
+  const ribbonId = `medal-rib-${uid}`;
   const dimClass =
     size === 'sm'
-      ? 'h-11 w-11'
+      ? 'h-12 w-12'
       : size === 'lg'
-      ? 'h-16 w-16'
-      : 'h-13 w-13';
+      ? 'h-18 w-18'
+      : 'h-14 w-14';
   const iconClass =
     size === 'sm'
       ? 'h-4.5 w-4.5'
       : size === 'lg'
-      ? 'h-6.5 w-6.5'
-      : 'h-5 w-5';
+      ? 'h-7 w-7'
+      : 'h-5.5 w-5.5';
 
   return (
     <div
-      className={`relative inline-flex ${dimClass} shrink-0 items-center justify-center select-none`}
+      className={`relative inline-flex ${dimClass} shrink-0 items-center justify-center select-none transition-transform duration-300 group-hover:scale-105 group-hover:-rotate-3`}
       aria-hidden="true"
     >
       <svg
-        viewBox="0 0 64 64"
-        className="h-full w-full drop-shadow-[0_2px_4px_rgba(15,23,42,0.12)]"
+        viewBox="0 0 68 72"
+        className={`h-full w-full ${
+          unlocked
+            ? theme.glowClass
+            : 'drop-shadow-[0_2px_4px_rgba(15,23,42,0.1)]'
+        }`}
         fill="none"
       >
         <defs>
-          <linearGradient id={gradId} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={unlocked ? theme.outerGradStart : '#CBD5E1'} />
+          <linearGradient id={gradId} x1="10" y1="8" x2="58" y2="66" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={unlocked ? theme.outerGradStart : '#E2E8F0'} />
+            <stop offset="52%" stopColor={unlocked ? theme.outerGradMid : '#CBD5E1'} />
             <stop offset="100%" stopColor={unlocked ? theme.outerGradEnd : '#94A3B8'} />
           </linearGradient>
+          <radialGradient id={domeId} cx="35%" cy="28%" r="72%">
+            <stop offset="0%" stopColor="#FFFFFF" />
+            <stop offset="65%" stopColor={unlocked ? theme.innerBg : '#F8FAFC'} />
+            <stop offset="100%" stopColor={unlocked ? theme.innerEdge : '#E2E8F0'} />
+          </radialGradient>
+          <linearGradient id={ribbonId} x1="20" y1="2" x2="48" y2="18" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={unlocked ? theme.ribbonStart : '#CBD5E1'} />
+            <stop offset="100%" stopColor={unlocked ? theme.ribbonEnd : '#94A3B8'} />
+          </linearGradient>
         </defs>
-        {/* Olympiad Geometric Hex-Shield */}
+
+        {/* Top 3D Olympiad Ribbon */}
         <path
-          d="M32 4L55 15.5V35.5C55 47.8 45.1 56.3 32 60C18.9 56.3 9 47.8 9 35.5V15.5L32 4Z"
-          fill={`url(#${gradId})`}
-          opacity={unlocked ? 1 : 0.45}
+          d="M21 4H47L42 17H26L21 4Z"
+          fill={`url(#${ribbonId})`}
+          opacity={unlocked ? 1 : 0.5}
         />
+        <rect
+          x="25"
+          y="3"
+          width="18"
+          height="3"
+          rx="1.5"
+          fill="#FFFFFF"
+          opacity={unlocked ? 0.45 : 0.25}
+        />
+
+        {/* Extruded 3D bottom edge shadow */}
         <path
-          d="M32 9.5L49.5 18.2V34.6C49.5 44.2 41.9 51 32 54.2C22.1 51 14.5 44.2 14.5 34.6V18.2L32 9.5Z"
-          fill={unlocked ? theme.innerBg : '#F8FAFC'}
+          d="M34 14L57 24.5V43.5C57 55.6 47.1 63.9 34 67.8C20.9 63.9 11 55.6 11 43.5V24.5L34 14Z"
+          fill={unlocked ? theme.outerGradEnd : '#94A3B8'}
+          opacity={unlocked ? 0.9 : 0.45}
+        />
+
+        {/* Main 3D Metallic/Crystal Hex-Shield */}
+        <path
+          d="M34 11L57 21.8V40.8C57 52.8 47.1 61 34 64.8C20.9 61 11 52.8 11 40.8V21.8L34 11Z"
+          fill={`url(#${gradId})`}
+          opacity={unlocked ? 1 : 0.65}
+        />
+
+        {/* Inner 3D Recessed Dome */}
+        <path
+          d="M34 16.5L51.5 25V40C51.5 49.4 43.8 56 34 59.2C24.2 56 16.5 49.4 16.5 40V25L34 16.5Z"
+          fill={`url(#${domeId})`}
           stroke={unlocked ? theme.rimStroke : '#CBD5E1'}
-          strokeWidth="1.75"
+          strokeWidth="1.8"
           strokeDasharray={unlocked ? undefined : '3 2.5'}
         />
+
+        {/* Glossy 3D Specular Glass Highlight */}
+        {unlocked && (
+          <path
+            d="M20 26.5L34 19.5L47 25.5C41 29.5 27 32 20 35V26.5Z"
+            fill="#FFFFFF"
+            opacity="0.48"
+          />
+        )}
+
+        {/* Twinkling 3D Star Sparkles */}
+        {unlocked && (
+          <>
+            <path
+              d="M57 14L58.4 10.6L59.8 14L63.2 15.4L59.8 16.8L58.4 20.2L57 16.8L53.6 15.4Z"
+              fill="#FACC15"
+            />
+            <circle cx="11" cy="19" r="1.8" fill="#FFFFFF" opacity="0.85" />
+          </>
+        )}
       </svg>
+
       <span
-        className="absolute inset-0 flex items-center justify-center"
+        className="absolute inset-0 pt-2 flex items-center justify-center drop-shadow-[0_1px_1px_rgba(255,255,255,0.8)]"
         style={{ color: unlocked ? theme.iconColor : '#94A3B8' }}
       >
         {renderBadgeGlyph(id, iconClass)}
       </span>
       {!unlocked && (
-        <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-slate-200 text-slate-600 ring-2 ring-white">
+        <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-slate-200 text-slate-600 ring-2 ring-white shadow-2xs">
           <Lock className="h-2.5 w-2.5" />
         </span>
       )}
       {unlocked && (
-        <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white ring-2 ring-white">
+        <span className="absolute -bottom-0.5 -right-0.5 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-emerald-600 text-white ring-2 ring-white shadow-xs">
           <CheckCircle2 className="h-3 w-3" />
         </span>
       )}
@@ -267,9 +356,9 @@ export const AchievementDashboardWidget: React.FC<AchievementDashboardWidgetProp
                 key={badge.id}
                 type="button"
                 onClick={onOpenAchievements}
-                className={`group flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-150 cursor-pointer ${
+                className={`group surface-3d-sheen flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-200 cursor-pointer hover:-translate-y-0.5 ${
                   badge.unlocked
-                    ? `${theme.surfaceTint} hover:shadow-xs`
+                    ? `${theme.surfaceTint} shadow-xs hover:shadow-md`
                     : 'border-slate-200/80 bg-slate-50/55 hover:bg-slate-50 hover:border-slate-300'
                 }`}
               >
@@ -667,11 +756,11 @@ export const AchievementProfileSection: React.FC<AchievementProfileSectionProps>
                 type="button"
                 onClick={() => setSelectedBadgeId(badge.id)}
                 aria-pressed={isSelected}
-                className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition-all duration-150 cursor-pointer ${
+                className={`group surface-3d-sheen flex flex-col justify-between rounded-2xl border p-4 text-left transition-all duration-200 cursor-pointer hover:-translate-y-0.5 ${
                   isSelected
-                    ? 'border-blue-600 bg-white ring-2 ring-blue-600/15 shadow-xs'
+                    ? 'border-blue-600 bg-white ring-2 ring-blue-600/15 shadow-sm'
                     : badge.unlocked
-                    ? `${theme.surfaceTint} hover:border-slate-300 hover:shadow-xs`
+                    ? `${theme.surfaceTint} hover:border-slate-300 hover:shadow-md`
                     : 'border-slate-200/80 bg-white hover:border-slate-300'
                 }`}
               >

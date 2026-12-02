@@ -259,6 +259,12 @@ export const AVATAR_IDS = [
   'quantum_bot_3d',
   'dragon_coder_3d',
   'holo_champion_3d',
+  'kid_ninja_3d',
+  'kid_dino_3d',
+  'kid_unicorn_3d',
+  'kid_shiba_3d',
+  'kid_astronaut_3d',
+  'kid_phoenix_3d',
 ] as const;
 
 export type ValidAvatarId = (typeof AVATAR_IDS)[number];

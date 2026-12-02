@@ -146,6 +146,84 @@ export const AVATAR_CATALOG: AvatarCatalogItem[] = [
     priceCoins: 550,
   },
   {
+    id: 'kid_ninja_3d',
+    label: 'Code Ninja Nhí 3D',
+    tagline: 'Ninja nhí đeo băng đô LED xanh',
+    modelUrl: '/assets/avatars/kid_ninja_3d.jpg',
+    roles: ['student', 'teacher'],
+    bgClass: 'bg-gradient-to-br from-sky-100 via-blue-50 to-cyan-100',
+    borderClass: 'border-sky-300',
+    textClass: 'text-sky-900',
+    badgeText: '80 Xu · Kid 3D',
+    isExclusive3D: true,
+    priceCoins: 80,
+  },
+  {
+    id: 'kid_dino_3d',
+    label: 'Dino Blockly 3D',
+    tagline: 'Khủng long con lắp ghép khối lệnh',
+    modelUrl: 'inline://kid_dino_3d',
+    roles: ['student', 'teacher'],
+    bgClass: 'bg-gradient-to-br from-emerald-100 via-teal-50 to-lime-100',
+    borderClass: 'border-emerald-300',
+    textClass: 'text-emerald-900',
+    badgeText: '100 Xu · Kid 3D',
+    isExclusive3D: true,
+    priceCoins: 100,
+  },
+  {
+    id: 'kid_unicorn_3d',
+    label: 'Kỳ Lân Sáng Tạo 3D',
+    tagline: 'Kỳ lân cầu vồng lấp lánh',
+    modelUrl: 'inline://kid_unicorn_3d',
+    roles: ['student', 'teacher'],
+    bgClass: 'bg-gradient-to-br from-pink-100 via-fuchsia-50 to-violet-100',
+    borderClass: 'border-pink-300',
+    textClass: 'text-fuchsia-900',
+    badgeText: '140 Xu · Kid Star',
+    isExclusive3D: true,
+    priceCoins: 140,
+  },
+  {
+    id: 'kid_shiba_3d',
+    label: 'Shiba Siêu Sao 3D',
+    tagline: 'Cún Shiba tai nghe & sao vàng',
+    modelUrl: '/assets/avatars/kid_shiba_3d.jpg',
+    roles: ['student', 'teacher'],
+    bgClass: 'bg-gradient-to-br from-amber-100 via-orange-50 to-yellow-100',
+    borderClass: 'border-amber-300',
+    textClass: 'text-amber-900',
+    badgeText: '160 Xu · Kid Star',
+    isExclusive3D: true,
+    priceCoins: 160,
+  },
+  {
+    id: 'kid_astronaut_3d',
+    label: 'Phi Hành Gia Nhí 3D',
+    tagline: 'Nhà thám hiểm vũ trụ nhí',
+    modelUrl: 'inline://kid_astronaut_3d',
+    roles: ['student', 'teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-br from-indigo-100 via-blue-50 to-cyan-100',
+    borderClass: 'border-indigo-300',
+    textClass: 'text-indigo-900',
+    badgeText: '220 Xu · Kid Hero',
+    isExclusive3D: true,
+    priceCoins: 220,
+  },
+  {
+    id: 'kid_phoenix_3d',
+    label: 'Phượng Hoàng Lửa 3D',
+    tagline: 'Linh thú rực sáng Huy chương Vàng',
+    modelUrl: 'inline://kid_phoenix_3d',
+    roles: ['student', 'teacher', 'superadmin'],
+    bgClass: 'bg-gradient-to-br from-orange-100 via-rose-50 to-amber-100',
+    borderClass: 'border-orange-400',
+    textClass: 'text-orange-950',
+    badgeText: '360 Xu · Legend Kid',
+    isExclusive3D: true,
+    priceCoins: 360,
+  },
+  {
     id: 'teacher_mentor_3d',
     label: 'Giảng viên 3D',
     tagline: 'Dẫn dắt đội tuyển',
@@ -303,6 +381,214 @@ export const AVATAR_CATALOG: AvatarCatalogItem[] = [
 
 const Exclusive3DSvg: React.FC<{ id: AvatarId; sizePx: number }> = ({ id, sizePx }) => {
   switch (id) {
+    case 'kid_ninja_3d':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-md">
+          <defs>
+            <radialGradient id="kninja-bg" cx="35%" cy="28%" r="70%">
+              <stop offset="0%" stopColor="#38BDF8" />
+              <stop offset="100%" stopColor="#1E3A8A" />
+            </radialGradient>
+            <linearGradient id="kninja-skin" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#FDE2C8" />
+              <stop offset="100%" stopColor="#F3B890" />
+            </linearGradient>
+          </defs>
+          <circle cx="40" cy="42" r="26" fill="url(#kninja-bg)" />
+          <ellipse cx="40" cy="46" rx="17" ry="15" fill="url(#kninja-skin)" />
+          <rect x="18" y="25" width="44" height="12" rx="6" fill="#0F172A" stroke="#38BDF8" strokeWidth="1.8" />
+          <rect x="23" y="28.5" width="34" height="5" rx="2.5" fill="#22D3EE" />
+          <circle cx="33" cy="45" r="3.4" fill="#0F172A" />
+          <circle cx="47" cy="45" r="3.4" fill="#0F172A" />
+          <circle cx="34" cy="43.8" r="1.2" fill="#FFFFFF" />
+          <circle cx="48" cy="43.8" r="1.2" fill="#FFFFFF" />
+          <ellipse cx="27" cy="49.5" rx="3" ry="1.8" fill="#FB7185" opacity="0.45" />
+          <ellipse cx="53" cy="49.5" rx="3" ry="1.8" fill="#FB7185" opacity="0.45" />
+          <path d="M35 53 Q40 57 45 53" fill="none" stroke="#9A3412" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M24 22 Q40 14 56 22" fill="none" stroke="#FFFFFF" strokeWidth="2" opacity="0.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'kid_dino_3d':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-md">
+          <defs>
+            <radialGradient id="kdino-body" cx="35%" cy="25%" r="75%">
+              <stop offset="0%" stopColor="#6EE7B7" />
+              <stop offset="55%" stopColor="#10B981" />
+              <stop offset="100%" stopColor="#047857" />
+            </radialGradient>
+            <radialGradient id="kdino-belly" cx="50%" cy="35%" r="65%">
+              <stop offset="0%" stopColor="#FEF9C3" />
+              <stop offset="100%" stopColor="#FDE047" />
+            </radialGradient>
+          </defs>
+          {/* 3D crest spikes */}
+          <path d="M34 11 L40 4 L46 11 Z" fill="#F59E0B" />
+          <path d="M22 18 L25 10 L32 14 Z" fill="#FBBF24" />
+          <path d="M58 18 L55 10 L48 14 Z" fill="#FBBF24" />
+          {/* Chubby 3D clay head */}
+          <ellipse cx="40" cy="44" rx="25" ry="23" fill="url(#kdino-body)" />
+          <ellipse cx="40" cy="54" rx="16" ry="11" fill="url(#kdino-belly)" />
+          {/* Specular clay shine */}
+          <ellipse cx="30" cy="28" rx="9" ry="4" transform="rotate(-22 30 28)" fill="#FFFFFF" opacity="0.4" />
+          {/* Coding goggles */}
+          <rect x="17" y="31" width="46" height="14" rx="7" fill="#EA580C" stroke="#FED7AA" strokeWidth="1.5" />
+          <circle cx="30" cy="38" r="6.5" fill="#FFFBEB" stroke="#FB923C" strokeWidth="1.8" />
+          <circle cx="50" cy="38" r="6.5" fill="#FFFBEB" stroke="#FB923C" strokeWidth="1.8" />
+          <circle cx="31" cy="38" r="3" fill="#0F172A" />
+          <circle cx="51" cy="38" r="3" fill="#0F172A" />
+          <circle cx="32.2" cy="36.8" r="1.1" fill="#FFFFFF" />
+          <circle cx="52.2" cy="36.8" r="1.1" fill="#FFFFFF" />
+          {/* Cute rosy cheeks & smile */}
+          <ellipse cx="23" cy="48" rx="3.5" ry="2" fill="#FB7185" opacity="0.5" />
+          <ellipse cx="57" cy="48" rx="3.5" ry="2" fill="#FB7185" opacity="0.5" />
+          <path d="M33 52 Q40 58 47 52" fill="none" stroke="#064E3B" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      );
+    case 'kid_unicorn_3d':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-md">
+          <defs>
+            <linearGradient id="kuni-horn" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#FDE047" />
+              <stop offset="50%" stopColor="#F472B6" />
+              <stop offset="100%" stopColor="#60A5FA" />
+            </linearGradient>
+            <radialGradient id="kuni-face" cx="38%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#FFFFFF" />
+              <stop offset="70%" stopColor="#FDF2F8" />
+              <stop offset="100%" stopColor="#E9D5FF" />
+            </radialGradient>
+            <linearGradient id="kuni-mane" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#F472B6" />
+              <stop offset="50%" stopColor="#A855F7" />
+              <stop offset="100%" stopColor="#38BDF8" />
+            </linearGradient>
+          </defs>
+          {/* Ears */}
+          <polygon points="19,32 21,17 31,26" fill="#FBCFE8" stroke="#F472B6" strokeWidth="1.5" />
+          <polygon points="61,32 59,17 49,26" fill="#FBCFE8" stroke="#F472B6" strokeWidth="1.5" />
+          {/* Rainbow 3D horn */}
+          <polygon points="40,4 34,26 46,26" fill="url(#kuni-horn)" />
+          <path d="M36 17 L44 15 M35 22 L45 20" stroke="#FFFFFF" strokeWidth="1.3" opacity="0.7" />
+          {/* Head */}
+          <circle cx="40" cy="45" r="22" fill="url(#kuni-face)" stroke="#E9D5FF" strokeWidth="1.5" />
+          {/* Swooping pastel mane */}
+          <path d="M24 28 Q36 18 52 27 Q43 33 34 30 Z" fill="url(#kuni-mane)" />
+          {/* Big sparkly eyes */}
+          <circle cx="32" cy="43" r="4" fill="#3B0764" />
+          <circle cx="48" cy="43" r="4" fill="#3B0764" />
+          <circle cx="33.3" cy="41.5" r="1.5" fill="#FFFFFF" />
+          <circle cx="49.3" cy="41.5" r="1.5" fill="#FFFFFF" />
+          <ellipse cx="25" cy="49" rx="3.5" ry="2" fill="#F472B6" opacity="0.55" />
+          <ellipse cx="55" cy="49" rx="3.5" ry="2" fill="#F472B6" opacity="0.55" />
+          <ellipse cx="40" cy="54" rx="11" ry="7" fill="#FCE7F3" />
+          <path d="M35 54 Q40 58 45 54" fill="none" stroke="#9D174D" strokeWidth="2.2" strokeLinecap="round" />
+          {/* Sparkle stars */}
+          <path d="M14 40 L16 36 L18 40 L22 42 L18 44 L16 48 L14 44 L10 42 Z" fill="#FBBF24" />
+          <path d="M64 36 L65.5 33 L67 36 L70 37.5 L67 39 L65.5 42 L64 39 L61 37.5 Z" fill="#38BDF8" />
+        </svg>
+      );
+    case 'kid_shiba_3d':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-md">
+          <defs>
+            <radialGradient id="kshiba-fur" cx="35%" cy="30%" r="72%">
+              <stop offset="0%" stopColor="#FCD34D" />
+              <stop offset="65%" stopColor="#F59E0B" />
+              <stop offset="100%" stopColor="#B45309" />
+            </radialGradient>
+          </defs>
+          <path d="M18 35 A22 22 0 0 1 62 35" fill="none" stroke="#2DD4BF" strokeWidth="5.5" strokeLinecap="round" />
+          <polygon points="20,30 24,14 34,25" fill="url(#kshiba-fur)" />
+          <polygon points="60,30 56,14 46,25" fill="url(#kshiba-fur)" />
+          <circle cx="40" cy="44" r="21" fill="url(#kshiba-fur)" />
+          <ellipse cx="40" cy="50" rx="15" ry="12" fill="#FFFBEB" />
+          <rect x="12" y="34" width="7" height="16" rx="3.5" fill="#14B8A6" />
+          <rect x="61" y="34" width="7" height="16" rx="3.5" fill="#14B8A6" />
+          <circle cx="32.5" cy="41" r="3.2" fill="#1E293B" />
+          <circle cx="47.5" cy="41" r="3.2" fill="#1E293B" />
+          <circle cx="33.5" cy="39.8" r="1.2" fill="#FFFFFF" />
+          <circle cx="48.5" cy="39.8" r="1.2" fill="#FFFFFF" />
+          <ellipse cx="40" cy="47" rx="3.4" ry="2.4" fill="#1E293B" />
+          <path d="M35 53 Q40 57 45 53" fill="none" stroke="#9A3412" strokeWidth="2.2" strokeLinecap="round" />
+          <polygon points="40,61 42,65 46,65 43,67.5 44,71 40,69 36,71 37,67.5 34,65 38,65" fill="#FACC15" />
+        </svg>
+      );
+    case 'kid_astronaut_3d':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-md">
+          <defs>
+            <radialGradient id="kastro-helm" cx="32%" cy="25%" r="75%">
+              <stop offset="0%" stopColor="#FFFFFF" />
+              <stop offset="65%" stopColor="#E0E7FF" />
+              <stop offset="100%" stopColor="#6366F1" />
+            </radialGradient>
+            <linearGradient id="kastro-visor" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#0F172A" />
+              <stop offset="60%" stopColor="#1E3A8A" />
+              <stop offset="100%" stopColor="#0284C7" />
+            </linearGradient>
+          </defs>
+          {/* Antenna */}
+          <rect x="38.5" y="6" width="3" height="8" rx="1.5" fill="#6366F1" />
+          <circle cx="40" cy="6" r="3.5" fill="#38BDF8" />
+          {/* 3D Round Space Helmet */}
+          <circle cx="40" cy="42" r="27" fill="url(#kastro-helm)" stroke="#4F46E5" strokeWidth="2" />
+          {/* Ear pods */}
+          <rect x="10" y="34" width="6" height="16" rx="3" fill="#3B82F6" />
+          <rect x="64" y="34" width="6" height="16" rx="3" fill="#3B82F6" />
+          {/* Glossy space visor */}
+          <rect x="20" y="27" width="40" height="27" rx="13.5" fill="url(#kastro-visor)" stroke="#93C5FD" strokeWidth="1.8" />
+          {/* Cute glowing digital eyes */}
+          <circle cx="32" cy="40" r="4" fill="#38BDF8" />
+          <circle cx="48" cy="40" r="4" fill="#38BDF8" />
+          <circle cx="33.5" cy="38.5" r="1.5" fill="#FFFFFF" />
+          <circle cx="49.5" cy="38.5" r="1.5" fill="#FFFFFF" />
+          <path d="M35 47 Q40 50.5 45 47" fill="none" stroke="#7DD3FC" strokeWidth="2.2" strokeLinecap="round" />
+          {/* Glass curved reflection */}
+          <path d="M25 32 Q36 28 48 31" fill="none" stroke="#FFFFFF" strokeWidth="2.2" opacity="0.55" strokeLinecap="round" />
+          {/* Gold rocket badge */}
+          <circle cx="40" cy="63" r="5" fill="#F59E0B" stroke="#FEF08A" strokeWidth="1.2" />
+          <polygon points="40,59.5 42.5,64.5 37.5,64.5" fill="#FFFFFF" />
+        </svg>
+      );
+    case 'kid_phoenix_3d':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-md">
+          <defs>
+            <radialGradient id="kphx-body" cx="35%" cy="28%" r="72%">
+              <stop offset="0%" stopColor="#FDE047" />
+              <stop offset="48%" stopColor="#F97316" />
+              <stop offset="100%" stopColor="#BE123C" />
+            </radialGradient>
+            <linearGradient id="kphx-crest" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#FEF08A" />
+              <stop offset="100%" stopColor="#F97316" />
+            </linearGradient>
+          </defs>
+          {/* Fiery 3D wing flares */}
+          <path d="M12 48 Q12 30 26 36 L22 55 Z" fill="#FB7185" />
+          <path d="M68 48 Q68 30 54 36 L58 55 Z" fill="#FB7185" />
+          {/* Golden crown crest */}
+          <path d="M32 21 L28 10 L37 16 L40 6 L43 16 L52 10 L48 21 Z" fill="url(#kphx-crest)" />
+          {/* Chibi 3D round face */}
+          <circle cx="40" cy="44" r="22" fill="url(#kphx-body)" stroke="#FDE047" strokeWidth="1.5" />
+          <ellipse cx="32" cy="30" rx="8" ry="3.5" transform="rotate(-18 32 30)" fill="#FFFFFF" opacity="0.35" />
+          {/* Heroic eyes */}
+          <ellipse cx="31.5" cy="42" rx="4.2" ry="4.8" fill="#1E293B" />
+          <ellipse cx="48.5" cy="42" rx="4.2" ry="4.8" fill="#1E293B" />
+          <circle cx="33" cy="40.3" r="1.7" fill="#FFFFFF" />
+          <circle cx="50" cy="40.3" r="1.7" fill="#FFFFFF" />
+          <circle cx="30" cy="44" r="0.9" fill="#FDE047" />
+          <circle cx="47" cy="44" r="0.9" fill="#FDE047" />
+          {/* Golden beak */}
+          <polygon points="40,46 35,52 40,56 45,52" fill="#FACC15" stroke="#FEF08A" strokeWidth="1" />
+          {/* Rosy cheeks */}
+          <ellipse cx="24" cy="48" rx="3" ry="1.8" fill="#FFE4E6" opacity="0.65" />
+          <ellipse cx="56" cy="48" rx="3" ry="1.8" fill="#FFE4E6" opacity="0.65" />
+        </svg>
+      );
     case 'mecha_fox_3d':
       return (
         <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
@@ -460,13 +746,18 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
   const resolvedId = avatarId ? normalizeAvatarId(avatarId) : getDefaultAvatarForRole(role);
   const item = AVATAR_CATALOG.find((a) => a.id === resolvedId) ?? AVATAR_CATALOG[0];
   const dims = SIZE_CLASSES[size];
-  const isInline3D = item.modelUrl.startsWith('inline://') || EXCLUSIVE_3D_AVATAR_MAP.has(item.id);
+  const hasPhotoAsset = item.modelUrl.startsWith('/assets/') || item.modelUrl.startsWith('https://');
+  const isInline3D = item.modelUrl.startsWith('inline://') || (EXCLUSIVE_3D_AVATAR_MAP.has(item.id) && !hasPhotoAsset);
+  const isCustomPhoto3D = item.modelUrl.startsWith('/assets/');
 
   useEffect(() => {
     setImgFailed(false);
   }, [item.modelUrl]);
 
   const renderFallbackIcon = () => {
+    if (isCustomPhoto3D || EXCLUSIVE_3D_AVATAR_MAP.has(item.id)) {
+      return <Exclusive3DSvg id={item.id} sizePx={dims.px} />;
+    }
     if (role === 'superadmin') {
       return <ShieldCheck className={dims.img} aria-hidden="true" />;
     }
@@ -482,9 +773,9 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
   return (
     <span
       title={item.label}
-      className={`relative inline-flex items-center justify-center border shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] shrink-0 overflow-hidden transition-transform duration-300 ${
+      className={`relative inline-flex items-center justify-center border shadow-[inset_0_2px_3px_rgba(255,255,255,0.85),0_4px_10px_-3px_rgba(15,23,42,0.18)] shrink-0 overflow-hidden transition-transform duration-300 ${
         interactive3D ? 'hover:scale-105 hover:-rotate-2 surface-3d-sheen' : ''
-      } ${dims.box} ${item.bgClass} ${item.borderClass} ${item.textClass} ${className}`}
+      } ${isCustomPhoto3D && !imgFailed ? 'p-0' : ''} ${dims.box} ${item.bgClass} ${item.borderClass} ${item.textClass} ${className}`}
     >
       {isInline3D ? (
         <Exclusive3DSvg id={item.id} sizePx={dims.px} />
@@ -497,14 +788,18 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
           referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => setImgFailed(true)}
-          className={`${dims.img} object-contain drop-shadow-xs select-none pointer-events-none`}
+          className={
+            isCustomPhoto3D
+              ? 'h-full w-full object-cover select-none pointer-events-none'
+              : `${dims.img} object-contain drop-shadow-xs select-none pointer-events-none`
+          }
         />
       ) : (
         renderFallbackIcon()
       )}
 
-      {isInline3D && !locked && (size === 'lg' || size === 'xl') && (
-        <span className="pointer-events-none absolute top-1 right-1 inline-flex items-center justify-center rounded-full bg-white/85 px-1 py-0.5 text-[9px] font-extrabold text-amber-700 shadow-2xs">
+      {(isInline3D || isCustomPhoto3D) && !locked && (size === 'lg' || size === 'xl') && (
+        <span className="pointer-events-none absolute top-1 right-1 inline-flex items-center justify-center rounded-full bg-white/90 px-1 py-0.5 text-[9px] font-extrabold text-amber-700 shadow-xs">
           <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
         </span>
       )}
