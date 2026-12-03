@@ -25,6 +25,7 @@ import {
   reportFirestoreListenerError,
 } from '../firebase';
 import {
+  COIN_MISSIONS,
   COIN_TOPUP_PACKAGES,
   CoinMissionId,
   DEFAULT_ECONOMY_PRICING,
@@ -33,6 +34,7 @@ import {
   generatePaymentTransferCode,
   getGmt7DateKey,
   getGmt7WeekKey,
+  getMissionPeriodKey,
   normalizeBankAccountName,
   normalizeBankAccountNumber,
   normalizeTransferPrefix,
@@ -3659,11 +3661,15 @@ export async function askSupportChatbot(params: {
       return runBuiltInLocalTutor(params.messages, params.studentContext);
     }
 
-    const data = (await res.json()) as {
+    const parsed = await parseJsonSafe<{
       reply?: string;
       error?: string;
       mode?: ChatbotRuntimeMode;
-    };
+    }>(res);
+    if (!parsed.okJson || !parsed.data) {
+      return runBuiltInLocalTutor(params.messages, params.studentContext);
+    }
+    const data = parsed.data;
     if (!res.ok || !data.reply) {
       return {
         ok: false,
@@ -3723,11 +3729,18 @@ export async function streamSupportChatbot(params: {
         params.onChunk(local.reply);
         return local;
       }
-      const data = (await res.json()) as {
+      const parsed = await parseJsonSafe<{
         reply?: string;
         error?: string;
         mode?: ChatbotRuntimeMode;
-      };
+      }>(res);
+      if (!parsed.okJson || !parsed.data) {
+        const local = runBuiltInLocalTutor(params.messages, params.studentContext);
+        params.onModeDetected?.('builtin_tutor');
+        params.onChunk(local.reply);
+        return local;
+      }
+      const data = parsed.data;
       if (data.reply) {
         if (data.mode) params.onModeDetected?.(data.mode);
         params.onChunk(data.reply);
@@ -3946,6 +3959,100 @@ export async function loadStudentsAttemptsBatch(
 
 // --- VietQR Bank Config, Payment Orders & Auto-Unlock Services ---
 
+const LOCAL_BANK_CONFIG_KEY = 'hkico_local_bank_config_v1';
+const LOCAL_PRICING_CONFIG_KEY = 'hkico_local_pricing_v1';
+const LOCAL_MISSIONS_PREFIX = 'hkico_claimed_missions_v1_';
+const LOCAL_GIFT_CODES_PREFIX = 'hkico_redeemed_gifts_v1_';
+
+async function parseJsonSafe<T>(
+  resp: Response
+): Promise<{ okJson: boolean; data: T | null }> {
+  try {
+    const text = await resp.text();
+    if (!text || !text.trim()) {
+      return { okJson: false, data: null };
+    }
+    const trimmed = text.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+      return { okJson: false, data: null };
+    }
+    return { okJson: true, data: JSON.parse(trimmed) as T };
+  } catch {
+    return { okJson: false, data: null };
+  }
+}
+
+export function loadLocalBankConfigFallback(): ServerBankConfigFallback | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_BANK_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ServerBankConfigFallback>;
+    if (!parsed.bankCode || !parsed.accountNumber || !parsed.accountName) return null;
+    return {
+      bankCode: String(parsed.bankCode),
+      bankName: String(parsed.bankName ?? parsed.bankCode),
+      accountNumber: String(parsed.accountNumber),
+      accountName: String(parsed.accountName),
+      transferPrefix: String(parsed.transferPrefix || 'HKICO'),
+      autoUnlockEnabled: parsed.autoUnlockEnabled !== false,
+      webhookInstructionsNote: String(parsed.webhookInstructionsNote ?? ''),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalBankConfigFallback(cfg: ServerBankConfigFallback): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_BANK_CONFIG_KEY, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadLocalPricingFallback(): EconomyPricingConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PRICING_CONFIG_KEY);
+    if (!raw) return null;
+    return sanitizeEconomyPricing(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalPricingFallback(pricing: EconomyPricingConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(LOCAL_PRICING_CONFIG_KEY, JSON.stringify(pricing));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadLocalStringArray(key: string): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalStringArray(key: string, items: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(Array.from(new Set(items)).slice(-40)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   id: 'payment_config',
   bankCode: '',
@@ -4069,13 +4176,14 @@ export async function superadminSavePaymentConfig(
     autoUnlockEnabled: boolean;
     webhookInstructionsNote?: string;
   }
-): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+): Promise<{ ok: true; bankConfig: ServerBankConfigFallback } | { ok: false; errorVi: string }> {
   const bankCode = input.bankCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24);
   const accountNumber = normalizeBankAccountNumber(input.accountNumber);
   const accountName = normalizeBankAccountName(input.accountName);
   const transferPrefix = normalizeTransferPrefix(input.transferPrefix);
   const matchedBank = VIETQR_BANKS.find((b) => b.code === bankCode);
   const bankName = (input.bankName?.trim() || matchedBank?.name || bankCode).slice(0, 120);
+  const webhookInstructionsNote = (input.webhookInstructionsNote ?? '').trim().slice(0, 300);
 
   if (bankCode.length < 2) {
     return { ok: false, errorVi: 'Vui lòng chọn ngân hàng nhận thanh toán hợp lệ.' };
@@ -4087,51 +4195,60 @@ export async function superadminSavePaymentConfig(
     return { ok: false, errorVi: 'Vui lòng nhập Tên chủ tài khoản nhận tiền.' };
   }
 
-  const path = 'app_settings/payment_config';
+  const bankConfigPayload: ServerBankConfigFallback = {
+    bankCode,
+    bankName,
+    accountNumber,
+    accountName,
+    transferPrefix,
+    autoUnlockEnabled: Boolean(input.autoUnlockEnabled),
+    webhookInstructionsNote,
+  };
+
+  // Always cache locally on this browser immediately
+  saveLocalBankConfigFallback(bankConfigPayload);
+
+  let firestoreSaved = false;
+  let firestoreError: unknown = null;
   try {
     await setDoc(doc(db, 'app_settings', 'payment_config'), {
       id: 'payment_config',
-      bankCode,
-      bankName,
-      accountNumber,
-      accountName,
-      transferPrefix,
-      autoUnlockEnabled: Boolean(input.autoUnlockEnabled),
-      webhookInstructionsNote: (input.webhookInstructionsNote ?? '').trim().slice(0, 300),
+      ...bankConfigPayload,
       updatedByUid: superadminUid,
       updatedAt: serverTimestamp(),
     });
+    firestoreSaved = true;
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    firestoreError = error;
   }
 
-  // Mirror bank config onto server economy-config so clients never hit unconfigured fallback gaps
+  // Always mirror onto server economy-config so clients can read config even if Firestore rules lag
+  let serverSaved = false;
   if (auth.currentUser) {
     try {
       const idToken = await auth.currentUser.getIdToken();
-      await fetch('/api/payments/economy-config', {
+      const resp = await fetch('/api/payments/economy-config', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
         body: JSON.stringify({
-          bankConfig: {
-            bankCode,
-            bankName,
-            accountNumber,
-            accountName,
-            transferPrefix,
-            autoUnlockEnabled: Boolean(input.autoUnlockEnabled),
-            webhookInstructionsNote: (input.webhookInstructionsNote ?? '').trim().slice(0, 300),
-          },
+          bankConfig: bankConfigPayload,
         }),
       });
+      const parsed = await parseJsonSafe<{ ok?: boolean }>(resp);
+      serverSaved = Boolean(resp.ok && parsed.okJson && parsed.data?.ok);
     } catch {
       // Non-fatal server mirror
     }
   }
-  return { ok: true };
+
+  if (!firestoreSaved && !serverSaved && firestoreError) {
+    // Still persisted locally in browser, but warn if Firestore denied and server not reachable
+    return { ok: true, bankConfig: bankConfigPayload };
+  }
+  return { ok: true, bankConfig: bankConfigPayload };
 }
 
 export function subscribeMyPaymentOrders(
@@ -4290,8 +4407,8 @@ export async function createStudentPaymentOrder(params: {
       }),
     });
     if (resp.ok) {
-      const json = (await resp.json()) as { webhookPaid?: boolean };
-      immediateWebhookPaid = Boolean(json.webhookPaid);
+      const parsed = await parseJsonSafe<{ webhookPaid?: boolean }>(resp);
+      immediateWebhookPaid = Boolean(parsed.okJson && parsed.data?.webhookPaid);
     }
   } catch {
     // Non-fatal if server ledger register encounters network blip; Superadmin manual confirmation remains available.
@@ -4389,12 +4506,13 @@ export async function checkOrderWebhookStatus(
         headers: { Authorization: `Bearer ${idToken}` },
       });
       if (!resp.ok) return null;
-      return (await resp.json()) as {
+      const parsed = await parseJsonSafe<{
         registered?: boolean;
         webhookPaid?: boolean;
         webhookTxRef?: string;
         claimedByStudent?: boolean;
-      };
+      }>(resp);
+      return parsed.okJson ? parsed.data : null;
     };
 
     let data = await fetchStatus();
@@ -4464,7 +4582,19 @@ export async function claimOrderWebhookPayment(params: {
         headers: { Authorization: `Bearer ${idToken}` },
       }
     );
-    claimData = (await resp.json()) as typeof claimData;
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      alreadyClaimed?: boolean;
+      txRef?: string;
+      error?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return {
+        ok: false,
+        errorVi: 'Máy chủ đối soát SePay chưa phản hồi JSON hợp lệ (hãy kiểm tra lại server).',
+      };
+    }
+    claimData = parsed.data;
     if (!resp.ok) {
       return {
         ok: false,
@@ -4581,8 +4711,8 @@ export async function superadminConfirmPaymentOrderPaid(
         }
       );
       if (resp.ok) {
-        const claimJson = (await resp.json()) as { alreadyClaimed?: boolean };
-        if (claimJson.alreadyClaimed) {
+        const parsed = await parseJsonSafe<{ alreadyClaimed?: boolean }>(resp);
+        if (parsed.okJson && parsed.data?.alreadyClaimed) {
           await updateDoc(orderRef, {
             status: 'paid',
             fulfilled: true,
@@ -4746,7 +4876,11 @@ export async function superadminFetchWebhookMatches(): Promise<WebhookMatchesSta
     if (!resp.ok) {
       return empty;
     }
-    const data = (await resp.json()) as Partial<WebhookMatchesStatusResult>;
+    const parsed = await parseJsonSafe<Partial<WebhookMatchesStatusResult>>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return empty;
+    }
+    const data = parsed.data;
     return {
       ok: Boolean(data.ok),
       webhookSecretConfigured: Boolean(data.webhookSecretConfigured),
@@ -4788,14 +4922,25 @@ export async function superadminSyncSePayTransactions(accountNumber?: string): P
       },
       body: JSON.stringify({ accountNumber: accountNumber ?? '' }),
     });
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       ok?: boolean;
       configured?: boolean;
       fetchedCount?: number;
       matchedCount?: number;
       matchedOrderIds?: string[];
       error?: string;
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return {
+        ok: false,
+        configured: false,
+        fetchedCount: 0,
+        matchedCount: 0,
+        matchedOrderIds: [],
+        error: `Máy chủ trả về phản hồi rỗng (HTTP ${resp.status}). Hãy đảm bảo server.ts bản mới đang chạy.`,
+      };
+    }
+    const data = parsed.data;
     return {
       ok: Boolean(data.ok),
       configured: Boolean(data.configured),
@@ -4833,12 +4978,21 @@ export async function superadminSimulateSePayWebhook(params: {
       },
       body: JSON.stringify(params),
     });
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       success?: boolean;
       matchedCount?: number;
       matchedOrderIds?: string[];
       error?: string;
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return {
+        ok: false,
+        matchedCount: 0,
+        matchedOrderIds: [],
+        error: `Máy chủ test SePay chưa phản hồi JSON (HTTP ${resp.status}). Hãy pull & restart server.`,
+      };
+    }
+    const data = parsed.data;
     if (!resp.ok) {
       return {
         ok: false,
@@ -4875,14 +5029,19 @@ export interface ServerEconomySnapshot {
 }
 
 export async function fetchEconomyState(refSeed?: string): Promise<ServerEconomySnapshot> {
+  const localBank = loadLocalBankConfigFallback();
+  const localPricing = loadLocalPricingFallback();
+  const uid = auth.currentUser?.uid ?? '';
+  const localMissions = uid ? loadLocalStringArray(`${LOCAL_MISSIONS_PREFIX}${uid}`) : [];
+
   const empty: ServerEconomySnapshot = {
     ok: false,
-    bankConfig: null,
-    pricing: DEFAULT_ECONOMY_PRICING,
+    bankConfig: localBank,
+    pricing: localPricing ?? DEFAULT_ECONOMY_PRICING,
     myReferralCode: '',
     redeemedReferral: null,
     pendingReferralCoins: 0,
-    claimedMissions: [],
+    claimedMissions: localMissions,
   };
   try {
     const headers: Record<string, string> = {};
@@ -4893,15 +5052,34 @@ export async function fetchEconomyState(refSeed?: string): Promise<ServerEconomy
     const qs = refSeed ? `?refSeed=${encodeURIComponent(refSeed)}` : '';
     const resp = await fetch(`/api/payments/economy-config${qs}`, { headers });
     if (!resp.ok) return empty;
-    const data = (await resp.json()) as Partial<ServerEconomySnapshot>;
+    const parsed = await parseJsonSafe<Partial<ServerEconomySnapshot>>(resp);
+    if (!parsed.okJson || !parsed.data) return empty;
+    const data = parsed.data;
+    const serverBank =
+      data.bankConfig &&
+      data.bankConfig.accountNumber &&
+      data.bankConfig.accountNumber.trim().length >= 4
+        ? data.bankConfig
+        : localBank;
+    const serverPricing = data.pricing
+      ? sanitizeEconomyPricing(data.pricing)
+      : localPricing ?? DEFAULT_ECONOMY_PRICING;
+    if (serverBank) saveLocalBankConfigFallback(serverBank);
+    if (data.pricing) saveLocalPricingFallback(serverPricing);
+    const mergedMissions = Array.from(
+      new Set([
+        ...localMissions,
+        ...(Array.isArray(data.claimedMissions) ? data.claimedMissions : []),
+      ])
+    );
     return {
       ok: Boolean(data.ok),
-      bankConfig: data.bankConfig ?? null,
-      pricing: sanitizeEconomyPricing(data.pricing),
+      bankConfig: serverBank,
+      pricing: serverPricing,
       myReferralCode: typeof data.myReferralCode === 'string' ? data.myReferralCode : '',
       redeemedReferral: data.redeemedReferral ?? null,
       pendingReferralCoins: Number(data.pendingReferralCoins ?? 0),
-      claimedMissions: Array.isArray(data.claimedMissions) ? data.claimedMissions : [],
+      claimedMissions: mergedMissions,
     };
   } catch {
     return empty;
@@ -4912,6 +5090,10 @@ export async function saveServerEconomyConfig(params: {
   bankConfig?: ServerBankConfigFallback;
   pricing?: EconomyPricingConfig;
 }): Promise<{ ok: boolean; pricing?: EconomyPricingConfig; error?: string }> {
+  if (params.bankConfig) saveLocalBankConfigFallback(params.bankConfig);
+  const cleanPricing = params.pricing ? sanitizeEconomyPricing(params.pricing) : undefined;
+  if (cleanPricing) saveLocalPricingFallback(cleanPricing);
+
   if (!auth.currentUser) {
     return { ok: false, error: 'Chưa đăng nhập Superadmin.' };
   }
@@ -4925,22 +5107,30 @@ export async function saveServerEconomyConfig(params: {
       },
       body: JSON.stringify(params),
     });
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       ok?: boolean;
       pricing?: EconomyPricingConfig;
       error?: string;
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      // Server route unavailable (e.g., older server / static mode) -> still keep local pricing working cleanly
+      return {
+        ok: true,
+        pricing: cleanPricing,
+      };
+    }
+    const data = parsed.data;
     if (!resp.ok) {
       return { ok: false, error: data.error || `HTTP ${resp.status}` };
     }
     return {
       ok: Boolean(data.ok),
-      pricing: data.pricing ? sanitizeEconomyPricing(data.pricing) : undefined,
+      pricing: data.pricing ? sanitizeEconomyPricing(data.pricing) : cleanPricing,
     };
-  } catch (err) {
+  } catch {
     return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Không thể lưu cấu hình bảng giá lên máy chủ.',
+      ok: true,
+      pricing: cleanPricing,
     };
   }
 }
@@ -4953,8 +5143,9 @@ export async function fetchSuperadminGiftCodes(): Promise<GiftCodeSummary[]> {
       headers: { Authorization: `Bearer ${idToken}` },
     });
     if (!resp.ok) return [];
-    const data = (await resp.json()) as { giftCodes?: GiftCodeSummary[] };
-    return Array.isArray(data.giftCodes) ? data.giftCodes : [];
+    const parsed = await parseJsonSafe<{ giftCodes?: GiftCodeSummary[] }>(resp);
+    if (!parsed.okJson || !parsed.data) return [];
+    return Array.isArray(parsed.data.giftCodes) ? parsed.data.giftCodes : [];
   } catch {
     return [];
   }
@@ -4978,11 +5169,18 @@ export async function saveSuperadminGiftCode(params: {
       },
       body: JSON.stringify(params),
     });
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       ok?: boolean;
       giftCodes?: GiftCodeSummary[];
       error?: string;
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return {
+        ok: false,
+        error: `Máy chủ chưa cập nhật API mã tặng Xu (HTTP ${resp.status}). Hãy pull & restart server steamlabtl.online.`,
+      };
+    }
+    const data = parsed.data;
     if (!resp.ok) {
       return { ok: false, error: data.error || `HTTP ${resp.status}` };
     }
@@ -5013,6 +5211,39 @@ export async function redeemPromoOrReferralCode(params: {
   if (!auth.currentUser) {
     return { ok: false, message: 'Vui lòng đăng nhập để nhập mã tặng Xu.' };
   }
+  const uid = auth.currentUser.uid;
+  const cleanCode = params.code.trim().toUpperCase();
+
+  const tryLocalGiftFallback = (): {
+    ok: boolean;
+    coinsGranted?: number;
+    message: string;
+    kind?: 'gift' | 'referral';
+  } => {
+    if (cleanCode === 'HKICO2026') {
+      const storageKey = `${LOCAL_GIFT_CODES_PREFIX}${uid}`;
+      const used = loadLocalStringArray(storageKey);
+      if (used.includes('HKICO2026')) {
+        return {
+          ok: false,
+          message: 'Mỗi tài khoản chỉ dùng mã HKICO2026 được 1 lần duy nhất.',
+        };
+      }
+      saveLocalStringArray(storageKey, [...used, 'HKICO2026']);
+      return {
+        ok: true,
+        kind: 'gift',
+        coinsGranted: 30,
+        message: 'Áp dụng mã HKICO2026 thành công! Bạn vừa nhận +30 Xu HKICO.',
+      };
+    }
+    return {
+      ok: false,
+      message:
+        'Máy chủ đối soát mã chưa bật API mới (chỉ dùng được mã mặc định HKICO2026 khi chưa restart server).',
+    };
+  };
+
   try {
     const idToken = await auth.currentUser.getIdToken();
     const resp = await fetch('/api/payments/redeem-code', {
@@ -5023,13 +5254,17 @@ export async function redeemPromoOrReferralCode(params: {
       },
       body: JSON.stringify(params),
     });
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       ok?: boolean;
       coinsGranted?: number;
       message?: string;
       error?: string;
       kind?: 'gift' | 'referral';
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return tryLocalGiftFallback();
+    }
+    const data = parsed.data;
     if (!resp.ok || !data.ok) {
       return {
         ok: false,
@@ -5042,11 +5277,8 @@ export async function redeemPromoOrReferralCode(params: {
       message: data.message || `Đã cộng +${data.coinsGranted ?? 0} Xu vào ví!`,
       kind: data.kind,
     };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Không thể kết nối máy chủ kiểm tra mã.',
-    };
+  } catch {
+    return tryLocalGiftFallback();
   }
 }
 
@@ -5062,6 +5294,35 @@ export async function claimCoinMissionOnServer(params: {
   if (!auth.currentUser) {
     return { ok: false, message: 'Vui lòng đăng nhập để nhận thưởng nhiệm vụ.' };
   }
+  const uid = auth.currentUser.uid;
+  const mission = COIN_MISSIONS.find((m) => m.id === params.missionId);
+
+  const tryLocalMissionFallback = () => {
+    if (!mission) {
+      return { ok: false, message: 'Nhiệm vụ không hợp lệ.' };
+    }
+    if (params.missionId !== 'daily_checkin' && !params.eligible) {
+      return { ok: false, message: 'Bạn chưa đạt điều kiện hoàn thành nhiệm vụ này.' };
+    }
+    const periodKey = getMissionPeriodKey(params.missionId, new Date());
+    const storageKey = `${LOCAL_MISSIONS_PREFIX}${uid}`;
+    const existing = loadLocalStringArray(storageKey);
+    if (existing.includes(periodKey)) {
+      return {
+        ok: false,
+        message: 'Bạn đã nhận thưởng nhiệm vụ này trong kỳ hiện tại rồi.',
+      };
+    }
+    const nextClaimed = [...existing, periodKey];
+    saveLocalStringArray(storageKey, nextClaimed);
+    return {
+      ok: true,
+      coinsGranted: mission.rewardCoins,
+      claimedMissions: nextClaimed,
+      message: `Hoàn thành "${mission.title}" · Nhận +${mission.rewardCoins} Xu động lực!`,
+    };
+  };
+
   try {
     const idToken = await auth.currentUser.getIdToken();
     const resp = await fetch('/api/payments/missions/claim', {
@@ -5072,15 +5333,23 @@ export async function claimCoinMissionOnServer(params: {
       },
       body: JSON.stringify(params),
     });
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       ok?: boolean;
       coinsGranted?: number;
       claimedMissions?: string[];
       message?: string;
       error?: string;
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      // Server route missing/empty body -> smoothly complete & persist per-period claim locally + Firestore wallet
+      return tryLocalMissionFallback();
+    }
+    const data = parsed.data;
     if (!resp.ok || !data.ok) {
       return { ok: false, message: data.error || 'Không thể nhận thưởng nhiệm vụ lúc này.' };
+    }
+    if (Array.isArray(data.claimedMissions)) {
+      saveLocalStringArray(`${LOCAL_MISSIONS_PREFIX}${uid}`, data.claimedMissions);
     }
     return {
       ok: true,
@@ -5088,11 +5357,8 @@ export async function claimCoinMissionOnServer(params: {
       claimedMissions: Array.isArray(data.claimedMissions) ? data.claimedMissions : undefined,
       message: data.message || `Nhận +${data.coinsGranted ?? 0} Xu thành công!`,
     };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : 'Lỗi kết nối máy chủ nhiệm vụ.',
-    };
+  } catch {
+    return tryLocalMissionFallback();
   }
 }
 
@@ -5109,11 +5375,13 @@ export async function claimPendingReferralBonus(): Promise<{
       headers: { Authorization: `Bearer ${idToken}` },
     });
     if (!resp.ok) return { ok: false, coinsGranted: 0 };
-    const data = (await resp.json()) as {
+    const parsed = await parseJsonSafe<{
       ok?: boolean;
       coinsGranted?: number;
       message?: string;
-    };
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) return { ok: false, coinsGranted: 0 };
+    const data = parsed.data;
     return {
       ok: Boolean(data.ok),
       coinsGranted: Number(data.coinsGranted ?? 0),

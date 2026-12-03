@@ -581,6 +581,15 @@ function saveEconomyState(): void {
 }
 
 loadEconomyState();
+if (!economyState.bankConfig.accountNumber && process.env.SEPAY_BANK_ACCOUNT?.trim()) {
+  economyState.bankConfig = sanitizeBankConfigFallback({
+    ...economyState.bankConfig,
+    bankCode: process.env.SEPAY_BANK_CODE?.trim() || 'BIDV',
+    bankName: process.env.SEPAY_BANK_CODE?.trim() || 'BIDV',
+    accountNumber: process.env.SEPAY_BANK_ACCOUNT.trim(),
+    accountName: process.env.SEPAY_ACCOUNT_NAME?.trim() || 'HKICO ARENA',
+  });
+}
 
 interface IncomingChatTurn {
   role: 'user' | 'assistant';
@@ -2335,6 +2344,12 @@ QUY ĐỊNH ĐẦU RA BẮT BUỘC:
       ok: true,
       coinsGranted: pending,
       message: `Bạn vừa nhận +${pending} Xu thưởng giới thiệu bạn bè!`,
+    });
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'API endpoint không tồn tại trên máy chủ (hãy cập nhật và khởi động lại server).',
     });
   });
 

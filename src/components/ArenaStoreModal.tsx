@@ -92,6 +92,7 @@ interface ArenaStoreModalProps {
   weeklyHighAccuracyDone?: boolean;
   onRedeemCode?: (code: string) => Promise<{ ok: boolean; message: string }>;
   onClaimMission?: (missionId: CoinMissionId) => Promise<{ ok: boolean; message: string }>;
+  onOpenAdminPayments?: () => void;
   onActivatePracticePass: (
     subject: CourseSubject,
     planId: PracticePassPlanId
@@ -148,6 +149,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   weeklyHighAccuracyDone = false,
   onRedeemCode,
   onClaimMission,
+  onOpenAdminPayments,
   onActivatePracticePass,
   onActivateAllPracticePasses,
   onUnlockAvatar,
@@ -1047,17 +1049,28 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                 {!bankReady && (
                   <div
                     role="status"
-                    className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2.5 text-xs text-amber-950"
+                    className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950"
                   >
-                    <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
-                    <div className="space-y-1">
-                      <p className="font-bold">
-                        Cổng chuyển khoản ngân hàng chưa được Superadmin kích hoạt.
-                      </p>
-                      <p>
-                        Quản trị viên (Superadmin) cần vào mục <strong>Quản trị → Thanh toán &amp; Nạp Xu</strong> để cấu hình Số tài khoản nhận tiền trước khi tạo mã VietQR.
-                      </p>
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <div className="space-y-1">
+                        <p className="font-bold">
+                          Cổng chuyển khoản ngân hàng chưa được Superadmin kích hoạt.
+                        </p>
+                        <p>
+                          Quản trị viên (Superadmin) cần vào mục <strong>Quản trị → Thanh toán &amp; Nạp Xu</strong> để cấu hình Số tài khoản nhận tiền trước khi tạo mã VietQR.
+                        </p>
+                      </div>
                     </div>
+                    {role === 'superadmin' && onOpenAdminPayments && (
+                      <button
+                        type="button"
+                        onClick={onOpenAdminPayments}
+                        className="shrink-0 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+                      >
+                        Mở cấu hình Thanh toán ngay →
+                      </button>
+                    )}
                   </div>
                 )}
 

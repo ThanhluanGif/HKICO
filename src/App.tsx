@@ -73,6 +73,7 @@ import {
   deleteUserAttemptFromCloud,
   fetchEconomyState,
   isPaymentConfigReady,
+  loadLocalBankConfigFallback,
   markOrderStudentReportedPaid,
   redeemPromoOrReferralCode,
   resolveAuthenticatedAccount,
@@ -321,7 +322,10 @@ export default function App() {
     DEFAULT_ECONOMY_PRICING
   );
   const [serverBankFallback, setServerBankFallback] =
-    useState<ServerBankConfigFallback | null>(null);
+    useState<ServerBankConfigFallback | null>(() => loadLocalBankConfigFallback());
+  const [adminInitialSection, setAdminInitialSection] = useState<'overview' | 'payments' | undefined>(
+    undefined
+  );
   const [myReferralCode, setMyReferralCode] = useState('');
   const [redeemedReferralCode, setRedeemedReferralCode] = useState<string | null>(null);
   const [claimedMissions, setClaimedMissions] = useState<string[]>([]);
@@ -2892,7 +2896,9 @@ export default function App() {
             paymentConfig={effectivePaymentConfig}
             paymentOrders={adminPaymentOrders}
             economyPricing={economyPricing}
+            initialSection={adminInitialSection}
             onEconomyPricingSaved={(nextPricing) => setEconomyPricing(nextPricing)}
+            onBankConfigSaved={(cfg) => setServerBankFallback(cfg)}
             onOpenMessaging={handleOpenMessaging}
             onOpenRoadmapStudio={handleOpenRoadmapStudio}
           />
@@ -3054,6 +3060,11 @@ export default function App() {
         weeklyHighAccuracyDone={weeklyHighAccuracyDone}
         onRedeemCode={handleRedeemCode}
         onClaimMission={handleClaimMission}
+        onOpenAdminPayments={() => {
+          setStoreOpen(false);
+          setAdminInitialSection('payments');
+          setView('admin');
+        }}
         onCreatePaymentOrder={handleCreatePaymentOrder}
         onReportOrderPaid={handleReportPaymentPaid}
         onCancelPaymentOrder={handleCancelPaymentOrder}

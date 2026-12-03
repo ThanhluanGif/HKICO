@@ -51,6 +51,7 @@ import {
   PaymentConfig,
   PaymentOrder,
   ProvisionedStudentAccount,
+  ServerBankConfigFallback,
   SUBJECT_INFO,
   SUBJECT_ORDER,
   SupportMessage,
@@ -161,7 +162,9 @@ interface AdminViewProps {
   paymentConfig?: PaymentConfig;
   paymentOrders?: PaymentOrder[];
   economyPricing?: EconomyPricingConfig;
+  initialSection?: ConsoleSection;
   onEconomyPricingSaved?: (next: EconomyPricingConfig) => void;
+  onBankConfigSaved?: (bankConfig: ServerBankConfigFallback) => void;
   onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
   onOpenRoadmapStudio?: (target: {
     targetType: 'class' | 'student';
@@ -186,7 +189,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   paymentConfig = DEFAULT_PAYMENT_CONFIG,
   paymentOrders = [],
   economyPricing = DEFAULT_ECONOMY_PRICING,
+  initialSection,
   onEconomyPricingSaved,
+  onBankConfigSaved,
   onOpenMessaging,
   onOpenRoadmapStudio,
 }) => {
@@ -208,7 +213,13 @@ export const AdminView: React.FC<AdminViewProps> = ({
     return [...SUBJECT_ORDER];
   }, [isSuperadmin, teacherProfile]);
 
-  const [activeSection, setActiveSection] = useState<ConsoleSection>('overview');
+  const [activeSection, setActiveSection] = useState<ConsoleSection>(initialSection ?? 'overview');
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'active' | 'suspended' | 'unclaimed'
@@ -395,8 +406,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
         setPayConfigError(res.errorVi);
         return;
       }
+      onBankConfigSaved?.(res.bankConfig);
       setPayConfigNotice(
-        'Đã lưu cấu hình tài khoản ngân hàng nhận tiền trực tiếp! Học sinh tạo đơn nạp Xu sẽ quét mã VietQR chuyển thẳng về tài khoản này.'
+        'Đã lưu cấu hình tài khoản ngân hàng nhận tiền trực tiếp! Học sinh tạo đơn nạp Xu sẽ quét mã SePay / VietQR chuyển thẳng về tài khoản này.'
       );
     } catch (error) {
       setPayConfigError(formatFriendlyFirestoreError(error, 'lưu cấu hình thanh toán'));
