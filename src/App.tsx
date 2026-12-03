@@ -324,7 +324,7 @@ export default function App() {
   );
   const [serverBankFallback, setServerBankFallback] =
     useState<ServerBankConfigFallback | null>(() => loadLocalBankConfigFallback());
-  const [adminInitialSection, setAdminInitialSection] = useState<'overview' | 'payments' | undefined>(
+  const [adminInitialSection, setAdminInitialSection] = useState<'overview' | 'payments' | 'support' | undefined>(
     undefined
   );
   const [myReferralCode, setMyReferralCode] = useState('');
@@ -2405,6 +2405,11 @@ export default function App() {
     [studentSupportMessages]
   );
 
+  const adminOpenSupportCount = useMemo(
+    () => (isSuperadmin ? adminSupportMessages.filter((m) => m.status === 'open').length : 0),
+    [isSuperadmin, adminSupportMessages]
+  );
+
   const completedQuestionLookup = useMemo(
     () => buildCompletedQuestionLookup(attempts, activeSession),
     [attempts, activeSession]
@@ -3028,11 +3033,20 @@ export default function App() {
             size="xs"
             mood={isGuest && guestRemainingQuotas.aiMessagesRemaining <= 0 ? 'locked' : 'idle'}
           />
-          <span>Gia sư AI 3D</span>
-          {repliedSupportCount > 0 && (
-            <span className="ml-0.5 rounded-md bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
-              {repliedSupportCount}
+          <span>{isSuperadmin ? 'Chatbot Quản trị' : 'Gia sư AI 3D'}</span>
+          {isSuperadmin && adminOpenSupportCount > 0 ? (
+            <span
+              title={`${adminOpenSupportCount} tin nhắn Chatbot học sinh đang chờ Superadmin trả lời`}
+              className="ml-0.5 rounded-md bg-amber-400 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-950 tabular-nums"
+            >
+              {adminOpenSupportCount}
             </span>
+          ) : (
+            repliedSupportCount > 0 && (
+              <span className="ml-0.5 rounded-md bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
+                {repliedSupportCount}
+              </span>
+            )
           )}
         </button>
       )}
@@ -3043,6 +3057,17 @@ export default function App() {
         onClose={() => setChatbotOpen(false)}
         isSignedIn={authPhase === 'ready' && Boolean(accountDoc)}
         isAdmin={isAdmin}
+        isSuperadmin={isSuperadmin}
+        adminOpenSupportCount={adminOpenSupportCount}
+        onOpenAdminSupport={
+          isSuperadmin
+            ? () => {
+                setChatbotOpen(false);
+                setAdminInitialSection('support');
+                setView('admin');
+              }
+            : undefined
+        }
         profileId={accountDoc?.uid}
         studentName={profile.name}
         studentCode={profile.studentCode}

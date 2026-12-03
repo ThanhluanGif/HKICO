@@ -7,10 +7,13 @@ import {
   ExternalLink,
   HelpCircle,
   Image as ImageIcon,
+  Inbox,
   Lightbulb,
   Lock,
   Mail,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   RefreshCw,
   RotateCcw,
   Send,
@@ -62,6 +65,9 @@ interface ContactChatbotModalProps {
   onClose: () => void;
   isSignedIn: boolean;
   isAdmin?: boolean;
+  isSuperadmin?: boolean;
+  adminOpenSupportCount?: number;
+  onOpenAdminSupport?: () => void;
   profileId?: string;
   studentName?: string;
   studentCode?: string;
@@ -122,8 +128,10 @@ function buildWelcomeTurn(params: {
   };
 }
 
-function getStorageKey(isSignedIn: boolean, studentCode: string): string {
-  const safe = isSignedIn && studentCode ? studentCode.trim().toUpperCase() : 'guest';
+function getStorageKey(isSignedIn: boolean, studentCode: string, profileId?: string): string {
+  const safeCode = studentCode ? studentCode.trim().toUpperCase() : '';
+  const safeProfile = profileId ? profileId.trim() : '';
+  const safe = isSignedIn ? safeCode || safeProfile || 'member' : 'guest';
   return `hkico_chat_history_v1_${safe}`;
 }
 
@@ -233,6 +241,9 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   onClose,
   isSignedIn,
   isAdmin = false,
+  isSuperadmin = false,
+  adminOpenSupportCount = 0,
+  onOpenAdminSupport,
   profileId,
   studentName = '',
   studentCode = '',
@@ -257,7 +268,8 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   onOpenStore,
   onRequestSignIn,
 }) => {
-  const storageKey = getStorageKey(isSignedIn, studentCode);
+  const storageKey = getStorageKey(isSignedIn, studentCode, profileId);
+  const [expanded, setExpanded] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ModalSectionTab>(() =>
     mapInitialTab(initialTab)
@@ -737,7 +749,11 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-4"
     >
-      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.25)] overflow-hidden">
+      <div
+        className={`w-full ${
+          expanded ? 'max-w-4xl h-[92vh]' : 'max-w-2xl max-h-[90vh]'
+        } flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.25)] overflow-hidden transition-all`}
+      >
         {/* Header */}
         <header className="border-b border-slate-200/85 bg-white px-4 sm:px-5 pt-4 pb-3.5 space-y-3.5">
           <div className="flex items-start justify-between gap-3">
@@ -760,8 +776,27 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                     id="contact-chatbot-title"
                     className="text-base sm:text-lg font-extrabold text-slate-900 truncate tracking-tight"
                   >
-                    Chatbot Gia sư 3D & Hỗ trợ HKICO
+                    Chatbot Gia sư 3D &amp; Hỗ trợ HKICO
                   </h2>
+                  {isSignedIn && isSuperadmin && (
+                    <span className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-amber-400 to-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
+                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                      Superadmin · Không giới hạn AI
+                    </span>
+                  )}
+                  {isSignedIn && isSuperadmin && adminOpenSupportCount > 0 && onOpenAdminSupport && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenAdminSupport();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-extrabold text-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
+                    >
+                      <Inbox className="h-3 w-3" aria-hidden="true" />
+                      {adminOpenSupportCount} tin nhắn HS chờ trả lời →
+                    </button>
+                  )}
                   {isGuest && !isSignedIn && (
                     <span
                       className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${
@@ -808,9 +843,22 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Làm mới</span>
+                  <span className="hidden sm:inline">Làm mới</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setExpanded((prev) => !prev)}
+                title={expanded ? 'Thu gọn khung Chatbot' : 'Mở rộng khung Chatbot'}
+                aria-label={expanded ? 'Thu gọn khung Chatbot' : 'Mở rộng khung Chatbot'}
+                className="hidden sm:inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition-colors cursor-pointer shrink-0"
+              >
+                {expanded ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
               <button
                 type="button"
                 onClick={onClose}
@@ -1010,7 +1058,9 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
 
             <div
               ref={chatScrollRef}
-              className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[#F6F8FB] min-h-[260px] max-h-[430px]"
+              className={`flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 bg-[#F6F8FB] min-h-[260px] ${
+                expanded ? '' : 'max-h-[430px]'
+              }`}
             >
               {chatTurns.map((turn) => {
                 const isUser = turn.role === 'user';
@@ -1267,6 +1317,37 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
         {/* Tab 3: Technical Support + Direct Admin Messaging & Email */}
         {activeTab === 'tech_support' && (
           <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 animate-view-fade-in">
+            {isSuperadmin && onOpenAdminSupport && (
+              <div className="rounded-2xl border border-amber-300/90 bg-gradient-to-r from-amber-50 via-white to-blue-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-start gap-3">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/20 text-amber-800 shrink-0">
+                    <Inbox className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div className="space-y-0.5">
+                    <p className="text-xs sm:text-sm font-extrabold text-slate-900">
+                      Trung tâm Hộp thư Chatbot Superadmin
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      {adminOpenSupportCount > 0
+                        ? `Hiện có ${adminOpenSupportCount} tin nhắn học sinh/phụ huynh đang chờ bạn phản hồi.`
+                        : 'Toàn bộ tin nhắn hỗ trợ đều đã được xử lý. Mở Hộp thư để xem lịch sử & tìm kiếm.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAdminSupport();
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-blue-800 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Inbox className="h-3.5 w-3.5" aria-hidden="true" />
+                  Mở Hộp thư Chatbot →
+                </button>
+              </div>
+            )}
+
             {/* Instant Technical Self-Help Quick Actions */}
             <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 p-3.5 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-slate-800">

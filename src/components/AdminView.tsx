@@ -5,6 +5,7 @@ import {
   BookOpen,
   Building2,
   Calendar,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Coins,
@@ -15,7 +16,9 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Filter,
   GraduationCap,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   Lock,
@@ -1049,6 +1052,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [replySendingId, setReplySendingId] = useState<string | null>(null);
   const [replyErrorById, setReplyErrorById] = useState<Record<string, string>>({});
+  const [replySuccessById, setReplySuccessById] = useState<Record<string, boolean>>({});
+  const [supportSearchQuery, setSupportSearchQuery] = useState('');
+  const [supportStatusFilter, setSupportStatusFilter] = useState<'all' | 'open' | 'replied'>('all');
+  const [selectedSupportId, setSelectedSupportId] = useState<string>('');
+  const [supportVisibleLimit, setSupportVisibleLimit] = useState<number>(20);
 
   const usersByProfileId = useMemo(() => {
     const map = new Map<string, UserAccountDoc>();
@@ -1464,6 +1472,61 @@ export const AdminView: React.FC<AdminViewProps> = ({
     [supportMessages]
   );
 
+  const repliedSupportCount = useMemo(
+    () => supportMessages.filter((m) => m.status === 'replied').length,
+    [supportMessages]
+  );
+
+  const filteredSupportMessages = useMemo(() => {
+    const q = supportSearchQuery.trim().toLowerCase();
+    return supportMessages.filter((m) => {
+      if (supportStatusFilter === 'open' && m.status !== 'open') return false;
+      if (supportStatusFilter === 'replied' && m.status !== 'replied') return false;
+      if (!q) return true;
+      return (
+        m.studentCode.toLowerCase().includes(q) ||
+        m.studentName.toLowerCase().includes(q) ||
+        m.contactEmail.toLowerCase().includes(q) ||
+        m.subject.toLowerCase().includes(q) ||
+        m.message.toLowerCase().includes(q) ||
+        m.adminReply.toLowerCase().includes(q)
+      );
+    });
+  }, [supportMessages, supportSearchQuery, supportStatusFilter]);
+
+  const visibleSupportMessages = useMemo(
+    () => filteredSupportMessages.slice(0, supportVisibleLimit),
+    [filteredSupportMessages, supportVisibleLimit]
+  );
+
+  const activeSupportMessage = useMemo(() => {
+    if (filteredSupportMessages.length === 0) return null;
+    return (
+      filteredSupportMessages.find((m) => m.id === selectedSupportId) ??
+      filteredSupportMessages.find((m) => m.status === 'open') ??
+      filteredSupportMessages[0]
+    );
+  }, [filteredSupportMessages, selectedSupportId]);
+
+  const SUPPORT_QUICK_REPLIES = [
+    {
+      label: 'Nạp Xu & SePay QR',
+      text: 'Chào em/phụ huynh! Hệ thống đã kiểm tra ví Xu & giao dịch SePay QR. Vui lòng giữ nguyên nội dung chuyển khoản khi quét mã VietQR để hệ thống đối soát và cộng Xu tự động sau vài giây. Nếu cần hỗ trợ thêm, hãy nhắn mã giao dịch tại đây nhé!',
+    },
+    {
+      label: 'Cấp lại mật khẩu',
+      text: 'Chào em! Quản trị viên đã tiếp nhận yêu cầu kiểm tra tài khoản & đặt lại mật khẩu học sinh. Em hãy thử đăng nhập lại bằng Mã học sinh được cấp (hoặc liên hệ giáo viên chủ nhiệm để nhận mật khẩu mới nhé).',
+    },
+    {
+      label: 'Hướng dẫn Gia sư AI',
+      text: 'Chào em! Em có thể bấm trực tiếp nút "Hỏi Chatbot: Vì sao em sai?" ngay sau khi nộp bài thi để Gia sư AI 3D giải thích chi tiết từng bước và gợi ý bài tập cùng chuyên đề nhé!',
+    },
+    {
+      label: 'Đã xử lý xong',
+      text: 'Chào em/phụ huynh! Yêu cầu hỗ trợ của em đã được Superadmin kiểm tra và xử lý hoàn tất trên hệ thống HKICO Arena. Chúc em ôn tập thật tốt!',
+    },
+  ] as const;
+
   const handleSendAdminSupportReply = async (msg: SupportMessage) => {
     const draft = (replyDrafts[msg.id] ?? '').trim();
     if (!draft) {
@@ -1475,6 +1538,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
     setReplySendingId(msg.id);
     setReplyErrorById((prev) => ({ ...prev, [msg.id]: '' }));
+    setReplySuccessById((prev) => ({ ...prev, [msg.id]: false }));
     try {
       const res = await adminReplySupportMessage(msg.id, draft);
       if (!res.ok) {
@@ -1482,6 +1546,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
       setReplyDrafts((prev) => ({ ...prev, [msg.id]: '' }));
+      setReplySuccessById((prev) => ({ ...prev, [msg.id]: true }));
     } catch (error) {
       setReplyErrorById((prev) => ({
         ...prev,
@@ -5119,111 +5184,364 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {activeSection === 'support' && isSuperadmin && (
       <section
         aria-labelledby="support-inbox-heading"
-        className="rounded-xl border border-slate-200 bg-white p-6 space-y-4"
+        className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5 shadow-xs"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
-          <div className="flex items-start gap-2.5">
-            <MessageSquare className="h-5 w-5 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+        {/* Header + KPI Strip */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 border border-blue-200/80 text-blue-700 shrink-0">
+              <Inbox className="h-5 w-5" aria-hidden="true" />
+            </div>
             <div>
-              <h2 id="support-inbox-heading" className="text-base font-bold text-slate-900">
-                Tin nhắn liên hệ từ Chatbot ({supportMessages.length})
+              <h2 id="support-inbox-heading" className="text-base sm:text-lg font-extrabold text-slate-900">
+                Hộp thư Chatbot Superadmin ({supportMessages.length})
               </h2>
               <p className="text-xs text-slate-500">
-                Liên kết trực tiếp với email {BOOTSTRAPPED_ADMIN_EMAIL}. Học sinh và phụ huynh nhắn qua Chatbot sẽ hiển thị tại đây để bạn phản hồi ngay.
+                Liên kết trực tiếp email {BOOTSTRAPPED_ADMIN_EMAIL} · Hỗ trợ lọc nhanh, tìm kiếm và trả lời theo mẫu khi lượng hội thoại tăng cao.
               </p>
             </div>
           </div>
-          <span className="font-mono text-xs font-semibold text-amber-700 whitespace-nowrap tabular-nums">
-            {openSupportCount} tin chưa trả lời
-          </span>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 shrink-0">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-center">
+              <div className="text-[10.5px] font-semibold text-slate-500">Tổng tin nhắn</div>
+              <div className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
+                {supportMessages.length}
+              </div>
+            </div>
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-center">
+              <div className="text-[10.5px] font-semibold text-amber-800">Chờ phản hồi</div>
+              <div className="font-mono text-sm font-extrabold text-amber-900 tabular-nums">
+                {openSupportCount}
+              </div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-center">
+              <div className="text-[10.5px] font-semibold text-emerald-800">Đã trả lời</div>
+              <div className="font-mono text-sm font-extrabold text-emerald-900 tabular-nums">
+                {repliedSupportCount}
+              </div>
+            </div>
+            <div className="rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2 text-center">
+              <div className="text-[10.5px] font-semibold text-blue-800">Tỷ lệ xử lý</div>
+              <div className="font-mono text-sm font-extrabold text-blue-900 tabular-nums">
+                {supportMessages.length > 0
+                  ? `${Math.round((repliedSupportCount / supportMessages.length) * 100)}%`
+                  : '100%'}
+              </div>
+            </div>
+          </div>
         </div>
 
+        {/* Search & Filter Toolbar */}
+        {supportMessages.length > 0 && (
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={supportSearchQuery}
+                onChange={(e) => {
+                  setSupportSearchQuery(e.target.value);
+                  setSupportVisibleLimit(20);
+                }}
+                placeholder="Tìm theo Mã HS, Tên học sinh, Email, Chủ đề hoặc Nội dung..."
+                className="w-full rounded-xl border border-slate-300 bg-slate-50/70 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 focus:bg-white focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 mr-1">
+                <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+                Lọc:
+              </span>
+              {(
+                [
+                  { id: 'all', label: `Tất cả (${supportMessages.length})` },
+                  { id: 'open', label: `Chờ trả lời (${openSupportCount})` },
+                  { id: 'replied', label: `Đã phản hồi (${repliedSupportCount})` },
+                ] as const
+              ).map((pill) => {
+                const active = supportStatusFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => {
+                      setSupportStatusFilter(pill.id);
+                      setSupportVisibleLimit(20);
+                    }}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'border-blue-700 bg-blue-700 text-white shadow-2xs'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {supportMessages.length === 0 ? (
-          <p className="text-sm text-slate-500 py-2">
-            Chưa có tin nhắn hỗ trợ nào được gửi từ Chatbot.
-          </p>
+          <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 p-8 text-center space-y-2">
+            <MessageSquare className="h-7 w-7 text-slate-400 mx-auto" aria-hidden="true" />
+            <p className="text-sm font-semibold text-slate-700">
+              Chưa có tin nhắn hỗ trợ nào được gửi từ Chatbot.
+            </p>
+            <p className="text-xs text-slate-500">
+              Khi học sinh hoặc phụ huynh gửi yêu cầu hỗ trợ, hộp thư Superadmin sẽ tự động đồng bộ theo thời gian thực.
+            </p>
+          </div>
+        ) : filteredSupportMessages.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center space-y-2">
+            <p className="text-sm font-semibold text-slate-700">
+              Không tìm thấy hội thoại nào khớp bộ lọc hiện tại.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSupportSearchQuery('');
+                setSupportStatusFilter('all');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Xóa bộ lọc
+            </button>
+          </div>
         ) : (
-          <div className="space-y-3">
-            {supportMessages.map((msg) => {
-              const draft = replyDrafts[msg.id] ?? '';
-              const replyErr = replyErrorById[msg.id];
-              const emailReplyHref = msg.contactEmail
-                ? `mailto:${encodeURIComponent(msg.contactEmail)}?subject=${encodeURIComponent(`Re: ${msg.subject}`)}&body=${encodeURIComponent(`Chào ${msg.studentName},\n\nPhản hồi từ Quản trị viên HKICO Arena (${BOOTSTRAPPED_ADMIN_EMAIL}):\n\n`)}`
-                : null;
-              return (
-                <article
-                  key={msg.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Left Master Queue (scrollable, paginated) */}
+            <div className="lg:col-span-5 space-y-2.5">
+              <div className="max-h-[580px] overflow-y-auto space-y-2 pr-1">
+                {visibleSupportMessages.map((msg) => {
+                  const isSelected = activeSupportMessage?.id === msg.id;
+                  const createdLabel = msg.createdAt
+                    ? new Date(msg.createdAt).toLocaleString('vi-VN', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : '';
+                  return (
+                    <button
+                      key={msg.id}
+                      type="button"
+                      onClick={() => setSelectedSupportId(msg.id)}
+                      className={`w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer space-y-1.5 ${
+                        isSelected
+                          ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-500/15 shadow-xs'
+                          : msg.status === 'open'
+                          ? 'border-amber-200/90 bg-amber-50/30 hover:border-amber-300 hover:bg-amber-50/60'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-mono font-extrabold text-blue-700 shrink-0">
+                            {msg.studentCode}
+                          </span>
+                          <span className="font-semibold text-slate-900 truncate">
+                            {msg.studentName}
+                          </span>
+                        </div>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0 ${
+                            msg.status === 'replied'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
+                        >
+                          {msg.status === 'replied' ? 'Đã trả lời' : 'Chờ trả lời'}
+                        </span>
+                      </div>
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {msg.subject}
+                      </p>
+                      <p className="text-[11.5px] text-slate-600 line-clamp-2 leading-snug">
+                        {msg.message}
+                      </p>
+                      {createdLabel && (
+                        <div className="flex items-center justify-between text-[10.5px] text-slate-400 pt-0.5">
+                          <span>{msg.contactEmail || 'Gửi qua Chatbot'}</span>
+                          <span className="font-mono tabular-nums">{createdLabel}</span>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {filteredSupportMessages.length > visibleSupportMessages.length && (
+                <button
+                  type="button"
+                  onClick={() => setSupportVisibleLimit((prev) => prev + 20)}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50 transition-colors cursor-pointer"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-2 text-xs">
-                        <span className="font-mono font-bold text-blue-700">
-                          {msg.studentCode}
-                        </span>
-                        <span className="font-semibold text-slate-900">
-                          {msg.studentName}
-                        </span>
-                        {msg.contactEmail && (
-                          <span className="text-slate-500">· {msg.contactEmail}</span>
+                  Xem thêm ({filteredSupportMessages.length - visibleSupportMessages.length} hội thoại còn lại)
+                </button>
+              )}
+            </div>
+
+            {/* Right Detail Workspace */}
+            <div className="lg:col-span-7">
+              {activeSupportMessage && (() => {
+                const msg = activeSupportMessage;
+                const draft = replyDrafts[msg.id] ?? '';
+                const replyErr = replyErrorById[msg.id];
+                const replyOk = replySuccessById[msg.id];
+                const emailReplyHref = msg.contactEmail
+                  ? `mailto:${encodeURIComponent(msg.contactEmail)}?subject=${encodeURIComponent(`Re: ${msg.subject}`)}&body=${encodeURIComponent(`Chào ${msg.studentName},\n\nPhản hồi từ Quản trị viên HKICO Arena (${BOOTSTRAPPED_ADMIN_EMAIL}):\n\n`)}`
+                  : null;
+                const fullTimeLabel = msg.createdAt
+                  ? new Date(msg.createdAt).toLocaleString('vi-VN')
+                  : '';
+
+                return (
+                  <article
+                    key={msg.id}
+                    className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 sm:p-5 space-y-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/80 pb-3.5">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="rounded-md bg-blue-100 px-2 py-0.5 font-mono font-extrabold text-blue-800">
+                            {msg.studentCode}
+                          </span>
+                          <span className="font-bold text-slate-900 text-sm">
+                            {msg.studentName}
+                          </span>
+                          {msg.contactEmail && (
+                            <span className="text-slate-500">· {msg.contactEmail}</span>
+                          )}
+                        </div>
+                        <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+                          {msg.subject}
+                        </h3>
+                        {fullTimeLabel && (
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            Gửi lúc: {fullTimeLabel}
+                          </p>
                         )}
                       </div>
-                      <h3 className="text-sm font-bold text-slate-900">{msg.subject}</h3>
-                    </div>
 
-                    <div className="flex items-center gap-2 text-xs">
-                      <span
-                        className={`font-semibold ${
-                          msg.status === 'replied'
-                            ? 'text-emerald-700'
-                            : 'text-amber-700'
-                        }`}
-                      >
-                        {msg.status === 'replied' ? 'Đã phản hồi' : 'Chờ phản hồi'}
-                      </span>
-                      {emailReplyHref && (
-                        <a
-                          href={emailReplyHref}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                      <div className="flex items-center gap-2 text-xs shrink-0">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-bold ${
+                            msg.status === 'replied'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-900'
+                          }`}
                         >
-                          <Mail className="h-3 w-3" aria-hidden="true" />
-                          Trả lời Email
-                        </a>
-                      )}
+                          {msg.status === 'replied' ? (
+                            <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          {msg.status === 'replied' ? 'Đã phản hồi' : 'Chờ phản hồi'}
+                        </span>
+                        {emailReplyHref && (
+                          <a
+                            href={emailReplyHref}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                          >
+                            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                            Email
+                          </a>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  <p className="text-sm text-slate-800 whitespace-pre-wrap bg-white rounded-lg border border-slate-200 p-3">
-                    {msg.message}
-                  </p>
-
-                  {msg.chatTranscript && (
-                    <details className="text-xs text-slate-600">
-                      <summary className="cursor-pointer font-medium text-slate-700 hover:text-slate-900">
-                        Xem ngữ cảnh trao đổi Chatbot đính kèm
-                      </summary>
-                      <pre className="mt-2 whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-2.5 font-sans text-xs text-slate-600">
-                        {msg.chatTranscript}
-                      </pre>
-                    </details>
-                  )}
-
-                  {msg.adminReply && (
-                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950 space-y-1">
-                      <p className="font-semibold">
-                        Đã phản hồi trên Chatbot ({msg.repliedByEmail || BOOTSTRAPPED_ADMIN_EMAIL}):
+                    {/* Student Message */}
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Nội dung học sinh / phụ huynh gửi
+                      </span>
+                      <p className="text-sm text-slate-800 whitespace-pre-wrap bg-white rounded-xl border border-slate-200 p-3.5 leading-relaxed shadow-2xs">
+                        {msg.message}
                       </p>
-                      <p className="whitespace-pre-wrap">{msg.adminReply}</p>
                     </div>
-                  )}
 
-                  <div className="space-y-1.5">
-                    {replyErr && (
-                      <p className="text-xs font-semibold text-red-700">{replyErr}</p>
+                    {/* Attached Chatbot Transcript */}
+                    {msg.chatTranscript && (
+                      <details className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">
+                        <summary className="cursor-pointer font-bold text-slate-700 hover:text-blue-700 flex items-center gap-1.5">
+                          <MessageSquare className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                          Xem ngữ cảnh trao đổi Chatbot đính kèm
+                        </summary>
+                        <pre className="mt-2.5 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-slate-100 bg-slate-50 p-3 font-sans text-xs text-slate-700 leading-relaxed">
+                          {msg.chatTranscript}
+                        </pre>
+                      </details>
                     )}
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        type="text"
+
+                    {/* Previous Admin Reply */}
+                    {msg.adminReply && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 p-3.5 text-xs text-emerald-950 space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                          <span>
+                            Phản hồi hiện tại trên Chatbot ({msg.repliedByEmail || BOOTSTRAPPED_ADMIN_EMAIL}):
+                          </span>
+                          {msg.repliedAt && (
+                            <span className="font-mono text-[10.5px] text-emerald-700 font-medium">
+                              {new Date(msg.repliedAt).toLocaleString('vi-VN')}
+                            </span>
+                          )}
+                        </div>
+                        <p className="whitespace-pre-wrap text-xs sm:text-sm leading-relaxed">
+                          {msg.adminReply}
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Quick-Reply Templates */}
+                    <div className="space-y-2 border-t border-slate-200/80 pt-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-600">
+                          Mẫu trả lời nhanh (1 chạm điền vào ô soạn thảo):
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {SUPPORT_QUICK_REPLIES.map((tpl) => (
+                          <button
+                            key={tpl.label}
+                            type="button"
+                            onClick={() =>
+                              setReplyDrafts((prev) => ({
+                                ...prev,
+                                [msg.id]: tpl.text,
+                              }))
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 transition-colors cursor-pointer"
+                          >
+                            + {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Reply Composer */}
+                    <div className="space-y-2">
+                      {replyErr && (
+                        <p role="alert" className="text-xs font-semibold text-rose-700">
+                          {replyErr}
+                        </p>
+                      )}
+                      {replyOk && (
+                        <p
+                          role="status"
+                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800"
+                        >
+                          ✓ Đã gửi phản hồi thẳng về Chatbot của {msg.studentName}!
+                        </p>
+                      )}
+                      <textarea
+                        rows={3}
                         aria-label={`Phản hồi tin nhắn của ${msg.studentName}`}
                         value={draft}
                         onChange={(e) =>
@@ -5232,27 +5550,42 @@ export const AdminView: React.FC<AdminViewProps> = ({
                             [msg.id]: e.target.value,
                           }))
                         }
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleSendAdminSupportReply(msg);
+                          }
+                        }}
                         placeholder={
                           msg.adminReply
-                            ? 'Cập nhật nội dung phản hồi tới Chatbot học sinh...'
-                            : 'Nhập phản hồi gửi thẳng về Chatbot của học sinh...'
+                            ? 'Cập nhật nội dung phản hồi tới Chatbot học sinh (Ctrl+Enter gửi nhanh)...'
+                            : 'Nhập phản hồi gửi thẳng về Chatbot của học sinh (Ctrl+Enter gửi nhanh)...'
                         }
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs sm:text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 focus:outline-none leading-relaxed"
                       />
-                      <button
-                        type="button"
-                        disabled={replySendingId === msg.id}
-                        onClick={() => void handleSendAdminSupportReply(msg)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
-                        {replySendingId === msg.id ? 'Đang gửi...' : 'Gửi phản hồi Chatbot'}
-                      </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-slate-500">
+                          Mẹo: Bấm <kbd className="rounded bg-slate-200 px-1 py-0.5 font-mono text-[10px]">Ctrl+Enter</kbd> để gửi ngay
+                        </span>
+                        <button
+                          type="button"
+                          disabled={replySendingId === msg.id}
+                          onClick={() => void handleSendAdminSupportReply(msg)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                        >
+                          <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                          {replySendingId === msg.id
+                            ? 'Đang gửi...'
+                            : msg.adminReply
+                            ? 'Cập nhật phản hồi Chatbot'
+                            : 'Gửi phản hồi Chatbot'}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
+                  </article>
+                );
+              })()}
+            </div>
           </div>
         )}
       </section>
