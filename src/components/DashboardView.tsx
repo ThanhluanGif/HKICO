@@ -7,12 +7,15 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Coins,
   FileText,
   Flame,
   GraduationCap,
   Lock,
   Play,
+  QrCode,
   Shuffle,
+  Sparkles,
   Target,
   TrendingUp,
   Trophy,
@@ -73,6 +76,7 @@ interface DashboardViewProps {
   onOpenProfile: () => void;
   onOpenLeaderboard: () => void;
   onOpenAchievements: () => void;
+  onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
   achievementSummary: AchievementSummary;
 }
 
@@ -112,6 +116,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenProfile,
   onOpenLeaderboard,
   onOpenAchievements,
+  onOpenStore,
   achievementSummary,
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
@@ -296,6 +301,60 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Primary Hero + Subject Switcher + Unified 4-KPI Bar */}
       <section aria-label="Tổng quan khóa học HKICO" className="space-y-5">
+        {/* Commercial Xu Storefront Banner */}
+        {onOpenStore && (
+          <div className="surface-card-premium rounded-2xl p-4 sm:p-5 text-white border border-blue-900/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+                <Coins className="h-6 w-6" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[10.5px] font-extrabold text-slate-950">
+                    Nạp Xu SePay QR 24/7
+                  </span>
+                  <span className="rounded-full bg-white/10 border border-white/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 tabular-nums">
+                    Ví hiện có: {(profile.coinBalance ?? 0).toLocaleString('vi-VN')} Xu ·{' '}
+                    {(profile.aiProCredits ?? 0).toLocaleString('vi-VN')} AI Pro
+                  </span>
+                </div>
+                <h2 className="text-sm sm:text-base font-extrabold text-white tracking-tight">
+                  Cửa hàng Xu HKICO · Mở khóa môn thi, AI Giải thích Pro &amp; Avatar 3D
+                </h2>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Nạp Xu nhận cộng ví tự động sau vài giây hoặc điểm danh làm nhiệm vụ nhận thưởng miễn phí mỗi ngày.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenStore('topup')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-sm hover:from-amber-300 hover:to-amber-400 transition-all whitespace-nowrap cursor-pointer"
+              >
+                <QrCode className="h-3.5 w-3.5 text-slate-950" aria-hidden="true" />
+                Nạp Xu QR ngay
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenStore('topup')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-bold text-white hover:bg-white/20 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                Nhiệm vụ nhận Xu
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenStore('courses')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/20 px-3 py-2 text-xs font-bold text-sky-100 hover:bg-sky-500/30 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                Mở môn &amp; Avatar
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Multi-Course Switcher (Admin) OR Quiet Course Status Header (Student) */}
         {allowedSubjects.length > 1 ? (
           <div className="surface-card rounded-2xl p-1.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5">

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Coins,
   Compass,
   Eye,
   EyeOff,
@@ -12,6 +13,7 @@ import {
   LogOut,
   Mail,
   MessageSquare,
+  QrCode,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -216,6 +218,32 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 </span>
               </li>
             </ul>
+
+            {/* Ví Xu HKICO & SePay QR Storefront Highlight */}
+            <div className="surface-card-premium rounded-2xl p-4 text-white border border-blue-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 shrink-0 mt-0.5">
+                  <Coins className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs sm:text-sm font-extrabold text-white">
+                      Ví Xu HKICO · Mở khóa Môn học, AI Pro &amp; Avatar 3D
+                    </p>
+                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
+                      Nạp SePay QR 24/7
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] text-slate-300 leading-relaxed">
+                    Nạp Xu qua mã VietQR tự động cộng ví sau vài giây, nhập mã giới thiệu nhận Xu và hoàn thành nhiệm vụ điểm danh mỗi ngày.
+                  </p>
+                </div>
+              </div>
+              <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 border border-white/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 shrink-0">
+                <QrCode className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <span>Tự mở Cửa hàng khi vào lớp</span>
+              </div>
+            </div>
 
             {/* Visual 3-Subject Academic Matrix */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

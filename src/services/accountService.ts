@@ -5261,7 +5261,7 @@ export async function redeemPromoOrReferralCode(params: {
       error?: string;
       kind?: 'gift' | 'referral';
     }>(resp);
-    if (!parsed.okJson || !parsed.data) {
+    if (!parsed.okJson || !parsed.data || resp.status === 404 || resp.status >= 500) {
       return tryLocalGiftFallback();
     }
     const data = parsed.data;
@@ -5340,22 +5340,38 @@ export async function claimCoinMissionOnServer(params: {
       message?: string;
       error?: string;
     }>(resp);
-    if (!parsed.okJson || !parsed.data) {
+    if (!parsed.okJson || !parsed.data || resp.status === 404 || resp.status >= 500) {
       // Server route missing/empty body -> smoothly complete & persist per-period claim locally + Firestore wallet
       return tryLocalMissionFallback();
     }
     const data = parsed.data;
+    if (resp.status === 409) {
+      const periodKey = getMissionPeriodKey(params.missionId, new Date());
+      const storageKey = `${LOCAL_MISSIONS_PREFIX}${uid}`;
+      const existing = loadLocalStringArray(storageKey);
+      const synced = existing.includes(periodKey) ? existing : [...existing, periodKey];
+      saveLocalStringArray(storageKey, synced);
+      return {
+        ok: false,
+        claimedMissions: synced,
+        message: data.error || 'Bạn đã nhận thưởng nhiệm vụ này trong kỳ hiện tại rồi.',
+      };
+    }
     if (!resp.ok || !data.ok) {
       return { ok: false, message: data.error || 'Không thể nhận thưởng nhiệm vụ lúc này.' };
     }
-    if (Array.isArray(data.claimedMissions)) {
-      saveLocalStringArray(`${LOCAL_MISSIONS_PREFIX}${uid}`, data.claimedMissions);
-    }
+    const periodKey = getMissionPeriodKey(params.missionId, new Date());
+    const storageKey = `${LOCAL_MISSIONS_PREFIX}${uid}`;
+    const existingLocal = loadLocalStringArray(storageKey);
+    const mergedClaimed = Array.isArray(data.claimedMissions)
+      ? Array.from(new Set([...existingLocal, ...data.claimedMissions]))
+      : Array.from(new Set([...existingLocal, periodKey]));
+    saveLocalStringArray(storageKey, mergedClaimed);
     return {
       ok: true,
-      coinsGranted: Number(data.coinsGranted ?? 0),
-      claimedMissions: Array.isArray(data.claimedMissions) ? data.claimedMissions : undefined,
-      message: data.message || `Nhận +${data.coinsGranted ?? 0} Xu thành công!`,
+      coinsGranted: Number(data.coinsGranted ?? mission?.rewardCoins ?? 0),
+      claimedMissions: mergedClaimed,
+      message: data.message || `Nhận +${data.coinsGranted ?? mission?.rewardCoins ?? 0} Xu thành công!`,
     };
   } catch {
     return tryLocalMissionFallback();

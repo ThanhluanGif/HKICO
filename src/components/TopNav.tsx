@@ -230,11 +230,14 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onOpenStore}
-              title="Mở Cửa hàng Xu HKICO · Mở khóa Môn học & Avatar 3D"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-300/90 bg-gradient-to-b from-amber-50 to-amber-100/70 px-2.5 text-xs font-extrabold text-amber-900 hover:border-amber-400 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+              title="Mở Cửa hàng Xu HKICO · Nạp Xu QR 24/7, Mở khóa Môn học & Avatar 3D"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/90 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
             >
-              <Coins className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+              <Coins className="h-3.5 w-3.5 text-amber-900 shrink-0" aria-hidden="true" />
               <span className="tabular-nums">{coinBalance.toLocaleString('vi-VN')} Xu</span>
+              <span className="hidden lg:inline rounded-md bg-slate-950/10 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+                + Nạp Xu
+              </span>
             </button>
           )}
 

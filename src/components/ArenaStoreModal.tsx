@@ -445,21 +445,33 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
           )}
         </div>
 
+        {/* Sticky Feedback Banner (always visible regardless of scroll position) */}
+        {feedback && (
+          <div
+            role="status"
+            className={`shrink-0 border-b px-5 sm:px-6 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 ${
+              feedback.ok
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                : 'border-rose-200 bg-rose-50 text-rose-900'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate sm:whitespace-normal">{feedback.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Đóng thông báo"
+              className="rounded-lg p-1 text-current/70 hover:bg-black/5 cursor-pointer shrink-0"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-slate-50/40">
-          {feedback && (
-            <div
-              role="status"
-              className={`rounded-2xl border px-4 py-3 text-xs sm:text-sm font-semibold flex items-center gap-2 ${
-                feedback.ok
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-rose-200 bg-rose-50 text-rose-800'
-              }`}
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{feedback.text}</span>
-            </div>
-          )}
 
           {activeTab === 'courses' && (
             <div className="space-y-4">
@@ -1046,6 +1058,52 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                   )}
                 </div>
 
+                {/* Quick Daily Check-in Strip visible right above topup packs */}
+                {!isGuest && onClaimMission && (() => {
+                  const checkinMission = COIN_MISSIONS[0];
+                  const checkinKey = getMissionPeriodKey(checkinMission.id, nowDate);
+                  const checkinClaimed = claimedMissions.includes(checkinKey);
+                  return (
+                    <div className="rounded-2xl border border-amber-300/80 bg-gradient-to-r from-amber-50 via-yellow-50/60 to-sky-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-amber-400/25 text-amber-800 shrink-0">
+                          <Coins className="h-4 w-4" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-slate-900">
+                            {checkinClaimed
+                              ? `Đã nhận thưởng điểm danh hôm nay (+${checkinMission.rewardCoins} Xu)`
+                              : `Điểm danh hôm nay · Nhận miễn phí +${checkinMission.rewardCoins} Xu động lực`}
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            Nạp Xu SePay QR nhận tự động 24/7 hoặc làm thêm nhiệm vụ luyện tập bên dưới.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={checkinClaimed || busyId === `mission_${checkinMission.id}`}
+                        onClick={() =>
+                          void handleAction(`mission_${checkinMission.id}`, () =>
+                            onClaimMission(checkinMission.id)
+                          )
+                        }
+                        className={`rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition-all shrink-0 ${
+                          checkinClaimed
+                            ? 'bg-emerald-100 text-emerald-800 cursor-default'
+                            : 'bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs hover:from-amber-600 hover:to-orange-600 cursor-pointer'
+                        }`}
+                      >
+                        {checkinClaimed
+                          ? '✓ Đã điểm danh'
+                          : busyId === `mission_${checkinMission.id}`
+                          ? 'Đang nhận...'
+                          : `Điểm danh +${checkinMission.rewardCoins} Xu`}
+                      </button>
+                    </div>
+                  );
+                })()}
+
                 {!bankReady && (
                   <div
                     role="status"
@@ -1398,14 +1456,25 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                       permanentSubjects: effectivePermanentSubjects,
                       pricing: pricingConfig,
                     });
+                    const isPopular = pkg.id === 'conqueror_900';
                     return (
                       <div
                         key={pkg.id}
-                        className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col justify-between gap-4 shadow-xs"
+                        className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-shadow ${
+                          isPopular
+                            ? 'border-blue-400 bg-gradient-to-b from-blue-50/45 via-white to-amber-50/25 shadow-md ring-2 ring-blue-500/15'
+                            : 'border-slate-200 bg-white shadow-xs hover:shadow-md'
+                        }`}
                       >
                         <div className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="rounded-lg bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
+                            <span
+                              className={`rounded-lg px-2.5 py-0.5 text-[11px] font-bold ${
+                                isPopular
+                                  ? 'bg-gradient-to-r from-blue-700 to-sky-600 text-white'
+                                  : 'bg-blue-50 text-blue-700'
+                              }`}
+                            >
                               {pkg.badge}
                             </span>
                             <span className="text-sm font-extrabold text-slate-900">
@@ -1626,16 +1695,34 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
               {/* 3. Low-Amount Motivational Missions */}
               {!isGuest && onClaimMission && (
-                <div className="rounded-2xl border border-sky-200 bg-white p-4 sm:p-5 space-y-3">
-                  <div>
-                    <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
-                      <Sparkles className="h-4 w-4 text-sky-600" aria-hidden="true" />
-                      Nhiệm vụ Kiếm Xu Tạo Động Lực
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Thưởng Xu khích lệ nhỏ khi luyện tập đều đặn mỗi ngày &amp; mỗi tuần (GMT+7).
-                    </p>
+                <div className="rounded-2xl border border-sky-200 bg-white p-4 sm:p-5 space-y-3 shadow-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
+                        <Sparkles className="h-4 w-4 text-sky-600" aria-hidden="true" />
+                        Nhiệm vụ Kiếm Xu Tạo Động Lực
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Thưởng Xu khích lệ nhỏ khi luyện tập đều đặn mỗi ngày &amp; mỗi tuần (GMT+7) · Cộng trực tiếp vào ví ({coinBalance.toLocaleString('vi-VN')} Xu).
+                      </p>
+                    </div>
+                    <span className="rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 tabular-nums">
+                      Ví hiện có: {coinBalance.toLocaleString('vi-VN')} Xu
+                    </span>
                   </div>
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold flex items-center gap-2 ${
+                        feedback.ok
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                          : 'border-rose-200 bg-rose-50 text-rose-900'
+                      }`}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{feedback.text}</span>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     {COIN_MISSIONS.map((m) => {
                       const periodKey = getMissionPeriodKey(m.id, nowDate);

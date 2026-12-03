@@ -118,6 +118,7 @@ import {
   getGmt7DateKey,
   getGmt7WeekKey,
   getGuestRemainingQuotas,
+  getMissionPeriodKey,
   GUEST_QUOTAS,
   loadGuestUsage,
   openKidMysteryGiftBox,
@@ -352,6 +353,7 @@ export default function App() {
     isCodeLogin: boolean;
   } | null>(null);
   const lastCoinResetEvalRef = useRef<string>('');
+  const autoOpenedStoreUidRef = useRef<string | null>(null);
 
   // Active course subject ('scratch' | 'blockly' | 'python')
   const [selectedSubject, setSelectedSubject] = useState<CourseSubject>('blockly');
@@ -815,25 +817,27 @@ export default function App() {
     const syncEconomy = async () => {
       const snap = await fetchEconomyState(refSeed || undefined);
       if (cancelled) return;
-      if (snap.ok) {
-        setEconomyPricing(snap.pricing);
-        if (snap.bankConfig) setServerBankFallback(snap.bankConfig);
-        if (snap.myReferralCode) setMyReferralCode(snap.myReferralCode);
-        setRedeemedReferralCode(snap.redeemedReferral?.referralCode ?? null);
-        setClaimedMissions(snap.claimedMissions);
-        if (snap.pendingReferralCoins > 0 && accountDoc) {
-          const bonusRes = await claimPendingReferralBonus();
-          if (!cancelled && bonusRes.ok && bonusRes.coinsGranted > 0) {
-            const nextBal = Math.min(
-              1_000_000,
-              (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + bonusRes.coinsGranted
-            );
-            setAccountDoc((prev) =>
-              prev ? { ...prev, coinBalance: nextBal } : prev
-            );
+      setEconomyPricing(snap.pricing);
+      if (snap.bankConfig) setServerBankFallback(snap.bankConfig);
+      if (snap.myReferralCode) setMyReferralCode(snap.myReferralCode);
+      setRedeemedReferralCode(snap.redeemedReferral?.referralCode ?? null);
+      setClaimedMissions(snap.claimedMissions);
+      if (snap.ok && snap.pendingReferralCoins > 0 && accountDoc) {
+        const bonusRes = await claimPendingReferralBonus();
+        if (!cancelled && bonusRes.ok && bonusRes.coinsGranted > 0) {
+          const nextBal = Math.min(
+            1_000_000,
+            (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + bonusRes.coinsGranted
+          );
+          setAccountDoc((prev) =>
+            prev ? { ...prev, coinBalance: nextBal } : prev
+          );
+          try {
             await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextBal });
-            if (bonusRes.message) setCoinRewardBanner(bonusRes.message);
+          } catch {
+            // Best effort sync when Firestore is temporarily busy
           }
+          if (bonusRes.message) setCoinRewardBanner(bonusRes.message);
         }
       }
     };
@@ -842,6 +846,19 @@ export default function App() {
       cancelled = true;
     };
   }, [authPhase, accountUid, accountDoc?.studentCode, storeOpen]);
+
+  // Auto-open Xu Store & Top-Up Modal once on every fresh authenticated sign-in
+  useEffect(() => {
+    if (authPhase !== 'ready' || !accountDoc) {
+      autoOpenedStoreUidRef.current = null;
+      return;
+    }
+    if (guestMode || deviceConflict || view === 'exam') return;
+    if (autoOpenedStoreUidRef.current === accountDoc.uid) return;
+    autoOpenedStoreUidRef.current = accountDoc.uid;
+    setStoreTab('topup');
+    setStoreOpen(true);
+  }, [authPhase, accountDoc, guestMode, deviceConflict, view]);
 
   const effectivePaymentConfig = useMemo(() => {
     if (isPaymentConfigReady(paymentConfig)) return paymentConfig;
@@ -1682,19 +1699,40 @@ export default function App() {
       if (!res.ok || !res.coinsGranted) {
         return { ok: false, message: res.message };
       }
-      if (res.claimedMissions) {
-        setClaimedMissions(res.claimedMissions);
-      }
-      const nextCoins = Math.min(
-        1_000_000,
-        (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + res.coinsGranted
-      );
+      const periodKey = getMissionPeriodKey(missionId, new Date());
+      const prevClaimed = claimedMissions;
+      const nextClaimed =
+        res.claimedMissions && res.claimedMissions.length > 0
+          ? res.claimedMissions
+          : Array.from(new Set([...prevClaimed, periodKey]));
+      setClaimedMissions(nextClaimed);
+
+      const prevCoins = accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS;
+      const nextCoins = Math.min(1_000_000, prevCoins + res.coinsGranted);
+      const actualAdded = Math.max(0, nextCoins - prevCoins);
+
       setAccountDoc((prev) => (prev ? { ...prev, coinBalance: nextCoins } : prev));
-      await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
-      setCoinRewardBanner(res.message);
-      return { ok: true, message: res.message };
+      try {
+        await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+      } catch (err) {
+        setAccountDoc((prev) => (prev ? { ...prev, coinBalance: prevCoins } : prev));
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? `Chưa lưu được +${res.coinsGranted} Xu lên ví Cloud: ${err.message}`
+              : `Chưa lưu được +${res.coinsGranted} Xu lên ví Cloud.`,
+        };
+      }
+
+      const finalMsg =
+        actualAdded > 0
+          ? `${res.message} (Số dư ví: ${nextCoins.toLocaleString('vi-VN')} Xu)`
+          : `${res.message} (Ví đã đạt hạn mức tối đa 1.000.000 Xu)`;
+      setCoinRewardBanner(finalMsg);
+      return { ok: true, message: finalMsg };
     },
-    [accountDoc, dailyExamDoneToday, weeklyHighAccuracyDone]
+    [accountDoc, claimedMissions, dailyExamDoneToday, weeklyHighAccuracyDone]
   );
 
   const permanentSubjects = useMemo<CourseSubject[]>(() => {
@@ -2932,6 +2970,7 @@ export default function App() {
             onOpenProfile={() => handleSelectTab('profile')}
             onOpenLeaderboard={() => handleSelectTab('leaderboard')}
             onOpenAchievements={handleOpenAchievements}
+            onOpenStore={(tab = 'topup') => handleOpenStore(tab)}
             achievementSummary={achievementSummary}
           />
         )}
