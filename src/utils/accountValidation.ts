@@ -981,3 +981,184 @@ export function classifyTeacherAuthLookupError(
   };
 }
 
+export interface InitialStudentProfileInput {
+  profileId: string;
+  accountId: string;
+  studentCode: string;
+  sessionStudentCode?: string;
+  email?: string;
+  emailFallback?: string;
+  phone?: string;
+  fullName: string;
+  school: string;
+  grade: string;
+  gradeBaseYear?: number;
+  targetAward?: string;
+  teacherId?: string;
+  classId?: string;
+  classCode?: string;
+  preferredSubject?: CourseSubject;
+  avatarId?: string;
+  reminderSettings: ReminderSettings;
+  dailyCoinResetKey: string;
+  weeklyCoinResetKey: string;
+  welcomeCoins: number;
+  welcomeAiCredits: number;
+}
+
+/**
+ * Builds both the full Firestore create payload and a strictly minimal fallback payload
+ * guaranteed to satisfy `isValidUserProfile` and `canStudentCreateProfile` in firestore.rules.
+ */
+export function buildInitialStudentUserProfilePayloads(input: InitialStudentProfileInput): {
+  userDoc: UserAccountDoc;
+  fullCreateData: Record<string, unknown>;
+  minimalCreateData: Record<string, unknown>;
+} {
+  const safeStudentCode = (
+    input.sessionStudentCode?.trim() ||
+    input.studentCode.trim()
+  )
+    .toUpperCase()
+    .slice(0, 32);
+  const safeClassId =
+    input.classId && BLUEPRINT_LIMITS.classCodePattern.test(input.classId.trim().toUpperCase())
+      ? input.classId.trim().toUpperCase()
+      : '';
+  const safeClassCode =
+    input.classCode && BLUEPRINT_LIMITS.classCodePattern.test(input.classCode.trim().toUpperCase())
+      ? input.classCode.trim().toUpperCase()
+      : safeClassId;
+  const safeGrade =
+    input.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6';
+  const safeDisplayName =
+    input.fullName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
+    'Thí sinh HKICO';
+  const safeSchool =
+    input.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) || 'Trường học';
+  const safeTargetAward = (input.targetAward || 'Huy chương Vàng HKICO')
+    .trim()
+    .slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength);
+  const safeEmail = normalizeEmail(input.emailFallback || input.email);
+  const safePhone = normalizePhone(input.phone);
+  const safeTeacherId = (input.teacherId ?? '').trim().slice(0, 128);
+  const safePreferredSubject = input.preferredSubject
+    ? normalizeSubject(input.preferredSubject)
+    : getSubjectByGrade(safeGrade);
+  const safeAvatarId = normalizeAvatarId(
+    input.avatarId ?? pickDefaultAvatarId(safeStudentCode || input.profileId)
+  );
+  const safeReminderSettings = sanitizeReminderSettings(input.reminderSettings);
+  const hasValidGradeBaseYear =
+    typeof input.gradeBaseYear === 'number' &&
+    Number.isFinite(input.gradeBaseYear) &&
+    input.gradeBaseYear >= 2000 &&
+    input.gradeBaseYear <= 2100;
+  const safeCoins = Math.max(0, Math.min(120, Math.round(input.welcomeCoins)));
+  const safeAiCredits = Math.max(0, Math.min(5, Math.round(input.welcomeAiCredits)));
+  const safeDailyKey = input.dailyCoinResetKey.trim().slice(0, 16);
+  const safeWeeklyKey = input.weeklyCoinResetKey.trim().slice(0, 16);
+
+  const userDoc: UserAccountDoc = {
+    uid: input.profileId,
+    email: safeEmail,
+    phone: safePhone,
+    displayName: safeDisplayName,
+    school: safeSchool,
+    grade: safeGrade,
+    ...(hasValidGradeBaseYear ? { gradeBaseYear: Math.floor(input.gradeBaseYear!) } : {}),
+    targetAward: safeTargetAward,
+    studentCode: safeStudentCode,
+    accountId: input.accountId,
+    teacherId: safeTeacherId,
+    classId: safeClassId,
+    classCode: safeClassCode,
+    preferredSubject: safePreferredSubject,
+    unlockedSubjects: [],
+    subjectPasses: {},
+    lastDailyCoinResetKey: safeDailyKey,
+    lastWeeklyCoinResetKey: safeWeeklyKey,
+    unlockedAvatars: [],
+    coinBalance: safeCoins,
+    aiProCredits: safeAiCredits,
+    avatarId: safeAvatarId,
+    role: 'student',
+    status: 'active',
+    reminderSettings: safeReminderSettings,
+  };
+
+  // Omit empty `subjectPasses` map on create; mapUserProfile defaults missing subjectPasses to {}
+  const { subjectPasses: _omitEmptyPasses, ...fullCreateData } = userDoc;
+
+  // Minimal required-only payload satisfying every invariant in isValidUserProfile & canStudentCreateProfile
+  const minimalCreateData: Record<string, unknown> = {
+    uid: input.profileId,
+    email: safeEmail,
+    displayName: safeDisplayName,
+    school: safeSchool,
+    grade: safeGrade,
+    targetAward: safeTargetAward,
+    studentCode: safeStudentCode,
+    accountId: input.accountId,
+    role: 'student',
+    status: 'active',
+    reminderSettings: safeReminderSettings,
+  };
+
+  return {
+    userDoc,
+    fullCreateData,
+    minimalCreateData,
+  };
+}
+
+export interface UserPreferencesPatchInput {
+  displayName: string;
+  phone?: string;
+  school: string;
+  grade?: string;
+  targetAward: string;
+  avatarId?: string;
+  preferredSubject?: CourseSubject;
+  reminderSettings: ReminderSettings;
+}
+
+/**
+ * Builds a Firestore-safe `users/{profileId}` preferences update payload that respects
+ * student immutability constraints (never mutating `grade` for students).
+ */
+export function buildUserPreferencesUpdatePayload(
+  patch: UserPreferencesPatchInput,
+  options?: { allowGradeEdit?: boolean; allowPreferredSubjectEdit?: boolean }
+): Record<string, unknown> {
+  const allowGradeEdit = options?.allowGradeEdit ?? patch.grade !== undefined;
+  const allowPreferredSubjectEdit =
+    options?.allowPreferredSubjectEdit ?? patch.preferredSubject !== undefined;
+  return {
+    displayName:
+      patch.displayName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
+      'Thí sinh HKICO',
+    ...(patch.phone !== undefined ? { phone: normalizePhone(patch.phone) } : {}),
+    school:
+      patch.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) ||
+      'Trường học',
+    ...(allowGradeEdit && patch.grade !== undefined
+      ? {
+          grade:
+            patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
+        }
+      : {}),
+    targetAward:
+      patch.targetAward.trim().slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength) ||
+      'Huy chương Vàng HKICO',
+    ...(patch.avatarId !== undefined
+      ? { avatarId: normalizeAvatarId(patch.avatarId) }
+      : {}),
+    ...(allowPreferredSubjectEdit && patch.preferredSubject !== undefined
+      ? { preferredSubject: normalizeSubject(patch.preferredSubject) }
+      : {}),
+    reminderSettings: sanitizeReminderSettings(patch.reminderSettings),
+  };
+}
+
+

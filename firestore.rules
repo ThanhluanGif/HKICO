@@ -214,20 +214,28 @@ service cloud.firestore {
       return isClassTeacherWithId(classData, activeTeacherId());
     }
 
-    function activeStudentAccountId() {
-      let sessPath = /databases/$(database)/documents/student_sessions/$(request.auth.uid);
+    function activeStudentContext() {
+      let sessPath = /databases/$(database)/documents/student_sessions/$(isSignedIn() ? request.auth.uid : '_none_');
       let sess = isSignedIn() && exists(sessPath) ? get(sessPath).data : null;
-      let validSess = sess != null &&
-        sess.authUid == request.auth.uid &&
-        sess.status == 'active';
-      let accId = validSess ? sess.accountId : '_none_';
+      let accId = sess != null && sess.authUid == request.auth.uid && sess.status == 'active'
+        ? sess.accountId
+        : '_none_';
       let accPath = /databases/$(database)/documents/student_accounts/$(accId);
-      let acc = validSess && exists(accPath) ? get(accPath).data : null;
-      let validAcc = acc != null && acc.status == 'active';
-      let sCode = validAcc ? sess.studentCode : '_none_';
-      let credPath = /databases/$(database)/documents/student_credentials/$(sCode);
-      let cred = validAcc && exists(credPath) ? get(credPath).data : null;
-      return cred != null && cred.credentialVersion == sess.credentialVersion ? accId : '';
+      let acc = accId != '_none_' && exists(accPath) ? get(accPath).data : null;
+      let ok = acc != null &&
+        acc.status == 'active' &&
+        ('studentCode' in acc) &&
+        acc.studentCode == sess.studentCode &&
+        ('credentialVersion' in acc) &&
+        acc.credentialVersion == sess.credentialVersion;
+      return {
+        'id': ok ? accId : '',
+        'acc': ok ? acc : {}
+      };
+    }
+
+    function activeStudentAccountId() {
+      return activeStudentContext().id;
     }
 
     function hasValidCodeSessionForAccount(accountId) {
@@ -269,12 +277,49 @@ service cloud.firestore {
         (!('aiProCredits' in data) || data.aiProCredits == null || data.aiProCredits <= 5) &&
         (!('unlockedSubjects' in data) || data.unlockedSubjects == null || data.unlockedSubjects.size() == 0) &&
         (!('unlockedAvatars' in data) || data.unlockedAvatars == null || data.unlockedAvatars.size() == 0) &&
-        (!('subjectPasses' in data) || data.subjectPasses == null || data.subjectPasses.keys().size() == 0) &&
+        (!('subjectPasses' in data) || data.subjectPasses == null || data.subjectPasses.size() == 0) &&
         (!('grade' in acc) || !(acc.grade is string) || acc.grade.trim() == '' || data.grade.trim() == acc.grade.trim()) &&
         (!('gradeBaseYear' in data) || data.gradeBaseYear == null || !('gradeBaseYear' in acc) || acc.gradeBaseYear == null || data.gradeBaseYear == acc.gradeBaseYear) &&
         (!('classId' in data) || data.classId == null || data.classId == '' || (('classId' in acc) && acc.classId is string && data.classId == acc.classId.trim().upper())) &&
         (!('classCode' in data) || data.classCode == null || data.classCode == '' || (('classCode' in acc) && acc.classCode is string && data.classCode == acc.classCode.trim().upper()) || (('classId' in acc) && acc.classId is string && data.classCode == acc.classId.trim().upper())) &&
-        (!('preferredSubject' in data) || data.preferredSubject == null || data.preferredSubject == '' || !('preferredSubject' in acc) || !(acc.preferredSubject is string) || acc.preferredSubject.trim() == '' || data.preferredSubject == acc.preferredSubject.trim().lower());
+        (!('preferredSubject' in data) || data.preferredSubject == null || data.preferredSubject == '' || !('preferredSubject' in acc) || !(acc.preferredSubject is string) || !(acc.preferredSubject.trim().lower() in ['scratch', 'blockly', 'python']) || data.preferredSubject == acc.preferredSubject.trim().lower());
+    }
+
+    function canStudentSelectSubject(stuAcc, prev, subj) {
+      let clsId = ('classId' in stuAcc) && stuAcc.classId is string ? stuAcc.classId : '';
+      return subj is string && subj in ['scratch', 'blockly', 'python'] && (
+        (('preferredSubject' in prev) && prev.preferredSubject is string && subj == prev.preferredSubject.trim().lower()) ||
+        (('preferredSubject' in stuAcc) && stuAcc.preferredSubject is string && subj == stuAcc.preferredSubject.trim().lower()) ||
+        (('unlockedSubjects' in prev) && prev.unlockedSubjects is list && subj in prev.unlockedSubjects) ||
+        (('subjectPasses' in prev) && prev.subjectPasses is map && (subj in prev.subjectPasses) && prev.subjectPasses[subj] is string && prev.subjectPasses[subj].size() > 0) ||
+        (clsId != '' && exists(/databases/$(database)/documents/classes/$(clsId)) && get(/databases/$(database)/documents/classes/$(clsId)).data.subject == subj)
+      );
+    }
+
+    function canStudentUpdateProfile(profileId, prev, next) {
+      let ctx = activeStudentContext();
+      let affected = next.diff(prev).affectedKeys();
+      let prevCoins = ('coinBalance' in prev) && prev.coinBalance is number ? prev.coinBalance : 0;
+      let prevAi = ('aiProCredits' in prev) && prev.aiProCredits is number ? prev.aiProCredits : 0;
+      return ctx.id == profileId &&
+        (!('status' in prev) || prev.status == 'active') &&
+        (!('role' in prev) || next.role == prev.role) &&
+        (!('status' in prev) || next.status == prev.status) &&
+        (!('email' in prev) || next.email == prev.email) &&
+        (!('accountId' in prev) || next.accountId == prev.accountId) &&
+        (!('studentCode' in prev) || next.studentCode == prev.studentCode) &&
+        (!('grade' in prev) || next.grade == prev.grade) &&
+        affected.hasOnly([
+          'displayName', 'phone', 'school', 'targetAward', 'avatarId', 'preferredSubject', 'reminderSettings',
+          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+          'unlockedAvatars', 'aiProCredits', 'updatedAt'
+        ]) &&
+        (
+          !affected.hasAny(['preferredSubject']) ||
+          canStudentSelectSubject(ctx.acc, prev, next.preferredSubject)
+        ) &&
+        (!('coinBalance' in next) || next.coinBalance == null || next.coinBalance <= prevCoins + 10000) &&
+        (!('aiProCredits' in next) || next.aiProCredits == null || next.aiProCredits <= prevAi + 200);
     }
 
     function hasAnyValidCodeSession() {
@@ -300,10 +345,27 @@ service cloud.firestore {
     }
 
     function activeStudentClassId() {
-      let accId = activeStudentAccountId();
-      let accPath = /databases/$(database)/documents/student_accounts/$(accId != '' ? accId : '_none_');
-      let acc = accId != '' && exists(accPath) ? get(accPath).data : null;
-      return acc != null && ('classId' in acc) && acc.classId is string ? acc.classId : '';
+      let acc = activeStudentContext().acc;
+      return ('classId' in acc) && acc.classId is string ? acc.classId : '';
+    }
+
+    function canStudentReadKnowledgeResource(resData) {
+      let ctx = activeStudentContext();
+      let stuClassId = ('classId' in ctx.acc) && ctx.acc.classId is string ? ctx.acc.classId : '';
+      return ctx.id != '' && (
+        resData.scope == 'subject' ||
+        (resData.scope == 'student' && resData.studentAccountId == ctx.id) ||
+        (resData.scope == 'class' && resData.classId != '' && resData.classId == stuClassId)
+      );
+    }
+
+    function canStudentReadLearningRoadmap(rmData) {
+      let ctx = activeStudentContext();
+      let stuClassId = ('classId' in ctx.acc) && ctx.acc.classId is string ? ctx.acc.classId : '';
+      return ctx.id != '' && (
+        (rmData.targetType == 'student' && rmData.studentAccountId == ctx.id) ||
+        (rmData.targetType == 'class' && rmData.classId != '' && rmData.classId == stuClassId)
+      );
     }
 
     function isClassTeacherById(classId, tid) {
@@ -489,12 +551,16 @@ service cloud.firestore {
       );
     }
 
-    function resolveActorId() {
+    function resolveActorContext() {
       return isSuperadmin()
-        ? 'SUPERADMIN'
+        ? {'id': 'SUPERADMIN', 'acc': {}}
         : isVerifiedUser()
-          ? activeTeacherId()
-          : activeStudentAccountId();
+          ? {'id': activeTeacherId(), 'acc': {}}
+          : activeStudentContext();
+    }
+
+    function resolveActorId() {
+      return resolveActorContext().id;
     }
 
     function currentActorId() {
@@ -753,11 +819,15 @@ service cloud.firestore {
         (!('lastWeeklyCoinResetKey' in data) || data.lastWeeklyCoinResetKey == null || (data.lastWeeklyCoinResetKey is string && data.lastWeeklyCoinResetKey.size() <= 16)) &&
         (!('subjectPasses' in data) || data.subjectPasses == null || (
           data.subjectPasses is map &&
-          data.subjectPasses.keys().size() <= 3 &&
-          data.subjectPasses.keys().hasOnly(['scratch', 'blockly', 'python']) &&
-          (!('scratch' in data.subjectPasses) || data.subjectPasses.scratch == null || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
-          (!('blockly' in data.subjectPasses) || data.subjectPasses.blockly == null || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
-          (!('python' in data.subjectPasses) || data.subjectPasses.python == null || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+          (
+            data.subjectPasses.size() == 0 || (
+              data.subjectPasses.size() <= 3 &&
+              data.subjectPasses.keys().hasOnly(['scratch', 'blockly', 'python']) &&
+              (!('scratch' in data.subjectPasses) || data.subjectPasses.scratch == null || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
+              (!('blockly' in data.subjectPasses) || data.subjectPasses.blockly == null || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
+              (!('python' in data.subjectPasses) || data.subjectPasses.python == null || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+            )
+          )
         )) &&
         (!('unlockedAvatars' in data) || data.unlockedAvatars == null || (data.unlockedAvatars is list && data.unlockedAvatars.size() <= 40)) &&
         (!('aiProCredits' in data) || data.aiProCredits == null || (data.aiProCredits is number && data.aiProCredits >= 0 && data.aiProCredits <= 10000)) &&
@@ -816,11 +886,15 @@ service cloud.firestore {
         (!affected.hasAny(['lastWeeklyCoinResetKey']) || (data.lastWeeklyCoinResetKey is string && data.lastWeeklyCoinResetKey.size() <= 16)) &&
         (!affected.hasAny(['subjectPasses']) || (
           data.subjectPasses is map &&
-          data.subjectPasses.keys().size() <= 3 &&
-          data.subjectPasses.keys().hasOnly(['scratch', 'blockly', 'python']) &&
-          (!('scratch' in data.subjectPasses) || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
-          (!('blockly' in data.subjectPasses) || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
-          (!('python' in data.subjectPasses) || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+          (
+            data.subjectPasses.size() == 0 || (
+              data.subjectPasses.keys().size() <= 3 &&
+              data.subjectPasses.keys().hasOnly(['scratch', 'blockly', 'python']) &&
+              (!('scratch' in data.subjectPasses) || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
+              (!('blockly' in data.subjectPasses) || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
+              (!('python' in data.subjectPasses) || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+            )
+          )
         )) &&
         (!affected.hasAny(['unlockedAvatars']) || (data.unlockedAvatars is list && data.unlockedAvatars.size() <= 40)) &&
         (!affected.hasAny(['aiProCredits']) || (data.aiProCredits is number && data.aiProCredits >= 0 && data.aiProCredits <= 10000));
@@ -1073,14 +1147,13 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
-    function canAccessConversationForActor(convData, actorId) {
+    function canAccessConversationForActorCtx(convData, actorId, stuAcc) {
       let isTch = isVerifiedUser() && actorId != '' && actorId != 'SUPERADMIN';
       let isStu = !isVerifiedUser() && actorId != '';
       let clsId = ('classId' in convData) && convData.classId is string ? convData.classId : '';
       let clsPath = /databases/$(database)/documents/classes/$(clsId != '' ? clsId : '_none_');
-      let stuPath = /databases/$(database)/documents/student_accounts/$(isStu ? actorId : '_none_');
-      let stuAcc = isStu && exists(stuPath) ? get(stuPath).data : null;
-      let stuTeacherId = stuAcc != null && ('teacherId' in stuAcc) && stuAcc.teacherId is string ? stuAcc.teacherId : '';
+      let stuTeacherId = ('teacherId' in stuAcc) && stuAcc.teacherId is string ? stuAcc.teacherId : '';
+      let stuClassId = ('classId' in stuAcc) && stuAcc.classId is string ? stuAcc.classId : '';
       return actorId == 'SUPERADMIN' || (
         isTch && (
           (('type' in convData) && convData.type == 'teacher_lounge') ||
@@ -1127,9 +1200,12 @@ service cloud.firestore {
             ('type' in convData) &&
             convData.type == 'class_group' &&
             clsId != '' &&
+            (
+              stuClassId == clsId ||
+              exists(/databases/$(database)/documents/classes/$(clsId)/members/$(actorId))
+            ) &&
             exists(clsPath) &&
-            get(clsPath).data.status == 'active' &&
-            isStudentMemberOfClass(clsId, actorId)
+            get(clsPath).data.status == 'active'
           ) ||
           (
             ('type' in convData) &&
@@ -1148,11 +1224,11 @@ service cloud.firestore {
     }
 
     function canGetConversationDoc(conversationId) {
-      let actorId = resolveActorId();
+      let ctx = resolveActorContext();
       return isValidId(conversationId) && (
-        actorId == 'SUPERADMIN' ||
-        (resource == null && actorId != '') ||
-        (resource != null && canAccessConversationForActor(existing(), actorId))
+        ctx.id == 'SUPERADMIN' ||
+        (resource == null && ctx.id != '') ||
+        (resource != null && canAccessConversationForActorCtx(existing(), ctx.id, ctx.acc))
       );
     }
 
@@ -1165,16 +1241,16 @@ service cloud.firestore {
     }
 
     function canCreateConversationDoc(conversationId) {
-      let actorId = resolveActorId();
+      let ctx = resolveActorContext();
       return isValidId(conversationId) &&
         isValidConversation(incoming(), conversationId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          actorId == 'SUPERADMIN' ||
+          ctx.id == 'SUPERADMIN' ||
           (
-            actorId != '' &&
-            canAccessConversationForActor(incoming(), actorId) &&
-            incoming().createdByActorId == actorId &&
+            ctx.id != '' &&
+            canAccessConversationForActorCtx(incoming(), ctx.id, ctx.acc) &&
+            incoming().createdByActorId == ctx.id &&
             incoming().requestStatus in ['', 'pending'] &&
             (
               !(incoming().type in ['teacher_superadmin', 'teacher_teacher', 'student_teacher']) ||
@@ -1185,8 +1261,8 @@ service cloud.firestore {
     }
 
     function canUpdateConversationDoc(conversationId) {
-      let actorId = resolveActorId();
-      let isTch = isVerifiedUser() && actorId != '' && actorId != 'SUPERADMIN';
+      let ctx = resolveActorContext();
+      let isTch = isVerifiedUser() && ctx.id != '' && ctx.id != 'SUPERADMIN';
       return isValidId(conversationId) &&
         isValidConversation(incoming(), conversationId) &&
         incoming().id == existing().id &&
@@ -1195,10 +1271,10 @@ service cloud.firestore {
         incoming().createdByActorId == existing().createdByActorId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          actorId == 'SUPERADMIN' ||
+          ctx.id == 'SUPERADMIN' ||
           (
-            actorId != '' &&
-            canAccessConversationForActor(existing(), actorId) &&
+            ctx.id != '' &&
+            canAccessConversationForActorCtx(existing(), ctx.id, ctx.acc) &&
             incoming().participantIds == existing().participantIds &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'lastMessageText', 'lastMessageAt', 'lastSenderId', 'lastSenderName',
@@ -1378,19 +1454,20 @@ service cloud.firestore {
     }
 
     function canReadConversationMessages(conversationId) {
-      let actorId = resolveActorId();
+      let ctx = resolveActorContext();
       let convPath = /databases/$(database)/documents/conversations/$(conversationId);
       return isValidId(conversationId) && (
-        actorId == 'SUPERADMIN' || (
-          actorId != '' &&
+        ctx.id == 'SUPERADMIN' || (
+          ctx.id != '' &&
           exists(convPath) &&
-          canAccessConversationForActor(get(convPath).data, actorId)
+          canAccessConversationForActorCtx(get(convPath).data, ctx.id, ctx.acc)
         )
       );
     }
 
     function canCreateChatMessageDoc(conversationId, messageId) {
-      let actorId = resolveActorId();
+      let ctx = resolveActorContext();
+      let actorId = ctx.id;
       let actorRole = actorId == 'SUPERADMIN'
         ? 'superadmin'
         : isVerifiedUser()
@@ -1400,10 +1477,13 @@ service cloud.firestore {
       let conv = actorId != '' && exists(convPath) ? get(convPath).data : null;
       let clsId = conv != null && ('classId' in conv) && conv.classId is string && conv.classId != '' ? conv.classId : '_none_';
       let clsPath = /databases/$(database)/documents/classes/$(clsId);
+      let cls = conv != null && conv.type == 'class_group' && actorRole == 'student' && clsId != '_none_' && exists(clsPath)
+        ? get(clsPath).data
+        : null;
       return isValidId(conversationId) &&
         isValidId(messageId) &&
         conv != null &&
-        canAccessConversationForActor(conv, actorId) &&
+        canAccessConversationForActorCtx(conv, actorId, ctx.acc) &&
         isValidChatMessage(incoming(), messageId, conversationId) &&
         incoming().senderId == actorId &&
         incoming().senderRole == actorRole &&
@@ -1415,19 +1495,19 @@ service cloud.firestore {
         incoming().createdAt == request.time && (
           conv.type != 'class_group' ||
           actorRole != 'student' ||
-          !('chatEnabled' in get(clsPath).data) ||
-          get(clsPath).data.chatEnabled == true
+          (cls != null && (!('chatEnabled' in cls) || cls.chatEnabled == true))
         );
     }
 
     function canUpdateChatMessageDoc(conversationId, messageId) {
-      let actorId = resolveActorId();
+      let ctx = resolveActorContext();
+      let actorId = ctx.id;
       let convPath = /databases/$(database)/documents/conversations/$(conversationId);
       let conv = actorId != '' && exists(convPath) ? get(convPath).data : null;
       return isValidId(conversationId) &&
         isValidId(messageId) &&
         conv != null &&
-        canAccessConversationForActor(conv, actorId) &&
+        canAccessConversationForActorCtx(conv, actorId, ctx.acc) &&
         isValidChatMessage(incoming(), messageId, conversationId) &&
         incoming().id == existing().id &&
         incoming().conversationId == existing().conversationId &&
@@ -1898,23 +1978,7 @@ service cloud.firestore {
               'coinBalance', 'unlockedSubjects', 'subjectPasses', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ])
           ) ||
-          (
-            hasValidCodeSessionForAccount(profileId) &&
-            existing().status == 'active' &&
-            incoming().role == existing().role &&
-            incoming().status == existing().status &&
-            (!('email' in existing()) || incoming().email == existing().email) &&
-            (!('accountId' in existing()) || incoming().accountId == existing().accountId) &&
-            (!('studentCode' in existing()) || incoming().studentCode == existing().studentCode) &&
-            (!('grade' in existing()) || incoming().grade == existing().grade) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'phone', 'school', 'targetAward', 'avatarId', 'reminderSettings',
-              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
-              'unlockedAvatars', 'aiProCredits', 'updatedAt'
-            ]) &&
-            (!('coinBalance' in incoming()) || incoming().coinBalance == null || incoming().coinBalance <= ((('coinBalance' in existing()) && existing().coinBalance is number) ? existing().coinBalance : 0) + 10000) &&
-            (!('aiProCredits' in incoming()) || incoming().aiProCredits == null || incoming().aiProCredits <= ((('aiProCredits' in existing()) && existing().aiProCredits is number) ? existing().aiProCredits : 0) + 200)
-          )
+          canStudentUpdateProfile(profileId, existing(), incoming())
         );
 
       allow delete: if isValidId(profileId) && isSuperadmin();
@@ -2061,13 +2125,7 @@ service cloud.firestore {
             )
           )
         ) ||
-        (
-          hasAnyValidCodeSession() && (
-            existing().scope == 'subject' ||
-            (existing().scope == 'student' && existing().studentAccountId == activeStudentAccountId()) ||
-            (existing().scope == 'class' && existing().classId != '' && existing().classId == activeStudentClassId())
-          )
-        )
+        canStudentReadKnowledgeResource(existing())
       );
 
       allow list: if isSuperadmin() || (
@@ -2075,13 +2133,7 @@ service cloud.firestore {
           resource.data.authorId == currentTeacherId() ||
           resource.data.scope == 'subject'
         )
-      ) || (
-        hasAnyValidCodeSession() && (
-          resource.data.scope == 'subject' ||
-          (resource.data.scope == 'student' && resource.data.studentAccountId == activeStudentAccountId()) ||
-          (resource.data.scope == 'class' && resource.data.classId != '' && resource.data.classId == activeStudentClassId())
-        )
-      );
+      ) || canStudentReadKnowledgeResource(resource.data);
 
       allow create: if isValidId(resourceId) &&
         isValidKnowledgeResource(incoming(), resourceId) &&
@@ -2137,22 +2189,12 @@ service cloud.firestore {
             )
           )
         ) ||
-        (
-          hasAnyValidCodeSession() && (
-            (existing().targetType == 'student' && existing().studentAccountId == activeStudentAccountId()) ||
-            (existing().targetType == 'class' && existing().classId != '' && existing().classId == activeStudentClassId())
-          )
-        )
+        canStudentReadLearningRoadmap(existing())
       );
 
       allow list: if isSuperadmin() || (
         isActiveTeacher() && resource.data.authorId == currentTeacherId()
-      ) || (
-        hasAnyValidCodeSession() && (
-          (resource.data.targetType == 'student' && resource.data.studentAccountId == activeStudentAccountId()) ||
-          (resource.data.targetType == 'class' && resource.data.classId != '' && resource.data.classId == activeStudentClassId())
-        )
-      );
+      ) || canStudentReadLearningRoadmap(resource.data);
 
       allow create: if isValidId(roadmapId) &&
         isValidLearningRoadmap(incoming(), roadmapId) &&

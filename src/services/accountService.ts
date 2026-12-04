@@ -26,6 +26,7 @@ import {
   OperationType,
   reportFirestoreListenerError,
 } from '../firebase';
+import { extractSseEventsFromBuffer } from '../utils/sepayReconcile';
 import {
   buildUserWalletUpdatePayload,
   COIN_MISSIONS,
@@ -80,6 +81,8 @@ import {
   BLUEPRINT_LIMITS,
   buildFirestoreAttemptFields,
   buildFirestoreSessionFields,
+  buildInitialStudentUserProfilePayloads,
+  buildUserPreferencesUpdatePayload,
   classifyTeacherAuthLookupError,
   ClassGroupDraftInput,
   computeEmailSha256Hex,
@@ -367,21 +370,45 @@ function mapAttemptDoc(data: Record<string, unknown>): ExamAttempt {
   };
 }
 
+async function getDocFresh(ref: ReturnType<typeof doc>) {
+  try {
+    return await getDocFromServer(ref);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      throw err;
+    }
+    return await getDoc(ref);
+  }
+}
+
+class StudentProfileInitError extends Error {
+  stage: 'get' | 'create';
+  causeErr: unknown;
+  constructor(stage: 'get' | 'create', causeErr: unknown, detail?: string) {
+    super(
+      causeErr instanceof Error
+        ? detail
+          ? `${causeErr.message} (${detail})`
+          : causeErr.message
+        : String(causeErr)
+    );
+    this.stage = stage;
+    this.causeErr = causeErr;
+  }
+}
+
 async function ensureStudentUserProfile(
   profileId: string,
   acc: ProvisionedStudentAccount,
-  emailFallback: string
+  emailFallback: string,
+  sessionStudentCode?: string
 ): Promise<UserAccountDoc> {
   const userDocRef = doc(db, 'users', profileId);
   let existingSnap;
   try {
-    existingSnap = await getDocFromServer(userDocRef);
+    existingSnap = await getDocFresh(userDocRef);
   } catch (err) {
-    if (isPermissionDeniedError(err)) {
-      console.warn('Student profile GET denied:', { profileId, authUid: auth.currentUser?.uid });
-      throw err;
-    }
-    existingSnap = await getDoc(userDocRef);
+    throw new StudentProfileInitError('get', err, `uid=${auth.currentUser?.uid ?? 'none'}`);
   }
 
   const fallbackAnchorYear =
@@ -407,66 +434,43 @@ async function ensureStudentUserProfile(
     };
   }
 
-  const safeClassId =
-    acc.classId && BLUEPRINT_LIMITS.classCodePattern.test(acc.classId)
-      ? acc.classId
-      : '';
-  const safeClassCode =
-    acc.classCode && BLUEPRINT_LIMITS.classCodePattern.test(acc.classCode)
-      ? acc.classCode
-      : safeClassId;
-
-  const newUserDoc: UserAccountDoc = {
-    uid: profileId,
-    email: normalizeEmail(emailFallback || acc.email),
-    phone: normalizePhone(acc.phone),
-    displayName:
-      acc.fullName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
-      'Thí sinh HKICO',
-    school:
-      acc.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) || 'Trường học',
-    grade:
-      acc.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
-    ...(typeof acc.gradeBaseYear === 'number' &&
-    acc.gradeBaseYear >= 2000 &&
-    acc.gradeBaseYear <= 2100
-      ? { gradeBaseYear: acc.gradeBaseYear }
-      : {}),
-    targetAward:
-      (acc.targetAward || 'Huy chương Vàng HKICO')
-        .trim()
-        .slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength),
-    studentCode: acc.studentCode.trim().toUpperCase().slice(0, 32),
-    accountId: acc.id,
-    teacherId: (acc.teacherId ?? '').trim().slice(0, 128),
-    classId: safeClassId,
-    classCode: safeClassCode,
-    preferredSubject: acc.preferredSubject ?? getSubjectByGrade(acc.grade),
-    unlockedSubjects: [],
-    subjectPasses: {},
-    lastDailyCoinResetKey: getGmt7DateKey(),
-    lastWeeklyCoinResetKey: getGmt7WeekKey(),
-    unlockedAvatars: [],
-    coinBalance: DEFAULT_WELCOME_COINS,
-    aiProCredits: DEFAULT_WELCOME_AI_CREDITS,
-    avatarId: normalizeAvatarId(acc.avatarId ?? pickDefaultAvatarId(acc.studentCode)),
-    role: 'student',
-    status: 'active',
-    reminderSettings: DEFAULT_REMINDER_SETTINGS,
-  };
+  const { userDoc: newUserDoc, fullCreateData, minimalCreateData } =
+    buildInitialStudentUserProfilePayloads({
+      profileId,
+      accountId: acc.id,
+      studentCode: acc.studentCode,
+      sessionStudentCode,
+      email: acc.email,
+      emailFallback,
+      phone: acc.phone,
+      fullName: acc.fullName,
+      school: acc.school,
+      grade: acc.grade,
+      gradeBaseYear: acc.gradeBaseYear,
+      targetAward: acc.targetAward,
+      teacherId: acc.teacherId,
+      classId: acc.classId,
+      classCode: acc.classCode,
+      preferredSubject: acc.preferredSubject,
+      avatarId: acc.avatarId,
+      reminderSettings: DEFAULT_REMINDER_SETTINGS,
+      dailyCoinResetKey: getGmt7DateKey(),
+      weeklyCoinResetKey: getGmt7WeekKey(),
+      welcomeCoins: DEFAULT_WELCOME_COINS,
+      welcomeAiCredits: DEFAULT_WELCOME_AI_CREDITS,
+    });
 
   try {
     await setDoc(userDocRef, {
-      ...newUserDoc,
+      ...fullCreateData,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (createErr) {
-    // Handle concurrent creation race (e.g. auth listener + login submit firing together):
-    // if the document now exists on the server, return it seamlessly without surfacing an error.
     if (isPermissionDeniedError(createErr)) {
+      // 1) Handle concurrent creation race (auth listener + login submit firing together):
       try {
-        const retrySnap = await getDocFromServer(userDocRef);
+        const retrySnap = await getDocFresh(userDocRef);
         if (retrySnap.exists()) {
           const mapped = mapUserProfile(
             profileId,
@@ -488,21 +492,27 @@ async function ensureStudentUserProfile(
           };
         }
       } catch {
-        // Fall through to diagnostic warning and throw original createErr
+        // Proceed to minimal fallback create
       }
-      console.warn('Student profile CREATE denied diagnostics:', {
-        profileId,
-        studentCode: newUserDoc.studentCode,
-        grade: newUserDoc.grade,
-        gradeBaseYear: newUserDoc.gradeBaseYear ?? null,
-        classId: newUserDoc.classId,
-        classCode: newUserDoc.classCode,
-        preferredSubject: newUserDoc.preferredSubject,
-        avatarId: newUserDoc.avatarId,
-        keys: Object.keys(newUserDoc),
-      });
+
+      // 2) Fallback: create with strictly minimal required fields so legacy/unexpected optional
+      // metadata on student_accounts can never block first-time student sign-in.
+      try {
+        await setDoc(userDocRef, {
+          ...minimalCreateData,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        return {
+          ...newUserDoc,
+          gradeBaseYear: acc.gradeBaseYear ?? fallbackAnchorYear,
+        };
+      } catch (minimalErr) {
+        const diag = `stage=create,code=${newUserDoc.studentCode},grade=${newUserDoc.grade},cls=${newUserDoc.classId || 'none'}`;
+        throw new StudentProfileInitError('create', minimalErr, diag);
+      }
     }
-    throw createErr;
+    throw new StudentProfileInitError('create', createErr);
   }
 
   return {
@@ -520,8 +530,16 @@ export async function resolveAuthenticatedAccount(
   if (firebaseUser.isAnonymous) {
     let sessionSnap;
     try {
-      sessionSnap = await getDoc(doc(db, 'student_sessions', uid));
+      sessionSnap = await getDocFresh(doc(db, 'student_sessions', uid));
     } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        await signOut(auth).catch(() => {});
+        return {
+          state: 'signed_out',
+          reasonVi:
+            'Phiên đăng nhập học sinh không còn hiệu lực. Vui lòng đăng nhập lại bằng Mã học sinh và mật khẩu.',
+        };
+      }
       handleFirestoreError(error, OperationType.GET, `student_sessions/${uid}`);
     }
 
@@ -531,15 +549,18 @@ export async function resolveAuthenticatedAccount(
 
     const sessionData = sessionSnap.data() as Record<string, unknown>;
     const accountId = String(sessionData.accountId ?? '');
+    const sessionStudentCode = String(sessionData.studentCode ?? '').trim().toUpperCase();
     const sessionVer = Number(sessionData.credentialVersion ?? 1);
     if (!accountId) {
+      await signOut(auth).catch(() => {});
       return { state: 'signed_out' };
     }
 
     let accSnap;
     try {
-      accSnap = await getDoc(doc(db, 'student_accounts', accountId));
+      accSnap = await getDocFresh(doc(db, 'student_accounts', accountId));
     } catch {
+      await signOut(auth).catch(() => {});
       return {
         state: 'signed_out',
         reasonVi:
@@ -548,6 +569,7 @@ export async function resolveAuthenticatedAccount(
     }
 
     if (!accSnap.exists()) {
+      await signOut(auth).catch(() => {});
       return { state: 'signed_out' };
     }
 
@@ -559,6 +581,7 @@ export async function resolveAuthenticatedAccount(
       return { state: 'suspended' };
     }
     if (acc.credentialVersion !== sessionVer) {
+      await signOut(auth).catch(() => {});
       return {
         state: 'signed_out',
         reasonVi:
@@ -567,13 +590,34 @@ export async function resolveAuthenticatedAccount(
     }
 
     try {
-      const userDoc = await ensureStudentUserProfile(acc.id, acc, acc.email);
+      const userDoc = await ensureStudentUserProfile(
+        acc.id,
+        acc,
+        acc.email,
+        sessionStudentCode
+      );
       if (userDoc.status === 'suspended') {
         return { state: 'suspended' };
       }
       return { state: 'ready', userDoc };
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `users/${acc.id}`);
+      if (
+        error instanceof StudentProfileInitError &&
+        error.stage === 'get' &&
+        isPermissionDeniedError(error.causeErr)
+      ) {
+        await signOut(auth).catch(() => {});
+        return {
+          state: 'signed_out',
+          reasonVi:
+            'Phiên đăng nhập học sinh đã hết hạn hoặc mật khẩu vừa thay đổi. Vui lòng đăng nhập lại bằng Mã học sinh và mật khẩu.',
+        };
+      }
+      const opType =
+        error instanceof StudentProfileInitError && error.stage === 'create'
+          ? OperationType.CREATE
+          : OperationType.WRITE;
+      handleFirestoreError(error, opType, `users/${acc.id}`);
     }
   }
 
@@ -1120,7 +1164,7 @@ export async function signInWithStudentCodeAndPassword(
 
   let accSnap;
   try {
-    accSnap = await getDoc(doc(db, 'student_accounts', accountId));
+    accSnap = await getDocFresh(doc(db, 'student_accounts', accountId));
   } catch (error) {
     await cleanupOrphanAnon();
     handleFirestoreError(error, OperationType.GET, `student_accounts/${accountId}`);
@@ -1144,10 +1188,16 @@ export async function signInWithStudentCodeAndPassword(
   }
 
   try {
-    const userDoc = await ensureStudentUserProfile(acc.id, acc, acc.email);
+    const userDoc = await ensureStudentUserProfile(acc.id, acc, acc.email, code);
     return { ok: true, userDoc };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `users/${acc.id}`);
+    const opType =
+      error instanceof StudentProfileInitError
+        ? error.stage === 'create'
+          ? OperationType.CREATE
+          : OperationType.GET
+        : OperationType.WRITE;
+    handleFirestoreError(error, opType, `users/${acc.id}`);
   }
 }
 
@@ -1320,30 +1370,12 @@ export async function updateUserPreferencesInCloud(
 ): Promise<void> {
   if (!auth.currentUser) return;
   const path = `users/${profileId}`;
+  const isAnonymousStudent = Boolean(auth.currentUser.isAnonymous);
   const updateBody = {
-    displayName:
-      patch.displayName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
-      'Thí sinh HKICO',
-    ...(patch.phone !== undefined ? { phone: normalizePhone(patch.phone) } : {}),
-    school:
-      patch.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) ||
-      'Trường học',
-    ...(patch.grade !== undefined
-      ? {
-          grade:
-            patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
-        }
-      : {}),
-    targetAward:
-      patch.targetAward.trim().slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength) ||
-      'Huy chương Vàng HKICO',
-    ...(patch.avatarId !== undefined
-      ? { avatarId: normalizeAvatarId(patch.avatarId) }
-      : {}),
-    ...(patch.preferredSubject !== undefined
-      ? { preferredSubject: normalizeSubject(patch.preferredSubject) }
-      : {}),
-    reminderSettings: sanitizeReminderSettings(patch.reminderSettings),
+    ...buildUserPreferencesUpdatePayload(patch, {
+      allowGradeEdit: !isAnonymousStudent && patch.grade !== undefined,
+      allowPreferredSubjectEdit: patch.preferredSubject !== undefined,
+    }),
     updatedAt: serverTimestamp(),
   };
   try {
@@ -1420,6 +1452,27 @@ export function subscribeUserProfileDoc(
       reportFirestoreListenerError(error, OperationType.GET, path);
     }
   );
+}
+
+export async function refreshUserProfileDocFromServer(
+  profileId: string
+): Promise<UserAccountDoc | null> {
+  const safeId = sanitizeId(profileId);
+  if (!safeId) return null;
+  const userRef = doc(db, 'users', safeId);
+  try {
+    const snap = await getDocFromServer(userRef);
+    if (!snap.exists()) return null;
+    return mapUserProfile(snap.id, snap.data() as Record<string, unknown>);
+  } catch {
+    try {
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) return null;
+      return mapUserProfile(snap.id, snap.data() as Record<string, unknown>);
+    } catch {
+      return null;
+    }
+  }
 }
 
 export function subscribeLeaderboardFromCloud(
@@ -4663,6 +4716,9 @@ export async function checkOrderWebhookStatus(
   webhookPaid: boolean;
   webhookTxRef: string;
   claimedByStudent: boolean;
+  autoSyncConfigured?: boolean;
+  sepayApiConfigured?: boolean;
+  lastSepaySyncError?: string | null;
 }> {
   if (!auth.currentUser) {
     return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
@@ -4684,6 +4740,9 @@ export async function checkOrderWebhookStatus(
         webhookPaid?: boolean;
         webhookTxRef?: string;
         claimedByStudent?: boolean;
+        autoSyncConfigured?: boolean;
+        sepayApiConfigured?: boolean;
+        lastSepaySyncError?: string | null;
       }>(resp);
       return parsed.okJson ? parsed.data : null;
     };
@@ -4706,6 +4765,7 @@ export async function checkOrderWebhookStatus(
             orderId: safeId,
             userId: orderObj.userId,
             packageId: orderObj.packageId,
+            amountVnd: orderObj.amountVnd,
             transferCode: orderObj.transferCode,
             autoUnlockMode: orderObj.autoUnlockMode,
             targetSubject: orderObj.targetSubject,
@@ -4726,10 +4786,197 @@ export async function checkOrderWebhookStatus(
       webhookPaid: Boolean(data.webhookPaid),
       webhookTxRef: String(data.webhookTxRef ?? ''),
       claimedByStudent: Boolean(data.claimedByStudent),
+      autoSyncConfigured: Boolean(data.autoSyncConfigured),
+      sepayApiConfigured: Boolean(data.sepayApiConfigured),
+      lastSepaySyncError:
+        typeof data.lastSepaySyncError === 'string' ? data.lastSepaySyncError : null,
     };
   } catch {
     return { ok: false, webhookPaid: false, webhookTxRef: '', claimedByStudent: false };
   }
+}
+
+export interface PaymentMatchedStreamEvent {
+  orderId: string;
+  userId: string;
+  transferCode: string;
+  amountVnd: number;
+  webhookTxRef: string;
+  webhookPaidAt: string | null;
+  claimedByStudent: boolean;
+}
+
+/**
+ * One-shot self-heal registration so pending Firestore orders created before a server
+ * restart are tracked in the server ledger and immediately matched against orphan transfers.
+ */
+export async function registerPendingOrderWithServer(
+  order: PaymentOrder
+): Promise<{ ok: boolean; webhookPaid: boolean; webhookTxRef: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, webhookPaid: false, webhookTxRef: '' };
+  }
+  const safeId = sanitizeId(order.id);
+  if (!safeId) {
+    return { ok: false, webhookPaid: false, webhookTxRef: '' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/payments/orders', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        orderId: safeId,
+        userId: order.userId,
+        packageId: order.packageId,
+        amountVnd: order.amountVnd,
+        transferCode: order.transferCode,
+        autoUnlockMode: order.autoUnlockMode,
+        targetSubject: order.targetSubject,
+        targetPassPlan: order.targetPassPlan,
+      }),
+    });
+    if (!resp.ok) {
+      return { ok: false, webhookPaid: false, webhookTxRef: '' };
+    }
+    const parsed = await parseJsonSafe<{
+      webhookPaid?: boolean;
+      webhookTxRef?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return { ok: false, webhookPaid: false, webhookTxRef: '' };
+    }
+    return {
+      ok: true,
+      webhookPaid: Boolean(parsed.data.webhookPaid),
+      webhookTxRef: String(parsed.data.webhookTxRef ?? ''),
+    };
+  } catch {
+    return { ok: false, webhookPaid: false, webhookTxRef: '' };
+  }
+}
+
+/**
+ * Authenticated Server-Sent Events (SSE) subscriber using `fetch` + `Authorization: Bearer`
+ * (never exposing Firebase ID tokens in URL query strings).
+ * Delivers real-time `payment_matched` pushes from SePay webhooks / background API sync
+ * with automatic exponential-backoff reconnect and clean AbortController teardown.
+ */
+export function subscribePaymentEventsStream(params: {
+  scope?: 'user' | 'admin';
+  onPaymentMatched: (event: PaymentMatchedStreamEvent) => void;
+}): () => void {
+  let closed = false;
+  let activeController: AbortController | null = null;
+  let reconnectTimer: number | null = null;
+  let backoffMs = 2000;
+
+  const scheduleReconnect = () => {
+    if (closed) return;
+    const delay = backoffMs;
+    backoffMs = Math.min(30_000, backoffMs * 2);
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, delay);
+  };
+
+  const connect = async () => {
+    if (closed || !auth.currentUser) return;
+    const controller = new AbortController();
+    activeController = controller;
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      if (closed) return;
+      const endpoint =
+        params.scope === 'admin'
+          ? '/api/payments/events?scope=admin'
+          : '/api/payments/events';
+      const resp = await fetch(endpoint, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          Accept: 'text/event-stream',
+        },
+        signal: controller.signal,
+      });
+
+      if (resp.status === 401 || resp.status === 403) {
+        return;
+      }
+      if (!resp.ok || !resp.body) {
+        scheduleReconnect();
+        return;
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        buffer += decoder.decode(value, { stream: true });
+        const parsed = extractSseEventsFromBuffer(buffer);
+        buffer = parsed.remainder;
+        for (const evt of parsed.events) {
+          if (evt.event === 'connected') {
+            backoffMs = 2000;
+            continue;
+          }
+          if (evt.event === 'payment_matched') {
+            try {
+              const payload = JSON.parse(evt.data) as Partial<PaymentMatchedStreamEvent>;
+              if (typeof payload.orderId === 'string' && payload.orderId.trim()) {
+                params.onPaymentMatched({
+                  orderId: payload.orderId.trim(),
+                  userId: String(payload.userId ?? ''),
+                  transferCode: String(payload.transferCode ?? ''),
+                  amountVnd: Math.round(Number(payload.amountVnd) || 0),
+                  webhookTxRef: String(payload.webhookTxRef ?? ''),
+                  webhookPaidAt:
+                    typeof payload.webhookPaidAt === 'string' ? payload.webhookPaidAt : null,
+                  claimedByStudent: Boolean(payload.claimedByStudent),
+                });
+              }
+            } catch {
+              // Ignore malformed SSE JSON payload
+            }
+          }
+        }
+      }
+
+      if (!closed) {
+        scheduleReconnect();
+      }
+    } catch {
+      if (!closed && !controller.signal.aborted) {
+        scheduleReconnect();
+      }
+    } finally {
+      if (activeController === controller) {
+        activeController = null;
+      }
+    }
+  };
+
+  void connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  };
 }
 
 export async function claimOrderWebhookPayment(params: {
@@ -5012,6 +5259,7 @@ export interface WebhookMatchesStatusResult {
   webhookSecretConfigured: boolean;
   sepayApiConfigured: boolean;
   lastSepaySyncAt: string | null;
+  lastSepaySyncError: string | null;
   recentOrphans: Array<{
     txRef: string;
     normalizedContent: string;
@@ -5035,6 +5283,7 @@ export async function superadminFetchWebhookMatches(): Promise<WebhookMatchesSta
     webhookSecretConfigured: false,
     sepayApiConfigured: false,
     lastSepaySyncAt: null,
+    lastSepaySyncError: null,
     recentOrphans: [],
     paidOrders: [],
   };
@@ -5059,6 +5308,8 @@ export async function superadminFetchWebhookMatches(): Promise<WebhookMatchesSta
       webhookSecretConfigured: Boolean(data.webhookSecretConfigured),
       sepayApiConfigured: Boolean(data.sepayApiConfigured),
       lastSepaySyncAt: typeof data.lastSepaySyncAt === 'string' ? data.lastSepaySyncAt : null,
+      lastSepaySyncError:
+        typeof data.lastSepaySyncError === 'string' ? data.lastSepaySyncError : null,
       recentOrphans: Array.isArray(data.recentOrphans) ? data.recentOrphans : [],
       paidOrders: Array.isArray(data.paidOrders) ? data.paidOrders : [],
     };

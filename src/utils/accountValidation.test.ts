@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildInitialStudentUserProfilePayloads,
+  buildUserPreferencesUpdatePayload,
   classifyTeacherAuthLookupError,
   computeEmailSha256Hex,
   computeStudentProofKey,
@@ -544,4 +546,117 @@ test('classifyTeacherAuthLookupError distinguishes quota, network, permission-de
   assert.equal(unknownErr.kind, 'unknown');
   assert.match(unknownErr.reasonVi, /luannt@teky\.vn/);
 });
+
+test('buildInitialStudentUserProfilePayloads satisfies isValidUserProfile and canStudentCreateProfile constraints', () => {
+  const { userDoc, fullCreateData, minimalCreateData } =
+    buildInitialStudentUserProfilePayloads({
+      profileId: 'acc_1796236466498_j20d',
+      accountId: 'acc_1796236466498_j20d',
+      studentCode: 'te-012345',
+      sessionStudentCode: 'TE-012345',
+      email: '',
+      phone: '0912345678',
+      fullName: '  Nguyễn Minh Anh  ',
+      school: 'THCS FPT',
+      grade: 'Lớp 6',
+      gradeBaseYear: 2026,
+      targetAward: 'Huy chương Vàng HKICO',
+      teacherId: 'tch_001',
+      classId: 'PY-01',
+      classCode: '',
+      preferredSubject: 'python',
+      avatarId: 'student_boy_3d',
+      reminderSettings: {
+        enabled: true,
+        timeOfDay: '19:30',
+        daysOfWeek: [1, 2, 3, 4, 5, 6],
+        dailyQuestionGoal: 20,
+        soundAlert: true,
+        browserNotifications: false,
+        focusWeakTopicReminder: true,
+        lastDismissedDate: null,
+      },
+      dailyCoinResetKey: '2026-12-04',
+      weeklyCoinResetKey: '2026-W49',
+      welcomeCoins: 999, // clamped to <= 120
+      welcomeAiCredits: 99, // clamped to <= 5
+    });
+
+  // Full create payload omits empty subjectPasses, clamps starter wallet, pins sessionStudentCode & classCode fallback
+  assert.equal('subjectPasses' in fullCreateData, false);
+  assert.equal(fullCreateData.studentCode, 'TE-012345');
+  assert.equal(fullCreateData.classId, 'PY-01');
+  assert.equal(fullCreateData.classCode, 'PY-01');
+  assert.equal(fullCreateData.coinBalance, 120);
+  assert.equal(fullCreateData.aiProCredits, 5);
+  assert.equal(fullCreateData.role, 'student');
+  assert.equal(fullCreateData.status, 'active');
+  assert.equal(userDoc.displayName, 'Nguyễn Minh Anh');
+
+  // Minimal fallback payload includes only required blueprint keys
+  assert.deepEqual(Object.keys(minimalCreateData).sort(), [
+    'accountId',
+    'displayName',
+    'email',
+    'grade',
+    'reminderSettings',
+    'role',
+    'school',
+    'status',
+    'studentCode',
+    'targetAward',
+    'uid',
+  ]);
+  assert.equal(minimalCreateData.studentCode, 'TE-012345');
+  assert.equal(minimalCreateData.accountId, 'acc_1796236466498_j20d');
+});
+
+test('buildUserPreferencesUpdatePayload strips grade for students and keeps authorized preferredSubject', () => {
+  const reminderSettings = {
+    enabled: true,
+    timeOfDay: '19:30',
+    daysOfWeek: [1, 2, 3, 4, 5, 6],
+    dailyQuestionGoal: 20,
+    soundAlert: true,
+    browserNotifications: false,
+    focusWeakTopicReminder: true,
+    lastDismissedDate: null,
+  };
+
+  const studentPayload = buildUserPreferencesUpdatePayload(
+    {
+      displayName: '  Nguyễn Minh Anh  ',
+      phone: '0912 345 678',
+      school: '  THCS FPT  ',
+      grade: 'Lớp 9',
+      targetAward: 'Huy chương Vàng HKICO',
+      avatarId: 'student_boy_3d',
+      preferredSubject: 'python',
+      reminderSettings,
+    },
+    { allowGradeEdit: false, allowPreferredSubjectEdit: true }
+  );
+
+  assert.equal('grade' in studentPayload, false);
+  assert.equal(studentPayload.preferredSubject, 'python');
+  assert.equal(studentPayload.displayName, 'Nguyễn Minh Anh');
+  assert.equal(studentPayload.school, 'THCS FPT');
+  assert.equal(studentPayload.avatarId, 'student_boy_3d');
+
+  const staffPayload = buildUserPreferencesUpdatePayload(
+    {
+      displayName: 'Giáo viên A',
+      school: 'Teky',
+      grade: 'Giáo viên',
+      targetAward: 'Giảng dạy',
+      preferredSubject: 'scratch',
+      reminderSettings,
+    },
+    { allowGradeEdit: true, allowPreferredSubjectEdit: true }
+  );
+
+  assert.equal(staffPayload.grade, 'Giáo viên');
+  assert.equal(staffPayload.preferredSubject, 'scratch');
+});
+
 

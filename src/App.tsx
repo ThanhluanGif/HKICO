@@ -76,6 +76,8 @@ import {
   loadLocalBankConfigFallback,
   markOrderStudentReportedPaid,
   redeemPromoOrReferralCode,
+  refreshUserProfileDocFromServer,
+  registerPendingOrderWithServer,
   resolveAuthenticatedAccount,
   saveActiveSessionToCloud,
   saveCompletedAttemptToCloud,
@@ -92,6 +94,7 @@ import {
   subscribeMyPaymentOrders,
   subscribeMyTeacherAccount,
   subscribePaymentConfig,
+  subscribePaymentEventsStream,
   subscribeStudentSupportMessages,
   subscribeTeacherClasses,
   subscribeTeacherStudentAccounts,
@@ -99,10 +102,13 @@ import {
   subscribeUserAttempts,
   subscribeUserProfileDoc,
   superadminConfirmPaymentOrderPaid,
-  superadminFetchWebhookMatches,
   updateUserPreferencesInCloud,
   updateUserWalletInCloud,
 } from './services/accountService';
+import {
+  detectRealtimePaymentTransitions,
+  type PaymentOrderRealtimeSnapshot,
+} from './utils/sepayReconcile';
 import {
   activateAllPassesWithCoins,
   activatePracticePassWithCoins,
@@ -166,7 +172,6 @@ import {
   PaymentAutoUnlockMode,
   PaymentConfig,
   PaymentOrder,
-  PaymentOrderStatus,
   PaymentPassPlanChoice,
   ProvisionedStudentAccount,
   Question,
@@ -398,8 +403,13 @@ export default function App() {
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
   const [myPaymentOrders, setMyPaymentOrders] = useState<PaymentOrder[]>([]);
   const [adminPaymentOrders, setAdminPaymentOrders] = useState<PaymentOrder[]>([]);
-  const prevOrderStatusMapRef = useRef<Map<string, PaymentOrderStatus> | null>(null);
+  const prevOrderStatusMapRef = useRef<Map<string, PaymentOrderRealtimeSnapshot> | null>(null);
   const reconcilingWebhookIdsRef = useRef<Set<string>>(new Set());
+  const claimingWebhookIdsRef = useRef<Set<string>>(new Set());
+  const myPaymentOrdersRef = useRef<PaymentOrder[]>(myPaymentOrders);
+  myPaymentOrdersRef.current = myPaymentOrders;
+  const adminPaymentOrdersRef = useRef<PaymentOrder[]>(adminPaymentOrders);
+  adminPaymentOrdersRef.current = adminPaymentOrders;
 
   // Contact Chatbot modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
@@ -546,6 +556,7 @@ export default function App() {
         setAdminPaymentOrders([]);
         prevOrderStatusMapRef.current = null;
         reconcilingWebhookIdsRef.current.clear();
+        claimingWebhookIdsRef.current.clear();
         setClaimedDeviceSession(null);
         pendingDeviceLoginRef.current = null;
         setDeviceConflict(null);
@@ -575,7 +586,7 @@ export default function App() {
           setAccountDoc(null);
           if (res.reasonVi) setAuthError(res.reasonVi);
           setAuthPhase('signed_out');
-          if (!user.isAnonymous) {
+          if (!user.isAnonymous || Boolean(res.reasonVi)) {
             void signOut(auth);
           }
         }
@@ -586,9 +597,7 @@ export default function App() {
             : 'Không thể kết nối hồ sơ tài khoản.'
         );
         setAuthPhase('signed_out');
-        if (!user.isAnonymous) {
-          void signOut(auth);
-        }
+        void signOut(auth);
       }
     });
     return () => unsubscribe();
@@ -751,63 +760,66 @@ export default function App() {
   const isTeacher = authPhase === 'ready' && accountDoc?.role === 'teacher';
   const isAdmin = isSuperadmin || isTeacher;
 
-  // Notify student/teacher in-app banner whenever a pending PaymentOrder is confirmed & auto-unlocked
+  // Realtime Firestore `onSnapshot` watcher on PaymentOrder status transitions:
+  // immediately refreshes wallet balance from server and notifies the user as soon as
+  // any order flips to `'paid'` or receives a SePay `webhookTxRef` (zero polling lag).
   useEffect(() => {
     if (authPhase !== 'ready') return;
-    if (prevOrderStatusMapRef.current === null) {
-      const initial = new Map<string, PaymentOrderStatus>();
-      for (const o of myPaymentOrders) initial.set(o.id, o.status);
-      prevOrderStatusMapRef.current = initial;
-      return;
-    }
-    const prevMap = prevOrderStatusMapRef.current;
-    const nextMap = new Map<string, PaymentOrderStatus>();
-    for (const o of myPaymentOrders) {
-      nextMap.set(o.id, o.status);
-      const prevStatus = prevMap.get(o.id);
-      if (prevStatus === 'pending' && o.status === 'paid' && o.fulfilled) {
-        setCoinRewardBanner(
-          o.note ||
-            `Thanh toán ${o.packageTitle} (${o.transferCode}) đã được xác nhận! Xu & gói học đã được mở khóa.`
-        );
-      }
-    }
-    prevOrderStatusMapRef.current = nextMap;
-  }, [authPhase, myPaymentOrders]);
+    const transition = detectRealtimePaymentTransitions(
+      prevOrderStatusMapRef.current,
+      myPaymentOrders
+    );
+    prevOrderStatusMapRef.current = transition.nextSnapshotMap;
 
-  // Superadmin auto-reconciliation: checks bank webhook matches every 20s and settles matching pending orders
+    if (transition.shouldRefreshWallet && accountUid) {
+      void refreshUserProfileDocFromServer(accountUid).then((fresh) => {
+        if (!fresh) return;
+        setAccountDoc((prev) => (prev ? mergeLiveUserProfile(prev, fresh) : prev));
+      });
+    }
+
+    for (const o of transition.newlyCreditedOrders) {
+      setCoinRewardBanner(
+        o.note ||
+          `Thanh toán ${o.packageTitle} (${o.transferCode}) đã được xác nhận! Xu & gói học đã được mở khóa ngay lập tức.`
+      );
+    }
+  }, [authPhase, accountUid, myPaymentOrders]);
+
+  // Superadmin realtime event-driven reconciliation via authenticated SSE stream:
+  // immediately settles matching pending Firestore orders when SePay confirms a transfer
+  // (replaces legacy 20s polling interval).
+  const economyPricingRef = useRef(economyPricing);
+  economyPricingRef.current = economyPricing;
+
   useEffect(() => {
     if (authPhase !== 'ready' || !isSuperadmin || !accountUid) return;
     let cancelled = false;
-    const reconcile = async () => {
-      const res = await superadminFetchWebhookMatches();
-      if (cancelled || !res.ok || res.paidOrders.length === 0) return;
-      for (const match of res.paidOrders) {
-        const target = adminPaymentOrders.find(
+
+    const unsubscribe = subscribePaymentEventsStream({
+      scope: 'admin',
+      onPaymentMatched: (match) => {
+        if (cancelled) return;
+        const target = adminPaymentOrdersRef.current.find(
           (o) => o.id === match.orderId && o.status === 'pending' && !o.fulfilled
         );
-        if (!target || reconcilingWebhookIdsRef.current.has(target.id)) continue;
+        if (!target || reconcilingWebhookIdsRef.current.has(target.id)) return;
         reconcilingWebhookIdsRef.current.add(target.id);
-        try {
-          await superadminConfirmPaymentOrderPaid(accountUid, target, {
-            webhookTxRef: match.webhookTxRef,
-            claimOnServerFirst: !match.claimedByStudent,
-            pricing: economyPricing,
-          });
-        } catch {
+        void superadminConfirmPaymentOrderPaid(accountUid, target, {
+          webhookTxRef: match.webhookTxRef,
+          claimOnServerFirst: !match.claimedByStudent,
+          pricing: economyPricingRef.current,
+        }).catch(() => {
           reconcilingWebhookIdsRef.current.delete(target.id);
-        }
-      }
-    };
-    void reconcile();
-    const timer = window.setInterval(() => {
-      void reconcile();
-    }, 20000);
+        });
+      },
+    });
+
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      unsubscribe();
     };
-  }, [authPhase, isSuperadmin, accountUid, adminPaymentOrders, economyPricing]);
+  }, [authPhase, isSuperadmin, accountUid]);
 
   // Fetch server economy pricing, bank config fallback, referral code & missions state
   useEffect(() => {
@@ -1880,11 +1892,26 @@ export default function App() {
       }
       const statusRes = await checkOrderWebhookStatus(order);
       if (!statusRes.ok || !statusRes.webhookPaid) {
+        if (statusRes.ok && statusRes.autoSyncConfigured === false) {
+          return {
+            ok: false,
+            paid: false,
+            message:
+              'Máy chủ chưa bật khóa đồng bộ tự động SePay (SEPAY_API_TOKEN / PAYMENT_WEBHOOK_SECRET). Vui lòng cấu hình trong AI Studio Secrets hoặc bấm "Tôi đã chuyển khoản".',
+          };
+        }
+        if (statusRes.ok && statusRes.lastSepaySyncError) {
+          return {
+            ok: false,
+            paid: false,
+            message: `Chưa nhận được tín hiệu SePay (${statusRes.lastSepaySyncError}). Vui lòng kiểm tra cấu hình SePay hoặc đợi vài giây rồi thử lại.`,
+          };
+        }
         return {
           ok: false,
           paid: false,
           message:
-            'Hệ thống chưa ghi nhận giao dịch chuyển khoản mới. Nếu bạn vừa chuyển xong, vui lòng đợi vài giây hoặc bấm "Tôi đã chuyển khoản".',
+            'SePay chưa ghi nhận giao dịch khớp mã chuyển khoản này. Hệ thống đang lắng nghe tín hiệu theo thời gian thực và sẽ tự động cộng Xu ngay khi tiền về tài khoản.',
         };
       }
       const claimRes = await claimOrderWebhookPayment({
@@ -1902,26 +1929,113 @@ export default function App() {
     [accountDoc, permanentSubjects, economyPricing]
   );
 
+  // Realtime event-driven auto-claim for students & teachers:
+  // 1) Firestore `onSnapshot` (`subscribeMyPaymentOrders` + `subscribeUserProfileDoc`) updates
+  //    wallet balance & order status immediately whenever a PaymentOrder flips to `'paid'`.
+  // 2) Authenticated SSE push stream (`/api/payments/events`) delivers instant `payment_matched`
+  //    events the moment SePay confirms a transfer — completely eliminating the legacy 8s `setInterval` loop.
+  const pendingUnclaimedOrdersKey = useMemo(
+    () =>
+      myPaymentOrders
+        .filter((o) => o.status === 'pending' && !o.fulfilled && !o.webhookTxRef.trim())
+        .map((o) => o.id)
+        .join(','),
+    [myPaymentOrders]
+  );
+
+  const accountDocRef = useRef(accountDoc);
+  accountDocRef.current = accountDoc;
+  const permanentSubjectsRef = useRef(permanentSubjects);
+  permanentSubjectsRef.current = permanentSubjects;
+
+  useEffect(() => {
+    if (authPhase !== 'ready' || isGuest || !accountUid || !pendingUnclaimedOrdersKey) return;
+    let cancelled = false;
+
+    const claimMatchedOrder = async (orderId: string) => {
+      const currentDoc = accountDocRef.current;
+      if (cancelled || !currentDoc || claimingWebhookIdsRef.current.has(orderId)) return;
+      const targetOrder = myPaymentOrdersRef.current.find(
+        (o) =>
+          o.id === orderId &&
+          o.status === 'pending' &&
+          !o.fulfilled &&
+          !o.webhookTxRef.trim()
+      );
+      if (!targetOrder) return;
+
+      claimingWebhookIdsRef.current.add(orderId);
+      try {
+        const claimRes = await claimOrderWebhookPayment({
+          userDoc: currentDoc,
+          order: targetOrder,
+          permanentSubjects: permanentSubjectsRef.current,
+          pricing: economyPricingRef.current,
+        });
+        if (!cancelled && claimRes.ok) {
+          setCoinRewardBanner(claimRes.messageVi);
+        } else if (!claimRes.ok) {
+          claimingWebhookIdsRef.current.delete(orderId);
+        }
+      } catch {
+        claimingWebhookIdsRef.current.delete(orderId);
+      }
+    };
+
+    // One-shot self-heal registration for pending Firestore orders (no polling interval)
+    const pendingOrders = myPaymentOrdersRef.current
+      .filter((o) => o.status === 'pending' && !o.fulfilled && !o.webhookTxRef.trim())
+      .slice(0, 5);
+    void (async () => {
+      for (const order of pendingOrders) {
+        if (cancelled) break;
+        const reg = await registerPendingOrderWithServer(order);
+        if (!cancelled && reg.ok && reg.webhookPaid) {
+          void claimMatchedOrder(order.id);
+        }
+      }
+    })();
+
+    const unsubscribe = subscribePaymentEventsStream({
+      scope: 'user',
+      onPaymentMatched: (event) => {
+        if (cancelled) return;
+        void claimMatchedOrder(event.orderId);
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [authPhase, isGuest, accountUid, pendingUnclaimedOrdersKey]);
+
   const handleSelectSubject = useCallback(
     (subject: CourseSubject) => {
       if (!isSubjectAllowed(subject, allowedSubjects)) return;
       setSelectedSubject(subject);
       if (!accountDoc || isGuest) return;
       if (!isAdmin && allowedSubjects.length <= 1) return;
+      // For students not enrolled in a class, keep their base preferredSubject intact
+      // so temporary Arena passes never overwrite their assigned base course.
+      const shouldPersistPreferredSubject = isAdmin || Boolean(myClass);
+      if (!shouldPersistPreferredSubject) return;
       setAccountDoc((prev) =>
         prev ? { ...prev, preferredSubject: subject } : prev
       );
       void updateUserPreferencesInCloud(accountDoc.uid, {
         displayName: accountDoc.displayName,
         school: accountDoc.school,
-        grade: accountDoc.grade,
+        ...(isAdmin ? { grade: accountDoc.grade } : {}),
         targetAward: accountDoc.targetAward,
         avatarId: accountDoc.avatarId,
         preferredSubject: subject,
         reminderSettings: accountDoc.reminderSettings,
+      }).catch((err) => {
+        console.warn('Subject preference sync skipped:', err);
       });
     },
-    [accountDoc, allowedSubjects, isAdmin, isGuest]
+    [accountDoc, allowedSubjects, isAdmin, isGuest, myClass]
   );
 
   const updateActiveSession = useCallback(
@@ -1968,6 +2082,8 @@ export default function App() {
         avatarId: nextProfile.avatarId ?? accountDoc.avatarId,
         ...(isAdmin ? { preferredSubject: updatedDoc.preferredSubject } : {}),
         reminderSettings: accountDoc.reminderSettings,
+      }).catch((err) => {
+        console.warn('Profile preference sync failed:', err);
       });
     },
     [accountDoc, effectiveSubject, isAdmin]
@@ -1990,6 +2106,8 @@ export default function App() {
         avatarId: accountDoc.avatarId,
         ...(isAdmin ? { preferredSubject: effectiveSubject } : {}),
         reminderSettings: nextSettings,
+      }).catch((err) => {
+        console.warn('Reminder settings sync failed:', err);
       });
     },
     [accountDoc, effectiveSubject, isAdmin]

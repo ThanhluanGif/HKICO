@@ -4314,10 +4314,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         }`}
                       >
                         {sepayStatus.sepayApiConfigured
-                          ? '✓ SePay API Sync: Đã bật'
-                          : 'SePay API Token: Chưa bật'}
+                          ? '✓ SePay API Sync 24/7: Đã bật'
+                          : '! SePay API Token: Chưa bật (Khuyên dùng)'}
                       </span>
                     </div>
+                  )}
+
+                  {sepayStatus?.lastSepaySyncError && (
+                    <p
+                      role="alert"
+                      className="rounded-md px-2.5 py-1.5 text-[11px] font-semibold border bg-rose-50 text-rose-900 border-rose-200"
+                    >
+                      Lỗi đồng bộ SePay gần nhất: {sepayStatus.lastSepaySyncError}
+                    </p>
                   )}
 
                   {sepayNotice && (
@@ -4333,8 +4342,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     </p>
                   )}
 
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-2.5 py-2 text-emerald-950 space-y-1">
+                    <p className="font-bold">
+                      Cách 1 (Khuyên dùng — tự cộng Xu 24/7 không cần Superadmin mở máy):
+                    </p>
+                    <p>
+                      Vào <strong>my.sepay.vn → Cài đặt → API Access</strong> tạo API Token rồi dán vào mục{' '}
+                      <strong>Settings → Secrets</strong> tên <code className="font-mono font-bold">SEPAY_API_TOKEN</code>. Máy chủ tự kéo giao dịch SePay mỗi vài giây (hoạt động cả bản Preview lẫn Production) và tự cộng Xu ngay cho học sinh.
+                    </p>
+                  </div>
+
                   <p className="text-blue-900">
-                    Trỏ Webhook trên <strong>my.sepay.vn</strong> (loại tiền vào) về Endpoint POST:
+                    <strong>Cách 2 (Webhook đẩy tức thì khi chạy trên domain công khai):</strong> Trỏ Webhook trên <strong>my.sepay.vn</strong> (loại tiền vào) về Endpoint POST:
                   </p>
                   <div className="rounded-md border border-blue-200 bg-white px-2.5 py-1.5 font-mono text-[11px] break-all text-slate-900">
                     {typeof window !== 'undefined'
@@ -4342,7 +4361,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       : '/api/payments/sepay/webhook'}
                   </div>
                   <p className="text-blue-900">
-                    (Cũng hỗ trợ <code className="font-mono">/api/payments/webhook</code>) · Kiểu chứng thực trên SePay: <strong>API Key</strong> với giá trị <code className="font-mono font-semibold">&lt;PAYMENT_WEBHOOK_SECRET&gt;</code> (SePay tự gửi <code className="font-mono font-semibold">Authorization: Apikey ...</code>).
+                    Kiểu chứng thực: <strong>API Key</strong> trùng với Secret <code className="font-mono font-semibold">PAYMENT_WEBHOOK_SECRET</code>. Lưu ý: nếu tiền đã vào ngân hàng nhưng chưa thấy trong lịch sử trên <strong>my.sepay.vn</strong>, hãy kiểm tra lại bạn đã dùng đúng <strong>Số tài khoản ảo (VA)</strong> do SePay cấp (nhất là BIDV/VietinBank/OCB) thay vì số tài khoản gốc.
                   </p>
 
                   {sepayStatus && sepayStatus.recentOrphans.length > 0 && (

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertCircle,
@@ -236,25 +236,32 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
     return () => window.clearInterval(timer);
   }, [isOpen]);
 
-  // Immediate check + quiet webhook check every 7s while the checkout QR card is visible
+  // Reactive realtime feedback from Firestore `onSnapshot` (fed via `paymentOrders` prop):
+  // immediately celebrates in-modal when the active QR checkout order becomes paid or webhook-claimed
+  // without any client-side polling loop.
+  const watchedPendingOrderIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!isOpen || activeTab !== 'topup' || isGuest || !activePendingOrder) return;
-    let cancelled = false;
-    const poll = async () => {
-      const res = await onCheckWebhookOrder(activePendingOrder);
-      if (!cancelled && res.paid) {
-        setFeedback({ ok: true, text: res.message });
+    if (!isOpen) {
+      watchedPendingOrderIdRef.current = null;
+      return;
+    }
+    const prevWatchedId = watchedPendingOrderIdRef.current;
+    if (prevWatchedId && prevWatchedId !== activePendingOrder?.id) {
+      const settledOrder = paymentOrders.find((o) => o.id === prevWatchedId);
+      if (
+        settledOrder &&
+        (settledOrder.status === 'paid' || settledOrder.webhookTxRef.trim().length > 0)
+      ) {
+        setFeedback({
+          ok: true,
+          text:
+            settledOrder.note ||
+            `Thanh toán ${settledOrder.packageTitle} (${settledOrder.transferCode}) đã được xác nhận theo thời gian thực! Số dư Xu & gói học đã được cập nhật ngay lập tức.`,
+        });
       }
-    };
-    void poll();
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 7000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [isOpen, activeTab, isGuest, activePendingOrder, onCheckWebhookOrder]);
+    }
+    watchedPendingOrderIdRef.current = activePendingOrder?.id ?? null;
+  }, [isOpen, activePendingOrder?.id, paymentOrders]);
 
   const handleCopyText = async (label: string, value: string) => {
     try {
