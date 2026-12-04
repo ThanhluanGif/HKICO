@@ -174,21 +174,37 @@ export const TopNav: React.FC<TopNavProps> = ({
   const roleMeta = ROLE_PILL_META[role] ?? ROLE_PILL_META.student;
   const RoleIcon = roleMeta.icon;
 
+  const navGuideMeta: Record<AppTab, string> = {
+    dashboard: 'Kho 35 đề thi chuẩn HKICO (Scratch, Blockly, Python) kèm chế độ Luyện tập và Thi thử tính giờ thực tế.',
+    knowledge: 'Ôn luyện 9 chuyên đề trọng tâm, xem tài liệu PDF bản quyền STTL và trộn đề thông minh.',
+    history: 'Xem lại lịch sử các bài đã làm, biểu đồ tiến bộ và danh sách lỗi sai kèm giải thích từ Gia sư AI.',
+    leaderboard: 'Bảng vinh danh top thí sinh đạt điểm cao & tốc độ giải đề xuất sắc trên toàn hệ thống.',
+    messages: 'Trao đổi trực tiếp với Giáo viên phụ trách, nhóm lớp học và quản trị viên.',
+    reminders: 'Thiết lập khung giờ nhắc ôn tập hàng ngày để giữ chuỗi streak và đạt mục tiêu điểm.',
+    profile: 'Quản lý hồ sơ cá nhân, đổi Avatar 3D, xem mã học sinh và huy hiệu thành tích.',
+    admin:
+      role === 'superadmin'
+        ? 'Trung tâm điều hành Superadmin: Biểu đồ báo cáo, Lượng truy cập, Đánh giá 1–5★, Thanh toán VietQR & Pháp lý.'
+        : 'Quản lý lớp học, cấp tài khoản học sinh, theo dõi kết quả và tạo lộ trình học AI.',
+  };
+
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_2px_10px_rgba(11,37,69,0.06)]">
-      {/* Brand Accent Line */}
+    <header className="sticky top-0 z-30 border-b border-sky-200/80 bg-white/95 backdrop-blur-md shadow-[0_4px_20px_-6px_rgba(11,34,66,0.12)]">
+      {/* SteamLab TL Brand Accent Line: Navy -> Electric Cyan -> Energy Orange -> Olympiad Gold */}
       <div
         aria-hidden="true"
-        className="h-[3px] w-full bg-gradient-to-r from-[#0B2545] via-[#0284C7] to-[#F59E0B]"
+        className="h-[3.5px] w-full bg-gradient-to-r from-[#0B2242] via-[#0099D6] to-[#FF8800]"
       />
 
       {/* Tier 1: Brand Identity + Role Status + Account Chip + Primary Exam CTA */}
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 h-[58px]">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 h-[60px]">
         <button
           type="button"
           onClick={() => onSelectTab('dashboard')}
+          data-mascot-title="SteamLab TL · HKICO Arena"
+          data-mascot-guide="Trang chủ Kho đề thi Olympic Tin học Quốc tế HKICO tại steamlabtl.online."
           aria-label="SteamLab TL — HKICO Arena (Về Kho đề thi)"
-          className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-xl py-1 transition-opacity hover:opacity-90"
+          className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-xl py-1 transition-transform hover:scale-[1.01]"
         >
           <img
             src={APP_VISUALS.brandLogo.src}
@@ -209,11 +225,11 @@ export const TopNav: React.FC<TopNavProps> = ({
             className="hidden md:inline-flex"
           />
           <span className="hidden sm:flex flex-col leading-tight">
-            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#0B2545]">
-              STTL · HKICO Arena
+            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#0B2242]">
+              SteamLab <span className="text-[#0099D6]">TL</span> · HKICO
             </span>
-            <span className="text-[11px] font-semibold text-sky-700">
-              Đấu trường Olympic Tin học
+            <span className="text-[10.5px] font-bold text-[#FF8800]">
+              steamlabtl.online · Đấu trường Tin học
             </span>
           </span>
         </button>
@@ -237,12 +253,14 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onOpenStore}
+              data-mascot-title="Cửa hàng Xu & Avatar 3D"
+              data-mascot-guide="Mở Cửa hàng Xu để đổi Avatar 3D độc quyền, kích hoạt Vé ôn tập, mở khóa tài liệu hoặc nạp Xu qua VietQR 24/7!"
               title="Mở Cửa hàng Xu HKICO · Nạp Xu QR 24/7, Mở khóa Môn học & Avatar 3D"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/90 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-400 px-3 text-xs font-extrabold text-slate-950 hover:from-amber-300 hover:to-amber-400 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl steam-cta-orange px-3 text-xs font-extrabold text-slate-950 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Coins className="h-3.5 w-3.5 text-amber-900 shrink-0" aria-hidden="true" />
+              <Coins className="h-3.5 w-3.5 text-slate-950 shrink-0" aria-hidden="true" />
               <span className="tabular-nums">{coinBalance.toLocaleString('vi-VN')} Xu</span>
-              <span className="hidden lg:inline rounded-md bg-slate-950/10 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+              <span className="hidden lg:inline rounded-md bg-slate-950/15 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
                 + Nạp Xu
               </span>
             </button>
@@ -251,9 +269,11 @@ export const TopNav: React.FC<TopNavProps> = ({
           <button
             type="button"
             onClick={() => (isGuest && onRequestSignIn ? onRequestSignIn() : onSelectTab('profile'))}
+            data-mascot-title="Hồ sơ & Avatar 3D"
+            data-mascot-guide="Xem hồ sơ thành tích, mã học sinh và bộ sưu tập Avatar 3D của bạn."
             title={`${profileLabel}: ${userLabel}`}
             aria-label={`Mở ${profileLabel} của ${userLabel}`}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/90 pl-1.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-blue-50/70 hover:border-blue-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-sky-200/90 bg-sky-50/60 pl-1.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-sky-100/70 hover:border-[#0099D6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <StudentAvatar avatarId={avatarId} role={role} size="xs" />
             <span className="hidden sm:inline max-w-[125px] truncate font-semibold text-slate-800">
@@ -265,7 +285,9 @@ export const TopNav: React.FC<TopNavProps> = ({
             <button
               type="button"
               onClick={onPrimaryAction}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-700 to-sky-600 px-3 sm:px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:from-blue-800 hover:to-sky-700 whitespace-nowrap shrink-0 cursor-pointer"
+              data-mascot-title={hasActiveSession ? 'Tiếp tục làm bài' : 'Vào thi thử ngay'}
+              data-mascot-guide="Bắt đầu nhanh bài thi thử HKICO có chấm điểm tự động và đồng hồ đếm ngược chuẩn thi thật."
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl steam-cta-cyan px-3 sm:px-3.5 text-xs font-extrabold text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               <span>{hasActiveSession ? 'Tiếp tục làm bài' : isGuest ? 'Thi thử (5 câu)' : 'Thi thử ngay'}</span>
@@ -318,10 +340,12 @@ export const TopNav: React.FC<TopNavProps> = ({
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onSelectTab(item.id)}
-                className={`relative inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl px-2.5 lg:px-2 text-[12.5px] xl:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
+                data-mascot-title={item.label}
+                data-mascot-guide={navGuideMeta[item.id]}
+                className={`relative inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-xl px-2.5 lg:px-2 text-[12.5px] xl:text-[13px] whitespace-nowrap transition-all cursor-pointer ${
                   isActive
-                    ? 'bg-[#0B2545] text-white font-semibold shadow-sm'
-                    : 'text-slate-700 font-medium hover:bg-white hover:text-slate-950 hover:shadow-2xs'
+                    ? 'bg-gradient-to-r from-[#0B2242] to-[#0099D6] text-white font-bold shadow-[0_3px_0_#071730]'
+                    : 'text-slate-700 font-semibold hover:bg-white hover:text-[#0B2242] hover:shadow-2xs hover:-translate-y-0.5'
                 }`}
               >
                 <span

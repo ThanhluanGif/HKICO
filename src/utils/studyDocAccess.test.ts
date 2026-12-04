@@ -97,19 +97,19 @@ test('student without purchased course is gated and unlocks timed access via Xu 
   assert.equal(expired.reason, 'requires_course_or_coins');
 });
 
-test('teacher views own uploaded docs and classroom docs freely, but common library requires timed Xu pass', () => {
+test('teacher views common curriculum docs, own uploaded docs, and classroom docs freely without buying a course or Xu pass', () => {
   const nowMs = Date.parse('2026-05-01T10:00:00.000Z');
 
-  // Even when teacher profile has unlockedSubjects populated, common docs still require timed Xu pass
-  const commonLocked = evaluateCommonStudyDocAccess({
+  // Signed-in teachers get free unlimited access to website curriculum docs to teach students
+  const commonTeacher = evaluateCommonStudyDocAccess({
     role: 'teacher',
     isGuest: false,
     subject: 'blockly',
-    unlockedSubjects: ['scratch', 'blockly', 'python'],
+    unlockedSubjects: [],
     nowMs,
   });
-  assert.equal(commonLocked.allowed, false);
-  assert.equal(commonLocked.reason, 'teacher_common_requires_coins');
+  assert.equal(commonTeacher.allowed, true);
+  assert.equal(commonTeacher.reason, 'teacher_curriculum_free');
 
   // Teacher's own uploaded resource (even if scope === 'subject') is completely free
   const ownResource = evaluateTeacherResourceAccess({
@@ -117,7 +117,7 @@ test('teacher views own uploaded docs and classroom docs freely, but common libr
     isGuest: false,
     actorId: 'teacher_01',
     resource: { scope: 'subject', authorId: 'teacher_01', subject: 'blockly' },
-    commonAccess: commonLocked,
+    commonAccess: commonTeacher,
   });
   assert.equal(ownResource.allowed, true);
   assert.equal(ownResource.reason, 'teacher_own_doc');
@@ -128,21 +128,21 @@ test('teacher views own uploaded docs and classroom docs freely, but common libr
     isGuest: false,
     actorId: 'teacher_01',
     resource: { scope: 'class', authorId: 'teacher_02', subject: 'blockly' },
-    commonAccess: commonLocked,
+    commonAccess: commonTeacher,
   });
   assert.equal(classResource.allowed, true);
   assert.equal(classResource.reason, 'classroom_doc');
 
-  // Another author's common doc is gated for teacher until unlocked with Xu
+  // Another author's common doc is also free for teachers to impart curriculum knowledge
   const otherCommon = evaluateTeacherResourceAccess({
     role: 'teacher',
     isGuest: false,
     actorId: 'teacher_01',
     resource: { scope: 'subject', authorId: 'SUPERADMIN', subject: 'blockly' },
-    commonAccess: commonLocked,
+    commonAccess: commonTeacher,
   });
-  assert.equal(otherCommon.allowed, false);
-  assert.equal(otherCommon.reason, 'teacher_common_requires_coins');
+  assert.equal(otherCommon.allowed, true);
+  assert.equal(otherCommon.reason, 'teacher_curriculum_free');
 });
 
 test('unlockDocPassWithCoins rejects insufficient coins and stacks remaining time when renewing', () => {

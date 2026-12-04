@@ -53,6 +53,7 @@ import {
   AccountStatus,
   ActiveExamSession,
   AvatarId,
+  BusinessLegalProfile,
   ClassApprovalStatus,
   ClassGroup,
   ClassMember,
@@ -67,15 +68,30 @@ import {
   PaymentOrderStatus,
   PaymentPassPlanChoice,
   ProvisionedStudentAccount,
+  RatingAutoReplyTemplates,
   ReminderSettings,
   ServerBankConfigFallback,
+  StarRatingValue,
   SubjectPassMap,
   SupportChatTurn,
   SupportMessage,
   TeacherAccount,
+  TrafficAnalyticsReport,
+  TrafficVisitorRole,
   UserAccountDoc,
   UserRole,
+  WebsiteRatingRecord,
+  WebsiteRatingSummary,
 } from '../types/exam';
+import {
+  DEFAULT_RATING_AUTO_REPLIES,
+  resolveAutoReplyMessage,
+  sanitizeRatingAutoReplyTemplates,
+} from '../utils/websiteRatings';
+import {
+  DEFAULT_BUSINESS_LEGAL_PROFILE,
+  sanitizeBusinessLegalProfile,
+} from '../utils/legalCompliance';
 import {
   AVATAR_IDS,
   BLUEPRINT_LIMITS,
@@ -5875,6 +5891,502 @@ export async function superadminAdjustUserWallet(params: {
     return { ok: true, nextCoins, nextAiCredits };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `users/${safeUid}`);
+  }
+}
+
+const VISITOR_ID_STORAGE_KEY = 'hkico_visitor_id_v1';
+const LOCAL_RATINGS_FALLBACK_KEY = 'hkico_website_ratings_fallback_v1';
+
+export function getOrCreateWebsiteVisitorId(): string {
+  try {
+    const existing = window.localStorage.getItem(VISITOR_ID_STORAGE_KEY);
+    if (existing && existing.trim().length >= 6) return existing.trim();
+    const generated = `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    window.localStorage.setItem(VISITOR_ID_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return `v_${Date.now().toString(36)}`;
+  }
+}
+
+function loadLocalRatingsFallback(): WebsiteRatingRecord[] {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_RATINGS_FALLBACK_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as WebsiteRatingRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalRatingsFallback(items: WebsiteRatingRecord[]): void {
+  try {
+    window.localStorage.setItem(LOCAL_RATINGS_FALLBACK_KEY, JSON.stringify(items.slice(0, 30)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function recordWebsiteVisit(params: {
+  role: TrafficVisitorRole;
+  actorLabel?: string;
+  view?: string;
+}): Promise<void> {
+  const visitorId = getOrCreateWebsiteVisitorId();
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    await fetch('/api/analytics/visit', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        visitorId,
+        role: params.role,
+        actorLabel: params.actorLabel ?? '',
+        view: params.view ?? 'dashboard',
+      }),
+    });
+  } catch {
+    // Non-blocking telemetry
+  }
+}
+
+export async function fetchSuperadminTrafficReport(params?: {
+  date?: string;
+  month?: string;
+  year?: string;
+}): Promise<{ ok: true; report: TrafficAnalyticsReport } | { ok: false; errorVi: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Vui lòng đăng nhập tài khoản Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const qs = new URLSearchParams();
+    if (params?.date) qs.set('date', params.date);
+    if (params?.month) qs.set('month', params.month);
+    if (params?.year) qs.set('year', params.year);
+    const queryStr = qs.toString();
+    const resp = await fetch(`/api/analytics/traffic${queryStr ? `?${queryStr}` : ''}`, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      report?: TrafficAnalyticsReport;
+      error?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return {
+        ok: false,
+        errorVi: 'Máy chủ thống kê truy cập chưa phản hồi JSON hợp lệ.',
+      };
+    }
+    if (!resp.ok || !parsed.data.report) {
+      return {
+        ok: false,
+        errorVi: parsed.data.error || `Không thể tải thống kê truy cập (HTTP ${resp.status}).`,
+      };
+    }
+    return { ok: true, report: parsed.data.report };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: error instanceof Error ? error.message : 'Không thể kết nối máy chủ thống kê.',
+    };
+  }
+}
+
+export async function fetchWebsiteRatingConfig(): Promise<{
+  templates: RatingAutoReplyTemplates;
+  summary: WebsiteRatingSummary | null;
+}> {
+  try {
+    const resp = await fetch('/api/ratings/config');
+    if (!resp.ok) {
+      return { templates: { ...DEFAULT_RATING_AUTO_REPLIES }, summary: null };
+    }
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      templates?: RatingAutoReplyTemplates;
+      summary?: WebsiteRatingSummary;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return { templates: { ...DEFAULT_RATING_AUTO_REPLIES }, summary: null };
+    }
+    return {
+      templates: sanitizeRatingAutoReplyTemplates(parsed.data.templates),
+      summary: parsed.data.summary ?? null,
+    };
+  } catch {
+    return { templates: { ...DEFAULT_RATING_AUTO_REPLIES }, summary: null };
+  }
+}
+
+export async function fetchMyWebsiteRatings(): Promise<WebsiteRatingRecord[]> {
+  const visitorId = getOrCreateWebsiteVisitorId();
+  const localItems = loadLocalRatingsFallback();
+  try {
+    const headers: Record<string, string> = {};
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    const resp = await fetch(`/api/ratings/mine?visitorId=${encodeURIComponent(visitorId)}`, {
+      headers,
+    });
+    if (!resp.ok) return localItems;
+    const parsed = await parseJsonSafe<{ ratings?: WebsiteRatingRecord[] }>(resp);
+    if (!parsed.okJson || !parsed.data || !Array.isArray(parsed.data.ratings)) {
+      return localItems;
+    }
+    const serverItems = parsed.data.ratings;
+    if (serverItems.length > 0) {
+      saveLocalRatingsFallback(serverItems);
+      return serverItems;
+    }
+    return localItems;
+  } catch {
+    return localItems;
+  }
+}
+
+export async function submitWebsiteRating(params: {
+  stars: StarRatingValue;
+  comment: string;
+  userRole: TrafficVisitorRole;
+  userName?: string;
+  userCode?: string;
+  userEmail?: string;
+}): Promise<{ ok: true; rating: WebsiteRatingRecord; summary?: WebsiteRatingSummary } | { ok: false; errorVi: string }> {
+  const visitorId = getOrCreateWebsiteVisitorId();
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    const resp = await fetch('/api/ratings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        visitorId,
+        stars: params.stars,
+        comment: params.comment,
+        userRole: params.userRole,
+        userName: params.userName ?? '',
+        userCode: params.userCode ?? '',
+        userEmail: params.userEmail ?? '',
+      }),
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      rating?: WebsiteRatingRecord;
+      summary?: WebsiteRatingSummary;
+      error?: string;
+    }>(resp);
+
+    if (parsed.okJson && parsed.data?.rating) {
+      const existing = loadLocalRatingsFallback().filter((r) => r.id !== parsed.data!.rating!.id);
+      saveLocalRatingsFallback([parsed.data.rating, ...existing]);
+      return {
+        ok: true,
+        rating: parsed.data.rating,
+        summary: parsed.data.summary,
+      };
+    }
+
+    if (resp.status >= 400 && parsed.okJson && parsed.data?.error) {
+      return { ok: false, errorVi: parsed.data.error };
+    }
+  } catch {
+    // Fall through to local fallback below if API unavailable
+  }
+
+  // Graceful local fallback when server route is unreachable
+  const auto = resolveAutoReplyMessage({
+    stars: params.stars,
+    templates: DEFAULT_RATING_AUTO_REPLIES,
+    userName: params.userName,
+    userRole: params.userRole,
+  });
+  const nowIso = new Date().toISOString();
+  const fallbackRecord: WebsiteRatingRecord = {
+    id: `rate_local_${Date.now()}`,
+    visitorId,
+    userId: auth.currentUser?.uid ?? '',
+    userRole: params.userRole,
+    userName: params.userName?.trim() || 'Người dùng HKICO',
+    userCode: params.userCode ?? '',
+    userEmail: params.userEmail ?? '',
+    stars: params.stars,
+    comment: params.comment.trim(),
+    autoReplyMessage: auto.message,
+    requiresFollowUp: auto.requiresFollowUp,
+    followUpQuestion: auto.followUpQuestion,
+    followUpAnswer: '',
+    followUpAnsweredAt: null,
+    superadminReply: '',
+    superadminRepliedBy: '',
+    superadminRepliedAt: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  saveLocalRatingsFallback([fallbackRecord, ...loadLocalRatingsFallback()]);
+  return { ok: true, rating: fallbackRecord };
+}
+
+export async function submitWebsiteRatingFollowUp(params: {
+  ratingId: string;
+  answer: string;
+}): Promise<{ ok: true; rating: WebsiteRatingRecord } | { ok: false; errorVi: string }> {
+  const visitorId = getOrCreateWebsiteVisitorId();
+  const cleanAnswer = params.answer.trim();
+  if (cleanAnswer.length < 2) {
+    return { ok: false, errorVi: 'Vui lòng nhập lý do góp ý của bạn (tối thiểu 2 ký tự).' };
+  }
+
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      headers.Authorization = `Bearer ${idToken}`;
+    }
+    const resp = await fetch(`/api/ratings/${encodeURIComponent(params.ratingId)}/follow-up`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ visitorId, answer: cleanAnswer }),
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      rating?: WebsiteRatingRecord;
+      error?: string;
+    }>(resp);
+    if (parsed.okJson && parsed.data?.rating) {
+      const next = loadLocalRatingsFallback().map((r) =>
+        r.id === parsed.data!.rating!.id ? parsed.data!.rating! : r
+      );
+      saveLocalRatingsFallback(next);
+      return { ok: true, rating: parsed.data.rating };
+    }
+    if (!resp.ok && parsed.okJson && parsed.data?.error) {
+      return { ok: false, errorVi: parsed.data.error };
+    }
+  } catch {
+    // Fallback below
+  }
+
+  const localList = loadLocalRatingsFallback();
+  const target = localList.find((r) => r.id === params.ratingId);
+  if (target) {
+    const updated: WebsiteRatingRecord = {
+      ...target,
+      followUpAnswer: cleanAnswer,
+      followUpAnsweredAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    saveLocalRatingsFallback(localList.map((r) => (r.id === params.ratingId ? updated : r)));
+    return { ok: true, rating: updated };
+  }
+
+  return { ok: false, errorVi: 'Không thể gửi phản hồi bổ sung lúc này.' };
+}
+
+export async function fetchSuperadminWebsiteRatings(): Promise<
+  | {
+      ok: true;
+      ratings: WebsiteRatingRecord[];
+      templates: RatingAutoReplyTemplates;
+      summary: WebsiteRatingSummary;
+    }
+  | { ok: false; errorVi: string }
+> {
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Vui lòng đăng nhập tài khoản Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/ratings', {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      ratings?: WebsiteRatingRecord[];
+      templates?: RatingAutoReplyTemplates;
+      summary?: WebsiteRatingSummary;
+      error?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return { ok: false, errorVi: 'Không nhận được dữ liệu đánh giá từ máy chủ.' };
+    }
+    if (!resp.ok || !parsed.data.ratings || !parsed.data.summary) {
+      return { ok: false, errorVi: parsed.data.error || `Lỗi tải đánh giá (HTTP ${resp.status}).` };
+    }
+    return {
+      ok: true,
+      ratings: parsed.data.ratings,
+      templates: sanitizeRatingAutoReplyTemplates(parsed.data.templates),
+      summary: parsed.data.summary,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: error instanceof Error ? error.message : 'Không thể kết nối máy chủ đánh giá.',
+    };
+  }
+}
+
+export async function saveSuperadminRatingTemplates(params: {
+  templates?: RatingAutoReplyTemplates;
+  resetDefaults?: boolean;
+}): Promise<{ ok: true; templates: RatingAutoReplyTemplates } | { ok: false; errorVi: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Vui lòng đăng nhập tài khoản Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/ratings/config', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      templates?: RatingAutoReplyTemplates;
+      error?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return { ok: false, errorVi: 'Không lưu được cấu hình mẫu câu phản hồi.' };
+    }
+    if (!resp.ok || !parsed.data.templates) {
+      return { ok: false, errorVi: parsed.data.error || `HTTP ${resp.status}` };
+    }
+    return { ok: true, templates: sanitizeRatingAutoReplyTemplates(parsed.data.templates) };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: error instanceof Error ? error.message : 'Không thể kết nối máy chủ.',
+    };
+  }
+}
+
+export async function sendSuperadminReplyToRating(params: {
+  ratingId: string;
+  replyText: string;
+}): Promise<{ ok: true; rating: WebsiteRatingRecord; summary?: WebsiteRatingSummary } | { ok: false; errorVi: string }> {
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Vui lòng đăng nhập tài khoản Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch(`/api/ratings/${encodeURIComponent(params.ratingId)}/reply`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ replyText: params.replyText }),
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      rating?: WebsiteRatingRecord;
+      summary?: WebsiteRatingSummary;
+      error?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return { ok: false, errorVi: 'Không gửi được phản hồi tới người đánh giá.' };
+    }
+    if (!resp.ok || !parsed.data.rating) {
+      return { ok: false, errorVi: parsed.data.error || `HTTP ${resp.status}` };
+    }
+    return {
+      ok: true,
+      rating: parsed.data.rating,
+      summary: parsed.data.summary,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: error instanceof Error ? error.message : 'Không thể kết nối máy chủ.',
+    };
+  }
+}
+
+const LOCAL_LEGAL_PROFILE_KEY = 'hkico_legal_profile_v1';
+
+export function loadLocalBusinessLegalProfile(): BusinessLegalProfile {
+  try {
+    const raw = window.localStorage.getItem(LOCAL_LEGAL_PROFILE_KEY);
+    if (!raw) return { ...DEFAULT_BUSINESS_LEGAL_PROFILE };
+    return sanitizeBusinessLegalProfile(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_BUSINESS_LEGAL_PROFILE };
+  }
+}
+
+function saveLocalBusinessLegalProfile(profile: BusinessLegalProfile): void {
+  try {
+    window.localStorage.setItem(LOCAL_LEGAL_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function fetchBusinessLegalProfile(): Promise<BusinessLegalProfile> {
+  const localProfile = loadLocalBusinessLegalProfile();
+  try {
+    const resp = await fetch('/api/legal/profile');
+    if (!resp.ok) return localProfile;
+    const parsed = await parseJsonSafe<{ ok?: boolean; profile?: BusinessLegalProfile }>(resp);
+    if (!parsed.okJson || !parsed.data?.profile) return localProfile;
+    const sanitized = sanitizeBusinessLegalProfile(parsed.data.profile);
+    saveLocalBusinessLegalProfile(sanitized);
+    return sanitized;
+  } catch {
+    return localProfile;
+  }
+}
+
+export async function saveBusinessLegalProfile(
+  profile: BusinessLegalProfile
+): Promise<{ ok: true; profile: BusinessLegalProfile } | { ok: false; errorVi: string }> {
+  const clean = sanitizeBusinessLegalProfile(profile);
+  saveLocalBusinessLegalProfile(clean);
+
+  if (!auth.currentUser) {
+    return { ok: false, errorVi: 'Vui lòng đăng nhập tài khoản Superadmin.' };
+  }
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const resp = await fetch('/api/legal/profile', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ profile: clean }),
+    });
+    const parsed = await parseJsonSafe<{
+      ok?: boolean;
+      profile?: BusinessLegalProfile;
+      error?: string;
+    }>(resp);
+    if (!parsed.okJson || !parsed.data) {
+      return { ok: true, profile: clean };
+    }
+    if (!resp.ok) {
+      return { ok: false, errorVi: parsed.data.error || `HTTP ${resp.status}` };
+    }
+    const saved = sanitizeBusinessLegalProfile(parsed.data.profile ?? clean);
+    saveLocalBusinessLegalProfile(saved);
+    return { ok: true, profile: saved };
+  } catch {
+    return { ok: true, profile: clean };
   }
 }
 

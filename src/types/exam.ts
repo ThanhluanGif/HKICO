@@ -899,4 +899,159 @@ export interface ServerBankConfigFallback {
   webhookInstructionsNote: string;
 }
 
+export type TrafficVisitorRole = 'guest' | 'student' | 'teacher' | 'superadmin';
+
+export interface TrafficRoleCounts {
+  guest: number;
+  student: number;
+  teacher: number;
+  superadmin: number;
+}
+
+export interface TrafficHourlyPoint {
+  hour: number;
+  hourLabel: string;
+  visits: number;
+  uniqueVisitors: number;
+}
+
+export type TrafficTimeSlotId = 'night_early' | 'morning' | 'afternoon' | 'evening';
+
+export interface TrafficTimeSlotSummary {
+  id: TrafficTimeSlotId;
+  label: string;
+  rangeLabel: string;
+  visits: number;
+  sharePercent: number;
+}
+
+export interface TrafficDailyPoint {
+  dateKey: string;
+  dayLabel: string;
+  visits: number;
+  uniqueVisitors: number;
+}
+
+export interface TrafficMonthlyPoint {
+  monthKey: string;
+  monthNumber: number;
+  monthLabel: string;
+  visits: number;
+  uniqueVisitors: number;
+  growthPercent: number | null;
+}
+
+export interface TrafficYearlyPoint {
+  yearKey: string;
+  visits: number;
+  uniqueVisitors: number;
+  activeDays: number;
+  avgDailyVisits: number;
+  growthPercent: number | null;
+}
+
+export interface TrafficRecentVisit {
+  id: string;
+  timestamp: string;
+  dateKey: string;
+  hour: number;
+  role: TrafficVisitorRole;
+  actorLabel: string;
+  view: string;
+}
+
+export interface TrafficAnalyticsReport {
+  selectedDate: string;
+  selectedMonth: string;
+  selectedYear: string;
+  availableYears: string[];
+  summary: {
+    totalAllTimeVisits: number;
+    todayVisits: number;
+    todayUniqueVisitors: number;
+    selectedDateVisits: number;
+    selectedDateUniqueVisitors: number;
+    selectedDateDeltaPercent: number | null;
+    peakHour: number | null;
+    peakHourLabel: string;
+    peakHourVisits: number;
+    selectedMonthVisits: number;
+    selectedMonthUniqueVisitors: number;
+    selectedMonthDeltaPercent: number | null;
+    selectedYearVisits: number;
+    selectedYearUniqueVisitors: number;
+    selectedYearDeltaPercent: number | null;
+  };
+  selectedDateRoles: TrafficRoleCounts;
+  selectedMonthRoles: TrafficRoleCounts;
+  hourlySeries: TrafficHourlyPoint[];
+  timeSlots: TrafficTimeSlotSummary[];
+  monthlyDailySeries: TrafficDailyPoint[];
+  yearlyMonthlySeries: TrafficMonthlyPoint[];
+  yearlyComparison: TrafficYearlyPoint[];
+  recentVisits: TrafficRecentVisit[];
+}
+
+export type StarRatingValue = 1 | 2 | 3 | 4 | 5;
+
+export type RatingAutoReplyTemplates = Record<StarRatingValue, string>;
+
+export interface WebsiteRatingRecord {
+  id: string;
+  visitorId: string;
+  userId: string;
+  userRole: TrafficVisitorRole;
+  userName: string;
+  userCode: string;
+  userEmail: string;
+  stars: StarRatingValue;
+  comment: string;
+  autoReplyMessage: string;
+  requiresFollowUp: boolean;
+  followUpQuestion: string;
+  followUpAnswer: string;
+  followUpAnsweredAt: string | null;
+  superadminReply: string;
+  superadminRepliedBy: string;
+  superadminRepliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebsiteRatingSummary {
+  totalCount: number;
+  averageStars: number;
+  lowRatingCount: number;
+  followUpAnsweredCount: number;
+  superadminRepliedCount: number;
+  distribution: Record<StarRatingValue, number>;
+}
+
+export type LegalDocumentId =
+  | 'owner_info'
+  | 'terms'
+  | 'privacy'
+  | 'payment_policy'
+  | 'refund_complaint';
+
+export interface BusinessLegalProfile {
+  businessName: string;
+  businessType: string;
+  ownerFullName: string;
+  registrationNumber: string;
+  taxCode: string;
+  issuedDate: string;
+  issuedBy: string;
+  businessAddress: string;
+  hotline: string;
+  contactEmail: string;
+  supportHours: string;
+  websiteDomain: string;
+  serviceDescription: string;
+  moitNoticeNumber: string;
+  updatedAt: string;
+}
+
+
+
 

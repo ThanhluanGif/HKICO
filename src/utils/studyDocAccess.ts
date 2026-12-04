@@ -108,10 +108,10 @@ export type StudyDocAccessReason =
   | 'subject_pass'
   | 'doc_coin_pass'
   | 'teacher_own_doc'
+  | 'teacher_curriculum_free'
   | 'classroom_doc'
   | 'guest_blocked'
-  | 'requires_course_or_coins'
-  | 'teacher_common_requires_coins';
+  | 'requires_course_or_coins';
 
 export interface StudyDocAccessDecision {
   allowed: boolean;
@@ -199,13 +199,12 @@ export function evaluateCommonStudyDocAccess(params: {
 
   if (role === 'teacher') {
     return {
-      allowed: false,
-      reason: 'teacher_common_requires_coins',
+      allowed: true,
+      reason: 'teacher_curriculum_free',
       expiresAt: null,
       remainingMs: null,
       isTimedAccess: false,
-      labelVi:
-        'Tài liệu của chính Thầy/Cô tải lên luôn được xem miễn phí. Tài liệu chung của hệ thống cần mở khóa bằng Xu theo thời gian.',
+      labelVi: 'Giáo viên được xem toàn bộ tài liệu và giáo trình giảng dạy trên hệ thống.',
     };
   }
 

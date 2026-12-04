@@ -1,12 +1,10 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
-  BookOpen,
   Coins,
   Compass,
   Eye,
   EyeOff,
-  GraduationCap,
   KeyRound,
   Lock,
   LogIn,
@@ -17,15 +15,21 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sparkles,
-  Target,
+  Star,
   Trophy,
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import { APP_VISUALS } from '../utils/visualAssets';
 import { GUEST_QUOTAS } from '../utils/monetization';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP } from '../data/exams';
-import { SUBJECT_INFO } from '../types/exam';
-import { SttlMascot } from './SttlMascot';
+import { BusinessLegalProfile, LegalDocumentId } from '../types/exam';
+import { DEFAULT_BUSINESS_LEGAL_PROFILE } from '../utils/legalCompliance';
+import { SiteLegalFooter } from './SiteLegalFooter';
+import {
+  SteamSubjectsStage,
+  SteamTactileBadgesStrip,
+} from './Steam3DShowcase';
+import { SteamMascot3DCanvas } from './SteamMascot3DCanvas';
 
 interface AuthGateViewProps {
   mode: 'signed_out' | 'loading' | 'suspended';
@@ -38,6 +42,9 @@ interface AuthGateViewProps {
   ) => Promise<{ ok: boolean; errorVi?: string; providerDisabled?: boolean }>;
   onSignOut: () => Promise<void>;
   onOpenChatbot: (initialTab?: 'chat' | 'message') => void;
+  onOpenRating?: () => void;
+  legalProfile?: BusinessLegalProfile;
+  onOpenLegalDoc?: (docId: LegalDocumentId) => void;
   onEnterGuestMode?: () => void;
   guestExamsRemaining?: number;
 }
@@ -50,6 +57,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   onCodePasswordSignIn,
   onSignOut,
   onOpenChatbot,
+  onOpenRating,
+  legalProfile = DEFAULT_BUSINESS_LEGAL_PROFILE,
+  onOpenLegalDoc,
   onEnterGuestMode,
   guestExamsRemaining = GUEST_QUOTAS.MAX_EXAM_TRIALS,
 }) => {
@@ -98,12 +108,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-auth-canvas flex flex-col pb-16">
+    <div className="min-h-screen bg-auth-canvas flex flex-col">
       {/* Unified Top Brand Menubar */}
-      <header className="sticky top-0 z-20 w-full border-b border-slate-200/85 bg-white/95 backdrop-blur-md shadow-[0_2px_10px_rgba(11,37,69,0.05)]">
+      <header className="sticky top-0 z-20 w-full border-b border-sky-200/80 bg-white/95 backdrop-blur-md shadow-[0_4px_20px_-6px_rgba(11,34,66,0.12)]">
         <div
           aria-hidden="true"
-          className="h-[3px] w-full bg-gradient-to-r from-[#0B2545] via-[#0284C7] to-[#F59E0B]"
+          className="h-[3.5px] w-full bg-gradient-to-r from-[#0B2242] via-[#0099D6] to-[#FF8800]"
         />
         <div className="mx-auto max-w-7xl px-4 sm:px-6 h-[64px] flex items-center justify-between gap-4">
           <div className="inline-flex items-center gap-2.5 sm:gap-3 shrink-0">
@@ -115,26 +125,38 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             />
             <span aria-hidden="true" className="h-7 w-px bg-slate-200/90" />
             <div className="flex flex-col leading-tight">
-              <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-[#0B2545]">
-                HKICO Arena
+              <span className="font-display text-sm sm:text-[15px] font-extrabold tracking-tight text-[#0B2242]">
+                SteamLab <span className="text-[#0099D6]">TL</span> · HKICO Arena
               </span>
-              <span className="hidden sm:block text-[11px] font-semibold text-sky-700">
-                Ôn luyện Olympic Tin học
+              <span className="hidden sm:block text-[11px] font-bold text-[#FF8800]">
+                steamlabtl.online · Học viện STEAM &amp; Tin học
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <div className="hidden md:flex items-center gap-1.5 text-xs font-semibold">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-1 text-orange-800">
-                <span className="h-2 w-2 rounded-full bg-orange-500" aria-hidden="true" />
+            <div className="hidden md:flex items-center gap-1.5 text-xs font-bold">
+              <span
+                data-mascot-title="Khối Sáng tạo Scratch"
+                data-mascot-guide="Dành cho học sinh Lớp 2–4 làm quen tư duy lập trình kéo thả & thi HKICO Scratch."
+                className="steam-badge-3d inline-flex items-center gap-1.5 rounded-full border border-orange-300 bg-orange-50 px-2.5 py-1 text-orange-800 cursor-default"
+              >
+                <span className="h-2 w-2 rounded-full bg-[#FF8800]" aria-hidden="true" />
                 Scratch
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-blue-800">
-                <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true" />
+              <span
+                data-mascot-title="Khối Tư duy Blockly"
+                data-mascot-guide="Dành cho học sinh Lớp 5–7 chinh phục thuật toán khối & cấu trúc XML chuẩn HKICO."
+                className="steam-badge-3d inline-flex items-center gap-1.5 rounded-full border border-sky-300 bg-sky-50 px-2.5 py-1 text-[#0B2242] cursor-default"
+              >
+                <span className="h-2 w-2 rounded-full bg-[#0099D6]" aria-hidden="true" />
                 Blockly
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-800">
+              <span
+                data-mascot-title="Khối Thuật toán Python"
+                data-mascot-guide="Dành cho học sinh Lớp 8–12 luyện thuật toán chuyên sâu và thi Chung kết Python."
+                className="steam-badge-3d inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-emerald-800 cursor-default"
+              >
                 <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
                 Python
               </span>
@@ -143,9 +165,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenChatbot('chat')}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-semibold text-sky-800 hover:bg-sky-100 hover:border-sky-300 transition-colors whitespace-nowrap cursor-pointer"
+              data-mascot-title="Hỗ trợ học tập & Chatbot 3D"
+              data-mascot-guide="Mở trợ lý học tập AI hoặc gửi tin nhắn trực tiếp cho Thầy/Cô quản trị."
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-3 text-xs font-bold text-[#0B2242] hover:bg-sky-100 transition-colors whitespace-nowrap cursor-pointer"
             >
-              <MessageSquare className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+              <MessageSquare className="h-3.5 w-3.5 text-[#0099D6]" aria-hidden="true" />
               <span>Hỗ trợ học tập</span>
             </button>
           </div>
@@ -153,90 +177,91 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       </header>
 
       {/* Main Split Stage */}
-      <main className="flex-1 flex items-center px-4 sm:px-6 pt-4 pb-20 sm:pb-16">
-        <div className="mx-auto max-w-6xl w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-start lg:items-center">
-          {/* Left: Editorial Academic Overview + Visual Showcase (7 cols) */}
-          <div className="lg:col-span-7 space-y-4">
+      <main className="flex-1 flex items-center px-4 sm:px-6 pt-5 pb-24">
+        <div className="mx-auto max-w-7xl w-full grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-9 items-start">
+          {/* Left: SteamLab TL Academy Overview + 3D Experts Stage (7 cols) */}
+          <div className="lg:col-span-7 space-y-5">
             <div className="space-y-2.5">
-              <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-gradient-to-r from-blue-50 to-amber-50 px-3 py-1 text-xs font-bold text-[#0B2545]">
-                <Trophy className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                <span>Olympic Tin học Quốc tế HKICO · Phòng ôn luyện chính thức</span>
+              <div className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-gradient-to-r from-sky-50 via-white to-amber-50 px-3.5 py-1 text-xs font-extrabold text-[#0B2242] shadow-2xs">
+                <Trophy className="h-3.5 w-3.5 text-[#FF8800] shrink-0" aria-hidden="true" />
+                <span>Olympic Tin học Quốc tế HKICO · Hệ sinh thái STEAM steamlabtl.online</span>
               </div>
-              <h1 className="text-2xl sm:text-[2.1rem] font-extrabold tracking-tight text-[#0B2545] text-balance leading-[1.15]">
-                Nền tảng Ôn tập & Thi thử Olympic Tin học Quốc tế HKICO
+              <h1 className="text-2xl sm:text-[2.25rem] font-extrabold tracking-tight text-[#0B2242] text-balance leading-[1.14]">
+                Phần mềm Giáo dục &amp; Ôn luyện{' '}
+                <span className="text-[#0099D6]">HKICO</span>{' '}
+                <span className="text-[#FF8800]">SteamLab TL</span>
               </h1>
               <p className="text-sm text-slate-600 leading-relaxed max-w-2xl">
-                Đăng nhập bằng Mã học sinh và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả thi thật, lịch sử làm bài, phân tích lỗi sai và lộ trình rèn luyện mỗi ngày.
+                Kết hợp phương pháp giáo dục STEAM trực quan, huy hiệu 3D truyền cảm hứng và kho đề chuẩn quốc tế giúp học sinh bứt phá tư duy từ Scratch, Blockly đến Python.
               </p>
             </div>
 
-            {/* Editorial Visual Showcase Banner */}
-            <div className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-[#0B2545] shadow-md">
+            {/* STEAM Hero Mesh Banner with Live Interactive WebGL 3D Mascot */}
+            <div className="relative overflow-hidden rounded-3xl steam-hero-mesh border border-sky-400/30 text-white">
               <img
                 src={APP_VISUALS.heroArena.src}
                 alt={APP_VISUALS.heroArena.alt}
                 width={1024}
                 height={683}
-                className="h-40 sm:h-42 w-full object-cover object-center"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-35 mix-blend-luminosity"
               />
               <div
                 aria-hidden="true"
-                className="absolute inset-0 bg-gradient-to-t from-[#0B2545]/95 via-[#0B2545]/45 to-transparent"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#071730]/95 via-[#0B2242]/85 to-[#0099D6]/45"
               />
-              <div className="absolute bottom-3 left-4 right-4 flex flex-wrap items-end justify-between gap-3 text-white">
-                <div className="space-y-1">
-                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">
+              <div className="relative z-10 p-5 sm:p-6 flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FF8800] px-3 py-1 text-[11px] font-extrabold text-slate-950 shadow-sm">
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
                     Kho đề chuẩn HKICO · Hệ sinh thái STTL
                   </span>
-                  <p className="text-sm font-semibold text-white">
-                    {ALL_EXAMS.length} đề thi thực chiến · {ALL_QUESTIONS_MAP.size} câu hỏi · Thi thử áp lực thời gian thực
-                  </p>
+                  <span className="rounded-full border border-sky-300/40 bg-white/10 backdrop-blur-xs px-3 py-1 font-mono text-[11px] font-bold text-sky-100">
+                    {ALL_EXAMS.length} đề thi · {ALL_QUESTIONS_MAP.size} câu chuẩn
+                  </span>
                 </div>
-                <div className="hidden sm:flex items-center gap-2.5 rounded-2xl border border-white/25 bg-white/95 px-2.5 py-1.5 text-slate-900 shadow-md">
-                  <SttlMascot variant="buddy" size="xs" animate={false} />
-                  <div className="leading-tight pr-1">
-                    <p className="font-mono text-[10px] font-extrabold text-[#0B2545]">
-                      STTL MASCOT
+
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
+                  <div className="space-y-1.5 flex-1">
+                    <p className="font-display text-base sm:text-lg font-extrabold text-white leading-snug">
+                      Thi thử áp lực thời gian thực · Lời giải AI từng bước · Huy hiệu 3D Olympiad
                     </p>
-                    <p className="text-[11px] font-semibold text-slate-600">
-                      Đồng hành ôn thi &amp; AI kiểm định
+                    <p className="text-xs text-sky-100/90 leading-relaxed">
+                      Công thức chấm điểm chính thức (+4 / 0 / -1) và phân tích lỗ hổng kiến thức theo 9 chuyên đề cho Scratch, Blockly &amp; Python.
                     </p>
+                  </div>
+                  <div
+                    data-mascot-title="Linh vật 3D Tương tác WebGL"
+                    data-mascot-guide="Hãy dùng chuột kéo trực tiếp lên chú Cú Tri Thức 3D này để xoay 360° hoặc bấm vào để vẫy chào!"
+                    className="flex flex-col items-center rounded-2xl border border-sky-300/35 bg-[#071730]/70 backdrop-blur-xs px-3 py-2 shadow-lg shrink-0"
+                  >
+                    <SteamMascot3DCanvas
+                      modelType="owl"
+                      mood="happy"
+                      size={116}
+                      interactive={true}
+                    />
+                    <span className="mt-0.5 rounded-full bg-[#0099D6]/25 border border-sky-300/35 px-2.5 py-0.5 text-[10px] font-extrabold text-sky-100">
+                      Kéo xoay 360° · Chạm 3D
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
 
-            <ul className="grid grid-cols-1 gap-2 text-[13.5px] text-slate-700 max-w-2xl">
-              <li className="flex items-start gap-3 rounded-xl border border-blue-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-100 text-blue-700 shrink-0 mt-0.5">
-                  <BookOpen className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="leading-snug">
-                  <strong className="text-slate-900">{ALL_EXAMS.length} đề thi chuẩn HKICO</strong> cho Scratch, Blockly và Python ({ALL_QUESTIONS_MAP.size} câu hỏi) kèm thi thử áp lực thời gian thực.
-                </span>
-              </li>
-              <li className="flex items-start gap-3 rounded-xl border border-amber-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shrink-0 mt-0.5">
-                  <Target className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="leading-snug">
-                  <strong className="text-slate-900">Phân tích năng lực theo chuyên đề</strong> và tự động gợi ý bài tập khắc phục điểm yếu.
-                </span>
-              </li>
-              <li className="flex items-start gap-3 rounded-xl border border-emerald-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 shrink-0 mt-0.5">
-                  <GraduationCap className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <span className="leading-snug">
-                  <strong className="text-slate-900">Hồ sơ 3D & kết nối lớp học trực tuyến</strong> cùng giáo viên phụ trách và lộ trình rèn luyện mỗi ngày.
-                </span>
-              </li>
-            </ul>
+            {/* Tactile Teky-inspired STEAM Badges Strip */}
+            <SteamTactileBadgesStrip />
+
+            {/* Interactive 3D HKICO Subjects Showcase */}
+            <SteamSubjectsStage />
 
             {/* Ví Xu HKICO & SePay QR Storefront Highlight */}
-            <div className="surface-card-premium rounded-2xl p-4 text-white border border-blue-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              data-mascot-title="Ví Xu HKICO & SePay QR"
+              data-mascot-guide="Nạp Xu qua mã VietQR tự động 24/7 hoặc điểm danh làm nhiệm vụ mỗi ngày để đổi Avatar 3D và Vé ôn tập!"
+              className="surface-card-premium rounded-2xl p-4 text-white border border-sky-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
               <div className="flex items-start gap-3">
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400/20 border border-amber-300/40 text-amber-300 shrink-0 mt-0.5">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-[#FF8800] to-amber-400 text-slate-950 shrink-0 mt-0.5 shadow-sm">
                   <Coins className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div className="space-y-0.5">
@@ -244,7 +269,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     <p className="text-xs sm:text-sm font-extrabold text-white">
                       Ví Xu HKICO · Mở khóa Môn học, AI Pro &amp; Avatar 3D
                     </p>
-                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
+                    <span className="rounded-full bg-[#FF8800] px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
                       Nạp SePay QR 24/7
                     </span>
                   </div>
@@ -259,67 +284,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               </div>
             </div>
 
-            {/* Visual 3-Subject Academic Matrix */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="surface-card rounded-2xl overflow-hidden flex flex-col border-orange-200/80 hover:border-orange-300 transition-colors">
-                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-orange-100 ${APP_VISUALS.courses.scratch.logoBgClass}`}>
-                  <img
-                    src={APP_VISUALS.courses.scratch.src}
-                    alt={APP_VISUALS.courses.scratch.alt}
-                    width={132}
-                    height={50}
-                    className="h-full max-h-12 w-auto object-contain"
-                  />
-                </div>
-                <div className="p-3 space-y-0.5 bg-gradient-to-b from-orange-50/40 to-white">
-                  <p className="text-xs font-bold text-orange-700">Scratch · Lớp 2–4</p>
-                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                    {SUBJECT_INFO.scratch.examCount} đề · {SUBJECT_INFO.scratch.questionCount} câu
-                  </p>
-                  <p className="text-[11.5px] text-slate-500">Sân khấu, Pen & Clone</p>
-                </div>
-              </div>
-
-              <div className="surface-card rounded-2xl overflow-hidden flex flex-col border-blue-200/80 hover:border-blue-300 transition-colors">
-                <div className={`h-20 w-full flex items-center justify-center p-2.5 border-b border-blue-100 ${APP_VISUALS.courses.blockly.logoBgClass}`}>
-                  <img
-                    src={APP_VISUALS.courses.blockly.src}
-                    alt={APP_VISUALS.courses.blockly.alt}
-                    width={104}
-                    height={87}
-                    className="h-full max-h-14 w-auto object-contain"
-                  />
-                </div>
-                <div className="p-3 space-y-0.5 bg-gradient-to-b from-blue-50/40 to-white">
-                  <p className="text-xs font-bold text-blue-700">Blockly · Lớp 5–7</p>
-                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                    {SUBJECT_INFO.blockly.examCount} đề · {SUBJECT_INFO.blockly.questionCount} câu
-                  </p>
-                  <p className="text-[11.5px] text-slate-500">Khối lệnh, Hàm & XML</p>
-                </div>
-              </div>
-
-              <div className="surface-card rounded-2xl overflow-hidden flex flex-col border-emerald-200/80 hover:border-emerald-300 transition-colors">
-                <div className={`h-20 w-full flex items-center justify-center p-3 border-b border-emerald-900/10 ${APP_VISUALS.courses.python.logoBgClass}`}>
-                  <img
-                    src={APP_VISUALS.courses.python.src}
-                    alt={APP_VISUALS.courses.python.alt}
-                    width={56}
-                    height={56}
-                    className="h-full max-h-13 w-auto object-contain"
-                  />
-                </div>
-                <div className="p-3 space-y-0.5 bg-gradient-to-b from-emerald-50/40 to-white">
-                  <p className="text-xs font-bold text-emerald-700">Python · Lớp 8–12</p>
-                  <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                    {SUBJECT_INFO.python.examCount} đề · {SUBJECT_INFO.python.questionCount} câu
-                  </p>
-                  <p className="text-[11.5px] text-slate-500">Thuật toán & Cấu trúc dữ liệu</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Quiet Support Bar (No email copy button) */}
+            {/* Quiet Support Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 text-xs text-slate-600">
               <div className="space-y-0.5">
                 <p className="font-semibold text-slate-800">
@@ -327,20 +292,34 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 </p>
                 <a
                   href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-blue-700 hover:underline"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0099D6] hover:underline"
                 >
                   <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                   {BOOTSTRAPPED_ADMIN_EMAIL}
                 </a>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenChatbot('chat')}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
-              >
-                <MessageSquare className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                Nhắn qua Chatbot
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onOpenRating && (
+                  <button
+                    type="button"
+                    onClick={onOpenRating}
+                    data-mascot-title="Đánh giá Website 1–5★"
+                    data-mascot-guide="Mọi đánh giá 1–5 sao đều được Superadmin ghi nhận và phản hồi tự động ngay lập tức."
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                  >
+                    <Star className="h-3.5 w-3.5 fill-[#FF8800] text-[#FF8800]" aria-hidden="true" />
+                    Đánh giá 1–5★
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenChatbot('chat')}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:border-blue-300 hover:text-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-2xs"
+                >
+                  <MessageSquare className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                  Nhắn qua Chatbot
+                </button>
+              </div>
             </div>
           </div>
 
@@ -371,13 +350,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         referrerPolicy="no-referrer"
                         className="h-12 w-auto object-contain mix-blend-multiply"
                       />
-                      <div className="flex items-center gap-2">
-                        <SttlMascot variant="buddy" size="xs" animate />
-                        <span className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0B2545]">
-                          <ShieldCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                          STTL Portal
-                        </span>
-                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0B2545]">
+                        <ShieldCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                        STTL Portal
+                      </span>
                     </div>
                     <div className="space-y-1">
                       <h2 className="text-xl sm:text-[22px] font-extrabold text-slate-900 tracking-tight">
@@ -477,7 +453,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                     <button
                       type="submit"
                       disabled={loggingInByCode}
-                      className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-700 to-sky-600 px-5 text-sm font-semibold text-white shadow-sm hover:from-blue-800 hover:to-sky-700 disabled:opacity-50 transition-colors cursor-pointer"
+                      data-mascot-title="Đăng nhập Học sinh"
+                      data-mascot-guide="Nhập Mã học sinh (ví dụ TE-210404) và mật khẩu do giáo viên cấp để lưu trọn vẹn kết quả và huy hiệu!"
+                      className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl steam-cta-cyan px-5 text-sm font-extrabold text-white disabled:opacity-50 cursor-pointer"
                     >
                       <LogIn className="h-4 w-4" aria-hidden="true" />
                       {loggingInByCode ? 'Đang xác thực...' : 'Đăng nhập bằng Mã học sinh'}
@@ -500,7 +478,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       type="button"
                       disabled={loggingInByGoogle || loggingInByCode}
                       onClick={() => void handleGoogleLoginClick()}
-                      className="w-full h-11 inline-flex items-center justify-center gap-2.5 rounded-xl border border-slate-200/90 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-55 transition-colors cursor-pointer"
+                      data-mascot-title="Đăng nhập Giáo viên & Superadmin"
+                      data-mascot-guide="Dành riêng cho Giáo viên được phân quyền và Superadmin đăng nhập qua Google để quản lý lớp học."
+                      className="w-full h-11 inline-flex items-center justify-center gap-2.5 rounded-xl border border-slate-200/90 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50 hover:border-[#0099D6] disabled:opacity-55 transition-colors cursor-pointer"
                     >
                       <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                         <path
@@ -548,7 +528,9 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       <button
                         type="button"
                         onClick={onEnterGuestMode}
-                        className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-400/90 px-4 text-xs sm:text-sm font-extrabold text-slate-950 hover:bg-amber-400 transition-colors cursor-pointer"
+                        data-mascot-title="Vào học thử với Vai trò Khách"
+                        data-mascot-guide="Trải nghiệm miễn phí 2 đề thi thử, 3 chuyên đề mẫu, xem trước Cửa hàng Xu & 3D Avatar ngay lập tức!"
+                        className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl steam-cta-orange px-4 text-xs sm:text-sm font-extrabold text-slate-950 cursor-pointer"
                       >
                         <Compass className="h-4 w-4" aria-hidden="true" />
                         Vào học thử với Vai trò Khách
@@ -609,6 +591,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           </div>
         </div>
       </main>
+      <SiteLegalFooter
+        legalProfile={legalProfile}
+        onOpenLegalDoc={(docId) => onOpenLegalDoc?.(docId)}
+        onOpenChatbot={() => onOpenChatbot('chat')}
+        onOpenRating={onOpenRating}
+        contextLine="Cổng Ôn luyện & Thi thử Olympic Tin học Quốc tế HKICO"
+      />
     </div>
   );
 };

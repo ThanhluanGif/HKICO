@@ -24,6 +24,26 @@ export const APP_VISUALS = {
       alt: 'Linh vật STTL Guardian — Khiên bảo vệ tài liệu và kiểm định AI',
     },
   },
+  subjectsShowcase: {
+    scratch: {
+      subjectTitle: 'Môn Scratch',
+      trackLabel: 'Khối Sáng tạo · Lớp 2–4',
+      specialty: 'Sân khấu, Pen, Clone & Khối lệnh sự kiện trực quan',
+      modules: ['Sân khấu & Tọa độ', 'Clone & Sự kiện', 'Bút vẽ Pen 2D'],
+    },
+    blockly: {
+      subjectTitle: 'Môn Blockly',
+      trackLabel: 'Khối Tư duy Logic · Lớp 5–7',
+      specialty: 'Hàm, Biến, Vòng lặp lồng nhau & Thuật toán khối XML',
+      modules: ['Hàm & Tham số', 'Vòng lặp lồng nhau', 'Thuật toán khối XML'],
+    },
+    python: {
+      subjectTitle: 'Môn Python',
+      trackLabel: 'Khối Thuật toán Pro · Lớp 8–12',
+      specialty: 'Thuật toán, Chuỗi, Danh sách, Đệ quy & Tối ưu code',
+      modules: ['Chuỗi & Danh sách', 'Hàm & Đệ quy', 'Tối ưu thuật toán'],
+    },
+  },
   heroArena: {
     src: heroArenaPhoto,
     alt: 'Lập trình viên và học sinh thực hành viết thuật toán trên máy tính xách tay',

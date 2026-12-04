@@ -506,7 +506,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onStartExam(featuredMockId, 'mock')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4.5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+                  data-mascot-title={`Thi thử Chung kết ${subjectMeta.label}`}
+                  data-mascot-guide="Bắt đầu bài thi thử tính giờ thực tế với công thức điểm HKICO (+4 / 0 / -1)."
+                  className="inline-flex items-center gap-2 rounded-xl steam-cta-cyan px-4.5 py-2.5 text-sm font-extrabold text-white whitespace-nowrap cursor-pointer"
                 >
                   <Clock className="h-4 w-4" aria-hidden="true" />
                   Thi thử Đề Chung kết {subjectMeta.label}
@@ -523,36 +525,52 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         )
                       : onOpenKnowledge('curriculum')
                   }
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap cursor-pointer"
+                  data-mascot-title="Tài liệu ôn thi chính thức"
+                  data-mascot-guide="Mở tài liệu PDF ôn luyện chuẩn HKICO được bảo vệ bản quyền bởi STTL Guardian."
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-sky-50/70 hover:border-[#0099D6] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
                 >
-                  <FileText className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                  <FileText className="h-4 w-4 text-[#0099D6]" aria-hidden="true" />
                   {subjectMeta.pdfLabel}
-                  <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                  <Lock className="h-3 w-3 text-[#FF8800]" aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            {/* Right Course Visual Showcase */}
+            {/* Right Course 3D Subject Emblem & Modules Showcase */}
             <div
-              className={`lg:col-span-5 relative min-h-[210px] lg:min-h-[260px] flex items-center justify-center p-8 pb-16 border-t lg:border-t-0 lg:border-l border-slate-200/80 overflow-hidden ${APP_VISUALS.courses[selectedSubject].logoBgClass}`}
+              data-mascot-title={APP_VISUALS.subjectsShowcase[selectedSubject].subjectTitle}
+              data-mascot-guide={`Lộ trình ${subjectMeta.label} (${subjectMeta.gradeRange}): ${APP_VISUALS.subjectsShowcase[selectedSubject].specialty}.`}
+              className={`lg:col-span-5 relative min-h-[240px] lg:min-h-[280px] flex items-center justify-center p-6 pb-16 border-t lg:border-t-0 lg:border-l border-slate-200/80 overflow-hidden ${APP_VISUALS.courses[selectedSubject].logoBgClass}`}
             >
-              <img
-                src={APP_VISUALS.courses[selectedSubject].src}
-                alt={APP_VISUALS.courses[selectedSubject].alt}
-                width={200}
-                height={140}
-                className="h-28 sm:h-32 w-auto max-w-full object-contain drop-shadow-sm"
-              />
+              <div className="relative z-10 flex flex-col items-center gap-3 text-center">
+                <div className="h-28 w-36 rounded-3xl bg-white/95 backdrop-blur-xs p-4 shadow-[0_18px_36px_-10px_rgba(11,34,66,0.45)] border-2 border-white/90 flex items-center justify-center animate-sttl-float">
+                  <img
+                    src={APP_VISUALS.courses[selectedSubject].src}
+                    alt={APP_VISUALS.courses[selectedSubject].alt}
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {APP_VISUALS.subjectsShowcase[selectedSubject].modules.map((mod) => (
+                    <span
+                      key={mod}
+                      className="rounded-full bg-white/90 px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#0B2242] shadow-xs"
+                    >
+                      {mod}
+                    </span>
+                  ))}
+                </div>
+              </div>
               <div
                 aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950/80 via-slate-950/35 to-transparent"
+                className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#071730]/90 via-[#0B2242]/45 to-transparent"
               />
-              <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3 text-white">
+              <div className="absolute bottom-3.5 left-5 right-5 flex items-end justify-between gap-3 text-white z-20">
                 <div>
-                  <p className="font-mono text-[11px] font-semibold tracking-wide text-blue-200">
-                    {subjectMeta.shortTitle} · {subjectMeta.gradeRange}
+                  <p className="font-mono text-[11px] font-bold tracking-wide text-amber-300">
+                    {APP_VISUALS.subjectsShowcase[selectedSubject].subjectTitle} · {subjectMeta.gradeRange}
                   </p>
-                  <p className="text-sm font-bold text-white mt-0.5">
+                  <p className="text-sm font-extrabold text-white mt-0.5">
                     {subjectMeta.examCount} đề chính thức · {subjectMeta.questionCount} câu hỏi
                   </p>
                 </div>

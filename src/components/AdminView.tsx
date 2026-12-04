@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   BarChart3,
   BookOpen,
@@ -27,10 +28,12 @@ import {
   Plus,
   QrCode,
   RefreshCw,
+  Scale,
   Search,
   Send,
   ShieldCheck,
   Sparkles,
+  Star,
   Trash2,
   Unlock,
   Upload,
@@ -42,6 +45,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AvatarId,
+  BusinessLegalProfile,
   ChatConversation,
   ClassGroup,
   ClassMember,
@@ -51,6 +56,7 @@ import {
   ExamPaper,
   getTopicLabelForSubject,
   GiftCodeSummary,
+  LegalDocumentId,
   PaymentConfig,
   PaymentOrder,
   ProvisionedStudentAccount,
@@ -132,6 +138,13 @@ import { MessagingLaunchTarget } from './MessagingHub';
 import { StudentAvatar } from './StudentAvatar';
 import { StudentProgressMatrix } from './StudentProgressMatrix';
 import { TeacherManagementPanel } from './TeacherManagementPanel';
+import {
+  SuperadminRatingsPanel,
+  SuperadminTrafficPanel,
+} from './SuperadminAnalyticsAndRatings';
+import { SuperadminExecutiveCharts } from './SuperadminExecutiveCharts';
+import { SuperadminLegalPanel } from './SuperadminLegalPanel';
+import { DEFAULT_BUSINESS_LEGAL_PROFILE } from '../utils/legalCompliance';
 
 type ConsoleSection =
   | 'overview'
@@ -140,7 +153,10 @@ type ConsoleSection =
   | 'students'
   | 'tracking'
   | 'payments'
-  | 'support';
+  | 'support'
+  | 'traffic'
+  | 'ratings'
+  | 'legal';
 
 interface AdminViewProps {
   role: 'superadmin' | 'teacher';
@@ -165,9 +181,12 @@ interface AdminViewProps {
   paymentConfig?: PaymentConfig;
   paymentOrders?: PaymentOrder[];
   economyPricing?: EconomyPricingConfig;
+  legalProfile?: BusinessLegalProfile;
   initialSection?: ConsoleSection;
   onEconomyPricingSaved?: (next: EconomyPricingConfig) => void;
   onBankConfigSaved?: (bankConfig: ServerBankConfigFallback) => void;
+  onLegalProfileSaved?: (next: BusinessLegalProfile) => void;
+  onOpenLegalDoc?: (docId: LegalDocumentId) => void;
   onOpenMessaging?: (target?: MessagingLaunchTarget) => void;
   onOpenRoadmapStudio?: (target: {
     targetType: 'class' | 'student';
@@ -192,9 +211,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
   paymentConfig = DEFAULT_PAYMENT_CONFIG,
   paymentOrders = [],
   economyPricing = DEFAULT_ECONOMY_PRICING,
+  legalProfile = DEFAULT_BUSINESS_LEGAL_PROFILE,
   initialSection,
   onEconomyPricingSaved,
   onBankConfigSaved,
+  onLegalProfileSaved,
+  onOpenLegalDoc,
   onOpenMessaging,
   onOpenRoadmapStudio,
 }) => {
@@ -1679,6 +1701,21 @@ export const AdminView: React.FC<AdminViewProps> = ({
                         : 'Hộp thư Chatbot',
                     icon: Mail,
                   },
+                  {
+                    id: 'traffic' as const,
+                    label: 'Lượng truy cập',
+                    icon: Activity,
+                  },
+                  {
+                    id: 'ratings' as const,
+                    label: 'Đánh giá Sao',
+                    icon: Star,
+                  },
+                  {
+                    id: 'legal' as const,
+                    label: 'Pháp lý & ĐKKD',
+                    icon: Scale,
+                  },
                 ]
               : []),
           ] as const
@@ -1754,59 +1791,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {/* OVERVIEW TAB */}
       {activeSection === 'overview' && (
         <div className="space-y-6">
-          <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {isSuperadmin ? (
-              <>
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                    <span>Giáo viên được cấp quyền</span>
-                    <GraduationCap className="h-4 w-4 text-blue-600" aria-hidden="true" />
-                  </div>
-                  <p className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                    {teachers.filter((t) => t.status === 'active').length}/{teachers.length}
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                    <span>Lớp chờ Superadmin duyệt</span>
-                    <Clock className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                  </div>
-                  <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
-                    {pendingApprovalClasses.length}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Tổng {activeClasses.length} lớp đang hoạt động
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                    <span>Tổng học sinh hệ thống</span>
-                    <Users className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-                  </div>
-                  <p className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
-                    {stats.total}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    {stats.activated} tài khoản đã vào thi
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-                    <span>Yêu cầu cấp quyền từ GV</span>
-                    <ShieldCheck className="h-4 w-4 text-purple-600" aria-hidden="true" />
-                  </div>
-                  <p className="mt-2 font-mono text-2xl font-bold text-purple-700 tabular-nums">
-                    {pendingPermissionRequests.length}
-                  </p>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Đang chờ phản hồi trong Tin nhắn
-                  </p>
-                </div>
-              </>
-            ) : (
+          {isSuperadmin ? (
+            <SuperadminExecutiveCharts
+              teachers={teachers}
+              classes={classes}
+              accounts={accounts}
+              paymentOrders={effectivePaymentOrders}
+              pendingApprovalsCount={pendingApprovalClasses.length}
+              pendingPermissionCount={pendingPermissionRequests.length}
+              onNavigateTab={(tab) => setActiveSection(tab)}
+            />
+          ) : (
+            <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               <>
                 <div className="rounded-xl border border-slate-200 bg-white p-4">
                   <div className="flex items-center justify-between text-xs font-medium text-slate-500">
@@ -1848,8 +1844,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   </p>
                 </div>
               </>
-            )}
-          </section>
+            </section>
+          )}
 
           {/* Quick Actions: Open Class & Provision Student Account */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
@@ -2050,6 +2046,48 @@ export const AdminView: React.FC<AdminViewProps> = ({
               );
             })}
           </div>
+
+          {isSuperadmin && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/70 to-white p-5 flex items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-900">
+                    <Activity className="h-4 w-4 text-indigo-600" aria-hidden="true" />
+                    <span>Theo dõi Lượng truy cập &amp; Tăng trưởng</span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Xem biểu đồ truy cập mỗi ngày theo 24 khung giờ, theo tháng và theo năm.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('traffic')}
+                  className="rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-800 shrink-0 cursor-pointer"
+                >
+                  Xem thống kê →
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-br from-amber-50/70 to-white p-5 flex items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-950">
+                    <Star className="h-4 w-4 fill-amber-400 text-amber-500" aria-hidden="true" />
+                    <span>Đánh giá 1–5 Sao &amp; Chăm sóc tự động</span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Cấu hình câu nhắn tự động 1★–5★, hỏi thăm lý do dưới 3★ và cảm ơn học sinh, giáo viên.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('ratings')}
+                  className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-400 shrink-0 cursor-pointer"
+                >
+                  Quản lý đánh giá →
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -5608,6 +5646,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
           </div>
         )}
       </section>
+      )}
+
+      {activeSection === 'traffic' && isSuperadmin && <SuperadminTrafficPanel />}
+
+      {activeSection === 'ratings' && isSuperadmin && <SuperadminRatingsPanel />}
+
+      {activeSection === 'legal' && isSuperadmin && (
+        <SuperadminLegalPanel
+          legalProfile={legalProfile}
+          onProfileSaved={(next) => onLegalProfileSaved?.(next)}
+          onOpenLegalDoc={(docId) => onOpenLegalDoc?.(docId)}
+        />
       )}
 
       {/* Edit / Reset Student Password Modal */}

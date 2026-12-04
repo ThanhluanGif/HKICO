@@ -13,12 +13,15 @@ import {
 } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import { MotionConfig } from 'motion/react';
-import { MessageSquare, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { ArenaStoreModal, StoreTabId } from './components/ArenaStoreModal';
 import { AuthGateView } from './components/AuthGateView';
-import { BotMascot3D } from './components/BotMascot3D';
+import { InteractiveSteamMascot } from './components/InteractiveSteamMascot';
+import { LegalPolicyModal } from './components/LegalPolicyModal';
+import { SiteLegalFooter } from './components/SiteLegalFooter';
+import { WebsiteRatingModal } from './components/WebsiteRatingModal';
 import {
   ChatbotInitialTab,
   ContactChatbotModal,
@@ -39,7 +42,6 @@ import { ReminderView } from './components/ReminderView';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { RoadmapLaunchTarget } from './components/TeacherKnowledgeRoadmapPanel';
 import { AppTab, TopNav } from './components/TopNav';
-import { APP_VISUALS } from './utils/visualAssets';
 import { buildCompletedQuestionLookup } from './utils/chatbotKnowledge';
 import { ALL_EXTRA_CURRICULUM_QUESTIONS } from './data/curriculumLibrary';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP, getExamById } from './data/exams';
@@ -70,10 +72,12 @@ import {
   createStudentPaymentOrder,
   DEFAULT_PAYMENT_CONFIG,
   deleteUserAttemptFromCloud,
+  fetchBusinessLegalProfile,
   fetchEconomyState,
   isPaymentConfigReady,
   loadLocalBankConfigFallback,
   markOrderStudentReportedPaid,
+  recordWebsiteVisit,
   redeemPromoOrReferralCode,
   refreshUserProfileDocFromServer,
   registerPendingOrderWithServer,
@@ -131,7 +135,14 @@ import {
   saveGuestUsage,
   unlockAvatarWithCoins,
 } from './utils/monetization';
-import type { EconomyPricingConfig, ServerBankConfigFallback } from './types/exam';
+import type {
+  BusinessLegalProfile,
+  EconomyPricingConfig,
+  LegalDocumentId,
+  ServerBankConfigFallback,
+  TrafficVisitorRole,
+} from './types/exam';
+import { DEFAULT_BUSINESS_LEGAL_PROFILE } from './utils/legalCompliance';
 import {
   checkDeviceSlotBeforeEnter,
   claimDeviceSlot,
@@ -192,7 +203,6 @@ import {
   UserAccountDoc,
 } from './types/exam';
 import {
-  BOOTSTRAPPED_ADMIN_EMAIL,
   getAllowedSubjectsForAccount,
   getSubjectByGrade,
   isStaffRole,
@@ -434,11 +444,16 @@ export default function App() {
   const adminPaymentOrdersRef = useRef<PaymentOrder[]>(adminPaymentOrders);
   adminPaymentOrdersRef.current = adminPaymentOrders;
 
-  // Contact Chatbot modal state
+  // Contact Chatbot & Website Star Rating modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [chatbotTab, setChatbotTab] = useState<ChatbotInitialTab>('chat');
   const [pendingQuestionSeed, setPendingQuestionSeed] =
     useState<PendingChatbotQuestionSeed | null>(null);
+  const [ratingModalOpen, setRatingModalOpen] = useState(false);
+  const [legalProfile, setLegalProfile] = useState<BusinessLegalProfile>(
+    DEFAULT_BUSINESS_LEGAL_PROFILE
+  );
+  const [legalModalDoc, setLegalModalDoc] = useState<LegalDocumentId | null>(null);
 
   const [view, setView] = useState<AppView>('dashboard');
   const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>('curriculum');
@@ -770,6 +785,56 @@ export default function App() {
     accountEntityId,
     accountEmail,
   ]);
+
+  // Website traffic telemetry (hourly, monthly & yearly analytics for Superadmin)
+  useEffect(() => {
+    if (authPhase === 'loading') return;
+    const resolvedRole: TrafficVisitorRole =
+      authPhase === 'ready' && accountDoc
+        ? accountDoc.role === 'superadmin'
+          ? 'superadmin'
+          : accountDoc.role === 'teacher'
+          ? 'teacher'
+          : 'student'
+        : 'guest';
+    const currentViewName =
+      authPhase === 'ready' || guestMode ? view : 'auth_gate';
+    const actorLabel =
+      authPhase === 'ready' && accountDoc
+        ? accountDoc.studentCode
+          ? `${accountDoc.displayName} (${accountDoc.studentCode})`
+          : accountDoc.displayName
+        : guestMode
+        ? 'Khách dùng thử'
+        : 'Khách trang chủ';
+
+    const dedupKey = `hkico_visit_ping_v1_${resolvedRole}_${currentViewName}`;
+    try {
+      const prevTs = Number(window.sessionStorage.getItem(dedupKey) ?? '0');
+      if (Number.isFinite(prevTs) && Date.now() - prevTs < 15 * 60 * 1000) {
+        return;
+      }
+      window.sessionStorage.setItem(dedupKey, String(Date.now()));
+    } catch {
+      // Ignore sessionStorage errors
+    }
+
+    void recordWebsiteVisit({
+      role: resolvedRole,
+      actorLabel,
+      view: currentViewName,
+    });
+  }, [authPhase, accountDoc?.uid, accountDoc?.role, guestMode, view]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchBusinessLegalProfile().then((prof) => {
+      if (active) setLegalProfile(prof);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Live profile sync for revocation, profile details & wallet updates
   useEffect(() => {
@@ -2997,6 +3062,9 @@ export default function App() {
           onCodePasswordSignIn={handleCodePasswordSignIn}
           onSignOut={handleSignOut}
           onOpenChatbot={handleOpenChatbot}
+          onOpenRating={() => setRatingModalOpen(true)}
+          legalProfile={legalProfile}
+          onOpenLegalDoc={(docId) => setLegalModalDoc(docId)}
           onEnterGuestMode={() => {
             setAuthError(null);
             setGuestMode(true);
@@ -3005,16 +3073,25 @@ export default function App() {
           guestExamsRemaining={guestRemainingQuotas.examsRemaining}
         />
         {!chatbotOpen && (
-          <button
-            type="button"
-            onClick={() => handleOpenChatbot('chat')}
-            aria-label="Mở Trợ lý Chatbot HKICO 3D"
-            className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 pl-2 pr-4 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-[0_10px_28px_-6px_rgba(15,23,42,0.35)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <BotMascot3D size="xs" />
-            <span>Hỏi Chatbot 3D</span>
-          </button>
+          <InteractiveSteamMascot
+            isGuest
+            isSignedIn={false}
+            onOpenFullChatbot={() => handleOpenChatbot('chat')}
+            onOpenRating={() => setRatingModalOpen(true)}
+          />
         )}
+        <WebsiteRatingModal
+          isOpen={ratingModalOpen}
+          onClose={() => setRatingModalOpen(false)}
+          userRole="guest"
+        />
+        <LegalPolicyModal
+          isOpen={legalModalDoc !== null}
+          activeDocId={legalModalDoc ?? 'owner_info'}
+          onSelectDoc={(docId) => setLegalModalDoc(docId)}
+          onClose={() => setLegalModalDoc(null)}
+          legalProfile={legalProfile}
+        />
         <ContactChatbotModal
           isOpen={chatbotOpen}
           initialTab={chatbotTab}
@@ -3345,9 +3422,12 @@ export default function App() {
             paymentConfig={effectivePaymentConfig}
             paymentOrders={adminPaymentOrders}
             economyPricing={economyPricing}
+            legalProfile={legalProfile}
             initialSection={adminInitialSection}
             onEconomyPricingSaved={(nextPricing) => setEconomyPricing(nextPricing)}
             onBankConfigSaved={(cfg) => setServerBankFallback(cfg)}
+            onLegalProfileSaved={(next) => setLegalProfile(next)}
+            onOpenLegalDoc={(docId) => setLegalModalDoc(docId)}
             onOpenMessaging={handleOpenMessaging}
             onOpenRoadmapStudio={handleOpenRoadmapStudio}
           />
@@ -3389,73 +3469,61 @@ export default function App() {
       </main>
 
       {view !== 'exam' && (
-        <footer className="border-t border-slate-200/80 bg-white py-5 mt-14">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-            <div className="flex items-center gap-3">
-              <img
-                src={APP_VISUALS.brandLogo.src}
-                alt={APP_VISUALS.brandLogo.alt}
-                referrerPolicy="no-referrer"
-                className="h-9 w-auto object-contain mix-blend-multiply shrink-0"
-              />
-              <span aria-hidden="true" className="hidden sm:inline-block h-5 w-px bg-slate-200" />
-              <span className="font-medium">
-                {allowedSubjects.length === 1
-                  ? `HKICO Arena · Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
-                  : 'HKICO Arena · Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span>
-                Liên hệ Quản trị viên:{' '}
-                <a
-                  href={`mailto:${BOOTSTRAPPED_ADMIN_EMAIL}`}
-                  className="font-semibold text-blue-700 hover:underline"
-                >
-                  {BOOTSTRAPPED_ADMIN_EMAIL}
-                </a>
-              </span>
-              <button
-                type="button"
-                onClick={() => handleOpenChatbot('chat')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200/90 bg-blue-50/75 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                Nhắn qua Chatbot
-              </button>
-            </div>
-          </div>
-        </footer>
+        <SiteLegalFooter
+          legalProfile={legalProfile}
+          onOpenLegalDoc={(docId) => setLegalModalDoc(docId)}
+          onOpenChatbot={() => handleOpenChatbot('chat')}
+          onOpenRating={() => setRatingModalOpen(true)}
+          contextLine={
+            allowedSubjects.length === 1
+              ? `Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
+              : 'Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'
+          }
+        />
       )}
 
       {!chatbotOpen && !(view === 'exam' && activeSession?.mode === 'mock') && (
-        <button
-          type="button"
-          onClick={() => handleOpenChatbot('chat')}
-          aria-label="Mở Trợ lý Chatbot HKICO 3D"
-          className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-2xl bg-slate-900 pl-2 pr-4 py-1.5 text-xs sm:text-sm font-semibold text-white shadow-[0_12px_30px_-6px_rgba(15,23,42,0.4)] hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <BotMascot3D
-            size="xs"
-            mood={isGuest && guestRemainingQuotas.aiMessagesRemaining <= 0 ? 'locked' : 'idle'}
-          />
-          <span>{isSuperadmin ? 'Chatbot Quản trị' : 'Gia sư AI 3D'}</span>
-          {isSuperadmin && adminOpenSupportCount > 0 ? (
-            <span
-              title={`${adminOpenSupportCount} tin nhắn Chatbot học sinh đang chờ Superadmin trả lời`}
-              className="ml-0.5 rounded-md bg-amber-400 px-1.5 py-0.5 font-mono text-[11px] font-extrabold text-slate-950 tabular-nums"
-            >
-              {adminOpenSupportCount}
-            </span>
-          ) : (
-            repliedSupportCount > 0 && (
-              <span className="ml-0.5 rounded-md bg-emerald-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white tabular-nums">
-                {repliedSupportCount}
-              </span>
-            )
-          )}
-        </button>
+        <InteractiveSteamMascot
+          role={accountDoc?.role ?? 'student'}
+          isGuest={isGuest}
+          isSignedIn={!isGuest && Boolean(accountDoc)}
+          userName={profile.name}
+          activeSubject={effectiveSubject}
+          badgeCount={isSuperadmin ? adminOpenSupportCount : repliedSupportCount}
+          badgeTitle={
+            isSuperadmin && adminOpenSupportCount > 0
+              ? `${adminOpenSupportCount} tin nhắn Chatbot đang chờ Superadmin trả lời`
+              : undefined
+          }
+          onOpenFullChatbot={() => handleOpenChatbot('chat')}
+          onOpenRating={() => setRatingModalOpen(true)}
+        />
       )}
+
+      <WebsiteRatingModal
+        isOpen={ratingModalOpen}
+        onClose={() => setRatingModalOpen(false)}
+        userRole={
+          isGuest || !accountDoc
+            ? 'guest'
+            : accountDoc.role === 'superadmin'
+            ? 'superadmin'
+            : accountDoc.role === 'teacher'
+            ? 'teacher'
+            : 'student'
+        }
+        userName={profile.name}
+        userCode={profile.studentCode}
+        userEmail={profile.email}
+      />
+
+      <LegalPolicyModal
+        isOpen={legalModalDoc !== null}
+        activeDocId={legalModalDoc ?? 'owner_info'}
+        onSelectDoc={(docId) => setLegalModalDoc(docId)}
+        onClose={() => setLegalModalDoc(null)}
+        legalProfile={legalProfile}
+      />
 
       <ContactChatbotModal
         isOpen={chatbotOpen}

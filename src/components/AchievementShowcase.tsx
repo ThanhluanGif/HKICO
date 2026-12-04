@@ -356,9 +356,15 @@ export const AchievementDashboardWidget: React.FC<AchievementDashboardWidgetProp
                 key={badge.id}
                 type="button"
                 onClick={onOpenAchievements}
-                className={`group surface-3d-sheen flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-200 cursor-pointer hover:-translate-y-0.5 ${
+                data-mascot-title={`Huy hiệu: ${badge.title}`}
+                data-mascot-guide={
                   badge.unlocked
-                    ? `${theme.surfaceTint} shadow-xs hover:shadow-md`
+                    ? `Chúc mừng bạn đã đạt huy hiệu ${badge.title}! Bấm để xem toàn bộ tủ huy hiệu STEAM & Olympiad.`
+                    : `${badge.description} (${badge.progressLabel}) — Hãy tiếp tục luyện tập để mở khóa huy hiệu này nhé!`
+                }
+                className={`group surface-3d-sheen steam-badge-3d flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-200 cursor-pointer ${
+                  badge.unlocked
+                    ? `${theme.surfaceTint}`
                     : 'border-slate-200/80 bg-slate-50/55 hover:bg-slate-50 hover:border-slate-300'
                 }`}
               >

@@ -36,11 +36,37 @@ import {
   sanitizeEconomyPricing,
   stripVietnameseDiacritics,
 } from './src/utils/monetization';
-import type { EconomyPricingConfig, ServerBankConfigFallback } from './src/types/exam';
+import type {
+  BusinessLegalProfile,
+  EconomyPricingConfig,
+  RatingAutoReplyTemplates,
+  ServerBankConfigFallback,
+  TrafficVisitorRole,
+  WebsiteRatingRecord,
+} from './src/types/exam';
+import {
+  DEFAULT_BUSINESS_LEGAL_PROFILE,
+  sanitizeBusinessLegalProfile,
+} from './src/utils/legalCompliance';
 import {
   matchOrphanTransferToOrder,
   reconcileSePayItems,
 } from './src/utils/sepayReconcile';
+import {
+  buildTrafficAnalyticsReport,
+  createEmptyTrafficState,
+  normalizeTrafficRole,
+  recordVisitInState,
+  sanitizeTrafficState,
+  TrafficStoreState,
+} from './src/utils/trafficAnalytics';
+import {
+  computeWebsiteRatingSummary,
+  DEFAULT_RATING_AUTO_REPLIES,
+  normalizeStarRating,
+  resolveAutoReplyMessage,
+  sanitizeRatingAutoReplyTemplates,
+} from './src/utils/websiteRatings';
 
 dotenv.config();
 
@@ -593,6 +619,97 @@ if (!economyState.bankConfig.accountNumber && process.env.SEPAY_BANK_ACCOUNT?.tr
     accountName: process.env.SEPAY_ACCOUNT_NAME?.trim() || 'HKICO ARENA',
   });
 }
+
+const DATA_PERSIST_DIR = process.env.HKICO_DATA_DIR?.trim() || os.tmpdir();
+const TRAFFIC_STATE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-traffic-state.json');
+const RATINGS_STATE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-ratings-state.json');
+const LEGAL_PROFILE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-legal-profile.json');
+
+let trafficState: TrafficStoreState = createEmptyTrafficState();
+let legalProfileState: BusinessLegalProfile = { ...DEFAULT_BUSINESS_LEGAL_PROFILE };
+
+interface ServerRatingsState {
+  templates: RatingAutoReplyTemplates;
+  ratings: WebsiteRatingRecord[];
+}
+
+let ratingsState: ServerRatingsState = {
+  templates: { ...DEFAULT_RATING_AUTO_REPLIES },
+  ratings: [],
+};
+
+function loadTrafficState(): void {
+  try {
+    if (!fs.existsSync(TRAFFIC_STATE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(TRAFFIC_STATE_PATH, 'utf8'));
+    trafficState = sanitizeTrafficState(raw);
+  } catch {
+    // Ignore corrupt traffic state
+  }
+}
+
+function saveTrafficState(): void {
+  try {
+    const { lastHitByVisitor: _ignored, ...persistable } = trafficState;
+    fs.writeFileSync(TRAFFIC_STATE_PATH, JSON.stringify(persistable), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+function loadRatingsState(): void {
+  try {
+    if (!fs.existsSync(RATINGS_STATE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(RATINGS_STATE_PATH, 'utf8')) as Partial<ServerRatingsState>;
+    if (raw.templates) {
+      ratingsState.templates = sanitizeRatingAutoReplyTemplates(raw.templates);
+    }
+    if (Array.isArray(raw.ratings)) {
+      ratingsState.ratings = raw.ratings
+        .filter((r): r is WebsiteRatingRecord => Boolean(r && typeof r.id === 'string' && normalizeStarRating(r.stars)))
+        .slice(0, 2000);
+    }
+  } catch {
+    // Ignore corrupt ratings state
+  }
+}
+
+function saveRatingsState(): void {
+  try {
+    fs.writeFileSync(
+      RATINGS_STATE_PATH,
+      JSON.stringify({
+        templates: ratingsState.templates,
+        ratings: ratingsState.ratings.slice(0, 2000),
+      }),
+      'utf8'
+    );
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+function loadLegalProfileState(): void {
+  try {
+    if (!fs.existsSync(LEGAL_PROFILE_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(LEGAL_PROFILE_PATH, 'utf8'));
+    legalProfileState = sanitizeBusinessLegalProfile(raw);
+  } catch {
+    // Ignore corrupt legal profile
+  }
+}
+
+function saveLegalProfileState(): void {
+  try {
+    fs.writeFileSync(LEGAL_PROFILE_PATH, JSON.stringify(legalProfileState), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+loadTrafficState();
+loadRatingsState();
+loadLegalProfileState();
 
 interface IncomingChatTurn {
   role: 'user' | 'assistant';
@@ -2602,6 +2719,329 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
       ok: true,
       coinsGranted: pending,
       message: `Bạn vừa nhận +${pending} Xu thưởng giới thiệu bạn bè!`,
+    });
+  });
+
+  // --- Website Traffic & Growth Analytics (Superadmin) ---
+  app.post('/api/analytics/visit', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const decoded = authHeader ? await verifyFirebaseIdToken(authHeader) : null;
+    const body = (req.body ?? {}) as {
+      visitorId?: unknown;
+      role?: unknown;
+      actorLabel?: unknown;
+      view?: unknown;
+    };
+
+    const requestedRole = normalizeTrafficRole(body.role);
+    let safeRole: TrafficVisitorRole = 'guest';
+    if (decoded) {
+      if (decoded.email === ADMIN_EMAIL && decoded.emailVerified) {
+        safeRole = 'superadmin';
+      } else if (decoded.emailVerified && !decoded.isAnonymous && requestedRole === 'teacher') {
+        safeRole = 'teacher';
+      } else if (requestedRole === 'student' || decoded.isAnonymous) {
+        safeRole = 'student';
+      } else {
+        safeRole = requestedRole === 'superadmin' ? 'guest' : requestedRole;
+      }
+    }
+
+    const visitorIdRaw =
+      typeof body.visitorId === 'string' && body.visitorId.trim()
+        ? body.visitorId.trim()
+        : decoded?.uid || req.ip || 'anon';
+    const visitorKey = decoded?.uid ? `uid:${decoded.uid}` : `vis:${visitorIdRaw}`;
+
+    const result = recordVisitInState(trafficState, {
+      visitorKey,
+      role: safeRole,
+      actorLabel: typeof body.actorLabel === 'string' ? body.actorLabel : '',
+      view: typeof body.view === 'string' ? body.view : 'dashboard',
+    });
+
+    if (result.recorded) {
+      saveTrafficState();
+    }
+
+    res.json({
+      ok: true,
+      recorded: result.recorded,
+      dateKey: result.dateKey,
+      hour: result.hour,
+    });
+  });
+
+  app.get('/api/analytics/traffic', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền xem thống kê lượng truy cập.' });
+      return;
+    }
+
+    const dateKey = typeof req.query.date === 'string' ? req.query.date.trim() : undefined;
+    const monthKey = typeof req.query.month === 'string' ? req.query.month.trim() : undefined;
+    const yearKey = typeof req.query.year === 'string' ? req.query.year.trim() : undefined;
+
+    const report = buildTrafficAnalyticsReport(trafficState, {
+      dateKey,
+      monthKey,
+      yearKey,
+    });
+
+    res.json({
+      ok: true,
+      report,
+    });
+  });
+
+  // --- Website 1-5 Star Rating & Automated Superadmin Follow-up System ---
+  app.get('/api/ratings/config', (_req, res) => {
+    const summary = computeWebsiteRatingSummary(ratingsState.ratings);
+    res.json({
+      ok: true,
+      templates: ratingsState.templates,
+      summary,
+    });
+  });
+
+  app.put('/api/ratings/config', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền cấu hình câu phản hồi đánh giá sao.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { templates?: unknown; resetDefaults?: unknown };
+    if (body.resetDefaults === true) {
+      ratingsState.templates = { ...DEFAULT_RATING_AUTO_REPLIES };
+    } else {
+      ratingsState.templates = sanitizeRatingAutoReplyTemplates(body.templates);
+    }
+    saveRatingsState();
+    res.json({
+      ok: true,
+      templates: ratingsState.templates,
+    });
+  });
+
+  app.get('/api/ratings/mine', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const decoded = authHeader ? await verifyFirebaseIdToken(authHeader) : null;
+    const visitorId = typeof req.query.visitorId === 'string' ? req.query.visitorId.trim().slice(0, 96) : '';
+
+    const mine = ratingsState.ratings
+      .filter((r) => {
+        if (decoded?.uid && r.userId === decoded.uid) return true;
+        if (visitorId && r.visitorId === visitorId) return true;
+        return false;
+      })
+      .slice(0, 20);
+
+    res.json({
+      ok: true,
+      ratings: mine,
+    });
+  });
+
+  app.post('/api/ratings', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const decoded = authHeader ? await verifyFirebaseIdToken(authHeader) : null;
+    const body = (req.body ?? {}) as {
+      stars?: unknown;
+      comment?: unknown;
+      visitorId?: unknown;
+      userRole?: unknown;
+      userName?: unknown;
+      userCode?: unknown;
+      userEmail?: unknown;
+    };
+
+    const stars = normalizeStarRating(body.stars);
+    if (!stars) {
+      res.status(400).json({ error: 'Vui lòng chọn số sao hợp lệ từ 1 đến 5 sao.' });
+      return;
+    }
+
+    const requestedRole = normalizeTrafficRole(body.userRole);
+    let safeRole: TrafficVisitorRole = 'guest';
+    if (decoded) {
+      if (decoded.email === ADMIN_EMAIL && decoded.emailVerified) {
+        safeRole = 'superadmin';
+      } else if (decoded.emailVerified && !decoded.isAnonymous && requestedRole === 'teacher') {
+        safeRole = 'teacher';
+      } else if (requestedRole === 'student' || decoded.isAnonymous) {
+        safeRole = 'student';
+      } else {
+        safeRole = requestedRole === 'superadmin' ? 'guest' : requestedRole;
+      }
+    }
+
+    const visitorId =
+      typeof body.visitorId === 'string' && body.visitorId.trim()
+        ? body.visitorId.trim().slice(0, 96)
+        : decoded?.uid || `vis_${Date.now()}`;
+    const userName = typeof body.userName === 'string' ? body.userName.trim().slice(0, 120) : '';
+    const userCode = typeof body.userCode === 'string' ? body.userCode.trim().toUpperCase().slice(0, 32) : '';
+    const userEmail =
+      decoded?.email ||
+      (typeof body.userEmail === 'string' ? body.userEmail.trim().slice(0, 160) : '');
+    const comment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 1500) : '';
+
+    const autoReply = resolveAutoReplyMessage({
+      stars,
+      templates: ratingsState.templates,
+      userName,
+      userRole: safeRole,
+    });
+
+    const nowIso = new Date().toISOString();
+    const record: WebsiteRatingRecord = {
+      id: `rate_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      visitorId,
+      userId: decoded?.uid ?? '',
+      userRole: safeRole,
+      userName: userName || (safeRole === 'guest' ? 'Khách trải nghiệm' : 'Thành viên HKICO'),
+      userCode,
+      userEmail,
+      stars,
+      comment,
+      autoReplyMessage: autoReply.message,
+      requiresFollowUp: autoReply.requiresFollowUp,
+      followUpQuestion: autoReply.followUpQuestion,
+      followUpAnswer: '',
+      followUpAnsweredAt: null,
+      superadminReply: '',
+      superadminRepliedBy: '',
+      superadminRepliedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    ratingsState.ratings.unshift(record);
+    if (ratingsState.ratings.length > 2000) {
+      ratingsState.ratings = ratingsState.ratings.slice(0, 2000);
+    }
+    saveRatingsState();
+
+    res.json({
+      ok: true,
+      rating: record,
+      summary: computeWebsiteRatingSummary(ratingsState.ratings),
+    });
+  });
+
+  app.post('/api/ratings/:ratingId/follow-up', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const decoded = authHeader ? await verifyFirebaseIdToken(authHeader) : null;
+    const ratingId = String(req.params.ratingId ?? '').trim();
+    const body = (req.body ?? {}) as { visitorId?: unknown; answer?: unknown };
+    const visitorId = typeof body.visitorId === 'string' ? body.visitorId.trim().slice(0, 96) : '';
+    const answer = typeof body.answer === 'string' ? body.answer.trim().slice(0, 1500) : '';
+
+    if (answer.length < 2) {
+      res.status(400).json({ error: 'Vui lòng nhập lý do hoặc góp ý của bạn (tối thiểu 2 ký tự).' });
+      return;
+    }
+
+    const record = ratingsState.ratings.find((r) => r.id === ratingId);
+    if (!record) {
+      res.status(404).json({ error: 'Không tìm thấy lượt đánh giá này.' });
+      return;
+    }
+
+    const ownsByUid = Boolean(decoded?.uid && record.userId && record.userId === decoded.uid);
+    const ownsByVisitor = Boolean(visitorId && record.visitorId && record.visitorId === visitorId);
+    if (!ownsByUid && !ownsByVisitor) {
+      res.status(403).json({ error: 'Bạn không có quyền cập nhật phản hồi cho đánh giá này.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    record.followUpAnswer = answer;
+    record.followUpAnsweredAt = nowIso;
+    record.updatedAt = nowIso;
+    saveRatingsState();
+
+    res.json({
+      ok: true,
+      rating: record,
+    });
+  });
+
+  app.get('/api/ratings', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền xem toàn bộ đánh giá website.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      ratings: ratingsState.ratings,
+      templates: ratingsState.templates,
+      summary: computeWebsiteRatingSummary(ratingsState.ratings),
+    });
+  });
+
+  app.post('/api/ratings/:ratingId/reply', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền gửi phản hồi tới người đánh giá.' });
+      return;
+    }
+
+    const ratingId = String(req.params.ratingId ?? '').trim();
+    const body = (req.body ?? {}) as { replyText?: unknown };
+    const replyText = typeof body.replyText === 'string' ? body.replyText.trim().slice(0, 1500) : '';
+    if (replyText.length < 2) {
+      res.status(400).json({ error: 'Nội dung phản hồi cần tối thiểu 2 ký tự.' });
+      return;
+    }
+
+    const record = ratingsState.ratings.find((r) => r.id === ratingId);
+    if (!record) {
+      res.status(404).json({ error: 'Không tìm thấy đánh giá này.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    record.superadminReply = replyText;
+    record.superadminRepliedBy = decoded.email;
+    record.superadminRepliedAt = nowIso;
+    record.updatedAt = nowIso;
+    saveRatingsState();
+
+    res.json({
+      ok: true,
+      rating: record,
+      summary: computeWebsiteRatingSummary(ratingsState.ratings),
+    });
+  });
+
+  // --- Business Legal Profile & Compliance Disclosures ---
+  app.get('/api/legal/profile', (_req, res) => {
+    res.json({
+      ok: true,
+      profile: legalProfileState,
+    });
+  });
+
+  app.put('/api/legal/profile', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({
+        error: 'Chỉ Superadmin mới có quyền cập nhật thông tin pháp lý & ĐKKD.',
+      });
+      return;
+    }
+    const body = (req.body ?? {}) as { profile?: unknown };
+    const nextProfile = sanitizeBusinessLegalProfile(body.profile ?? body);
+    nextProfile.updatedAt = new Date().toISOString();
+    legalProfileState = nextProfile;
+    saveLegalProfileState();
+    res.json({
+      ok: true,
+      profile: legalProfileState,
     });
   });
 

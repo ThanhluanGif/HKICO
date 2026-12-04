@@ -484,8 +484,6 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
                     <span>
                       {isGuest
                         ? 'Cần đăng nhập để xem Tài liệu bảo vệ'
-                        : role === 'teacher'
-                        ? 'Tài liệu chung STTL — Mở bằng Xu theo thời gian'
                         : 'Cần mua Khóa học hoặc Mở khóa bằng Xu'}
                     </span>
                   </div>
@@ -499,13 +497,13 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
                     <li className="flex items-center gap-2">
                       <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
                       <span>
-                        <strong>Học sinh đã mua khóa học / vào lớp {subjectMeta.label}:</strong> xem trọn bộ tài liệu miễn phí không giới hạn.
+                        <strong>Giáo viên:</strong> được xem trọn bộ giáo trình và kho tài liệu giảng dạy cho lớp học.
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
                       <ShieldCheck className="h-3.5 w-3.5 text-blue-700 shrink-0" aria-hidden="true" />
                       <span>
-                        <strong>Giáo viên:</strong> tự do xem toàn bộ tài liệu do chính mình tải lên &amp; tài liệu lớp học; tài liệu chung hệ thống mở nhanh bằng Xu theo thời gian.
+                        <strong>Học sinh đã mua khóa học / vào lớp {subjectMeta.label}:</strong> mở xem trọn bộ tài liệu miễn phí không giới hạn.
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
