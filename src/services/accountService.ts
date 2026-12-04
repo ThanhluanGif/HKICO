@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -21,10 +22,12 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isPermissionDeniedError,
   OperationType,
   reportFirestoreListenerError,
 } from '../firebase';
 import {
+  buildUserWalletUpdatePayload,
   COIN_MISSIONS,
   COIN_TOPUP_PACKAGES,
   CoinMissionId,
@@ -42,6 +45,7 @@ import {
   sanitizeEconomyPricing,
   sanitizeSubjectPasses,
   settlePaidOrderWallet,
+  UserWalletPatchInput,
   VIETQR_BANKS,
 } from '../utils/monetization';
 import {
@@ -76,6 +80,7 @@ import {
   BLUEPRINT_LIMITS,
   buildFirestoreAttemptFields,
   buildFirestoreSessionFields,
+  classifyTeacherAuthLookupError,
   ClassGroupDraftInput,
   computeEmailSha256Hex,
   computeStudentProofKey,
@@ -367,7 +372,18 @@ async function ensureStudentUserProfile(
   acc: ProvisionedStudentAccount,
   emailFallback: string
 ): Promise<UserAccountDoc> {
-  const existingSnap = await getDoc(doc(db, 'users', profileId));
+  const userDocRef = doc(db, 'users', profileId);
+  let existingSnap;
+  try {
+    existingSnap = await getDocFromServer(userDocRef);
+  } catch (err) {
+    if (isPermissionDeniedError(err)) {
+      console.warn('Student profile GET denied:', { profileId, authUid: auth.currentUser?.uid });
+      throw err;
+    }
+    existingSnap = await getDoc(userDocRef);
+  }
+
   const fallbackAnchorYear =
     typeof acc.gradeBaseYear === 'number'
       ? acc.gradeBaseYear
@@ -391,22 +407,40 @@ async function ensureStudentUserProfile(
     };
   }
 
+  const safeClassId =
+    acc.classId && BLUEPRINT_LIMITS.classCodePattern.test(acc.classId)
+      ? acc.classId
+      : '';
+  const safeClassCode =
+    acc.classCode && BLUEPRINT_LIMITS.classCodePattern.test(acc.classCode)
+      ? acc.classCode
+      : safeClassId;
+
   const newUserDoc: UserAccountDoc = {
     uid: profileId,
     email: normalizeEmail(emailFallback || acc.email),
     phone: normalizePhone(acc.phone),
-    displayName: acc.fullName,
-    school: acc.school,
-    grade: acc.grade,
-    ...(typeof acc.gradeBaseYear === 'number'
+    displayName:
+      acc.fullName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
+      'Thí sinh HKICO',
+    school:
+      acc.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) || 'Trường học',
+    grade:
+      acc.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
+    ...(typeof acc.gradeBaseYear === 'number' &&
+    acc.gradeBaseYear >= 2000 &&
+    acc.gradeBaseYear <= 2100
       ? { gradeBaseYear: acc.gradeBaseYear }
       : {}),
-    targetAward: acc.targetAward || 'Huy chương Vàng HKICO',
-    studentCode: acc.studentCode,
+    targetAward:
+      (acc.targetAward || 'Huy chương Vàng HKICO')
+        .trim()
+        .slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength),
+    studentCode: acc.studentCode.trim().toUpperCase().slice(0, 32),
     accountId: acc.id,
-    teacherId: acc.teacherId ?? '',
-    classId: acc.classId ?? '',
-    classCode: acc.classCode ?? '',
+    teacherId: (acc.teacherId ?? '').trim().slice(0, 128),
+    classId: safeClassId,
+    classCode: safeClassCode,
     preferredSubject: acc.preferredSubject ?? getSubjectByGrade(acc.grade),
     unlockedSubjects: [],
     subjectPasses: {},
@@ -421,11 +455,55 @@ async function ensureStudentUserProfile(
     reminderSettings: DEFAULT_REMINDER_SETTINGS,
   };
 
-  await setDoc(doc(db, 'users', profileId), {
-    ...newUserDoc,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(userDocRef, {
+      ...newUserDoc,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (createErr) {
+    // Handle concurrent creation race (e.g. auth listener + login submit firing together):
+    // if the document now exists on the server, return it seamlessly without surfacing an error.
+    if (isPermissionDeniedError(createErr)) {
+      try {
+        const retrySnap = await getDocFromServer(userDocRef);
+        if (retrySnap.exists()) {
+          const mapped = mapUserProfile(
+            profileId,
+            retrySnap.data() as Record<string, unknown>
+          );
+          return {
+            ...mapped,
+            phone: mapped.phone || acc.phone || '',
+            grade: acc.grade || mapped.grade,
+            gradeBaseYear:
+              acc.gradeBaseYear ?? mapped.gradeBaseYear ?? fallbackAnchorYear,
+            classId: acc.classId ?? mapped.classId ?? '',
+            classCode: acc.classCode ?? mapped.classCode ?? '',
+            teacherId: acc.teacherId ?? mapped.teacherId ?? '',
+            preferredSubject:
+              acc.preferredSubject ??
+              mapped.preferredSubject ??
+              getSubjectByGrade(acc.grade || mapped.grade),
+          };
+        }
+      } catch {
+        // Fall through to diagnostic warning and throw original createErr
+      }
+      console.warn('Student profile CREATE denied diagnostics:', {
+        profileId,
+        studentCode: newUserDoc.studentCode,
+        grade: newUserDoc.grade,
+        gradeBaseYear: newUserDoc.gradeBaseYear ?? null,
+        classId: newUserDoc.classId,
+        classCode: newUserDoc.classCode,
+        preferredSubject: newUserDoc.preferredSubject,
+        avatarId: newUserDoc.avatarId,
+        keys: Object.keys(newUserDoc),
+      });
+    }
+    throw createErr;
+  }
 
   return {
     ...newUserDoc,
@@ -594,76 +672,170 @@ export async function resolveAuthenticatedAccount(
     return { state: 'ready', userDoc: superadminProfile };
   }
 
-  // Teacher Google Sign-In lookup via SHA-256(email) invite document
+  // Ensure a fresh verified Firebase Auth ID token is attached before Firestore lookups
+  try {
+    await firebaseUser.getIdToken();
+  } catch {
+    // Proceed with current token if refresh fails transiently
+  }
+
+  // Teacher Google Sign-In lookup via SHA-256(email) invite document, with verified-email fallback
   const emailHash = await computeEmailSha256Hex(email);
-  let inviteSnap;
+  let inviteSnap: Awaited<ReturnType<typeof getDoc>> | null = null;
+  let inviteLookupError: unknown = null;
+
   try {
     inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
   } catch (err) {
-    const code = (err as { code?: string })?.code ?? '';
-    if (
-      code === 'unavailable' ||
-      code === 'network-request-failed' ||
-      code === 'deadline-exceeded'
-    ) {
+    const firstClass = classifyTeacherAuthLookupError(err, email);
+    console.warn('Teacher invite lookup error (attempt 1):', firstClass.code, err);
+    if (firstClass.kind === 'quota' || firstClass.kind === 'network') {
+      return { state: 'signed_out', reasonVi: firstClass.reasonVi };
+    }
+    if (firstClass.kind === 'permission') {
+      try {
+        await firebaseUser.getIdToken(true);
+        inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
+      } catch (retryErr) {
+        inviteLookupError = retryErr;
+        console.warn('Teacher invite lookup error (attempt 2):', retryErr);
+      }
+    } else {
+      inviteLookupError = err;
+    }
+  }
+
+  let teacher: TeacherAccount | null = null;
+  let inviteExists = Boolean(inviteSnap && inviteSnap.exists());
+  let inviteData: Record<string, unknown> | null =
+    inviteSnap && inviteSnap.exists()
+      ? (inviteSnap.data() as Record<string, unknown>)
+      : null;
+
+  if (inviteData) {
+    const teacherId = String(inviteData.teacherId ?? '');
+    if (inviteData.status === 'suspended') {
+      return { state: 'suspended' };
+    }
+    if (!teacherId) {
       return {
         state: 'signed_out',
-        reasonVi:
-          'Không thể kết nối máy chủ xác thực quyền Giáo viên. Vui lòng kiểm tra kết nối mạng và thử lại.',
+        reasonVi: 'Hồ sơ lời mời Giáo viên chưa hợp lệ. Vui lòng liên hệ Superadmin.',
       };
     }
-    return {
-      state: 'signed_out',
-      reasonVi: `Tài khoản Google "${email}" chưa được Superadmin cấp quyền Giáo viên. Nếu bạn là học sinh, vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`,
-    };
+
+    let teacherSnap;
+    try {
+      teacherSnap = await getDoc(doc(db, 'teacher_accounts', teacherId));
+    } catch (error) {
+      const classified = classifyTeacherAuthLookupError(error, email);
+      return { state: 'signed_out', reasonVi: classified.reasonVi };
+    }
+
+    if (!teacherSnap.exists()) {
+      return {
+        state: 'signed_out',
+        reasonVi: 'Không tìm thấy tài khoản Giáo viên. Vui lòng liên hệ Superadmin.',
+      };
+    }
+
+    teacher = mapTeacherAccount(
+      teacherSnap.id,
+      teacherSnap.data() as Record<string, unknown>
+    );
+  } else {
+    // Fallback: query teacher_accounts directly by verified email (handles missing/out-of-sync teacher_invites)
+    let fallbackError: unknown = null;
+    try {
+      const byLowerSnap = await getDocs(
+        query(collection(db, 'teacher_accounts'), where('email', '==', email), limit(1))
+      );
+      let matchedDoc = byLowerSnap.docs[0] ?? null;
+      const rawTokenEmail = (firebaseUser.email ?? '').trim();
+      if (!matchedDoc && rawTokenEmail && rawTokenEmail !== email) {
+        const byRawSnap = await getDocs(
+          query(
+            collection(db, 'teacher_accounts'),
+            where('email', '==', rawTokenEmail),
+            limit(1)
+          )
+        );
+        matchedDoc = byRawSnap.docs[0] ?? null;
+      }
+      if (matchedDoc) {
+        teacher = mapTeacherAccount(
+          matchedDoc.id,
+          matchedDoc.data() as Record<string, unknown>
+        );
+      }
+    } catch (err) {
+      fallbackError = err;
+      console.warn('Teacher accounts fallback lookup error:', err);
+    }
+
+    if (!teacher) {
+      const rootErr = fallbackError ?? inviteLookupError;
+      if (rootErr) {
+        const classified = classifyTeacherAuthLookupError(rootErr, email);
+        return { state: 'signed_out', reasonVi: classified.reasonVi };
+      }
+      return {
+        state: 'signed_out',
+        reasonVi: `Tài khoản Google "${email}" chưa được cấp quyền Giáo viên. Nếu bạn là học sinh, vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`,
+      };
+    }
   }
 
-  if (!inviteSnap.exists()) {
-    return {
-      state: 'signed_out',
-      reasonVi: `Tài khoản Google "${email}" chưa được cấp quyền Giáo viên. Nếu bạn là học sinh, vui lòng đăng nhập bằng Mã học sinh và mật khẩu.`,
-    };
-  }
-
-  const inviteData = inviteSnap.data() as Record<string, unknown>;
-  const teacherId = String(inviteData.teacherId ?? '');
-  if (inviteData.status === 'suspended') {
-    return { state: 'suspended' };
-  }
-  if (!teacherId) {
-    return {
-      state: 'signed_out',
-      reasonVi: 'Hồ sơ lời mời Giáo viên chưa hợp lệ. Vui lòng liên hệ Superadmin.',
-    };
-  }
-
-  let teacherSnap;
-  try {
-    teacherSnap = await getDoc(doc(db, 'teacher_accounts', teacherId));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `teacher_accounts/${teacherId}`);
-  }
-
-  if (!teacherSnap.exists()) {
-    return {
-      state: 'signed_out',
-      reasonVi: 'Không tìm thấy tài khoản Giáo viên. Vui lòng liên hệ Superadmin.',
-    };
-  }
-
-  const teacher = mapTeacherAccount(
-    teacherSnap.id,
-    teacherSnap.data() as Record<string, unknown>
-  );
   if (teacher.status === 'suspended') {
     return { state: 'suspended' };
   }
 
-  // Claim UID on teacher_invites and teacher_accounts on first sign-in
-  if (teacher.claimedUid !== uid || inviteData.claimedUid !== uid) {
+  // Self-heal missing or stale teacher_invites/{emailHash} or claim UID on first sign-in
+  if (!inviteExists) {
+    try {
+      await setDoc(doc(db, 'teacher_invites', emailHash), {
+        emailHash,
+        email: teacher.email || email,
+        teacherId: teacher.id,
+        status: 'active',
+        allowedSubjects: teacher.allowedSubjects,
+        claimedUid: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      inviteExists = true;
+      inviteData = { claimedUid: uid, teacherId: teacher.id, status: 'active' };
+    } catch (healErr) {
+      console.warn('Non-fatal teacher_invites self-heal skipped:', healErr);
+    }
+  } else if (
+    inviteData &&
+    (String(inviteData.teacherId ?? '') !== teacher.id ||
+      String(inviteData.status ?? '') !== 'active')
+  ) {
+    try {
+      await updateDoc(doc(db, 'teacher_invites', emailHash), {
+        teacherId: teacher.id,
+        status: 'active',
+        allowedSubjects: teacher.allowedSubjects,
+        claimedUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+      inviteData = {
+        ...inviteData,
+        teacherId: teacher.id,
+        status: 'active',
+        claimedUid: uid,
+      };
+    } catch (repairErr) {
+      console.warn('Non-fatal stale teacher_invites repair skipped:', repairErr);
+    }
+  }
+
+  if (teacher.claimedUid !== uid || (inviteExists && inviteData?.claimedUid !== uid)) {
     try {
       const batch = writeBatch(db);
-      if (inviteData.claimedUid !== uid) {
+      if (inviteExists && inviteData?.claimedUid !== uid) {
         batch.update(doc(db, 'teacher_invites', emailHash), {
           claimedUid: uid,
           updatedAt: serverTimestamp(),
@@ -689,10 +861,8 @@ export async function resolveAuthenticatedAccount(
   }
 
   if (teacherUserSnap.exists()) {
-    const mapped = mapUserProfile(
-      uid,
-      teacherUserSnap.data() as Record<string, unknown>
-    );
+    const rawUserData = teacherUserSnap.data() as Record<string, unknown>;
+    const mapped = mapUserProfile(uid, rawUserData);
     if (mapped.status === 'suspended') {
       return { state: 'suspended' };
     }
@@ -705,17 +875,30 @@ export async function resolveAuthenticatedAccount(
         ? mapped.preferredSubject
         : teacher.allowedSubjects[0] ?? 'blockly';
 
-    // Sync teacher-editable profile fields & unlockedSubjects back to users/{uid} if Superadmin edited teacher_accounts
+    // Sync teacher-editable profile fields, teacherId/accountId/role & subjects back to users/{uid}
     const currentUnlocked = mapped.unlockedSubjects ?? [];
     const subjectsOutOfSync =
       currentUnlocked.length !== teacher.allowedSubjects.length ||
       teacher.allowedSubjects.some((s) => !currentUnlocked.includes(s));
+    const currentAllowed = mapped.allowedSubjects ?? [];
+    const allowedOutOfSync =
+      currentAllowed.length !== teacher.allowedSubjects.length ||
+      teacher.allowedSubjects.some((s) => !currentAllowed.includes(s));
+    const identityOutOfSync =
+      mapped.role !== 'teacher' ||
+      mapped.teacherId !== teacher.id ||
+      mapped.accountId !== teacher.id ||
+      mapped.studentCode !== teacher.teacherCode ||
+      !rawUserData.reminderSettings;
+
     if (
       resolvedDisplayName !== mapped.displayName ||
       resolvedSchool !== mapped.school ||
       resolvedPhone !== (mapped.phone ?? '') ||
       resolvedPreferredSubject !== mapped.preferredSubject ||
-      subjectsOutOfSync
+      subjectsOutOfSync ||
+      allowedOutOfSync ||
+      identityOutOfSync
     ) {
       try {
         await updateDoc(doc(db, 'users', uid), {
@@ -723,11 +906,19 @@ export async function resolveAuthenticatedAccount(
           school: resolvedSchool,
           phone: resolvedPhone,
           preferredSubject: resolvedPreferredSubject,
+          role: 'teacher',
+          teacherId: teacher.id,
+          accountId: teacher.id,
+          studentCode: teacher.teacherCode,
+          allowedSubjects: teacher.allowedSubjects,
           unlockedSubjects: teacher.allowedSubjects,
+          ...(!rawUserData.reminderSettings
+            ? { reminderSettings: DEFAULT_REMINDER_SETTINGS }
+            : {}),
           updatedAt: serverTimestamp(),
         });
-      } catch {
-        // Non-fatal; resolved values are returned immediately below
+      } catch (syncErr) {
+        console.warn('Non-fatal teacher profile sync skipped:', syncErr);
       }
     }
 
@@ -1127,104 +1318,86 @@ export async function updateUserPreferencesInCloud(
     reminderSettings: ReminderSettings;
   }
 ): Promise<void> {
+  if (!auth.currentUser) return;
   const path = `users/${profileId}`;
+  const updateBody = {
+    displayName:
+      patch.displayName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
+      'Thí sinh HKICO',
+    ...(patch.phone !== undefined ? { phone: normalizePhone(patch.phone) } : {}),
+    school:
+      patch.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) ||
+      'Trường học',
+    ...(patch.grade !== undefined
+      ? {
+          grade:
+            patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
+        }
+      : {}),
+    targetAward:
+      patch.targetAward.trim().slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength) ||
+      'Huy chương Vàng HKICO',
+    ...(patch.avatarId !== undefined
+      ? { avatarId: normalizeAvatarId(patch.avatarId) }
+      : {}),
+    ...(patch.preferredSubject !== undefined
+      ? { preferredSubject: normalizeSubject(patch.preferredSubject) }
+      : {}),
+    reminderSettings: sanitizeReminderSettings(patch.reminderSettings),
+    updatedAt: serverTimestamp(),
+  };
   try {
-    await updateDoc(doc(db, 'users', profileId), {
-      displayName:
-        patch.displayName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength) ||
-        'Thí sinh HKICO',
-      ...(patch.phone !== undefined ? { phone: normalizePhone(patch.phone) } : {}),
-      school:
-        patch.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength) ||
-        'Trường học',
-      ...(patch.grade !== undefined
-        ? {
-            grade:
-              patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength) || 'Lớp 6',
-          }
-        : {}),
-      targetAward:
-        patch.targetAward.trim().slice(0, BLUEPRINT_LIMITS.targetAwardMaxLength) ||
-        'Huy chương Vàng HKICO',
-      ...(patch.avatarId !== undefined
-        ? { avatarId: normalizeAvatarId(patch.avatarId) }
-        : {}),
-      ...(patch.preferredSubject !== undefined
-        ? { preferredSubject: normalizeSubject(patch.preferredSubject) }
-        : {}),
-      reminderSettings: sanitizeReminderSettings(patch.reminderSettings),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'users', profileId), updateBody);
   } catch (error) {
+    if (isPermissionDeniedError(error) && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        await updateDoc(doc(db, 'users', profileId), {
+          ...updateBody,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (retryError) {
+        console.warn('Preferences update denied keys:', Object.keys(updateBody));
+        handleFirestoreError(retryError, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
 export async function updateUserWalletInCloud(
   profileId: string,
-  patch: {
-    coinBalance?: number;
-    unlockedSubjects?: CourseSubject[];
-    subjectPasses?: SubjectPassMap;
-    lastDailyCoinResetKey?: string;
-    lastWeeklyCoinResetKey?: string;
-    unlockedAvatars?: AvatarId[];
-    aiProCredits?: number;
-    avatarId?: AvatarId;
-  }
+  patch: UserWalletPatchInput
 ): Promise<void> {
-  const path = `users/${profileId}`;
+  if (!auth.currentUser) return;
+  const safeProfileId = sanitizeId(profileId);
+  const { payload, hasFields } = buildUserWalletUpdatePayload(
+    patch,
+    normalizeAvatarId
+  );
+  if (!hasFields) return;
+
+  const path = `users/${safeProfileId}`;
   try {
-    await updateDoc(doc(db, 'users', profileId), {
-      ...(patch.coinBalance !== undefined
-        ? {
-            coinBalance: Math.max(
-              0,
-              Math.min(1_000_000, Math.round(patch.coinBalance))
-            ),
-          }
-        : {}),
-      ...(patch.unlockedSubjects !== undefined
-        ? {
-            unlockedSubjects: Array.from(
-              new Set(patch.unlockedSubjects.map((s) => normalizeSubject(s)))
-            ).slice(0, 3),
-          }
-        : {}),
-      ...(patch.subjectPasses !== undefined
-        ? { subjectPasses: sanitizeSubjectPasses(patch.subjectPasses) }
-        : {}),
-      ...(patch.lastDailyCoinResetKey !== undefined
-        ? {
-            lastDailyCoinResetKey: patch.lastDailyCoinResetKey.trim().slice(0, 16),
-          }
-        : {}),
-      ...(patch.lastWeeklyCoinResetKey !== undefined
-        ? {
-            lastWeeklyCoinResetKey: patch.lastWeeklyCoinResetKey.trim().slice(0, 16),
-          }
-        : {}),
-      ...(patch.unlockedAvatars !== undefined
-        ? {
-            unlockedAvatars: Array.from(
-              new Set(patch.unlockedAvatars.map((a) => normalizeAvatarId(a)))
-            ).slice(0, 40),
-          }
-        : {}),
-      ...(patch.aiProCredits !== undefined
-        ? {
-            aiProCredits: Math.max(
-              0,
-              Math.min(10_000, Math.round(patch.aiProCredits))
-            ),
-          }
-        : {}),
-      ...(patch.avatarId !== undefined
-        ? { avatarId: normalizeAvatarId(patch.avatarId) }
-        : {}),
+    await updateDoc(doc(db, 'users', safeProfileId), {
+      ...payload,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
+    if (isPermissionDeniedError(error) && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        await updateDoc(doc(db, 'users', safeProfileId), {
+          ...payload,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (retryError) {
+        console.warn('Wallet update denied keys:', Object.keys(payload));
+        handleFirestoreError(retryError, OperationType.UPDATE, path);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

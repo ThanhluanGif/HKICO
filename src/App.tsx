@@ -993,6 +993,15 @@ export default function App() {
       coinBalance: evalRes.nextCoinBalance,
       lastDailyCoinResetKey: evalRes.nextDailyKey,
       lastWeeklyCoinResetKey: evalRes.nextWeeklyKey,
+    }).catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isPerm =
+        msg.toLowerCase().includes('không đủ quyền') ||
+        msg.toLowerCase().includes('permission');
+      if (!isPerm && lastCoinResetEvalRef.current === evalKey) {
+        lastCoinResetEvalRef.current = '';
+      }
+      console.warn('Auto coin reset cloud sync skipped:', msg);
     });
     if (evalRes.bannerVi) {
       setCoinRewardBanner(evalRes.bannerVi);
@@ -1468,7 +1477,14 @@ export default function App() {
     setAccountDoc((prev) =>
       prev ? { ...prev, aiProCredits: nextCredits } : prev
     );
-    void updateUserWalletInCloud(accountDoc.uid, { aiProCredits: nextCredits });
+    void updateUserWalletInCloud(accountDoc.uid, { aiProCredits: nextCredits }).catch(
+      (err) => {
+        console.warn(
+          'AI credit sync skipped:',
+          err instanceof Error ? err.message : err
+        );
+      }
+    );
   }, [accountDoc, isAdmin]);
 
   const applyWalletMutation = useCallback(
@@ -1491,6 +1507,13 @@ export default function App() {
       if (!accountDoc) {
         return { ok: false, message: 'Vui lòng đăng nhập để lưu giao dịch.' };
       }
+      const prevSnapshot = {
+        coinBalance: accountDoc.coinBalance,
+        unlockedSubjects: accountDoc.unlockedSubjects,
+        subjectPasses: accountDoc.subjectPasses,
+        unlockedAvatars: accountDoc.unlockedAvatars,
+        aiProCredits: accountDoc.aiProCredits,
+      };
       setAccountDoc((prev) =>
         prev
           ? {
@@ -1503,13 +1526,24 @@ export default function App() {
             }
           : prev
       );
-      await updateUserWalletInCloud(accountDoc.uid, {
-        coinBalance: result.coinBalance,
-        unlockedSubjects: result.unlockedSubjects,
-        subjectPasses: result.subjectPasses,
-        unlockedAvatars: result.unlockedAvatars,
-        aiProCredits: result.aiProCredits,
-      });
+      try {
+        await updateUserWalletInCloud(accountDoc.uid, {
+          coinBalance: result.coinBalance,
+          unlockedSubjects: result.unlockedSubjects,
+          subjectPasses: result.subjectPasses,
+          unlockedAvatars: result.unlockedAvatars,
+          aiProCredits: result.aiProCredits,
+        });
+      } catch (err) {
+        setAccountDoc((prev) => (prev ? { ...prev, ...prevSnapshot } : prev));
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Chưa thể lưu giao dịch lên ví Cloud. Vui lòng thử lại.',
+        };
+      }
       return { ok: true, message: result.messageVi };
     },
     [accountDoc]
@@ -1611,8 +1645,19 @@ export default function App() {
   const handleEquipAvatar = useCallback(
     async (avatarId: AvatarId) => {
       if (!accountDoc) return;
+      const prevAvatarId = accountDoc.avatarId;
       setAccountDoc((prev) => (prev ? { ...prev, avatarId } : prev));
-      await updateUserWalletInCloud(accountDoc.uid, { avatarId });
+      try {
+        await updateUserWalletInCloud(accountDoc.uid, { avatarId });
+      } catch (err) {
+        setAccountDoc((prev) =>
+          prev ? { ...prev, avatarId: prevAvatarId } : prev
+        );
+        console.warn(
+          'Avatar equip sync failed:',
+          err instanceof Error ? err.message : err
+        );
+      }
     },
     [accountDoc]
   );
@@ -1646,12 +1691,21 @@ export default function App() {
       if (!res.ok || !res.coinsGranted) {
         return { ok: false, message: res.message };
       }
-      const nextCoins = Math.min(
-        1_000_000,
-        (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + res.coinsGranted
-      );
+      const prevCoins = accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS;
+      const nextCoins = Math.min(1_000_000, prevCoins + res.coinsGranted);
       setAccountDoc((prev) => (prev ? { ...prev, coinBalance: nextCoins } : prev));
-      await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+      try {
+        await updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+      } catch (err) {
+        setAccountDoc((prev) => (prev ? { ...prev, coinBalance: prevCoins } : prev));
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? `Chưa lưu được +${res.coinsGranted} Xu lên ví Cloud: ${err.message}`
+              : `Chưa lưu được +${res.coinsGranted} Xu lên ví Cloud.`,
+        };
+      }
       if (res.kind === 'referral') {
         setRedeemedReferralCode(rawCode.trim().toUpperCase());
       }
@@ -2325,7 +2379,14 @@ export default function App() {
           setAccountDoc((prev) =>
             prev ? { ...prev, coinBalance: nextCoins } : prev
           );
-          void updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins });
+          void updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins }).catch(
+            (err) => {
+              console.warn(
+                'Exam reward coin sync skipped:',
+                err instanceof Error ? err.message : err
+              );
+            }
+          );
           setCoinRewardBanner(
             `Chúc mừng ${profile.name}! Bạn vừa nhận +${earnedCoins} Xu HKICO từ bài làm này (${nextCoins.toLocaleString('vi-VN')} Xu).`
           );

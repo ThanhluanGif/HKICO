@@ -5,6 +5,7 @@ import {
   activatePracticePassWithCoins,
   applyCoinTopUpPackage,
   buildSePayQrImageUrl,
+  buildUserWalletUpdatePayload,
   buildVietQrImageUrl,
   buyAiProPackWithCoins,
   calculateExamCoinReward,
@@ -42,7 +43,8 @@ import {
   settlePaidOrderWallet,
   unlockAvatarWithCoins,
 } from './monetization';
-import type { PaymentOrder } from '../types/exam';
+import type { AvatarId, CourseSubject, PaymentOrder } from '../types/exam';
+import { normalizeAvatarId } from './accountValidation';
 
 test('Guest usage quota calculations enforce trial caps cleanly', () => {
   const usage = createEmptyGuestUsage();
@@ -546,5 +548,46 @@ test('Editable pricing overrides, revenue reporting, referral codes, and mission
   assert.equal(report.autoMatchedCount, 1);
   assert.equal(report.monthlyBuckets.length, 2);
 });
+
+test('buildUserWalletUpdatePayload rejects NaN/Infinity, clamps bounds, and strips disallowed fields', () => {
+  const emptyRes = buildUserWalletUpdatePayload(
+    {
+      coinBalance: Number.NaN,
+      aiProCredits: Number.POSITIVE_INFINITY,
+    },
+    normalizeAvatarId
+  );
+  assert.equal(emptyRes.hasFields, false);
+  assert.deepEqual(emptyRes.payload, {});
+
+  const validRes = buildUserWalletUpdatePayload(
+    {
+      coinBalance: 500.6,
+      aiProCredits: 999999,
+      lastDailyCoinResetKey: '  2026-12-03-extra-long-key  ',
+      lastWeeklyCoinResetKey: '2026-W49',
+      unlockedSubjects: ['python', 'invalid' as CourseSubject, 'python', 'scratch'],
+      subjectPasses: {
+        python: '2026-12-10T00:00:00.000Z',
+        scratch: 'not-a-date',
+      },
+      unlockedAvatars: ['mecha_fox_3d', 'unknown_avatar' as AvatarId],
+      avatarId: 'teacher_mentor_3d',
+    },
+    normalizeAvatarId
+  );
+  assert.equal(validRes.hasFields, true);
+  assert.equal(validRes.payload.coinBalance, 501);
+  assert.equal(validRes.payload.aiProCredits, 10000);
+  assert.equal(validRes.payload.lastDailyCoinResetKey, '2026-12-03-extra');
+  assert.equal(validRes.payload.lastWeeklyCoinResetKey, '2026-W49');
+  assert.deepEqual(validRes.payload.unlockedSubjects, ['python', 'scratch']);
+  assert.deepEqual(validRes.payload.subjectPasses, {
+    python: '2026-12-10T00:00:00.000Z',
+  });
+  assert.deepEqual(validRes.payload.unlockedAvatars, ['mecha_fox_3d', 'owl']);
+  assert.equal(validRes.payload.avatarId, 'teacher_mentor_3d');
+});
+
 
 

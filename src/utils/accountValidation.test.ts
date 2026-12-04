@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyTeacherAuthLookupError,
   computeEmailSha256Hex,
   computeStudentProofKey,
   computeVerifierHashBase64,
@@ -511,3 +512,36 @@ test('mergeLiveUserProfile preserves authoritative teacherId and accountId when 
   assert.equal(mergedStudent.classCode, 'PY01');
   assert.equal(mergedStudent.coinBalance, 320);
 });
+
+test('classifyTeacherAuthLookupError distinguishes quota, network, permission-denied, and unknown errors accurately', () => {
+  const quotaErr = classifyTeacherAuthLookupError(
+    { code: 'resource-exhausted', message: 'Quota exceeded.' },
+    'luannt@teky.vn'
+  );
+  assert.equal(quotaErr.kind, 'quota');
+  assert.match(quotaErr.reasonVi, /Quota exceeded/i);
+  assert.doesNotMatch(quotaErr.reasonVi, /chưa được Superadmin cấp quyền/i);
+
+  const netErr = classifyTeacherAuthLookupError(
+    { code: 'unavailable', message: 'Failed to get document because the client is offline.' },
+    'luannt@teky.vn'
+  );
+  assert.equal(netErr.kind, 'network');
+  assert.match(netErr.reasonVi, /kết nối/i);
+
+  const permErr = classifyTeacherAuthLookupError(
+    { code: 'permission-denied', message: 'Missing or insufficient permissions.' },
+    'luannt@teky.vn'
+  );
+  assert.equal(permErr.kind, 'permission');
+  assert.match(permErr.reasonVi, /permission-denied/i);
+  assert.doesNotMatch(permErr.reasonVi, /chưa được Superadmin cấp quyền/i);
+
+  const unknownErr = classifyTeacherAuthLookupError(
+    new Error('Unexpected transport failure'),
+    'luannt@teky.vn'
+  );
+  assert.equal(unknownErr.kind, 'unknown');
+  assert.match(unknownErr.reasonVi, /luannt@teky\.vn/);
+});
+

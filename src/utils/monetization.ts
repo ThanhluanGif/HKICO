@@ -1576,3 +1576,94 @@ export function computeRevenueReport(
   };
 }
 
+export interface UserWalletPatchInput {
+  coinBalance?: number;
+  unlockedSubjects?: CourseSubject[];
+  subjectPasses?: SubjectPassMap;
+  lastDailyCoinResetKey?: string;
+  lastWeeklyCoinResetKey?: string;
+  unlockedAvatars?: AvatarId[];
+  aiProCredits?: number;
+  avatarId?: AvatarId;
+}
+
+export interface SanitizedUserWalletPayload {
+  coinBalance?: number;
+  unlockedSubjects?: CourseSubject[];
+  subjectPasses?: SubjectPassMap;
+  lastDailyCoinResetKey?: string;
+  lastWeeklyCoinResetKey?: string;
+  unlockedAvatars?: AvatarId[];
+  aiProCredits?: number;
+  avatarId?: AvatarId;
+}
+
+const ALLOWED_WALLET_SUBJECTS = new Set<CourseSubject>(['scratch', 'blockly', 'python']);
+
+/**
+ * Sanitizes a partial user wallet update so every outgoing field strictly satisfies
+ * `firestore.rules` (`isValidUserProfile` + `affectedKeys().hasOnly(...)`) and never
+ * writes NaN, Infinity, oversized arrays, or invalid subject/avatar identifiers.
+ */
+export function buildUserWalletUpdatePayload(
+  patch: UserWalletPatchInput,
+  normalizeAvatar: (raw: unknown) => AvatarId
+): { payload: SanitizedUserWalletPayload; hasFields: boolean } {
+  const payload: SanitizedUserWalletPayload = {};
+
+  if (typeof patch.coinBalance === 'number' && Number.isFinite(patch.coinBalance)) {
+    payload.coinBalance = Math.max(
+      0,
+      Math.min(MAX_COIN_BALANCE, Math.round(patch.coinBalance))
+    );
+  }
+
+  if (Array.isArray(patch.unlockedSubjects)) {
+    const cleanSubjects: CourseSubject[] = [];
+    for (const rawSubj of patch.unlockedSubjects) {
+      const s = String(rawSubj ?? '').trim().toLowerCase() as CourseSubject;
+      if (ALLOWED_WALLET_SUBJECTS.has(s) && !cleanSubjects.includes(s)) {
+        cleanSubjects.push(s);
+      }
+      if (cleanSubjects.length >= 3) break;
+    }
+    payload.unlockedSubjects = cleanSubjects;
+  }
+
+  if (patch.subjectPasses !== undefined) {
+    payload.subjectPasses = sanitizeSubjectPasses(patch.subjectPasses);
+  }
+
+  if (typeof patch.lastDailyCoinResetKey === 'string') {
+    payload.lastDailyCoinResetKey = patch.lastDailyCoinResetKey.trim().slice(0, 16);
+  }
+
+  if (typeof patch.lastWeeklyCoinResetKey === 'string') {
+    payload.lastWeeklyCoinResetKey = patch.lastWeeklyCoinResetKey.trim().slice(0, 16);
+  }
+
+  if (Array.isArray(patch.unlockedAvatars)) {
+    const cleanAvatars = Array.from(
+      new Set(patch.unlockedAvatars.map((a) => normalizeAvatar(a)))
+    ).slice(0, 40);
+    payload.unlockedAvatars = cleanAvatars;
+  }
+
+  if (typeof patch.aiProCredits === 'number' && Number.isFinite(patch.aiProCredits)) {
+    payload.aiProCredits = Math.max(
+      0,
+      Math.min(10_000, Math.round(patch.aiProCredits))
+    );
+  }
+
+  if (patch.avatarId !== undefined) {
+    payload.avatarId = normalizeAvatar(patch.avatarId);
+  }
+
+  return {
+    payload,
+    hasFields: Object.keys(payload).length > 0,
+  };
+}
+
+

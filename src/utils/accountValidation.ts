@@ -922,3 +922,62 @@ export function buildFirestoreSessionFields(uid: string, session: ActiveExamSess
         : Math.max(0, Math.min(86400, Math.round(session.totalLimitSeconds))),
   };
 }
+
+export type TeacherAuthLookupErrorKind = 'quota' | 'network' | 'permission' | 'unknown';
+
+export function classifyTeacherAuthLookupError(
+  error: unknown,
+  email: string
+): { kind: TeacherAuthLookupErrorKind; code: string; reasonVi: string } {
+  const code = String((error as { code?: unknown })?.code ?? '').trim().toLowerCase();
+  const rawMsg = error instanceof Error ? error.message : String(error ?? '');
+  const combined = `${code} ${rawMsg}`.toLowerCase();
+
+  if (
+    code === 'resource-exhausted' ||
+    combined.includes('resource-exhausted') ||
+    combined.includes('quota exceeded')
+  ) {
+    return {
+      kind: 'quota',
+      code: code || 'resource-exhausted',
+      reasonVi:
+        'Hệ thống dữ liệu Firestore vừa chạm hạn mức đọc/ghi miễn phí trong ngày (Quota exceeded), nên tạm thời chưa thể kiểm tra hồ sơ Giáo viên. Vui lòng thử lại khi hạn mức được mở lại hoặc nâng cấp gói Firebase.',
+    };
+  }
+
+  if (
+    code === 'unavailable' ||
+    code === 'network-request-failed' ||
+    code === 'deadline-exceeded' ||
+    combined.includes('offline') ||
+    combined.includes('unavailable')
+  ) {
+    return {
+      kind: 'network',
+      code: code || 'unavailable',
+      reasonVi:
+        'Không thể kết nối máy chủ xác thực quyền Giáo viên. Vui lòng kiểm tra kết nối mạng và thử lại.',
+    };
+  }
+
+  if (
+    code === 'permission-denied' ||
+    code === 'unauthenticated' ||
+    combined.includes('permission-denied') ||
+    combined.includes('insufficient permissions')
+  ) {
+    return {
+      kind: 'permission',
+      code: code || 'permission-denied',
+      reasonVi: `Phiên Google "${email}" chưa đọc được hồ sơ Giáo viên trên Firestore (${code || 'permission-denied'}). Vui lòng tải lại trang (F5) và đăng nhập lại; nếu vẫn lặp lại, nhờ Superadmin bấm "Cập nhật" lại hồ sơ giáo viên để đồng bộ.`,
+    };
+  }
+
+  return {
+    kind: 'unknown',
+    code: code || 'unknown',
+    reasonVi: `Chưa thể xác thực quyền Giáo viên cho "${email}" (${code || 'lỗi kết nối'}). Vui lòng tải lại trang và thử lại.`,
+  };
+}
+
