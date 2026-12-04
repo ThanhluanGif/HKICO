@@ -1610,22 +1610,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
-      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
-            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+      {/* Top Header Banner matching SteamLab TL Design System */}
+      <header className="surface-card rounded-3xl p-5 sm:p-6 border border-sky-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0B2242] to-[#0099D6] px-3 py-1 text-[11px] font-bold text-white shadow-2xs">
+            <ShieldCheck className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
             {isSuperadmin
-              ? 'Bảng điều khiển Superadmin (nluan5517@gmail.com)'
-              : `Bảng điều khiển Giáo viên · ${teacherProfile?.teacherCode || 'GV'}`}
+              ? 'Superadmin Control Center · SteamLab TL'
+              : `Không gian Giáo viên · ${teacherProfile?.teacherCode || 'GV'}`}
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-[#0B2242]">
             {isSuperadmin
-              ? 'Quản trị Hệ sinh thái HKICO Arena'
+              ? 'Quản trị Hệ sinh thái SteamLab TL'
               : `Không gian Giảng dạy · ${teacherProfile?.fullName || 'Giáo viên'}`}
           </h1>
           <p className="text-sm text-slate-600">
             {isSuperadmin
-              ? 'Cấp tài khoản giáo viên, phân quyền mở lớp, phê duyệt lớp học và giám sát toàn bộ tiến độ học sinh.'
+              ? 'Theo dõi báo cáo tăng trưởng, quản lý giáo viên/học sinh, thanh toán VietQR, đánh giá & hồ sơ pháp lý.'
               : teacherCanAutoApproveClasses
               ? 'Tự mở lớp học hoạt động ngay, cấp tài khoản học sinh lớp mình dạy và theo dõi chi tiết kết quả làm bài.'
               : 'Đề xuất tạo lớp học (chờ Superadmin duyệt), quản lý tài khoản học sinh lớp mình dạy và theo dõi chi tiết kết quả làm bài.'}
@@ -1644,7 +1645,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     requestCategory: 'general',
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-purple-800 cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl steam-cta-orange px-3.5 py-2 text-xs font-extrabold text-slate-950 cursor-pointer"
               >
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 Nhắn xin cấp quyền Superadmin
@@ -1653,92 +1654,176 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenMessaging()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-bold text-[#0B2242] hover:bg-sky-100 cursor-pointer"
             >
-              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+              <MessageSquare className="h-4 w-4 text-[#0099D6]" aria-hidden="true" />
               Mở Trung tâm Tin nhắn
             </button>
           </div>
         )}
       </header>
 
-      {/* Sub-navigation Tabs */}
-      <nav
-        aria-label="Phân khu quản trị"
-        className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-2xs"
-      >
-        {(
-          [
-            { id: 'overview' as const, label: 'Tổng quan Dashboard', icon: LayoutDashboard },
-            ...(isSuperadmin
-              ? [{ id: 'teachers' as const, label: `Giáo viên (${teachers.length})`, icon: GraduationCap }]
-              : []),
-            {
-              id: 'classes' as const,
-              label:
-                isSuperadmin && pendingApprovalClasses.length > 0
-                  ? `Lớp học (${classes.length}) · ${pendingApprovalClasses.length} chờ duyệt`
-                  : `Lớp học (${classes.length})`,
-              icon: BookOpen,
-            },
-            { id: 'students' as const, label: `Học sinh (${accounts.length})`, icon: Users },
-            { id: 'tracking' as const, label: 'Theo dõi bài làm', icon: BarChart3 },
-            ...(isSuperadmin
-              ? [
-                  {
-                    id: 'payments' as const,
-                    label:
-                      pendingPaymentOrders.length > 0
-                        ? `Thanh toán & Nạp Xu (${pendingPaymentOrders.length})`
-                        : 'Thanh toán & Nạp Xu',
-                    icon: Wallet,
-                  },
-                  {
-                    id: 'support' as const,
-                    label:
-                      openSupportCount > 0
-                        ? `Hộp thư Chatbot (${openSupportCount})`
-                        : 'Hộp thư Chatbot',
-                    icon: Mail,
-                  },
-                  {
-                    id: 'traffic' as const,
-                    label: 'Lượng truy cập',
-                    icon: Activity,
-                  },
-                  {
-                    id: 'ratings' as const,
-                    label: 'Đánh giá Sao',
-                    icon: Star,
-                  },
-                  {
-                    id: 'legal' as const,
-                    label: 'Pháp lý & ĐKKD',
-                    icon: Scale,
-                  },
-                ]
-              : []),
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeSection === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveSection(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                active
-                  ? 'bg-blue-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-            >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Scalable Grouped Sub-navigation */}
+      {isSuperadmin ? (() => {
+        const superadminGroups: Array<{
+          groupId: string;
+          groupLabel: string;
+          items: Array<{ id: ConsoleSection; label: string; icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }> }>;
+        }> = [
+          {
+            groupId: 'analytics',
+            groupLabel: 'Điều hành & Tăng trưởng',
+            items: [
+              { id: 'overview', label: 'Tổng quan Biểu đồ', icon: LayoutDashboard },
+              { id: 'traffic', label: 'Lượng truy cập', icon: Activity },
+            ],
+          },
+          {
+            groupId: 'academic',
+            groupLabel: 'Giảng dạy & Học viên',
+            items: [
+              { id: 'teachers', label: `Giáo viên (${teachers.length})`, icon: GraduationCap },
+              {
+                id: 'classes',
+                label:
+                  pendingApprovalClasses.length > 0
+                    ? `Lớp học (${classes.length}) · ${pendingApprovalClasses.length} chờ`
+                    : `Lớp học (${classes.length})`,
+                icon: BookOpen,
+              },
+              { id: 'students', label: `Học sinh (${accounts.length})`, icon: Users },
+              { id: 'tracking', label: 'Theo dõi bài làm', icon: BarChart3 },
+            ],
+          },
+          {
+            groupId: 'finance',
+            groupLabel: 'Tài chính & Nạp Xu',
+            items: [
+              {
+                id: 'payments',
+                label:
+                  pendingPaymentOrders.length > 0
+                    ? `Thanh toán VietQR (${pendingPaymentOrders.length})`
+                    : 'Thanh toán & Nạp Xu',
+                icon: Wallet,
+              },
+            ],
+          },
+          {
+            groupId: 'care_legal',
+            groupLabel: 'Chăm sóc & Pháp lý',
+            items: [
+              {
+                id: 'support',
+                label: openSupportCount > 0 ? `Hộp thư Chatbot (${openSupportCount})` : 'Hộp thư Chatbot',
+                icon: Mail,
+              },
+              { id: 'ratings', label: 'Đánh giá 1–5★', icon: Star },
+              { id: 'legal', label: 'Pháp lý & ĐKKD', icon: Scale },
+            ],
+          },
+        ];
+
+        const activeGroup =
+          superadminGroups.find((g) => g.items.some((i) => i.id === activeSection)) ??
+          superadminGroups[0];
+
+        return (
+          <nav
+            aria-label="Phân nhóm quản trị hệ thống"
+            className="rounded-2xl border border-sky-200/85 bg-white p-2.5 shadow-2xs space-y-2"
+          >
+            {/* Row 1: Group Category Switcher */}
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 pb-2">
+              {superadminGroups.map((group) => {
+                const isGroupSelected = group.groupId === activeGroup.groupId;
+                const alertCount =
+                  group.groupId === 'academic'
+                    ? pendingApprovalClasses.length
+                    : group.groupId === 'finance'
+                    ? pendingPaymentOrders.length
+                    : group.groupId === 'care_legal'
+                    ? openSupportCount
+                    : 0;
+                return (
+                  <button
+                    key={group.groupId}
+                    type="button"
+                    onClick={() => setActiveSection(group.items[0].id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors cursor-pointer ${
+                      isGroupSelected
+                        ? 'bg-[#0B2242] text-amber-300 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 hover:bg-sky-50 hover:text-[#0B2242]'
+                    }`}
+                  >
+                    <span>{group.groupLabel}</span>
+                    {alertCount > 0 && (
+                      <span className="rounded-full bg-[#FF8800] px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950 leading-none tabular-nums">
+                        {alertCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Row 2: Child Sections within Selected Group */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {activeGroup.items.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeSection === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveSection(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-r from-[#0099D6] to-blue-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden={true} />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
+        );
+      })() : (
+        <nav
+          aria-label="Phân khu giảng dạy"
+          className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-sky-200/85 bg-white p-1.5 shadow-2xs"
+        >
+          {(
+            [
+              { id: 'overview' as const, label: 'Tổng quan', icon: LayoutDashboard },
+              { id: 'classes' as const, label: `Lớp học (${classes.length})`, icon: BookOpen },
+              { id: 'students' as const, label: `Học sinh (${accounts.length})`, icon: Users },
+              { id: 'tracking' as const, label: 'Theo dõi bài làm', icon: BarChart3 },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveSection(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-r from-[#0B2242] to-[#0099D6] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-sky-50 hover:text-[#0B2242]'
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Global Pending Class Approval Alert for Superadmin (visible from every tab including overview) */}
       {isSuperadmin && pendingApprovalClasses.length > 0 && activeSection !== 'classes' && (

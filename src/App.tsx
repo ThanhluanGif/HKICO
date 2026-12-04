@@ -3160,7 +3160,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-screen flex flex-col bg-[#F4F7FB] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-auth-canvas text-slate-900">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-blue-700 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
@@ -3190,9 +3190,11 @@ export default function App() {
       <main id="main-content" className="flex-1 pb-14">
         {isGuest && (
           <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
-            <div className="rounded-2xl border border-amber-300/90 bg-gradient-to-r from-amber-50 via-white to-sky-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-slate-800 shadow-xs">
+            <div className="rounded-2xl border border-sky-200/90 bg-gradient-to-r from-sky-50 via-white to-amber-50/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-[#0B2242] shadow-xs">
               <div className="flex items-center gap-2.5">
-                <Sparkles className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-xl bg-amber-100 text-[#FF8800] shrink-0">
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                </span>
                 <span>
                   <strong>Chế độ Khách dùng thử:</strong> Còn{' '}
                   <strong>{guestRemainingQuotas.examsRemaining}/{GUEST_QUOTAS.MAX_EXAM_TRIALS}</strong> lượt đề (tối đa {GUEST_QUOTAS.MAX_QUESTIONS_PER_EXAM} câu/lượt) và{' '}
@@ -3203,14 +3205,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleOpenStore('avatars')}
-                  className="rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-50 whitespace-nowrap cursor-pointer"
+                  className="rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-xs font-bold text-[#0B2242] hover:bg-sky-50 whitespace-nowrap cursor-pointer"
                 >
-                  Xem Cửa hàng Xu & 3D
+                  Xem Cửa hàng Xu &amp; Avatar 3D
                 </button>
                 <button
                   type="button"
                   onClick={() => handleRequestSignInFromGuest()}
-                  className="rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                  className="rounded-xl steam-cta-orange px-3 py-1.5 text-xs font-extrabold text-slate-950 whitespace-nowrap cursor-pointer"
                 >
                   Đăng nhập mở khóa
                 </button>

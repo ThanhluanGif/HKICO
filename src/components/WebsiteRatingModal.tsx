@@ -159,17 +159,17 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
     >
       <div className="relative w-full max-w-2xl rounded-3xl border border-slate-200 bg-white shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
         {/* Header */}
-        <div className="bg-gradient-to-r from-[#0B2545] via-[#0F3A68] to-[#0284C7] px-5 py-4 text-white flex items-start justify-between gap-3 shrink-0">
+        <div className="steam-hero-mesh px-5 py-4 text-white flex items-start justify-between gap-3 shrink-0">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-300/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-[#FF8800]/20 border border-[#FF8800]/45 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
               <Star className="h-3.5 w-3.5 fill-amber-300 text-amber-300" aria-hidden="true" />
-              <span>Đánh giá Trải nghiệm Website HKICO Arena</span>
+              <span>Đánh giá Trải nghiệm SteamLab TL · HKICO</span>
             </div>
             <h2 id="website-rating-modal-title" className="text-lg sm:text-xl font-extrabold tracking-tight">
               Chia sẻ cảm nhận 1–5 sao của bạn
             </h2>
             <p className="text-xs text-sky-100/90">
-              Dành cho tất cả học sinh, quý thầy cô giáo &amp; phụ huynh · Phản hồi tự động tận tâm từ Superadmin ({BOOTSTRAPPED_ADMIN_EMAIL})
+              Dành cho học sinh, quý thầy cô giáo &amp; phụ huynh · Phản hồi tận tâm từ Quản trị viên ({BOOTSTRAPPED_ADMIN_EMAIL})
             </p>
           </div>
           <button
@@ -342,49 +342,52 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              {/* Interactive 1-5 Star Selector */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 text-center space-y-3">
-                <p className="text-xs sm:text-sm font-bold text-slate-800">
-                  Bạn cảm thấy trải nghiệm học tập &amp; giảng dạy trên HKICO Arena thế nào?
+              {/* Interactive 1-5 Star Selector (Static geometry — zero hover wobble or layout shift) */}
+              <div className="rounded-2xl border border-sky-200/80 bg-gradient-to-b from-sky-50/70 via-white to-amber-50/40 p-4 sm:p-5 text-center space-y-3">
+                <p className="text-xs sm:text-sm font-bold text-[#0B2242]">
+                  Bạn cảm thấy trải nghiệm học tập &amp; giảng dạy trên SteamLab TL thế nào?
                 </p>
 
                 <div
-                  className="flex items-center justify-center gap-2 sm:gap-3"
+                  className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-2xs"
                   role="radiogroup"
                   aria-label="Chọn mức đánh giá từ 1 đến 5 sao"
+                  onMouseLeave={() => setHoverStars(null)}
                 >
                   {([1, 2, 3, 4, 5] as const).map((star) => {
                     const active = activeStarPreview !== null && star <= activeStarPreview;
+                    const isPicked = selectedStars === star;
                     return (
                       <button
                         key={star}
                         type="button"
                         role="radio"
-                        aria-checked={selectedStars === star}
+                        aria-checked={isPicked}
                         aria-label={`${star} sao`}
                         onMouseEnter={() => setHoverStars(star)}
-                        onMouseLeave={() => setHoverStars(null)}
+                        onFocus={() => setHoverStars(star)}
+                        onBlur={() => setHoverStars(null)}
                         onClick={() => {
                           setSelectedStars(star);
                           if (errorMsg) setErrorMsg(null);
                         }}
-                        className={`group flex flex-col items-center gap-1 rounded-2xl border p-2.5 sm:p-3 transition-all cursor-pointer ${
-                          selectedStars === star
-                            ? 'border-amber-400 bg-amber-50 scale-105 shadow-sm'
+                        className={`flex h-16 w-14 sm:w-16 flex-col items-center justify-center gap-1 rounded-xl border transition-colors duration-150 cursor-pointer ${
+                          isPicked
+                            ? 'border-[#FF8800] bg-amber-50/90 shadow-2xs'
                             : active
-                            ? 'border-amber-200 bg-white'
-                            : 'border-slate-200 bg-white hover:border-amber-200'
+                            ? 'border-amber-200 bg-amber-50/40'
+                            : 'border-transparent bg-transparent hover:bg-slate-50'
                         }`}
                       >
                         <Star
-                          className={`h-7 w-7 sm:h-8 sm:w-8 transition-transform group-hover:scale-110 ${
+                          className={`h-7 w-7 transition-colors duration-150 ${
                             active
-                              ? 'fill-amber-400 text-amber-500'
+                              ? 'fill-[#FF8800] text-[#FF8800]'
                               : 'text-slate-300'
                           }`}
                           aria-hidden="true"
                         />
-                        <span className="font-mono text-[11px] font-bold text-slate-700">
+                        <span className="font-mono text-[11px] font-bold text-[#0B2242]">
                           {star}★
                         </span>
                       </button>
@@ -392,17 +395,24 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
                   })}
                 </div>
 
-                {starMeta && (
-                  <div className="space-y-1">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${starMeta.badgeClass}`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                      {starMeta.title}
-                    </span>
-                    <p className="text-[11.5px] text-slate-600">{starMeta.subtitle}</p>
-                  </div>
-                )}
+                {/* Fixed-height preview slot prevents any vertical jumping while moving across stars */}
+                <div className="min-h-[58px] flex flex-col items-center justify-center gap-1">
+                  {starMeta ? (
+                    <>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${starMeta.badgeClass}`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        {starMeta.title}
+                      </span>
+                      <p className="text-[11.5px] text-slate-600">{starMeta.subtitle}</p>
+                    </>
+                  ) : (
+                    <p className="text-xs font-medium text-slate-500">
+                      Di chuột hoặc chạm vào biểu tượng sao ở trên để chọn mức đánh giá
+                    </p>
+                  )}
+                </div>
               </div>
 
               {userRole === 'guest' && (
