@@ -71,7 +71,7 @@ interface DashboardViewProps {
   onStartWeakDrill: (rec: SmartRecommendation) => void;
   onOpenHistory: () => void;
   onOpenKnowledge: (subTab?: 'curriculum' | 'mixer' | 'generator') => void;
-  onOpenStudyDoc?: (url: string, title: string, page?: number) => void;
+  onOpenStudyDoc?: (url: string, title: string, page?: number, subject?: CourseSubject) => void;
   onOpenReminders: () => void;
   onOpenProfile: () => void;
   onOpenLeaderboard: () => void;
@@ -515,7 +515,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   onClick={() =>
                     onOpenStudyDoc
-                      ? onOpenStudyDoc(subjectMeta.pdfUrl, subjectMeta.pdfLabel)
+                      ? onOpenStudyDoc(
+                          subjectMeta.pdfUrl,
+                          subjectMeta.pdfLabel,
+                          undefined,
+                          selectedSubject
+                        )
                       : onOpenKnowledge('curriculum')
                   }
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap cursor-pointer"

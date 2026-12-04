@@ -1580,6 +1580,7 @@ export interface UserWalletPatchInput {
   coinBalance?: number;
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;
+  docPasses?: SubjectPassMap;
   lastDailyCoinResetKey?: string;
   lastWeeklyCoinResetKey?: string;
   unlockedAvatars?: AvatarId[];
@@ -1591,6 +1592,7 @@ export interface SanitizedUserWalletPayload {
   coinBalance?: number;
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;
+  docPasses?: SubjectPassMap;
   lastDailyCoinResetKey?: string;
   lastWeeklyCoinResetKey?: string;
   unlockedAvatars?: AvatarId[];
@@ -1632,6 +1634,10 @@ export function buildUserWalletUpdatePayload(
 
   if (patch.subjectPasses !== undefined) {
     payload.subjectPasses = sanitizeSubjectPasses(patch.subjectPasses);
+  }
+
+  if (patch.docPasses !== undefined) {
+    payload.docPasses = sanitizeSubjectPasses(patch.docPasses);
   }
 
   if (typeof patch.lastDailyCoinResetKey === 'string') {

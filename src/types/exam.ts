@@ -28,11 +28,11 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     gradeRange: 'Lớp 2 – 4',
     subtitle: 'Tư duy khối lệnh trực quan, tọa độ sân khấu, nhân vật & clone',
     description:
-      'Bộ 9 đề thi HKICO môn Scratch (176 câu hỏi) dành cho học sinh Tiểu học khối 2, 3, 4 với sơ đồ sân khấu, bút vẽ Pen và khối lệnh Scratch 3.0 trực quan.',
+      'Bộ 12 đề thi HKICO môn Scratch (240 câu hỏi) gồm 9 đề chuẩn Quốc gia FERMAT và 3 đề HKICO Quốc tế dành cho học sinh Tiểu học khối 2, 3, 4 với sơ đồ sân khấu, bút vẽ Pen và khối lệnh Scratch 3.0 trực quan.',
     pdfUrl: '/assets/study-docs/hkico-scratch-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Scratch (PDF)',
-    examCount: 9,
-    questionCount: 176,
+    examCount: 12,
+    questionCount: 240,
     accentHex: '#EA580C',
   },
   blockly: {
@@ -43,11 +43,11 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     gradeRange: 'Lớp 5 – 7',
     subtitle: 'Khối lệnh tư duy thuật toán, biến, danh sách, hàm & XML',
     description:
-      'Bộ 9 đề thi HKICO môn Blockly (176 câu hỏi) dành cho học sinh khối 5, 6, 7 bám sát cấu trúc Vòng loại và Vòng Chung kết Quốc gia.',
+      'Bộ 14 đề thi HKICO môn Blockly (276 câu hỏi) gồm 9 đề Vòng loại & Chung kết Quốc gia cùng 5 đề luyện tập chuyên sâu (Q01–Q100) dành cho học sinh khối 5, 6, 7.',
     pdfUrl: '/assets/study-docs/hkico-blockly-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Blockly (PDF)',
-    examCount: 9,
-    questionCount: 176,
+    examCount: 14,
+    questionCount: 276,
     accentHex: '#2563EB',
   },
   python: {
@@ -500,6 +500,7 @@ export interface StudentProfile {
   allowedSubjects?: CourseSubject[];
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;
+  docPasses?: SubjectPassMap;
   unlockedAvatars?: AvatarId[];
   coinBalance?: number;
   aiProCredits?: number;
@@ -553,6 +554,7 @@ export interface UserAccountDoc {
   allowedSubjects?: CourseSubject[];
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;
+  docPasses?: SubjectPassMap;
   unlockedAvatars?: AvatarId[];
   coinBalance?: number;
   aiProCredits?: number;
@@ -605,6 +607,8 @@ export type KnowledgeResourceCategory =
 
 export type KnowledgeResourceScope = 'subject' | 'class' | 'student';
 
+export type DocumentAuditStatus = 'approved_common' | 'classroom_only' | 'rejected';
+
 export interface TeacherKnowledgeResource {
   id: string;
   title: string;
@@ -623,8 +627,38 @@ export interface TeacherKnowledgeResource {
   authorName: string;
   authorRole: 'superadmin' | 'teacher';
   createdByUid: string;
+  aiAuditStatus?: Exclude<DocumentAuditStatus, 'rejected'>;
+  aiAuditNote?: string;
+  aiDetectedCompetition?: string;
+  aiScannedAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AppNotificationKind =
+  | 'coin'
+  | 'payment'
+  | 'reminder'
+  | 'warning'
+  | 'document'
+  | 'ai_audit'
+  | 'info';
+
+export interface AppNotificationAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface AppNotificationItem {
+  id: string;
+  kind: AppNotificationKind;
+  title: string;
+  message: string;
+  detail?: string;
+  mascotVariant?: 'buddy' | 'guardian';
+  primaryAction?: AppNotificationAction;
+  secondaryAction?: AppNotificationAction;
+  acknowledgeLabel?: string;
 }
 
 export type RoadmapTargetType = 'class' | 'student';

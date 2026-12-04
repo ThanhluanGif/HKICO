@@ -108,8 +108,8 @@ function tokenizeMeaningful(text: string): Set<string> {
 function extractExamNumber(exam: ExamPaper): number {
   const m = exam.title.match(/Đề số\s*(\d+)/i);
   if (m) return Number(m[1]);
-  if (exam.id >= 201 && exam.id <= 209) return exam.id - 200;
-  if (exam.id >= 101 && exam.id <= 109) return exam.id - 100;
+  if (exam.id >= 201 && exam.id <= 290) return exam.id - 200;
+  if (exam.id >= 101 && exam.id <= 190) return exam.id - 100;
   return exam.id;
 }
 
@@ -231,7 +231,7 @@ function getTrainedIndex(): TrainedIndex {
     bySubjectExam,
     stats: {
       totalExams: ALL_EXAMS.length,
-      totalQuestions: 528,
+      totalQuestions: ALL_QUESTIONS_MAP.size,
       curriculumQuestionsCount: ALL_EXTRA_CURRICULUM_QUESTIONS.length,
       bySubject,
     },
@@ -305,12 +305,28 @@ function detectExplicitSubject(normMessage: string): CourseSubject | null {
 }
 
 function parseExamNumberFromMessage(normMessage: string): number | null {
-  // Explicit "đề số 2", "đề 2", "de thi so 2", "de thi 2", "exam 2", "paper 2", "test 2"
+  // Explicit "đề số 12", "đề 10", "de thi so 2", "exam 14", "paper 11", "test 2"
   const directMatch = normMessage.match(
-    /\b(?:de(?:\s+thi|\s+on(?:\s+tap)?|\s+luyen)?(?:\s+so)?|exam|paper|test)\s*#?\s*([1-9])\b/
+    /\b(?:de(?:\s+thi|\s+on(?:\s+tap)?|\s+luyen)?(?:\s+so)?|exam|paper|test)\s*#?\s*([1-9]\d?)\b/
   );
   if (directMatch) {
-    return Number(directMatch[1]);
+    const parsed = Number(directMatch[1]);
+    if (parsed >= 1 && parsed <= 30) return parsed;
+  }
+
+  // International Scratch aliases ("quốc tế 1" -> 10, "quốc tế 2" -> 11, "quốc tế 3/4/5" -> 12)
+  const intlMatch = normMessage.match(/\bquoc\s*te\s*#?\s*([1-5])\b/);
+  if (intlMatch) {
+    const idx = Number(intlMatch[1]);
+    if (idx === 1) return 10;
+    if (idx === 2) return 11;
+    return 12;
+  }
+
+  // Blockly Practice Book aliases ("luyện tập 1..5" or "practice book 1..5" -> 10..14)
+  const practiceMatch = normMessage.match(/\b(?:luyen\s*tap\s*blockly|practice\s*book)\s*#?\s*([1-5])\b/);
+  if (practiceMatch) {
+    return 9 + Number(practiceMatch[1]);
   }
 
   // Named round + year references across all 3 subjects (exams 5..9)
@@ -338,7 +354,7 @@ function parseQuestionNumberFromMessage(normMessage: string): number | null {
 
 function parseDirectQuestionId(rawMessage: string): TrainedQuestionEntry | null {
   const m = rawMessage.match(
-    /\b((?:e|sc|py)[1-9]-q\d{1,2}|blk_cur_c\d+_q\d+|sc-curr-\d{1,2})\b/i
+    /\b((?:e|sc|py)\d{1,2}-q\d{1,2}|blk_cur_c\d+_q\d+|sc-cur-\d{1,2}|sc-curr-\d{1,2})\b/i
   );
   if (!m) return null;
   return findTrainedQuestionById(m[1]) ?? null;
@@ -739,7 +755,9 @@ export function resolveQuestionQueryFromKnowledgeBase(
   // Case 2D: Question number mentioned WITHOUT an exam number (e.g. "Giải thích Câu 5")
   if (questionNumber !== null && examNumber === null) {
     const matchingCompletedEntries: TrainedQuestionEntry[] = [];
-    for (let eNum = 1; eNum <= 9; eNum++) {
+    for (const exam of ALL_EXAMS) {
+      if (exam.subject !== targetSubject) continue;
+      const eNum = extractExamNumber(exam);
       const candidate = index.bySubjectExamQuestion.get(
         `${targetSubject}:${eNum}:${questionNumber}`
       );

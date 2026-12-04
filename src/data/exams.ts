@@ -2,9 +2,11 @@ import { CourseSubject, ExamPaper, Question } from '../types/exam';
 import { EXAMS_PART_1 } from './exams_part1';
 import { EXAMS_PART_2 } from './exams_part2';
 import { EXAMS_PART_3 } from './exams_part3';
+import { BLOCKLY_PRACTICE_EXAMS } from './blocklyExams_practice';
 import { SCRATCH_EXAMS_PART_1 } from './scratchExams_part1';
 import { SCRATCH_EXAMS_PART_2 } from './scratchExams_part2';
 import { SCRATCH_EXAMS_PART_3 } from './scratchExams_part3';
+import { SCRATCH_INTL_EXAMS } from './scratchExams_intl';
 import { PYTHON_EXAMS_PART_1 } from './pythonExams_part1';
 import { PYTHON_EXAMS_PART_2 } from './pythonExams_part2';
 import { PYTHON_EXAMS_PART_3 } from './pythonExams_part3';
@@ -13,12 +15,14 @@ export const BLOCKLY_EXAMS: ExamPaper[] = [
   ...EXAMS_PART_1,
   ...EXAMS_PART_2,
   ...EXAMS_PART_3,
+  ...BLOCKLY_PRACTICE_EXAMS,
 ];
 
 export const SCRATCH_EXAMS: ExamPaper[] = [
   ...SCRATCH_EXAMS_PART_1,
   ...SCRATCH_EXAMS_PART_2,
   ...SCRATCH_EXAMS_PART_3,
+  ...SCRATCH_INTL_EXAMS,
 ];
 
 export const PYTHON_EXAMS: ExamPaper[] = [

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { UserRole } from '../types/exam';
 import { StudentAvatar } from './StudentAvatar';
+import { SttlMascot } from './SttlMascot';
 import { APP_VISUALS } from '../utils/visualAssets';
 
 export type AppTab =
@@ -201,9 +202,15 @@ export const TopNav: React.FC<TopNavProps> = ({
             aria-hidden="true"
             className="hidden sm:inline-block h-6 w-px bg-slate-200"
           />
+          <SttlMascot
+            variant="buddy"
+            size="xs"
+            animate={false}
+            className="hidden md:inline-flex"
+          />
           <span className="hidden sm:flex flex-col leading-tight">
             <span className="font-display text-[15px] font-extrabold tracking-tight text-[#0B2545]">
-              HKICO Arena
+              STTL · HKICO Arena
             </span>
             <span className="text-[11px] font-semibold text-sky-700">
               Đấu trường Olympic Tin học

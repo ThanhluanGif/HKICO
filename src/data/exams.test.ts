@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import {
   ALL_EXAMS,
@@ -12,25 +14,26 @@ import {
 } from './exams';
 
 test('Multi-subject exam bank counts and unique IDs', () => {
-  assert.equal(SCRATCH_EXAMS.length, 9);
-  assert.equal(BLOCKLY_EXAMS.length, 9);
+  assert.equal(SCRATCH_EXAMS.length, 12);
+  assert.equal(BLOCKLY_EXAMS.length, 14);
   assert.equal(PYTHON_EXAMS.length, 9);
-  assert.equal(ALL_EXAMS.length, 27);
+  assert.equal(ALL_EXAMS.length, 35);
 
   const scratchQuestions = SCRATCH_EXAMS.reduce((sum, e) => sum + e.questions.length, 0);
   const blocklyQuestions = BLOCKLY_EXAMS.reduce((sum, e) => sum + e.questions.length, 0);
   const pythonQuestions = PYTHON_EXAMS.reduce((sum, e) => sum + e.questions.length, 0);
 
-  assert.equal(scratchQuestions, 176);
-  assert.equal(blocklyQuestions, 176);
+  assert.equal(scratchQuestions, 240);
+  assert.equal(blocklyQuestions, 276);
   assert.equal(pythonQuestions, 176);
-  assert.equal(ALL_QUESTIONS_MAP.size, 528);
+  assert.equal(ALL_QUESTIONS_MAP.size, 692);
 
   const examIds = new Set(ALL_EXAMS.map((e) => e.id));
-  assert.equal(examIds.size, 27);
+  assert.equal(examIds.size, 35);
 });
 
-test('Every exam has matching questionCount, sequential numbers, valid options & explanations', () => {
+test('Every exam has matching questionCount, sequential numbers, valid options, explanations & existing media assets', () => {
+  const rootDir = process.cwd();
   for (const exam of ALL_EXAMS) {
     assert.equal(exam.questions.length, exam.questionCount, `Exam ${exam.id} questionCount mismatch`);
     exam.questions.forEach((q, idx) => {
@@ -44,16 +47,28 @@ test('Every exam has matching questionCount, sequential numbers, valid options &
         letters.includes(q.correctAnswer),
         `Question ${q.id} correctAnswer ${q.correctAnswer} not in options`
       );
+      for (const rel of q.figureUrls ?? []) {
+        const diskPath = path.join(rootDir, 'public', rel.replace(/^\//, ''));
+        assert.equal(fs.existsSync(diskPath), true, `Missing figureUrl for ${q.id}: ${rel}`);
+      }
+      for (const opt of q.options) {
+        if (opt.imageUrl) {
+          const diskPath = path.join(rootDir, 'public', opt.imageUrl.replace(/^\//, ''));
+          assert.equal(fs.existsSync(diskPath), true, `Missing option imageUrl for ${q.id}[${opt.letter}]: ${opt.imageUrl}`);
+        }
+      }
     });
   }
 });
 
 test('Subject lookup helpers and official Scratch/Python answer keys match PDFs', () => {
-  assert.equal(getExamsBySubject('scratch').length, 9);
-  assert.equal(getExamsBySubject('blockly').length, 9);
+  assert.equal(getExamsBySubject('scratch').length, 12);
+  assert.equal(getExamsBySubject('blockly').length, 14);
   assert.equal(getExamsBySubject('python').length, 9);
   assert.equal(getExamSubject(101), 'scratch');
+  assert.equal(getExamSubject(110), 'scratch');
   assert.equal(getExamSubject(1), 'blockly');
+  assert.equal(getExamSubject(14), 'blockly');
   assert.equal(getExamSubject(201), 'python');
 
   const scratchKeys: Record<number, string> = {

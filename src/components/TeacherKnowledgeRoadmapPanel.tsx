@@ -8,16 +8,21 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Coins,
   Edit3,
+  EyeOff,
   FileText,
   GraduationCap,
   ImagePlus,
   Layers,
   Loader2,
+  Lock,
   Maximize2,
   Play,
   Plus,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Target,
   Trash2,
@@ -29,6 +34,7 @@ import {
 import {
   AiLearningRoadmap,
   AiLearningRoadmapWeek,
+  AppNotificationItem,
   ClassGroup,
   CourseSubject,
   ExamAttempt,
@@ -50,6 +56,7 @@ import {
 import {
   deleteKnowledgeResource,
   deleteLearningRoadmap,
+  requestAiDocumentAudit,
   requestAiLearningRoadmap,
   saveKnowledgeResource,
   saveLearningRoadmap,
@@ -63,8 +70,21 @@ import {
   RESOURCE_SCOPE_LABELS,
   VALID_RESOURCE_CATEGORIES,
 } from '../utils/knowledgeRoadmapUtils';
+import {
+  buildDocumentContentFingerprint,
+  DocumentAuditResult,
+  enforceDocumentScopeWithAudit,
+} from '../utils/documentAudit';
+import {
+  evaluateTeacherResourceAccess,
+  isScreenshotOrCaptureShortcut,
+  STUDY_DOC_PASS_PLANS,
+  StudyDocAccessDecision,
+  StudyDocPassPlanId,
+} from '../utils/studyDocAccess';
 import { generateSubjectReflexExam } from '../utils/subjectReflexGenerators';
 import { extractPdfStudyContent } from '../utils/pdfDocumentImport';
+import { SttlMascot } from './SttlMascot';
 import type { CustomExamLaunchPayload } from './KnowledgeTrainingView';
 
 export interface RoadmapLaunchTarget {
@@ -92,6 +112,20 @@ interface TeacherKnowledgeRoadmapPanelProps {
   onClearRoadmapLaunchTarget?: () => void;
   onSelectSubject: (subject: CourseSubject) => void;
   onStartCustomExam: (payload: CustomExamLaunchPayload) => void;
+  isGuest?: boolean;
+  coinBalance?: number;
+  getCommonDocAccess?: (subject: CourseSubject) => StudyDocAccessDecision;
+  onUnlockDocPassWithCoins?: (
+    subject: CourseSubject,
+    planId: StudyDocPassPlanId
+  ) => Promise<{ ok: boolean; message: string }>;
+  onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
+  onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
+  viewerIdentity?: {
+    displayName?: string;
+    studentCode?: string;
+    email?: string;
+  };
 }
 
 type StaffInnerTab = 'library' | 'studio' | 'roadmaps';
@@ -152,6 +186,13 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   onClearRoadmapLaunchTarget,
   onSelectSubject,
   onStartCustomExam,
+  isGuest = false,
+  coinBalance = 0,
+  getCommonDocAccess,
+  onUnlockDocPassWithCoins,
+  onOpenStore,
+  onNotify,
+  viewerIdentity,
 }) => {
   const isSuperadmin = role === 'superadmin';
   const isStaff = isSuperadmin || role === 'teacher';
@@ -163,6 +204,12 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   } | null>(null);
   const [zoomedImage, setZoomedImage] = useState<{ url: string; title: string } | null>(null);
 
+  // Protected Reader & Unlock Modal for shared common resources (`scope === 'subject'`)
+  const [protectedResourceModal, setProtectedResourceModal] =
+    useState<TeacherKnowledgeResource | null>(null);
+  const [protectedShieldReason, setProtectedShieldReason] = useState<string | null>(null);
+  const [unlockingDocPlan, setUnlockingDocPlan] = useState<StudyDocPassPlanId | null>(null);
+
   // =========================================================================
   // SUB-PANEL A: TEACHER KNOWLEDGE RESOURCE LIBRARY STATE
   // =========================================================================
@@ -170,7 +217,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   const [resTitle, setResTitle] = useState('');
   const [resSubject, setResSubject] = useState<CourseSubject>(selectedSubject);
   const [resCategory, setResCategory] = useState<KnowledgeResourceCategory>('lesson_note');
-  const [resScope, setResScope] = useState<KnowledgeResourceScope>('subject');
+  const [resScope, setResScope] = useState<KnowledgeResourceScope>('class');
   const [resClassId, setResClassId] = useState('');
   const [resStudentId, setResStudentId] = useState('');
   const [resTopics, setResTopics] = useState<TopicCategory[]>([]);
@@ -178,11 +225,103 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   const [resContent, setResContent] = useState('');
   const [resDiagramUrl, setResDiagramUrl] = useState('');
   const [resSaving, setResSaving] = useState(false);
+  const [resScanningAi, setResScanningAi] = useState(false);
+  const [resAuditResult, setResAuditResult] = useState<DocumentAuditResult | null>(null);
   const [importingFile, setImportingFile] = useState(false);
   const [resSearch, setResSearch] = useState('');
   const [expandedResourceId, setExpandedResourceId] = useState<string | null>(null);
   const textFileInputRef = useRef<HTMLInputElement | null>(null);
   const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const currentDocFingerprint = useMemo(
+    () =>
+      buildDocumentContentFingerprint({
+        subject: resSubject,
+        title: resTitle,
+        contentText: resContent,
+      }),
+    [resSubject, resTitle, resContent]
+  );
+
+  const freshAudit = useMemo(
+    () =>
+      resAuditResult && resAuditResult.contentFingerprint === currentDocFingerprint
+        ? resAuditResult
+        : null,
+    [resAuditResult, currentDocFingerprint]
+  );
+
+  const isCommonScopeBlockedByAi =
+    !isSuperadmin && freshAudit !== null && freshAudit.verdict !== 'approved_common';
+
+  const resolveResourceAccess = useCallback(
+    (item: TeacherKnowledgeResource): StudyDocAccessDecision => {
+      const commonAccess: StudyDocAccessDecision = getCommonDocAccess
+        ? getCommonDocAccess(item.subject)
+        : {
+            allowed: true,
+            reason: 'course_purchased',
+            expiresAt: null,
+            remainingMs: null,
+            isTimedAccess: false,
+            labelVi: 'Đã cấp quyền truy cập',
+          };
+      return evaluateTeacherResourceAccess({
+        role,
+        isGuest,
+        actorId,
+        resource: item,
+        commonAccess,
+      });
+    },
+    [getCommonDocAccess, role, isGuest, actorId]
+  );
+
+  // Anti-screenshot guard when reading a protected common resource modal
+  useEffect(() => {
+    if (!protectedResourceModal) {
+      setProtectedShieldReason(null);
+      return;
+    }
+    const access = resolveResourceAccess(protectedResourceModal);
+    if (!access.allowed) return;
+
+    document.body.classList.add('sttl-doc-shield-active');
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isScreenshotOrCaptureShortcut(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setProtectedShieldReason(
+          'Phát hiện phím chụp màn hình / sao chép / in ấn. Nội dung tài liệu chung STTL đã được che để chống phát tán.'
+        );
+      }
+    };
+    const onBlur = () => {
+      setProtectedShieldReason(
+        'Cửa sổ mất tiêu điểm hoặc đang mở công cụ chụp màn hình ngoài. Bấm nút bên dưới để tiếp tục đọc.'
+      );
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        setProtectedShieldReason('Tài liệu tạm che khi rời màn hình để chống chụp lén.');
+      }
+    };
+    const onCopy = (e: ClipboardEvent) => {
+      e.preventDefault();
+      setProtectedShieldReason('Không thể sao chép nội dung tài liệu chung bản quyền STTL.');
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('copy', onCopy);
+    return () => {
+      document.body.classList.remove('sttl-doc-shield-active');
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('copy', onCopy);
+    };
+  }, [protectedResourceModal, resolveResourceAccess]);
 
   useEffect(() => {
     if (!editingResourceId) {
@@ -212,14 +351,15 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
     setResTitle('');
     setResSubject(selectedSubject);
     setResCategory('lesson_note');
-    setResScope('subject');
+    setResScope(isSuperadmin ? 'subject' : 'class');
     setResClassId('');
     setResStudentId('');
     setResTopics([]);
     setResSummary('');
     setResContent('');
     setResDiagramUrl('');
-  }, [selectedSubject]);
+    setResAuditResult(null);
+  }, [selectedSubject, isSuperadmin]);
 
   const handleEditResource = (item: TeacherKnowledgeResource) => {
     setEditingResourceId(item.id);
@@ -233,9 +373,109 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
     setResSummary(item.summary);
     setResContent(item.contentText);
     setResDiagramUrl(item.diagramDataUrl);
+    setResAuditResult(null);
     setStaffTab('library');
     setStatusNotice(null);
   };
+
+  const runAiDocumentScan = useCallback(async (): Promise<DocumentAuditResult | null> => {
+    if (resTitle.trim().length < 2 || resContent.trim().length < 10) {
+      const msg = 'Vui lòng nhập tiêu đề (>= 2 ký tự) và nội dung tài liệu (>= 10 ký tự) trước khi AI quét kiểm định.';
+      setStatusNotice({ type: 'error', text: msg });
+      onNotify?.({
+        kind: 'warning',
+        mascotVariant: 'guardian',
+        title: 'Thiếu nội dung để AI kiểm định',
+        message: msg,
+      });
+      return null;
+    }
+
+    setResScanningAi(true);
+    setStatusNotice(null);
+    const res = await requestAiDocumentAudit({
+      title: resTitle.trim(),
+      subject: resSubject,
+      category: RESOURCE_CATEGORY_LABELS[resCategory],
+      summary: resSummary.trim(),
+      contentText: resContent.trim(),
+    });
+    setResScanningAi(false);
+
+    if (!res.ok) {
+      setStatusNotice({ type: 'error', text: res.errorVi });
+      onNotify?.({
+        kind: 'warning',
+        mascotVariant: 'guardian',
+        title: 'Không thể quét AI kiểm định tài liệu',
+        message: res.errorVi,
+      });
+      return null;
+    }
+
+    const audit = res.result;
+    setResAuditResult(audit);
+
+    if (audit.verdict === 'rejected') {
+      setStatusNotice({
+        type: 'error',
+        text: `AI STTL từ chối tài liệu này: ${audit.reasonVi}`,
+      });
+      onNotify?.({
+        kind: 'warning',
+        mascotVariant: 'guardian',
+        title: 'AI Kiểm định STTL đã từ chối tài liệu',
+        message: audit.reasonVi,
+        detail: `Phân loại phát hiện: ${audit.detectedCompetition} · Độ tin cậy ${audit.confidence}%`,
+      });
+      return audit;
+    }
+
+    if (audit.verdict === 'classroom_only') {
+      if (!isSuperadmin && resScope === 'subject') {
+        setResScope('class');
+        if (!resClassId && activeClasses.length > 0) {
+          const matchingCls =
+            activeClasses.find((c) => c.subject === resSubject) ?? activeClasses[0];
+          setResClassId(matchingCls.id);
+        }
+      }
+      const msg = `Tài liệu thuộc chủ đề "${audit.detectedCompetition}" (ngoài danh mục các cuộc thi HKICO của hệ thống). STTL AI đã tự động chuyển tài liệu này sang nguồn Tài liệu Lớp học riêng của giáo viên và khóa quyền đẩy vào Tài liệu chung.`;
+      setStatusNotice({ type: 'success', text: msg });
+      onNotify?.({
+        kind: 'ai_audit',
+        mascotVariant: 'guardian',
+        title: 'Tự động phân luồng vào Tài liệu Lớp học riêng',
+        message: msg,
+        detail: audit.reasonVi,
+      });
+      return audit;
+    }
+
+    setStatusNotice({
+      type: 'success',
+      text: `AI STTL xác thực đạt chuẩn ${audit.detectedCompetition} (${audit.confidence}%): Có thể lưu vào Tài liệu chung hoặc Lớp học riêng.`,
+    });
+    onNotify?.({
+      kind: 'ai_audit',
+      mascotVariant: 'guardian',
+      title: 'Tài liệu đạt chuẩn cuộc thi HKICO',
+      message: audit.reasonVi,
+      detail: `Chủ đề nhận diện: ${audit.detectedCompetition} · Độ tin cậy ${audit.confidence}%`,
+    });
+    return audit;
+  }, [
+    resTitle,
+    resContent,
+    resSubject,
+    resCategory,
+    resSummary,
+    isSuperadmin,
+    resScope,
+    resClassId,
+    activeClasses,
+    onNotify,
+  ]);
 
   const handleImportTextFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -330,10 +570,60 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   const handleSaveResource = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isStaff) return;
-    setResSaving(true);
     setStatusNotice(null);
 
-    const chosenClass = activeClasses.find((c) => c.id === resClassId);
+    // Step 1: Ensure every teacher document is freshly verified by AI before saving
+    let activeAudit = freshAudit;
+    if (!activeAudit && !isSuperadmin) {
+      activeAudit = await runAiDocumentScan();
+      if (!activeAudit) return;
+    }
+
+    const scopeCheck = enforceDocumentScopeWithAudit({
+      requestedScope: resScope,
+      audit: activeAudit,
+      currentFingerprint: currentDocFingerprint,
+      isSuperadmin,
+    });
+
+    if (!scopeCheck.ok) {
+      setStatusNotice({ type: 'error', text: scopeCheck.errorVi });
+      onNotify?.({
+        kind: 'warning',
+        mascotVariant: 'guardian',
+        title: 'Không thể lưu tài liệu',
+        message: scopeCheck.errorVi,
+      });
+      return;
+    }
+
+    let finalScope = scopeCheck.effectiveScope;
+    let finalClassId = resClassId;
+    if (scopeCheck.autoRoutedToClassroom) {
+      setResScope('class');
+      finalScope = 'class';
+      if (!finalClassId && activeClasses.length > 0) {
+        const matchingCls =
+          activeClasses.find((c) => c.subject === resSubject) ?? activeClasses[0];
+        finalClassId = matchingCls.id;
+        setResClassId(matchingCls.id);
+      }
+      if (!finalClassId) {
+        const noClassMsg =
+          'AI đã tự động chuyển tài liệu ngoài cuộc thi về Tài liệu Lớp học riêng, nhưng bạn chưa có lớp đang hoạt động nào để gán. Hãy chọn một lớp học hoặc phạm vi "1 học sinh".';
+        setStatusNotice({ type: 'error', text: noClassMsg });
+        onNotify?.({
+          kind: 'ai_audit',
+          mascotVariant: 'guardian',
+          title: 'Cần chọn lớp học cho tài liệu ngoài HKICO',
+          message: noClassMsg,
+        });
+        return;
+      }
+    }
+
+    setResSaving(true);
+    const chosenClass = activeClasses.find((c) => c.id === finalClassId);
     const chosenStudent = studentAccounts.find((s) => s.id === resStudentId);
 
     const result = await saveKnowledgeResource({
@@ -346,16 +636,22 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
         contentText: resContent,
         diagramDataUrl: resDiagramUrl,
         topics: resTopics,
-        scope: resScope,
-        classId: resScope === 'class' ? chosenClass?.id ?? resClassId : '',
-        classCode: resScope === 'class' ? chosenClass?.classCode ?? resClassId : '',
-        studentAccountId: resScope === 'student' ? chosenStudent?.id ?? resStudentId : '',
-        studentName: resScope === 'student' ? chosenStudent?.fullName ?? '' : '',
+        scope: finalScope,
+        classId: finalScope === 'class' ? chosenClass?.id ?? finalClassId : '',
+        classCode: finalScope === 'class' ? chosenClass?.classCode ?? finalClassId : '',
+        studentAccountId: finalScope === 'student' ? chosenStudent?.id ?? resStudentId : '',
+        studentName: finalScope === 'student' ? chosenStudent?.fullName ?? '' : '',
       },
       authorId: isSuperadmin ? 'SUPERADMIN' : actorId,
       authorName: actorName,
       authorRole: isSuperadmin ? 'superadmin' : 'teacher',
       createdByUid: currentUid,
+      auditMeta: {
+        aiAuditStatus: scopeCheck.auditStatus,
+        aiAuditNote: scopeCheck.auditNote,
+        aiDetectedCompetition: scopeCheck.detectedCompetition,
+        aiScannedAt: scopeCheck.scannedAt,
+      },
     });
 
     setResSaving(false);
@@ -363,11 +659,20 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
       setStatusNotice({ type: 'error', text: result.errorVi });
       return;
     }
-    setStatusNotice({
-      type: 'success',
-      text: editingResourceId
-        ? 'Đã cập nhật tài liệu kiến thức thành công.'
-        : 'Đã lưu tài liệu mới vào Kho kiến thức tự build.',
+
+    const successText = scopeCheck.autoRoutedToClassroom
+      ? `Đã lưu tài liệu vào nguồn Lớp học riêng (${chosenClass?.classCode ?? finalClassId}) sau khi AI kiểm định.`
+      : editingResourceId
+      ? 'Đã cập nhật tài liệu kiến thức thành công.'
+      : finalScope === 'subject'
+      ? 'Đã kiểm định AI và lưu tài liệu mới vào Kho Tài liệu chung HKICO.'
+      : 'Đã lưu tài liệu mới vào Kho Tài liệu Lớp học riêng.';
+    setStatusNotice({ type: 'success', text: successText });
+    onNotify?.({
+      kind: 'ai_audit',
+      mascotVariant: 'buddy',
+      title: editingResourceId ? 'Đã cập nhật tài liệu' : 'Lưu tài liệu thành công',
+      message: successText,
     });
     resetResourceForm();
   };
@@ -967,7 +1272,9 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {visibleResources.map((item) => {
+                const access = resolveResourceAccess(item);
                 const isExpanded = expandedResourceId === item.id;
+                const isCommonProtected = item.scope === 'subject';
                 return (
                   <article
                     key={item.id}
@@ -975,9 +1282,17 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                   >
                     <div className="space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="rounded-md bg-blue-50 border border-blue-200/80 px-2 py-0.5 font-semibold text-blue-800">
-                          {RESOURCE_CATEGORY_LABELS[item.category]}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-blue-50 border border-blue-200/80 px-2 py-0.5 font-semibold text-blue-800">
+                            {RESOURCE_CATEGORY_LABELS[item.category]}
+                          </span>
+                          {isCommonProtected && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                              <Lock className="h-3 w-3 text-amber-700" aria-hidden="true" />
+                              Tài liệu chung STTL
+                            </span>
+                          )}
+                        </div>
                         <span className="text-slate-500">
                           {SUBJECT_INFO[item.subject].label} · {item.authorName}
                         </span>
@@ -986,11 +1301,13 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                         {item.title}
                       </h3>
                       <p className="text-xs text-slate-600 leading-relaxed">{item.summary}</p>
-                      {item.diagramDataUrl && (
+                      {item.diagramDataUrl && (!isCommonProtected || access.allowed) && (
                         <button
                           type="button"
                           onClick={() =>
-                            setZoomedImage({ url: item.diagramDataUrl, title: item.title })
+                            isCommonProtected
+                              ? setProtectedResourceModal(item)
+                              : setZoomedImage({ url: item.diagramDataUrl, title: item.title })
                           }
                           className="group relative w-full rounded-xl border border-slate-200 bg-slate-50 p-2 flex items-center justify-center cursor-zoom-in"
                         >
@@ -1001,11 +1318,11 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                           />
                           <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-lg bg-white/95 border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 group-hover:text-blue-700">
                             <Maximize2 className="h-3 w-3" />
-                            Phóng to
+                            {isCommonProtected ? 'Xem bảo vệ' : 'Phóng to'}
                           </span>
                         </button>
                       )}
-                      {isExpanded && (
+                      {isExpanded && !isCommonProtected && (
                         <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 text-xs sm:text-sm text-slate-800 whitespace-pre-wrap leading-relaxed max-h-80 overflow-y-auto">
                           {item.contentText}
                         </div>
@@ -1013,13 +1330,27 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        setExpandedResourceId((prev) => (prev === item.id ? null : item.id))
-                      }
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline self-start cursor-pointer"
+                      onClick={() => {
+                        if (isCommonProtected) {
+                          setProtectedResourceModal(item);
+                        } else {
+                          setExpandedResourceId((prev) => (prev === item.id ? null : item.id));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:underline self-start cursor-pointer"
                     >
-                      <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                      {isExpanded ? 'Thu gọn nội dung' : 'Đọc toàn bộ nội dung'}
+                      {isCommonProtected && !access.allowed ? (
+                        <Lock className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                      ) : (
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {isCommonProtected
+                        ? access.allowed
+                          ? 'Đọc tài liệu bảo vệ STTL'
+                          : 'Mở khóa bằng Xu / Khóa học'
+                        : isExpanded
+                        ? 'Thu gọn nội dung'
+                        : 'Đọc toàn bộ nội dung'}
                     </button>
                   </article>
                 );
@@ -1027,6 +1358,166 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
             </div>
           )}
         </section>
+
+        {protectedResourceModal && (() => {
+          const modalAccess = resolveResourceAccess(protectedResourceModal);
+          const stamp = `STTL · ${viewerIdentity?.studentCode || 'HOC-SINH'} · ${viewerIdentity?.displayName || actorName}`;
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
+              className="sttl-protected-doc-root fixed inset-0 z-[108] flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-3 sm:p-5 select-none"
+            >
+              <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+                <div className="bg-gradient-to-r from-[#0B2545] to-blue-900 px-5 py-4 text-white flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <SttlMascot variant="guardian" size="xs" animate={false} />
+                    <div className="min-w-0">
+                      <h3 className="text-sm sm:text-base font-extrabold truncate">
+                        {protectedResourceModal.title}
+                      </h3>
+                      <p className="text-[11px] text-sky-200 truncate">
+                        {modalAccess.labelVi} · Khiên chống chụp màn hình STTL
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setProtectedResourceModal(null)}
+                    aria-label="Đóng tài liệu"
+                    className="rounded-xl bg-white/10 p-2 text-white hover:bg-white/20 cursor-pointer shrink-0"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {!modalAccess.allowed ? (
+                  <div className="p-5 sm:p-6 space-y-5 overflow-y-auto bg-slate-50/70">
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
+                      <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs sm:text-sm text-amber-950">
+                        <p className="font-bold">Tài liệu chung {SUBJECT_INFO[protectedResourceModal.subject].label} cần mở khóa</p>
+                        <p>{modalAccess.labelVi}</p>
+                        <p className="font-mono text-xs font-bold">
+                          Số dư ví hiện tại: {coinBalance.toLocaleString('vi-VN')} Xu
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {STUDY_DOC_PASS_PLANS.map((plan) => (
+                        <div
+                          key={plan.id}
+                          className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3"
+                        >
+                          <div className="space-y-1">
+                            <p className="font-mono text-xs font-extrabold text-blue-700">
+                              {plan.durationLabel.toUpperCase()}
+                            </p>
+                            <h4 className="text-sm font-bold text-slate-900">{plan.label}</h4>
+                            <p className="text-xs text-slate-600">{plan.description}</p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(unlockingDocPlan)}
+                            onClick={async () => {
+                              if (!onUnlockDocPassWithCoins) return;
+                              setUnlockingDocPlan(plan.id);
+                              try {
+                                const res = await onUnlockDocPassWithCoins(
+                                  protectedResourceModal.subject,
+                                  plan.id
+                                );
+                                onNotify?.({
+                                  kind: res.ok ? 'coin' : 'warning',
+                                  mascotVariant: res.ok ? 'buddy' : 'guardian',
+                                  title: res.ok
+                                    ? 'Đã mở khóa Tài liệu chung STTL'
+                                    : 'Chưa thể mở khóa tài liệu',
+                                  message: res.message,
+                                });
+                              } finally {
+                                setUnlockingDocPlan(null);
+                              }
+                            }}
+                            className="w-full inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0B2545] px-3 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Coins className="h-3.5 w-3.5" />
+                            {unlockingDocPlan === plan.id ? 'Đang mở...' : `Mở (${plan.costCoins} Xu)`}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    {onOpenStore && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProtectedResourceModal(null);
+                            onOpenStore('topup');
+                          }}
+                          className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                        >
+                          Nạp thêm Xu QR / Mua khóa học
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="relative flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 bg-white">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 overflow-hidden grid grid-cols-2 grid-rows-3 gap-6 p-8 opacity-[0.11]"
+                    >
+                      {Array.from({ length: 6 }).map((_, idx) => (
+                        <div
+                          key={idx}
+                          className="flex items-center justify-center -rotate-24 text-center font-mono text-xs font-extrabold text-slate-900"
+                        >
+                          {stamp}
+                        </div>
+                      ))}
+                    </div>
+                    <div className={protectedShieldReason ? 'blur-2xl opacity-10' : 'relative space-y-4'}>
+                      {protectedResourceModal.diagramDataUrl && (
+                        <img
+                          src={protectedResourceModal.diagramDataUrl}
+                          alt={protectedResourceModal.title}
+                          className="max-h-72 w-auto mx-auto object-contain rounded-xl border border-slate-200 p-2 bg-slate-50 pointer-events-none"
+                        />
+                      )}
+                      <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-xs sm:text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+                        {protectedResourceModal.contentText}
+                      </div>
+                    </div>
+                    {protectedShieldReason && (
+                      <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/95 p-6 text-white">
+                        <div className="max-w-md w-full rounded-3xl border border-sky-400/30 bg-[#0B2545] p-6 text-center space-y-4">
+                          <div className="flex justify-center">
+                            <SttlMascot variant="guardian" size="md" animate={false} />
+                          </div>
+                          <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950">
+                            <EyeOff className="h-3.5 w-3.5" />
+                            <span>Khiên khóa chụp màn hình STTL</span>
+                          </div>
+                          <p className="text-sm text-slate-100">{protectedShieldReason}</p>
+                          <button
+                            type="button"
+                            onClick={() => setProtectedShieldReason(null)}
+                            className="w-full h-10 rounded-xl bg-amber-400 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                          >
+                            Tôi đã hiểu — Tiếp tục xem
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {zoomedImage && (
           <div
@@ -1210,25 +1701,48 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700 block">
-                Phạm vi chia sẻ cho học sinh
-              </label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {(['subject', 'class', 'student'] as KnowledgeResourceScope[]).map((sc) => (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() => setResScope(sc)}
-                    className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                      resScope === sc
-                        ? 'border-blue-600 bg-blue-50 text-blue-900'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {RESOURCE_SCOPE_LABELS[sc]}
-                  </button>
-                ))}
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700 block">
+                  Phạm vi chia sẻ cho học sinh
+                </label>
+                {isCommonScopeBlockedByAi && (
+                  <span className="text-[11px] font-bold text-amber-800">
+                    AI đã khóa mục "Toàn môn"
+                  </span>
+                )}
               </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['subject', 'class', 'student'] as KnowledgeResourceScope[]).map((sc) => {
+                  const lockedCommon = sc === 'subject' && isCommonScopeBlockedByAi;
+                  return (
+                    <button
+                      key={sc}
+                      type="button"
+                      disabled={lockedCommon}
+                      onClick={() => setResScope(sc)}
+                      title={
+                        lockedCommon
+                          ? 'Tài liệu ngoài kỳ thi HKICO chỉ được lưu vào nguồn Tài liệu Lớp học riêng'
+                          : undefined
+                      }
+                      className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${
+                        lockedCommon
+                          ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed line-through'
+                          : resScope === sc
+                          ? 'border-blue-600 bg-blue-50 text-blue-900 cursor-pointer'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer'
+                      }`}
+                    >
+                      {RESOURCE_SCOPE_LABELS[sc]}
+                    </button>
+                  );
+                })}
+              </div>
+              {!isSuperadmin && (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Mọi tài liệu tải lên sẽ được AI STTL rà soát: tài liệu chuẩn kỳ thi HKICO mới được đưa vào <strong>Toàn môn (Tài liệu chung)</strong>; tài liệu ngoài cuộc thi tự động chuyển về <strong>Tài liệu Lớp học</strong> riêng.
+                </p>
+              )}
             </div>
 
             {resScope === 'class' && (
@@ -1400,17 +1914,78 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
               )}
             </div>
 
+            {/* STTL AI Document Scanner & Auto-Routing Card */}
+            <div className="rounded-2xl border border-sky-200/90 bg-gradient-to-br from-sky-50/75 via-white to-amber-50/45 p-3.5 space-y-3">
+              <div className="flex items-start gap-3">
+                <SttlMascot variant="guardian" size="xs" animate={false} />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-[#0B2545]">
+                      Bộ Kiểm định &amp; Phân luồng Tài liệu AI STTL
+                    </span>
+                    {freshAudit ? (
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                          freshAudit.verdict === 'approved_common'
+                            ? 'bg-emerald-100 text-emerald-900'
+                            : freshAudit.verdict === 'classroom_only'
+                            ? 'bg-amber-100 text-amber-950'
+                            : 'bg-rose-100 text-rose-900'
+                        }`}
+                      >
+                        {freshAudit.verdict === 'approved_common'
+                          ? 'Đạt chuẩn Tài liệu chung HKICO'
+                          : freshAudit.verdict === 'classroom_only'
+                          ? 'Chỉ vào Tài liệu Lớp học riêng'
+                          : 'Bị từ chối'}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        Chưa quét phiên bản hiện tại
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11.5px] text-slate-600 leading-relaxed">
+                    {freshAudit
+                      ? `${freshAudit.detectedCompetition} (${freshAudit.confidence}%) — ${freshAudit.reasonVi}`
+                      : 'AI sẽ tự động rà soát tính hợp lệ & độ khớp kỳ thi HKICO. Nội dung ngoài cuộc thi sẽ chỉ được đưa vào nguồn Tài liệu Lớp học riêng của Thầy/Cô.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={resScanningAi || resSaving}
+                onClick={() => void runAiDocumentScan()}
+                className="w-full inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-white px-3 text-xs font-bold text-[#0B2545] hover:bg-sky-50 disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {resScanningAi ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-700" aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                )}
+                {resScanningAi
+                  ? 'STTL AI đang quét & kiểm chứng...'
+                  : freshAudit
+                  ? 'Quét lại bằng AI STTL'
+                  : 'Quét & Kiểm chứng AI trước khi lưu'}
+              </button>
+            </div>
+
             <button
               type="submit"
-              disabled={resSaving}
+              disabled={resSaving || resScanningAi}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {resSaving ? (
+              {resSaving || resScanningAi ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Check className="h-4 w-4" />
               )}
-              {editingResourceId ? 'Cập nhật tài liệu' : 'Lưu vào Kho kiến thức'}
+              {resScanningAi
+                ? 'Đang quét AI kiểm định...'
+                : editingResourceId
+                ? 'Kiểm định AI & Cập nhật tài liệu'
+                : 'Kiểm định AI & Lưu tài liệu'}
             </button>
           </form>
 
@@ -1446,6 +2021,10 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
               <div className="space-y-3">
                 {visibleResources.map((item) => {
                   const canMutate = isSuperadmin || item.authorId === actorId;
+                  const access = resolveResourceAccess(item);
+                  const isOwnDoc = item.authorId === actorId;
+                  const isOtherCommonDoc =
+                    !isSuperadmin && !isOwnDoc && item.scope === 'subject';
                   const isExpanded = expandedResourceId === item.id;
                   return (
                     <article
@@ -1466,8 +2045,23 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                                 ? `Lớp ${item.classCode}`
                                 : item.scope === 'student'
                                 ? `HS: ${item.studentName || item.studentAccountId}`
-                                : 'Toàn môn'}
+                                : 'Tài liệu chung'}
                             </span>
+                            {item.aiAuditStatus && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-semibold ${
+                                  item.aiAuditStatus === 'approved_common'
+                                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                                    : 'bg-sky-50 border border-sky-200 text-sky-900'
+                                }`}
+                                title={item.aiAuditNote || undefined}
+                              >
+                                <ShieldCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                {item.aiAuditStatus === 'approved_common'
+                                  ? 'AI Duyệt HKICO'
+                                  : 'AI: Lớp học riêng'}
+                              </span>
+                            )}
                           </div>
                           <h3 className="text-sm sm:text-base font-bold text-slate-900">
                             {item.title}
@@ -1498,11 +2092,13 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
 
                       <p className="text-xs text-slate-600 leading-relaxed">{item.summary}</p>
 
-                      {item.diagramDataUrl && (
+                      {item.diagramDataUrl && (!isOtherCommonDoc || access.allowed) && (
                         <button
                           type="button"
                           onClick={() =>
-                            setZoomedImage({ url: item.diagramDataUrl, title: item.title })
+                            isOtherCommonDoc
+                              ? setProtectedResourceModal(item)
+                              : setZoomedImage({ url: item.diagramDataUrl, title: item.title })
                           }
                           className="rounded-xl border border-slate-200 bg-slate-50 p-2 inline-flex items-center gap-2 hover:border-blue-300 cursor-zoom-in"
                         >
@@ -1512,12 +2108,12 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                             className="h-16 w-auto object-contain rounded"
                           />
                           <span className="text-[11px] font-semibold text-slate-600 pr-2">
-                            Xem hình đính kèm
+                            {isOtherCommonDoc ? 'Xem hình bảo vệ' : 'Xem hình đính kèm'}
                           </span>
                         </button>
                       )}
 
-                      {isExpanded && (
+                      {isExpanded && !isOtherCommonDoc && (
                         <div className="rounded-xl border border-slate-200 bg-slate-50/75 p-3 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
                           {item.contentText}
                         </div>
@@ -1525,19 +2121,33 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
                         <span>
-                          Tác giả: {item.authorName} · {formatDateVi(item.updatedAt)}
+                          Tác giả: {item.authorName}
+                          {isOwnDoc ? ' (Của bạn · Miễn phí)' : ''} · {formatDateVi(item.updatedAt)}
                         </span>
                         <div className="flex items-center gap-3">
                           <button
                             type="button"
-                            onClick={() =>
-                              setExpandedResourceId((prev) =>
-                                prev === item.id ? null : item.id
-                              )
-                            }
-                            className="font-semibold text-slate-700 hover:text-blue-700 cursor-pointer"
+                            onClick={() => {
+                              if (isOtherCommonDoc) {
+                                setProtectedResourceModal(item);
+                              } else {
+                                setExpandedResourceId((prev) =>
+                                  prev === item.id ? null : item.id
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-blue-700 cursor-pointer"
                           >
-                            {isExpanded ? 'Thu gọn' : 'Xem nội dung'}
+                            {isOtherCommonDoc && !access.allowed && (
+                              <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                            )}
+                            {isOtherCommonDoc
+                              ? access.allowed
+                                ? 'Đọc bảo vệ STTL'
+                                : 'Mở bằng Xu (có thời hạn)'
+                              : isExpanded
+                              ? 'Thu gọn'
+                              : 'Xem nội dung'}
                           </button>
                           <button
                             type="button"
@@ -2123,6 +2733,168 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
           )}
         </div>
       )}
+
+      {protectedResourceModal && (() => {
+        const modalAccess = resolveResourceAccess(protectedResourceModal);
+        const stamp = `STTL · ${viewerIdentity?.studentCode || 'GIAO-VIEN'} · ${viewerIdentity?.displayName || actorName}`;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
+            className="sttl-protected-doc-root fixed inset-0 z-[108] flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-3 sm:p-5 select-none"
+          >
+            <div className="relative w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+              <div className="bg-gradient-to-r from-[#0B2545] to-blue-900 px-5 py-4 text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <SttlMascot variant="guardian" size="xs" animate={false} />
+                  <div className="min-w-0">
+                    <h3 className="text-sm sm:text-base font-extrabold truncate">
+                      {protectedResourceModal.title}
+                    </h3>
+                    <p className="text-[11px] text-sky-200 truncate">
+                      {modalAccess.labelVi} · Khiên chống chụp màn hình STTL
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setProtectedResourceModal(null)}
+                  aria-label="Đóng tài liệu"
+                  className="rounded-xl bg-white/10 p-2 text-white hover:bg-white/20 cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {!modalAccess.allowed ? (
+                <div className="p-5 sm:p-6 space-y-5 overflow-y-auto bg-slate-50/70">
+                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
+                    <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs sm:text-sm text-amber-950">
+                      <p className="font-bold">
+                        Tài liệu chung {SUBJECT_INFO[protectedResourceModal.subject].label} cần mở bằng Xu theo thời gian
+                      </p>
+                      <p>{modalAccess.labelVi}</p>
+                      <p className="font-mono text-xs font-bold">
+                        Số dư ví hiện tại: {coinBalance.toLocaleString('vi-VN')} Xu
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {STUDY_DOC_PASS_PLANS.map((plan) => (
+                      <div
+                        key={plan.id}
+                        className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <p className="font-mono text-xs font-extrabold text-blue-700">
+                            {plan.durationLabel.toUpperCase()}
+                          </p>
+                          <h4 className="text-sm font-bold text-slate-900">{plan.label}</h4>
+                          <p className="text-xs text-slate-600">{plan.description}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(unlockingDocPlan)}
+                          onClick={async () => {
+                            if (!onUnlockDocPassWithCoins) return;
+                            setUnlockingDocPlan(plan.id);
+                            try {
+                              const res = await onUnlockDocPassWithCoins(
+                                protectedResourceModal.subject,
+                                plan.id
+                              );
+                              onNotify?.({
+                                kind: res.ok ? 'coin' : 'warning',
+                                mascotVariant: res.ok ? 'buddy' : 'guardian',
+                                title: res.ok
+                                  ? 'Đã mở khóa Tài liệu chung STTL'
+                                  : 'Chưa thể mở khóa tài liệu',
+                                message: res.message,
+                              });
+                            } finally {
+                              setUnlockingDocPlan(null);
+                            }
+                          }}
+                          className="w-full inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0B2545] px-3 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Coins className="h-3.5 w-3.5" />
+                          {unlockingDocPlan === plan.id ? 'Đang mở...' : `Mở (${plan.costCoins} Xu)`}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {onOpenStore && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProtectedResourceModal(null);
+                          onOpenStore('topup');
+                        }}
+                        className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                      >
+                        Nạp thêm Xu QR
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="relative flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 bg-white">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 overflow-hidden grid grid-cols-2 grid-rows-3 gap-6 p-8 opacity-[0.11]"
+                  >
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-center -rotate-24 text-center font-mono text-xs font-extrabold text-slate-900"
+                      >
+                        {stamp}
+                      </div>
+                    ))}
+                  </div>
+                  <div className={protectedShieldReason ? 'blur-2xl opacity-10' : 'relative space-y-4'}>
+                    {protectedResourceModal.diagramDataUrl && (
+                      <img
+                        src={protectedResourceModal.diagramDataUrl}
+                        alt={protectedResourceModal.title}
+                        className="max-h-72 w-auto mx-auto object-contain rounded-xl border border-slate-200 p-2 bg-slate-50 pointer-events-none"
+                      />
+                    )}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 text-xs sm:text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+                      {protectedResourceModal.contentText}
+                    </div>
+                  </div>
+                  {protectedShieldReason && (
+                    <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/95 p-6 text-white">
+                      <div className="max-w-md w-full rounded-3xl border border-sky-400/30 bg-[#0B2545] p-6 text-center space-y-4">
+                        <div className="flex justify-center">
+                          <SttlMascot variant="guardian" size="md" animate={false} />
+                        </div>
+                        <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950">
+                          <EyeOff className="h-3.5 w-3.5" />
+                          <span>Khiên khóa chụp màn hình STTL</span>
+                        </div>
+                        <p className="text-sm text-slate-100">{protectedShieldReason}</p>
+                        <button
+                          type="button"
+                          onClick={() => setProtectedShieldReason(null)}
+                          className="w-full h-10 rounded-xl bg-amber-400 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                        >
+                          Tôi đã hiểu — Tiếp tục xem
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {zoomedImage && (
         <div

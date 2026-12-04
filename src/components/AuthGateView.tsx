@@ -23,6 +23,9 @@ import {
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import { APP_VISUALS } from '../utils/visualAssets';
 import { GUEST_QUOTAS } from '../utils/monetization';
+import { ALL_EXAMS, ALL_QUESTIONS_MAP } from '../data/exams';
+import { SUBJECT_INFO } from '../types/exam';
+import { SttlMascot } from './SttlMascot';
 
 interface AuthGateViewProps {
   mode: 'signed_out' | 'loading' | 'suspended';
@@ -180,14 +183,25 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 aria-hidden="true"
                 className="absolute inset-0 bg-gradient-to-t from-[#0B2545]/95 via-[#0B2545]/45 to-transparent"
               />
-              <div className="absolute bottom-3 left-4 right-4 flex flex-wrap items-end justify-between gap-2 text-white">
+              <div className="absolute bottom-3 left-4 right-4 flex flex-wrap items-end justify-between gap-3 text-white">
                 <div className="space-y-1">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">
-                    Kho đề chuẩn HKICO
+                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-400 px-2.5 py-0.5 text-[11px] font-bold text-slate-950">
+                    Kho đề chuẩn HKICO · Hệ sinh thái STTL
                   </span>
                   <p className="text-sm font-semibold text-white">
-                    27 đề thi thực chiến · 528 câu hỏi · Thi thử áp lực thời gian thực
+                    {ALL_EXAMS.length} đề thi thực chiến · {ALL_QUESTIONS_MAP.size} câu hỏi · Thi thử áp lực thời gian thực
                   </p>
+                </div>
+                <div className="hidden sm:flex items-center gap-2.5 rounded-2xl border border-white/25 bg-white/95 px-2.5 py-1.5 text-slate-900 shadow-md">
+                  <SttlMascot variant="buddy" size="xs" animate={false} />
+                  <div className="leading-tight pr-1">
+                    <p className="font-mono text-[10px] font-extrabold text-[#0B2545]">
+                      STTL MASCOT
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-600">
+                      Đồng hành ôn thi &amp; AI kiểm định
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -198,7 +212,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <span className="leading-snug">
-                  <strong className="text-slate-900">27 đề thi chuẩn HKICO</strong> cho Scratch, Blockly và Python (528 câu hỏi) kèm thi thử áp lực thời gian thực.
+                  <strong className="text-slate-900">{ALL_EXAMS.length} đề thi chuẩn HKICO</strong> cho Scratch, Blockly và Python ({ALL_QUESTIONS_MAP.size} câu hỏi) kèm thi thử áp lực thời gian thực.
                 </span>
               </li>
               <li className="flex items-start gap-3 rounded-xl border border-amber-100/90 bg-white/80 px-3.5 py-2.5 shadow-2xs">
@@ -260,7 +274,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 <div className="p-3 space-y-0.5 bg-gradient-to-b from-orange-50/40 to-white">
                   <p className="text-xs font-bold text-orange-700">Scratch · Lớp 2–4</p>
                   <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                    9 đề · 176 câu
+                    {SUBJECT_INFO.scratch.examCount} đề · {SUBJECT_INFO.scratch.questionCount} câu
                   </p>
                   <p className="text-[11.5px] text-slate-500">Sân khấu, Pen & Clone</p>
                 </div>
@@ -279,7 +293,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 <div className="p-3 space-y-0.5 bg-gradient-to-b from-blue-50/40 to-white">
                   <p className="text-xs font-bold text-blue-700">Blockly · Lớp 5–7</p>
                   <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                    9 đề · 176 câu
+                    {SUBJECT_INFO.blockly.examCount} đề · {SUBJECT_INFO.blockly.questionCount} câu
                   </p>
                   <p className="text-[11.5px] text-slate-500">Khối lệnh, Hàm & XML</p>
                 </div>
@@ -298,7 +312,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 <div className="p-3 space-y-0.5 bg-gradient-to-b from-emerald-50/40 to-white">
                   <p className="text-xs font-bold text-emerald-700">Python · Lớp 8–12</p>
                   <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                    9 đề · 176 câu
+                    {SUBJECT_INFO.python.examCount} đề · {SUBJECT_INFO.python.questionCount} câu
                   </p>
                   <p className="text-[11.5px] text-slate-500">Thuật toán & Cấu trúc dữ liệu</p>
                 </div>
@@ -350,17 +364,20 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               {mode === 'signed_out' && (
                 <>
                   <div className="space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
+                    <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
                       <img
                         src={APP_VISUALS.brandLogo.src}
                         alt={APP_VISUALS.brandLogo.alt}
                         referrerPolicy="no-referrer"
                         className="h-12 w-auto object-contain mix-blend-multiply"
                       />
-                      <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold text-blue-700">
-                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        HKICO Portal
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <SttlMascot variant="buddy" size="xs" animate />
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#0B2545]">
+                          <ShieldCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                          STTL Portal
+                        </span>
+                      </div>
                     </div>
                     <div className="space-y-1">
                       <h2 className="text-xl sm:text-[22px] font-extrabold text-slate-900 tracking-tight">

@@ -13,7 +13,7 @@ import {
 } from 'firebase/auth';
 import { deleteDoc, doc } from 'firebase/firestore';
 import { MotionConfig } from 'motion/react';
-import { AlertTriangle, Coins, MessageSquare, Sparkles, X } from 'lucide-react';
+import { MessageSquare, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminView } from './components/AdminView';
 import { ArenaStoreModal, StoreTabId } from './components/ArenaStoreModal';
@@ -57,7 +57,6 @@ import {
 import {
   auth,
   db,
-  FirestoreHealthAlert,
   googleProvider,
   subscribeFirestoreHealthAlert,
 } from './firebase';
@@ -145,7 +144,13 @@ import {
   getOrCreateLocalDeviceId,
 } from './utils/deviceSession';
 import { DeviceConflictModal, DeviceDisplacedModal } from './components/DeviceConflictModal';
+import { InteractiveNotificationModal } from './components/InteractiveNotificationModal';
 import { StudyDocViewerModal } from './components/StudyDocViewerModal';
+import {
+  evaluateCommonStudyDocAccess,
+  StudyDocPassPlanId,
+  unlockDocPassWithCoins,
+} from './utils/studyDocAccess';
 import {
   subscribeKnowledgeResourcesForUser,
   subscribeLearningRoadmapsForUser,
@@ -157,6 +162,7 @@ import {
 import {
   ActiveExamSession,
   AiLearningRoadmap,
+  AppNotificationItem,
   AvatarId,
   ChatConversation,
   ClassGroup,
@@ -323,7 +329,26 @@ export default function App() {
     useState<ActiveExamSession | null>(null);
   const [storeOpen, setStoreOpen] = useState(false);
   const [storeTab, setStoreTab] = useState<StoreTabId>('topup');
-  const [coinRewardBanner, setCoinRewardBanner] = useState<string | null>(null);
+  const [notificationQueue, setNotificationQueue] = useState<AppNotificationItem[]>([]);
+  const lastReminderModalDateRef = useRef<string>('');
+  const pushNotification = useCallback((notif: Omit<AppNotificationItem, 'id'>) => {
+    setNotificationQueue((prev) => {
+      const duplicate = prev.some(
+        (item) => item.title === notif.title && item.message === notif.message
+      );
+      if (duplicate) return prev;
+      return [
+        ...prev,
+        {
+          ...notif,
+          id: `sttl_notif_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        },
+      ];
+    });
+  }, []);
+  const dismissNotification = useCallback((id: string) => {
+    setNotificationQueue((prev) => prev.filter((item) => item.id !== id));
+  }, []);
   const [economyPricing, setEconomyPricing] = useState<EconomyPricingConfig>(
     DEFAULT_ECONOMY_PRICING
   );
@@ -339,6 +364,7 @@ export default function App() {
     url: string;
     title: string;
     page?: number;
+    subject: CourseSubject;
   } | null>(null);
 
   // Single-Device Login Enforcement (Zalo-style: max 1 mobile_tablet + 1 desktop)
@@ -395,9 +421,6 @@ export default function App() {
   const [learningRoadmaps, setLearningRoadmaps] = useState<AiLearningRoadmap[]>([]);
   const [roadmapLaunchTarget, setRoadmapLaunchTarget] =
     useState<RoadmapLaunchTarget | null>(null);
-  const [firestoreAlert, setFirestoreAlert] = useState<FirestoreHealthAlert | null>(
-    null
-  );
 
   // Real VietQR Payment Config & Orders state
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
@@ -438,12 +461,18 @@ export default function App() {
   const [selectedAttemptId, setSelectedAttemptId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
 
-  // Subscribe to global non-throwing Firestore health / quota alerts
+  // Subscribe to global non-throwing Firestore health / quota alerts -> interactive STTL modal
   useEffect(() => {
     return subscribeFirestoreHealthAlert((alert) => {
-      setFirestoreAlert(alert);
+      pushNotification({
+        kind: 'warning',
+        title: 'Cảnh báo kết nối dữ liệu Cloud',
+        message: alert.messageVi,
+        mascotVariant: 'guardian',
+        acknowledgeLabel: 'Tôi đã đọc',
+      });
     });
-  }, []);
+  }, [pushNotification]);
 
   const combinedQuestionsMap = useMemo(() => {
     const map = new Map<string, Question>(ALL_QUESTIONS_MAP);
@@ -779,12 +808,18 @@ export default function App() {
     }
 
     for (const o of transition.newlyCreditedOrders) {
-      setCoinRewardBanner(
-        o.note ||
-          `Thanh toán ${o.packageTitle} (${o.transferCode}) đã được xác nhận! Xu & gói học đã được mở khóa ngay lập tức.`
-      );
+      pushNotification({
+        kind: 'payment',
+        title: 'Thanh toán & nạp Xu thành công!',
+        message:
+          o.note ||
+          `Thanh toán ${o.packageTitle} (${o.transferCode}) đã được xác nhận! Xu & gói học đã được mở khóa ngay lập tức.`,
+        detail: `Mã giao dịch: ${o.transferCode} · Số dư và quyền học đã đồng bộ realtime lên tài khoản STTL.`,
+        mascotVariant: 'buddy',
+        acknowledgeLabel: 'Tuyệt vời, tiếp tục học!',
+      });
     }
-  }, [authPhase, accountUid, myPaymentOrders]);
+  }, [authPhase, accountUid, myPaymentOrders, pushNotification]);
 
   // Superadmin realtime event-driven reconciliation via authenticated SSE stream:
   // immediately settles matching pending Firestore orders when SePay confirms a transfer
@@ -849,7 +884,15 @@ export default function App() {
           } catch {
             // Best effort sync when Firestore is temporarily busy
           }
-          if (bonusRes.message) setCoinRewardBanner(bonusRes.message);
+          if (bonusRes.message) {
+            pushNotification({
+              kind: 'coin',
+              title: 'Nhận thưởng giới thiệu bạn bè!',
+              message: bonusRes.message,
+              mascotVariant: 'buddy',
+              acknowledgeLabel: 'Nhận Xu & tiếp tục',
+            });
+          }
         }
       }
     };
@@ -857,7 +900,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authPhase, accountUid, accountDoc?.studentCode, storeOpen]);
+  }, [authPhase, accountUid, accountDoc?.studentCode, storeOpen, pushNotification]);
 
   // Auto-open Xu Store & Top-Up Modal once on every fresh authenticated sign-in
   useEffect(() => {
@@ -1016,13 +1059,20 @@ export default function App() {
       console.warn('Auto coin reset cloud sync skipped:', msg);
     });
     if (evalRes.bannerVi) {
-      setCoinRewardBanner(evalRes.bannerVi);
+      pushNotification({
+        kind: 'coin',
+        title: 'Cập nhật Xu định kỳ STTL',
+        message: evalRes.bannerVi,
+        mascotVariant: 'buddy',
+        acknowledgeLabel: 'Đã hiểu',
+      });
     }
   }, [
     authPhase,
     accountDoc,
     isSuperadmin,
     nowTick,
+    pushNotification,
   ]);
 
   const allowedSubjects = useMemo<CourseSubject[]>(() => {
@@ -1479,9 +1529,113 @@ export default function App() {
     [guestUsage]
   );
 
-  const handleOpenStudyDoc = useCallback((url: string, title: string, page?: number) => {
-    setStudyDocModal({ url, title, page });
-  }, []);
+  const handleOpenStudyDoc = useCallback(
+    (url: string, title: string, page?: number, subject?: CourseSubject) => {
+      setStudyDocModal({
+        url,
+        title,
+        page,
+        subject: subject ?? effectiveSubject,
+      });
+    },
+    [effectiveSubject]
+  );
+
+  const getCommonDocAccess = useCallback(
+    (subject: CourseSubject) =>
+      evaluateCommonStudyDocAccess({
+        role: accountDoc?.role ?? 'student',
+        isGuest,
+        subject,
+        unlockedSubjects: accountDoc?.unlockedSubjects,
+        subjectPasses: accountDoc?.subjectPasses,
+        classSubject: myClass?.subject ?? null,
+        docPasses: accountDoc?.docPasses,
+        nowMs: nowTick.getTime(),
+      }),
+    [
+      accountDoc?.role,
+      accountDoc?.unlockedSubjects,
+      accountDoc?.subjectPasses,
+      accountDoc?.docPasses,
+      isGuest,
+      myClass?.subject,
+      nowTick,
+    ]
+  );
+
+  const handleUnlockDocPassWithCoins = useCallback(
+    async (
+      subject: CourseSubject,
+      planId: StudyDocPassPlanId
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (!accountDoc || isGuest) {
+        return {
+          ok: false,
+          message: 'Vui lòng đăng nhập tài khoản STTL để mở khóa tài liệu bằng Xu.',
+        };
+      }
+      const prevCoins = accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS;
+      const prevDocPasses = accountDoc.docPasses;
+      const res = unlockDocPassWithCoins({
+        coinBalance: prevCoins,
+        docPasses: prevDocPasses,
+        subject,
+        planId,
+        nowMs: Date.now(),
+      });
+      if (!res.ok) {
+        return { ok: false, message: res.errorVi };
+      }
+
+      setAccountDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              coinBalance: res.nextCoinBalance,
+              docPasses: res.nextDocPasses,
+            }
+          : prev
+      );
+      setNowTick(new Date());
+
+      try {
+        await updateUserWalletInCloud(accountDoc.uid, {
+          coinBalance: res.nextCoinBalance,
+          docPasses: res.nextDocPasses,
+        });
+      } catch (err) {
+        setAccountDoc((prev) =>
+          prev
+            ? {
+                ...prev,
+                coinBalance: prevCoins,
+                docPasses: prevDocPasses,
+              }
+            : prev
+        );
+        return {
+          ok: false,
+          message:
+            err instanceof Error
+              ? `Chưa lưu được vé đọc tài liệu lên Cloud: ${err.message}`
+              : 'Chưa lưu được vé đọc tài liệu lên Cloud.',
+        };
+      }
+
+      pushNotification({
+        kind: 'document',
+        title: `Đã mở khóa tài liệu ${SUBJECT_INFO[subject].label}!`,
+        message: res.messageVi,
+        detail:
+          'Tài liệu đang bật lá chắn chống chụp màn hình & thủy vân định danh cá nhân. Hệ thống sẽ tự động khóa khi hết thời hạn.',
+        mascotVariant: 'guardian',
+        acknowledgeLabel: 'Bắt đầu đọc tài liệu',
+      });
+      return { ok: true, message: res.messageVi };
+    },
+    [accountDoc, isGuest, pushNotification]
+  );
 
   const handleConsumeAiProCredit = useCallback(() => {
     if (!accountDoc || isAdmin) return;
@@ -1721,10 +1875,16 @@ export default function App() {
       if (res.kind === 'referral') {
         setRedeemedReferralCode(rawCode.trim().toUpperCase());
       }
-      setCoinRewardBanner(res.message);
+      pushNotification({
+        kind: 'coin',
+        title: 'Nhập mã nhận thưởng thành công!',
+        message: res.message,
+        mascotVariant: 'buddy',
+        acknowledgeLabel: 'Đã nhận thưởng',
+      });
       return { ok: true, message: res.message };
     },
-    [accountDoc]
+    [accountDoc, pushNotification]
   );
 
   const { dailyExamDoneToday, weeklyHighAccuracyDone } = useMemo(() => {
@@ -1795,10 +1955,16 @@ export default function App() {
         actualAdded > 0
           ? `${res.message} (Số dư ví: ${nextCoins.toLocaleString('vi-VN')} Xu)`
           : `${res.message} (Ví đã đạt hạn mức tối đa 1.000.000 Xu)`;
-      setCoinRewardBanner(finalMsg);
+      pushNotification({
+        kind: 'coin',
+        title: 'Hoàn thành nhiệm vụ nhận Xu!',
+        message: finalMsg,
+        mascotVariant: 'buddy',
+        acknowledgeLabel: 'Nhận Xu ngay',
+      });
       return { ok: true, message: finalMsg };
     },
-    [accountDoc, claimedMissions, dailyExamDoneToday, weeklyHighAccuracyDone]
+    [accountDoc, claimedMissions, dailyExamDoneToday, weeklyHighAccuracyDone, pushNotification]
   );
 
   const permanentSubjects = useMemo<CourseSubject[]>(() => {
@@ -1847,7 +2013,13 @@ export default function App() {
             pricing: economyPricing,
           });
           if (claimRes.ok) {
-            setCoinRewardBanner(claimRes.messageVi);
+            pushNotification({
+              kind: 'payment',
+              title: 'Thanh toán đã khớp tự động!',
+              message: claimRes.messageVi,
+              mascotVariant: 'buddy',
+              acknowledgeLabel: 'Xác nhận',
+            });
             return { ok: true, order: res.order, messageVi: claimRes.messageVi };
           }
         }
@@ -1860,7 +2032,7 @@ export default function App() {
         };
       }
     },
-    [accountDoc, effectivePaymentConfig, permanentSubjects, economyPricing]
+    [accountDoc, effectivePaymentConfig, permanentSubjects, economyPricing, pushNotification]
   );
 
   const handleReportPaymentPaid = useCallback(async (orderId: string) => {
@@ -1923,10 +2095,16 @@ export default function App() {
       if (!claimRes.ok) {
         return { ok: false, paid: false, message: claimRes.errorVi };
       }
-      setCoinRewardBanner(claimRes.messageVi);
+      pushNotification({
+        kind: 'payment',
+        title: 'Đã nhận thanh toán & cộng Xu!',
+        message: claimRes.messageVi,
+        mascotVariant: 'buddy',
+        acknowledgeLabel: 'Tuyệt vời!',
+      });
       return { ok: true, paid: true, message: claimRes.messageVi };
     },
-    [accountDoc, permanentSubjects, economyPricing]
+    [accountDoc, permanentSubjects, economyPricing, pushNotification]
   );
 
   // Realtime event-driven auto-claim for students & teachers:
@@ -1973,7 +2151,13 @@ export default function App() {
           pricing: economyPricingRef.current,
         });
         if (!cancelled && claimRes.ok) {
-          setCoinRewardBanner(claimRes.messageVi);
+          pushNotification({
+            kind: 'payment',
+            title: 'SePay đã tự động xác nhận nạp Xu!',
+            message: claimRes.messageVi,
+            mascotVariant: 'buddy',
+            acknowledgeLabel: 'Đã nhận Xu',
+          });
         } else if (!claimRes.ok) {
           claimingWebhookIdsRef.current.delete(orderId);
         }
@@ -2505,9 +2689,13 @@ export default function App() {
               );
             }
           );
-          setCoinRewardBanner(
-            `Chúc mừng ${profile.name}! Bạn vừa nhận +${earnedCoins} Xu HKICO từ bài làm này (${nextCoins.toLocaleString('vi-VN')} Xu).`
-          );
+          pushNotification({
+            kind: 'coin',
+            title: `Thưởng +${earnedCoins} Xu từ bài thi!`,
+            message: `Chúc mừng ${profile.name}! Bạn vừa nhận +${earnedCoins} Xu HKICO từ bài làm này (Tổng ví: ${nextCoins.toLocaleString('vi-VN')} Xu).`,
+            mascotVariant: 'buddy',
+            acknowledgeLabel: 'Xem phân tích kết quả',
+          });
         }
       }
 
@@ -2523,6 +2711,7 @@ export default function App() {
       profile.avatarId,
       accountDoc,
       isGuest,
+      pushNotification,
     ]
   );
 
@@ -2530,6 +2719,75 @@ export default function App() {
     const todayKey = getTodayDateKey(new Date());
     handleSaveReminderSettings({ ...reminderSettings, lastDismissedDate: todayKey });
   }, [handleSaveReminderSettings, reminderSettings]);
+
+  // Interactive STTL Study Reminder Modal (fires at most once per day for authenticated users when due)
+  useEffect(() => {
+    if (
+      authPhase !== 'ready' ||
+      !accountDoc ||
+      isGuest ||
+      !isReminderDue ||
+      view === 'exam' ||
+      storeOpen
+    ) {
+      return;
+    }
+    const todayKey = getTodayDateKey(nowTick);
+    const storageKey = `sttl_reminder_modal_date_${accountDoc.uid}`;
+    if (
+      lastReminderModalDateRef.current === `${accountDoc.uid}_${todayKey}` ||
+      readNotifStorage(storageKey) === todayKey
+    ) {
+      return;
+    }
+    lastReminderModalDateRef.current = `${accountDoc.uid}_${todayKey}`;
+    writeNotifStorage(storageKey, todayKey);
+
+    const subjTitle = SUBJECT_INFO[effectiveSubject].title;
+    const weakest = topicPerformance.find((t) => t.totalAttempted > 0);
+    const primaryRec = recommendations[0];
+    pushNotification({
+      kind: 'reminder',
+      title: `Đến giờ ôn luyện ${subjTitle} rồi!`,
+      message: weakest
+        ? `Lịch học ${reminderSettings.timeOfDay} đã đến. STTL Buddy gợi ý bạn luyện ngay chủ đề cần cải thiện: ${weakest.label} (${weakest.accuracyPercent}%).`
+        : `Lịch học ${reminderSettings.timeOfDay} đã đến! Hãy hoàn thành 1 bài luyện ngắn để giữ vững phong độ và nhận Xu thưởng hôm nay.`,
+      detail: 'Cửa sổ thông báo STTL sẽ giữ nguyên cho đến khi bạn chọn hành động bên dưới.',
+      mascotVariant: 'buddy',
+      primaryAction: {
+        label: primaryRec ? 'Ôn phần yếu ngay' : 'Mở lịch ôn luyện',
+        onClick: () => {
+          handleDismissReminder();
+          if (primaryRec) {
+            handleStartWeakDrill(primaryRec);
+          } else {
+            setView('reminders');
+          }
+        },
+      },
+      secondaryAction: {
+        label: 'Để sau hôm nay',
+        onClick: () => {
+          handleDismissReminder();
+        },
+      },
+    });
+  }, [
+    authPhase,
+    accountDoc,
+    isGuest,
+    isReminderDue,
+    view,
+    storeOpen,
+    nowTick,
+    effectiveSubject,
+    topicPerformance,
+    recommendations,
+    reminderSettings.timeOfDay,
+    pushNotification,
+    handleDismissReminder,
+    handleStartWeakDrill,
+  ]);
 
   const handleDeleteAttempt = useCallback(
     (attemptId: string) => {
@@ -2777,6 +3035,10 @@ export default function App() {
           displacedMessage={deviceDisplacedMessage}
           onDismiss={() => setDeviceDisplacedMessage(null)}
         />
+        <InteractiveNotificationModal
+          queue={notificationQueue}
+          onDismissCurrent={dismissNotification}
+        />
       </MotionConfig>
     );
   }
@@ -2879,51 +3141,6 @@ export default function App() {
             </div>
           </div>
         )}
-        {coinRewardBanner && (
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
-            <div
-              role="status"
-              className="flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs sm:text-sm font-semibold text-emerald-950 shadow-xs"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Coins className="h-4 w-4 text-amber-600 shrink-0" aria-hidden="true" />
-                {coinRewardBanner}
-              </span>
-              <button
-                type="button"
-                onClick={() => setCoinRewardBanner(null)}
-                aria-label="Đóng thông báo thưởng Xu"
-                className="rounded-lg p-1 text-emerald-800 hover:bg-emerald-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
-        {firestoreAlert && (
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 pt-4">
-            <div
-              role="alert"
-              className="flex items-start justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950 shadow-xs"
-            >
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle
-                  className="h-4 w-4 text-amber-700 shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <span>{firestoreAlert.messageVi}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFirestoreAlert(null)}
-                aria-label="Đóng thông báo"
-                className="rounded-lg p-1 text-amber-800 hover:bg-amber-100 cursor-pointer shrink-0"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
         <div key={resolvedViewKey} className="animate-view-fade-in">
         {view === 'exam' && activeSession && activeScoringConfig && (
           <ExamWorkspace
@@ -2964,6 +3181,16 @@ export default function App() {
             onOpenCurriculumLesson={handleOpenCurriculumLesson}
             onOpenStudyDoc={handleOpenStudyDoc}
             onRequestSignIn={() => handleRequestSignInFromGuest()}
+            coinBalance={profile.coinBalance ?? 0}
+            getCommonDocAccess={getCommonDocAccess}
+            onUnlockDocPassWithCoins={handleUnlockDocPassWithCoins}
+            onOpenStore={(tab = 'topup') => handleOpenStore(tab)}
+            onNotify={pushNotification}
+            viewerIdentity={{
+              displayName: profile.name,
+              studentCode: profile.studentCode || (isGuest ? 'KHACH-HOC-THU' : 'HKICO'),
+              email: profile.email,
+            }}
           />
         )}
 
@@ -3319,11 +3546,55 @@ export default function App() {
         isOpen={Boolean(studyDocModal)}
         pdfUrl={studyDocModal?.url ?? ''}
         title={studyDocModal?.title ?? 'Tài liệu ôn thi HKICO Arena'}
+        subject={studyDocModal?.subject ?? effectiveSubject}
         page={studyDocModal?.page}
+        role={accountDoc?.role ?? 'student'}
+        isGuest={isGuest}
+        coinBalance={profile.coinBalance ?? 0}
+        access={getCommonDocAccess(studyDocModal?.subject ?? effectiveSubject)}
         viewerIdentity={{
           displayName: profile.name,
           studentCode: profile.studentCode || (isGuest ? 'KHACH-HOC-THU' : 'HKICO'),
           email: profile.email,
+        }}
+        onUnlockWithCoins={handleUnlockDocPassWithCoins}
+        onOpenStore={(tab = 'topup') => {
+          setStudyDocModal(null);
+          handleOpenStore(tab);
+        }}
+        onRequestSignIn={() => {
+          setStudyDocModal(null);
+          handleRequestSignInFromGuest(
+            'Đăng nhập tài khoản STTL để xem tài liệu khóa học hoặc mở khóa tài liệu chung bằng Xu.'
+          );
+        }}
+        onSecurityIncident={({ reason, closedViewer }) => {
+          pushNotification({
+            kind: 'document',
+            title: closedViewer
+              ? 'Đã tự động đóng tài liệu để bảo vệ bản quyền'
+              : 'Cảnh báo bảo vệ chống chụp màn hình',
+            message: reason,
+            detail:
+              'Hệ thống STTL Guardian áp dụng lá chắn bảo vệ bản quyền và thủy vân định danh trên mọi tài liệu học tập.',
+            mascotVariant: 'guardian',
+            acknowledgeLabel: 'Tôi đã hiểu',
+          });
+        }}
+        onPassExpired={(expiredSubject) => {
+          setStudyDocModal(null);
+          pushNotification({
+            kind: 'document',
+            title: `Hết thời hạn xem tài liệu ${SUBJECT_INFO[expiredSubject].label}`,
+            message:
+              'Vé mở khóa tài liệu chung bằng Xu của bạn đã hết thời gian. Bạn có thể gia hạn nhanh bằng Xu hoặc nâng cấp khóa học để xem không giới hạn.',
+            mascotVariant: 'guardian',
+            primaryAction: {
+              label: 'Mở Cửa hàng Xu & Khóa học',
+              onClick: () => handleOpenStore('courses'),
+            },
+            acknowledgeLabel: 'Để sau',
+          });
         }}
         onClose={() => setStudyDocModal(null)}
       />
@@ -3338,6 +3609,11 @@ export default function App() {
       <DeviceDisplacedModal
         displacedMessage={deviceDisplacedMessage}
         onDismiss={() => setDeviceDisplacedMessage(null)}
+      />
+
+      <InteractiveNotificationModal
+        queue={notificationQueue}
+        onDismissCurrent={dismissNotification}
       />
     </div>
     </MotionConfig>

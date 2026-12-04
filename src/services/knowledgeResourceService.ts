@@ -12,6 +12,7 @@ import {
   where,
 } from 'firebase/firestore';
 import {
+  auth,
   db,
   formatFriendlyFirestoreError,
   OperationType,
@@ -23,6 +24,11 @@ import {
   RoadmapTargetType,
   TeacherKnowledgeResource,
 } from '../types/exam';
+import {
+  buildDocumentContentFingerprint,
+  DocumentAuditResult,
+  sanitizeDocumentAuditResult,
+} from '../utils/documentAudit';
 import {
   buildDeterministicFallbackRoadmap,
   GeneratedRoadmapDraft,
@@ -65,6 +71,18 @@ function mapKnowledgeResourceDoc(
     authorName: String(data.authorName ?? ''),
     authorRole: data.authorRole === 'superadmin' ? 'superadmin' : 'teacher',
     createdByUid: String(data.createdByUid ?? ''),
+    ...(data.aiAuditStatus === 'approved_common' || data.aiAuditStatus === 'classroom_only'
+      ? { aiAuditStatus: data.aiAuditStatus }
+      : {}),
+    ...(typeof data.aiAuditNote === 'string' && data.aiAuditNote.trim()
+      ? { aiAuditNote: data.aiAuditNote.trim() }
+      : {}),
+    ...(typeof data.aiDetectedCompetition === 'string' && data.aiDetectedCompetition.trim()
+      ? { aiDetectedCompetition: data.aiDetectedCompetition.trim() }
+      : {}),
+    ...(typeof data.aiScannedAt === 'string' && data.aiScannedAt.trim()
+      ? { aiScannedAt: data.aiScannedAt.trim() }
+      : {}),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
   };
@@ -120,6 +138,12 @@ export async function saveKnowledgeResource(params: {
   authorName: string;
   authorRole: 'superadmin' | 'teacher';
   createdByUid: string;
+  auditMeta?: {
+    aiAuditStatus: 'approved_common' | 'classroom_only';
+    aiAuditNote: string;
+    aiDetectedCompetition: string;
+    aiScannedAt: string;
+  };
 }): Promise<{ ok: true; id: string } | { ok: false; errorVi: string }> {
   const check = validateKnowledgeResourceInput(params.input);
   if (!check.ok) {
@@ -129,6 +153,15 @@ export async function saveKnowledgeResource(params: {
   const isEdit = Boolean(params.input.id && params.input.id.trim());
   const resourceId = isEdit ? params.input.id!.trim() : generateDocId('res');
   const docRef = doc(db, 'knowledge_resources', resourceId);
+
+  const auditFields = params.auditMeta
+    ? {
+        aiAuditStatus: params.auditMeta.aiAuditStatus,
+        aiAuditNote: params.auditMeta.aiAuditNote.trim().slice(0, 400),
+        aiDetectedCompetition: params.auditMeta.aiDetectedCompetition.trim().slice(0, 120),
+        aiScannedAt: params.auditMeta.aiScannedAt.trim().slice(0, 64),
+      }
+    : {};
 
   try {
     if (isEdit) {
@@ -145,6 +178,7 @@ export async function saveKnowledgeResource(params: {
         classCode: v.classCode,
         studentAccountId: v.studentAccountId,
         studentName: v.studentName,
+        ...auditFields,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -166,6 +200,7 @@ export async function saveKnowledgeResource(params: {
         authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
         authorRole: params.authorRole,
         createdByUid: params.createdByUid,
+        ...auditFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -173,6 +208,70 @@ export async function saveKnowledgeResource(params: {
     return { ok: true, id: resourceId };
   } catch (error) {
     return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
+  }
+}
+
+export async function requestAiDocumentAudit(params: {
+  title: string;
+  subject: CourseSubject;
+  category: string;
+  summary: string;
+  contentText: string;
+}): Promise<
+  | { ok: true; result: DocumentAuditResult }
+  | { ok: false; errorVi: string }
+> {
+  const token = await auth.currentUser?.getIdToken().catch(() => '');
+  if (!token) {
+    return {
+      ok: false,
+      errorVi: 'Phiên đăng nhập chưa xác thực. Vui lòng đăng nhập lại bằng tài khoản Giáo viên hoặc Superadmin.',
+    };
+  }
+
+  const fingerprint = buildDocumentContentFingerprint({
+    subject: params.subject,
+    title: params.title,
+    contentText: params.contentText,
+  });
+
+  try {
+    const resp = await fetch('/api/ai/scan-document', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(params),
+    });
+
+    const data = (await resp.json().catch(() => ({}))) as {
+      audit?: unknown;
+      model?: string;
+      scannedAt?: string;
+      error?: string;
+    };
+
+    if (!resp.ok || !data.audit) {
+      return {
+        ok: false,
+        errorVi:
+          data.error ||
+          'Bộ kiểm định AI STTL chưa thể phân tích tài liệu lúc này. Vui lòng thử lại sau vài giây.',
+      };
+    }
+
+    const result = sanitizeDocumentAuditResult(data.audit, {
+      fingerprint,
+      model: data.model,
+      scannedAt: data.scannedAt,
+    });
+    return { ok: true, result };
+  } catch {
+    return {
+      ok: false,
+      errorVi: 'Mất kết nối tới máy chủ kiểm định AI STTL. Vui lòng kiểm tra mạng và thử lại.',
+    };
   }
 }
 

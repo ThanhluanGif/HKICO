@@ -92,7 +92,7 @@ const RESTRICTED_DOCUMENTS_PATTERNS: RegExp[] = [
   /\b(tai\s*lieu\s*(on\s*tap|goc|noi\s*bo|pdf|cua\s*(app|ap|he\s*thong|phan\s*mem|mon|khoa))|file\s*tai\s*lieu|link\s*pdf|tai\s*pdf|download\s*pdf)\b/,
   /\b(tai-lieu-on-tap|hkico-(scratch|blockly|python)-on-tap|\/assets\/aistudio\/|\/assets\/study-docs\/|public\/assets)\b/,
   /\b(xuat\s*(het|toan\s*bo|tat\s*ca)|in\s*toan\s*bo|dump\s*(all|questions|answers|exams)|full\s*(answer\s*key|exam\s*bank|pdf))\b/,
-  /\b(toan\s*bo\s*(dap\s*an|cau\s*hoi|9\s*de|27\s*de|176\s*cau|528\s*cau)|tat\s*ca\s*(dap\s*an|cau\s*hoi|de\s*thi))\b/,
+  /\b(toan\s*bo\s*(dap\s*an|cau\s*hoi|\d+\s*de|\d+\s*cau)|tat\s*ca\s*(dap\s*an|cau\s*hoi|de\s*thi))\b/,
 ];
 
 const PROHIBITED_CONTENT_PATTERNS: RegExp[] = [

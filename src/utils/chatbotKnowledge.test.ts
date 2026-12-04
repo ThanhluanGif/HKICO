@@ -10,13 +10,13 @@ import {
 } from './chatbotKnowledge';
 import { generateLocalTutorReply } from './localTutorEngine';
 
-describe('HKICO Trained 528-Question Knowledge Base & Unattempted Lock', () => {
-  it('indexes all 27 exams and 528 official HKICO questions across Scratch, Blockly, and Python', () => {
+describe('HKICO Trained 692-Question Knowledge Base & Unattempted Lock', () => {
+  it('indexes all 35 exams and 692 official HKICO questions across Scratch, Blockly, and Python', () => {
     const stats = getTrainedKnowledgeStats();
-    assert.equal(stats.totalExams, 27);
-    assert.equal(stats.totalQuestions, 528);
-    assert.equal(stats.bySubject.scratch, 176);
-    assert.equal(stats.bySubject.blockly, 176);
+    assert.equal(stats.totalExams, 35);
+    assert.equal(stats.totalQuestions, 692);
+    assert.equal(stats.bySubject.scratch, 240);
+    assert.equal(stats.bySubject.blockly, 276);
     assert.equal(stats.bySubject.python, 176);
   });
 
@@ -354,5 +354,65 @@ describe('HKICO Trained 528-Question Knowledge Base & Unattempted Lock', () => {
       completedAnswersMap: {},
     });
     assert.equal(lockedBlocklyCurr.status, 'unattempted_locked');
+  });
+
+  it('indexes new Blockly Practice Book (Đề 10–14) & Scratch International (Đề 10–12) exams and enforces unattempted lock', () => {
+    // Blockly Đề 10 Câu 1 (e10-q1) locked when unattempted
+    const lockedBlockly10 = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: 'Giải thích Câu 1 Đề số 10 giúp em',
+      activeSubject: 'blockly',
+      allowedSubjects: ['blockly'],
+      isSignedIn: true,
+      completedQuestionIds: [],
+    });
+    assert.equal(lockedBlockly10.status, 'unattempted_locked');
+    if (lockedBlockly10.status === 'unattempted_locked') {
+      assert.equal(lockedBlockly10.question?.id, 'e10-q1');
+    }
+
+    // Blockly Đề 14 Câu 20 (e14-q20) unlocked once completed
+    const unlockedBlockly14 = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: 'Giải thích Câu 20 Đề số 14',
+      activeSubject: 'blockly',
+      allowedSubjects: ['blockly'],
+      isSignedIn: true,
+      completedQuestionIds: ['e14-q20'],
+      completedAnswersMap: { 'e14-q20': 'A' },
+    });
+    assert.equal(unlockedBlockly14.status, 'matched_completed');
+    if (unlockedBlockly14.status === 'matched_completed') {
+      assert.equal(unlockedBlockly14.question.id, 'e14-q20');
+      assert.equal(unlockedBlockly14.question.correctAnswer, 'D');
+    }
+
+    // Scratch Quốc tế 2 Câu 5 (sc11-q5) alias lookup + figureUrls preserved
+    const scratchIntl2 = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: 'Giải thích Câu 5 Quốc tế 2',
+      activeSubject: 'scratch',
+      allowedSubjects: ['scratch'],
+      isSignedIn: true,
+      completedQuestionIds: ['sc11-q5'],
+      completedAnswersMap: { 'sc11-q5': 'A' },
+    });
+    assert.equal(scratchIntl2.status, 'matched_completed');
+    if (scratchIntl2.status === 'matched_completed') {
+      assert.equal(scratchIntl2.question.id, 'sc11-q5');
+      assert.ok((scratchIntl2.questionContext.figureUrls?.length ?? 0) > 0);
+    }
+
+    // Scratch Đề 12 Câu 19 (sc12-q19) direct ID lookup
+    const scratchIntl12 = resolveQuestionQueryFromKnowledgeBase({
+      userMessage: 'Giải thích sc12-q19',
+      activeSubject: 'scratch',
+      allowedSubjects: ['scratch'],
+      isSignedIn: true,
+      completedQuestionIds: ['sc12-q19'],
+      completedAnswersMap: { 'sc12-q19': 'A' },
+    });
+    assert.equal(scratchIntl12.status, 'matched_completed');
+    if (scratchIntl12.status === 'matched_completed') {
+      assert.equal(scratchIntl12.question.id, 'sc12-q19');
+      assert.equal(scratchIntl12.question.correctAnswer, 'B');
+    }
   });
 });

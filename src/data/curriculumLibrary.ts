@@ -1016,9 +1016,9 @@ const PYTHON_CHAPTER_QUESTIONS = buildImageBackedChapterQuestions(
 export const SUBJECT_CURRICULUM_BUNDLES: Record<CourseSubject, SubjectCurriculumBundle> = {
   scratch: {
     subject: 'scratch',
-    headline: 'Giáo trình & Bộ phiếu Ôn tập Scratch 3.0 HKICO (6 Tài liệu gốc & Ảnh thật)',
+    headline: 'Giáo trình & Bộ phiếu Ôn tập Scratch 3.0 HKICO (6 Tài liệu gốc · 12 Đề thi)',
     subtitle:
-      '6 chuyên đề kèm 6 bộ tài liệu PDF chính thức (Quốc tế 1, 2, 3, 4, Đề HKICO 2024 Scratch 5 và Tài liệu Chuẩn FERMAT) cùng hệ thống câu hỏi hình khối Scratch thật.',
+      '6 chuyên đề kèm 6 bộ tài liệu PDF chính thức (Quốc tế 1–5 và Tài liệu Chuẩn FERMAT) cùng 12 bộ đề thi tương tác (240 câu hỏi) có ảnh khối Scratch thật.',
     studyPdfs: [
       {
         label: 'Scratch · HKICO Quốc Tế 1 (22 câu PDF)',
@@ -1033,22 +1033,22 @@ export const SUBJECT_CURRICULUM_BUNDLES: Record<CourseSubject, SubjectCurriculum
       {
         label: 'Scratch 3 · Bộ đề Quốc tế (30 câu PDF)',
         url: '/assets/study-docs/hkico-scratch-quoc-te-3.pdf',
-        badge: 'Mới thêm',
+        badge: 'Quốc tế 3',
       },
       {
         label: 'Scratch 4 · Phiếu ôn HKICO (16 câu PDF)',
         url: '/assets/study-docs/hkico-scratch-quoc-te-4.pdf',
-        badge: 'Mới thêm',
+        badge: 'Quốc tế 4',
       },
       {
         label: 'HKICO 2024 · Scratch 5 (20 câu PDF)',
         url: '/assets/study-docs/hkico-scratch-2024-tap-5.pdf',
-        badge: 'Mới thêm',
+        badge: '2024 Tập 5',
       },
       {
-        label: 'Tài liệu Ôn tập Scratch FERMAT (PDF)',
+        label: 'Tài liệu Ôn tập Scratch FERMAT 2023 (PDF)',
         url: '/assets/study-docs/hkico-scratch-on-tap.pdf',
-        badge: 'Chuẩn HKICO',
+        badge: 'Chuẩn FERMAT',
       },
     ],
     chapters: SCRATCH_CHAPTERS,
@@ -1059,9 +1059,9 @@ export const SUBJECT_CURRICULUM_BUNDLES: Record<CourseSubject, SubjectCurriculum
   },
   blockly: {
     subject: 'blockly',
-    headline: 'Giáo án chuẩn Blockly HKICO (6 Chương · 36 câu ảnh cắt từ PDF)',
+    headline: 'Giáo án chuẩn & Sách Luyện tập 100 Câu Blockly HKICO (14 Đề · 276 câu)',
     subtitle:
-      'Toàn bộ 6 chương giáo án chuẩn TEKY 84 trang kèm hình chụp khối Blockly gốc không đáp án, phân cấp Dễ – Trung bình – Khó.',
+      'Toàn bộ 6 chương giáo án chuẩn TEKY 84 trang, Tài liệu Ôn tập FERMAT (Đề 1–9) và 2 tập Student Practice Book 100 câu hỏi (Đề 10–14) phân cấp Dễ – Trung bình – Khó.',
     studyPdfs: [
       {
         label: 'Giáo án chuẩn Blockly HKICO (84 trang PDF)',
@@ -1069,9 +1069,19 @@ export const SUBJECT_CURRICULUM_BUNDLES: Record<CourseSubject, SubjectCurriculum
         badge: 'Giáo án gốc',
       },
       {
-        label: 'Tài liệu Ôn tập Blockly Chuẩn (PDF)',
+        label: 'Tài liệu Ôn tập Blockly FERMAT 2023 (PDF)',
         url: '/assets/study-docs/hkico-blockly-on-tap.pdf',
-        badge: 'Đề ôn tập',
+        badge: 'Chuẩn FERMAT',
+      },
+      {
+        label: 'HKICO Blockly Student Practice Book Q01–Q50 (PDF)',
+        url: '/assets/study-docs/hkico-blockly-practice-1-50.pdf',
+        badge: 'Mới thêm',
+      },
+      {
+        label: 'HKICO Blockly Student Practice Book Q51–Q100 (PDF)',
+        url: '/assets/study-docs/hkico-blockly-practice-51-100.pdf',
+        badge: 'Mới thêm',
       },
     ],
     chapters: BLOCKLY_UNIFIED_CHAPTERS,

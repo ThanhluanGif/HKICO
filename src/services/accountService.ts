@@ -298,6 +298,7 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
       ? Math.max(0, Math.min(10_000, Math.round(data.aiProCredits)))
       : DEFAULT_WELCOME_AI_CREDITS;
   const subjectPasses = sanitizeSubjectPasses(data.subjectPasses);
+  const docPasses = sanitizeSubjectPasses(data.docPasses);
   const lastDailyCoinResetKey =
     typeof data.lastDailyCoinResetKey === 'string'
       ? data.lastDailyCoinResetKey.trim().slice(0, 16)
@@ -329,6 +330,7 @@ function mapUserProfile(profileId: string, data: Record<string, unknown>): UserA
     ...(rawAllowedSubjects ? { allowedSubjects: rawAllowedSubjects } : {}),
     unlockedSubjects: rawUnlockedSubjects,
     subjectPasses,
+    docPasses,
     ...(lastDailyCoinResetKey ? { lastDailyCoinResetKey } : {}),
     ...(lastWeeklyCoinResetKey ? { lastWeeklyCoinResetKey } : {}),
     unlockedAvatars: rawUnlockedAvatars,

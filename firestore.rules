@@ -278,6 +278,7 @@ service cloud.firestore {
         (!('unlockedSubjects' in data) || data.unlockedSubjects == null || data.unlockedSubjects.size() == 0) &&
         (!('unlockedAvatars' in data) || data.unlockedAvatars == null || data.unlockedAvatars.size() == 0) &&
         (!('subjectPasses' in data) || data.subjectPasses == null || data.subjectPasses.size() == 0) &&
+        (!('docPasses' in data) || data.docPasses == null || data.docPasses.size() == 0) &&
         (!('grade' in acc) || !(acc.grade is string) || acc.grade.trim() == '' || data.grade.trim() == acc.grade.trim()) &&
         (!('gradeBaseYear' in data) || data.gradeBaseYear == null || !('gradeBaseYear' in acc) || acc.gradeBaseYear == null || data.gradeBaseYear == acc.gradeBaseYear) &&
         (!('classId' in data) || data.classId == null || data.classId == '' || (('classId' in acc) && acc.classId is string && data.classId == acc.classId.trim().upper())) &&
@@ -311,7 +312,7 @@ service cloud.firestore {
         (!('grade' in prev) || next.grade == prev.grade) &&
         affected.hasOnly([
           'displayName', 'phone', 'school', 'targetAward', 'avatarId', 'preferredSubject', 'reminderSettings',
-          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'docPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
           'unlockedAvatars', 'aiProCredits', 'updatedAt'
         ]) &&
         (
@@ -800,7 +801,7 @@ service cloud.firestore {
           'uid', 'email', 'phone', 'displayName', 'school', 'grade', 'gradeBaseYear', 'targetAward',
           'studentCode', 'accountId', 'teacherId', 'classId', 'classCode', 'preferredSubject',
           'allowedSubjects', 'avatarId', 'role', 'status', 'reminderSettings',
-          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'docPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
           'unlockedAvatars', 'aiProCredits',
           'canCreateClasses', 'canAutoApproveClasses', 'canManageStudents',
           'createdAt', 'updatedAt'
@@ -826,6 +827,18 @@ service cloud.firestore {
               (!('scratch' in data.subjectPasses) || data.subjectPasses.scratch == null || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
               (!('blockly' in data.subjectPasses) || data.subjectPasses.blockly == null || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
               (!('python' in data.subjectPasses) || data.subjectPasses.python == null || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+            )
+          )
+        )) &&
+        (!('docPasses' in data) || data.docPasses == null || (
+          data.docPasses is map &&
+          (
+            data.docPasses.size() == 0 || (
+              data.docPasses.size() <= 3 &&
+              data.docPasses.keys().hasOnly(['scratch', 'blockly', 'python']) &&
+              (!('scratch' in data.docPasses) || data.docPasses.scratch == null || (data.docPasses.scratch is string && data.docPasses.scratch.size() <= 64)) &&
+              (!('blockly' in data.docPasses) || data.docPasses.blockly == null || (data.docPasses.blockly is string && data.docPasses.blockly.size() <= 64)) &&
+              (!('python' in data.docPasses) || data.docPasses.python == null || (data.docPasses.python is string && data.docPasses.python.size() <= 64))
             )
           )
         )) &&
@@ -860,7 +873,7 @@ service cloud.firestore {
           'uid', 'email', 'phone', 'displayName', 'school', 'grade', 'gradeBaseYear', 'targetAward',
           'studentCode', 'accountId', 'teacherId', 'classId', 'classCode', 'preferredSubject',
           'allowedSubjects', 'avatarId', 'role', 'status', 'reminderSettings',
-          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+          'coinBalance', 'unlockedSubjects', 'subjectPasses', 'docPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
           'unlockedAvatars', 'aiProCredits', 'createdAt', 'updatedAt'
         ]) &&
         (!affected.hasAny(['displayName']) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120)) &&
@@ -893,6 +906,18 @@ service cloud.firestore {
               (!('scratch' in data.subjectPasses) || (data.subjectPasses.scratch is string && data.subjectPasses.scratch.size() <= 64)) &&
               (!('blockly' in data.subjectPasses) || (data.subjectPasses.blockly is string && data.subjectPasses.blockly.size() <= 64)) &&
               (!('python' in data.subjectPasses) || (data.subjectPasses.python is string && data.subjectPasses.python.size() <= 64))
+            )
+          )
+        )) &&
+        (!affected.hasAny(['docPasses']) || (
+          data.docPasses is map &&
+          (
+            data.docPasses.size() == 0 || (
+              data.docPasses.keys().size() <= 3 &&
+              data.docPasses.keys().hasOnly(['scratch', 'blockly', 'python']) &&
+              (!('scratch' in data.docPasses) || (data.docPasses.scratch is string && data.docPasses.scratch.size() <= 64)) &&
+              (!('blockly' in data.docPasses) || (data.docPasses.blockly is string && data.docPasses.blockly.size() <= 64)) &&
+              (!('python' in data.docPasses) || (data.docPasses.python is string && data.docPasses.python.size() <= 64))
             )
           )
         )) &&
@@ -1311,7 +1336,8 @@ service cloud.firestore {
           'id', 'title', 'subject', 'category', 'summary', 'contentText',
           'diagramDataUrl', 'topics', 'scope', 'classId', 'classCode',
           'studentAccountId', 'studentName', 'authorId', 'authorName',
-          'authorRole', 'createdByUid', 'createdAt', 'updatedAt'
+          'authorRole', 'aiAuditStatus', 'aiAuditNote', 'aiDetectedCompetition', 'aiScannedAt',
+          'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         data.id == resourceId && isValidId(data.id) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
@@ -1329,6 +1355,10 @@ service cloud.firestore {
         isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
         data.authorRole in ['superadmin', 'teacher'] &&
+        (!('aiAuditStatus' in data) || data.aiAuditStatus == null || data.aiAuditStatus in ['approved_common', 'classroom_only']) &&
+        (!('aiAuditNote' in data) || data.aiAuditNote == null || (data.aiAuditNote is string && data.aiAuditNote.size() <= 400)) &&
+        (!('aiDetectedCompetition' in data) || data.aiDetectedCompetition == null || (data.aiDetectedCompetition is string && data.aiDetectedCompetition.size() <= 120)) &&
+        (!('aiScannedAt' in data) || data.aiScannedAt == null || (data.aiScannedAt is string && data.aiScannedAt.size() <= 64)) &&
         isValidId(data.createdByUid) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1940,7 +1970,7 @@ service cloud.firestore {
             (!('status' in existing()) || existing().status == 'active') &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'grade', 'targetAward', 'preferredSubject', 'avatarId', 'reminderSettings',
-              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'docPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
               'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ]) &&
             (!('coinBalance' in incoming()) || incoming().coinBalance == null || incoming().coinBalance <= ((('coinBalance' in existing()) && existing().coinBalance is number) ? existing().coinBalance : 0) + 10000) &&
@@ -1958,7 +1988,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'grade', 'targetAward', 'preferredSubject', 'avatarId', 'reminderSettings',
               'role', 'teacherId', 'accountId', 'studentCode', 'allowedSubjects',
-              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
+              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'docPasses', 'lastDailyCoinResetKey', 'lastWeeklyCoinResetKey',
               'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ]) &&
             (!('coinBalance' in incoming()) || incoming().coinBalance == null || incoming().coinBalance <= ((('coinBalance' in existing()) && existing().coinBalance is number) ? existing().coinBalance : 0) + 10000) &&
@@ -1975,7 +2005,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName', 'phone', 'school', 'grade', 'gradeBaseYear', 'targetAward',
               'classId', 'classCode', 'teacherId', 'preferredSubject', 'status',
-              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
+              'coinBalance', 'unlockedSubjects', 'subjectPasses', 'docPasses', 'unlockedAvatars', 'aiProCredits', 'updatedAt'
             ])
           ) ||
           canStudentUpdateProfile(profileId, existing(), incoming())
@@ -2145,7 +2175,11 @@ service cloud.firestore {
             isActiveTeacher() &&
             incoming().authorRole == 'teacher' &&
             incoming().authorId == currentTeacherId() &&
-            incoming().subject in teacherAllowedSubjects()
+            incoming().subject in teacherAllowedSubjects() &&
+            (
+              incoming().scope != 'subject' ||
+              (('aiAuditStatus' in incoming()) && incoming().aiAuditStatus == 'approved_common')
+            )
           )
         );
 
@@ -2162,9 +2196,14 @@ service cloud.firestore {
             isActiveTeacher() &&
             existing().authorId == currentTeacherId() &&
             incoming().subject in teacherAllowedSubjects() &&
+            (
+              incoming().scope != 'subject' ||
+              (('aiAuditStatus' in incoming()) && incoming().aiAuditStatus == 'approved_common')
+            ) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'subject', 'category', 'summary', 'contentText', 'diagramDataUrl',
               'topics', 'scope', 'classId', 'classCode', 'studentAccountId', 'studentName',
+              'aiAuditStatus', 'aiAuditNote', 'aiDetectedCompetition', 'aiScannedAt',
               'updatedAt'
             ])
           )

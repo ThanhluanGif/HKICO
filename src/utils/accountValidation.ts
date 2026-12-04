@@ -857,6 +857,7 @@ export function mergeLiveUserProfile(
     coinBalance: latest.coinBalance,
     unlockedSubjects: latest.unlockedSubjects,
     subjectPasses: latest.subjectPasses,
+    docPasses: latest.docPasses ?? prev.docPasses,
     lastDailyCoinResetKey: latest.lastDailyCoinResetKey,
     lastWeeklyCoinResetKey: latest.lastWeeklyCoinResetKey,
     unlockedAvatars: latest.unlockedAvatars,

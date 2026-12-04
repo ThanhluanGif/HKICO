@@ -143,6 +143,40 @@
   animation: view-fade-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes sttl-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.animate-sttl-float {
+  animation: sttl-float 3.4s ease-in-out infinite;
+}
+
+@media print {
+  .sttl-protected-doc-root,
+  .sttl-protected-doc-root * {
+    display: none !important;
+    visibility: hidden !important;
+  }
+  body.sttl-doc-shield-active * {
+    visibility: hidden !important;
+  }
+  body.sttl-doc-shield-active::after {
+    content: "Tài liệu STTL được bảo vệ bản quyền — Không cho phép in ấn hoặc lưu PDF.";
+    visibility: visible !important;
+    display: block !important;
+    padding: 48px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #0b2545;
+    text-align: center;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

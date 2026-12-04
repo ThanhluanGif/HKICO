@@ -25,6 +25,7 @@ import { CurriculumFigureNote } from '../data/blocklyCurriculum';
 import { SUBJECT_CURRICULUM_BUNDLES } from '../data/curriculumLibrary';
 import {
   AiLearningRoadmap,
+  AppNotificationItem,
   ClassGroup,
   CourseSubject,
   ExamAttempt,
@@ -38,6 +39,10 @@ import {
   TopicCategory,
   UserRole,
 } from '../types/exam';
+import type {
+  StudyDocAccessDecision,
+  StudyDocPassPlanId,
+} from '../utils/studyDocAccess';
 import {
   BlueprintId,
   CustomExamScoringConfig,
@@ -95,8 +100,21 @@ interface KnowledgeTrainingViewProps {
   guestLessonsRemaining?: number;
   openedCurriculumLessons?: string[];
   onOpenCurriculumLesson?: (lessonKey: string) => boolean;
-  onOpenStudyDoc?: (url: string, title: string, page?: number) => void;
+  onOpenStudyDoc?: (url: string, title: string, page?: number, subject?: CourseSubject) => void;
   onRequestSignIn?: () => void;
+  coinBalance?: number;
+  getCommonDocAccess?: (subject: CourseSubject) => StudyDocAccessDecision;
+  onUnlockDocPassWithCoins?: (
+    subject: CourseSubject,
+    planId: StudyDocPassPlanId
+  ) => Promise<{ ok: boolean; message: string }>;
+  onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
+  onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
+  viewerIdentity?: {
+    displayName?: string;
+    studentCode?: string;
+    email?: string;
+  };
 }
 
 const ALL_TOPICS: TopicCategory[] = [
@@ -135,6 +153,12 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onOpenCurriculumLesson,
   onOpenStudyDoc,
   onRequestSignIn,
+  coinBalance = 0,
+  getCommonDocAccess,
+  onUnlockDocPassWithCoins,
+  onOpenStore,
+  onNotify,
+  viewerIdentity,
 }) => {
   const subjectMeta = SUBJECT_INFO[selectedSubject];
   const bundle = SUBJECT_CURRICULUM_BUNDLES[selectedSubject];
@@ -613,7 +637,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 <button
                   key={pdf.url}
                   type="button"
-                  onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label)}
+                  onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label, undefined, selectedSubject)}
                   className="inline-flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/60 transition-colors cursor-pointer text-left"
                 >
                   <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -770,7 +794,8 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     onOpenStudyDoc?.(
                       activeChapter.pdfUrl,
                       `${subjectMeta.label} · ${activeChapter.title}`,
-                      activeChapter.pdfStartPage
+                      activeChapter.pdfStartPage,
+                      selectedSubject
                     )
                   }
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
@@ -1735,6 +1760,13 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           onClearRoadmapLaunchTarget={onClearRoadmapLaunchTarget}
           onSelectSubject={onSelectSubject}
           onStartCustomExam={onStartCustomExam}
+          isGuest={isGuest}
+          coinBalance={coinBalance}
+          getCommonDocAccess={getCommonDocAccess}
+          onUnlockDocPassWithCoins={onUnlockDocPassWithCoins}
+          onOpenStore={onOpenStore}
+          onNotify={onNotify}
+          viewerIdentity={viewerIdentity}
         />
       )}
 

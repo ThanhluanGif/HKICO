@@ -192,6 +192,7 @@
         "coinBalance": { "type": "number" },
         "unlockedSubjects": { "type": "array" },
         "subjectPasses": { "type": "object" },
+        "docPasses": { "type": "object" },
         "lastDailyCoinResetKey": { "type": "string", "maxLength": 16 },
         "lastWeeklyCoinResetKey": { "type": "string", "maxLength": 16 },
         "unlockedAvatars": { "type": "array" },
@@ -420,6 +421,10 @@
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "authorRole": { "type": "string", "enum": ["superadmin", "teacher"] },
+        "aiAuditStatus": { "type": "string", "enum": ["approved_common", "classroom_only"] },
+        "aiAuditNote": { "type": "string", "maxLength": 400 },
+        "aiDetectedCompetition": { "type": "string", "maxLength": 120 },
+        "aiScannedAt": { "type": "string", "maxLength": 64 },
         "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
