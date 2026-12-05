@@ -4690,6 +4690,46 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
                     />
                   </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Học Kỳ 90 Ngày (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.passPricesCoins.pass_90d ?? 990}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          passPricesCoins: {
+                            ...prev.passPricesCoins,
+                            pass_90d: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-semibold text-slate-700 block">
+                      Trọn Năm 365 Ngày (Xu)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={pricingDraft.passPricesCoins.pass_365d ?? 1990}
+                      onChange={(e) =>
+                        setPricingDraft((prev) => ({
+                          ...prev,
+                          passPricesCoins: {
+                            ...prev.passPricesCoins,
+                            pass_365d: Math.max(10, Number(e.target.value) || 0),
+                          },
+                        }))
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono font-bold"
+                    />
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1 text-xs">

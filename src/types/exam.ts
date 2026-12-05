@@ -804,7 +804,7 @@ export type PaymentOrderStatus = 'pending' | 'paid' | 'cancelled';
 
 export type PaymentAutoUnlockMode = 'coins_only' | 'single_subject' | 'all_subjects';
 
-export type PaymentPassPlanChoice = '' | 'pass_7d' | 'pass_30d';
+export type PaymentPassPlanChoice = '' | 'pass_7d' | 'pass_30d' | 'pass_90d' | 'pass_365d';
 
 export interface PaymentConfig {
   id: 'payment_config';
@@ -863,6 +863,8 @@ export interface EconomyPassPriceOverride {
   pass_24h: number;
   pass_7d: number;
   pass_30d: number;
+  pass_90d?: number;
+  pass_365d?: number;
 }
 
 export interface EconomyAiPackPriceOverride {

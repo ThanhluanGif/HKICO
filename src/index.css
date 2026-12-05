@@ -728,6 +728,113 @@
   background: linear-gradient(135deg, #f59e0b 0%, #fbbf24 45%, #d97706 100%);
 }
 
+/* Luminous Festival-Adaptive Store Banner, Duration Selector & Pricing Cards */
+.fest-store-banner {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(circle at 8% 0%, var(--fest-canvas-glow-1) 0%, transparent 48%),
+    radial-gradient(circle at 92% 100%, var(--fest-canvas-glow-2) 0%, transparent 48%),
+    var(--fest-nav-subbar-bg);
+  border: 1.5px solid color-mix(in srgb, var(--fest-accent-strong) 28%, #e2e8f0);
+  box-shadow: 0 10px 28px -14px var(--fest-card-hover-ring);
+  transition: background 0.35s ease, border-color 0.35s ease;
+}
+
+.fest-store-pill-strong {
+  background: var(--fest-cta-primary-bg);
+  color: var(--fest-cta-primary-text);
+}
+
+.fest-store-pill-warm {
+  background: var(--fest-cta-secondary-bg);
+  color: var(--fest-cta-secondary-text);
+}
+
+.fest-choice-card {
+  background: #ffffff;
+  border: 1.5px solid var(--fest-card-border);
+  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.fest-choice-card:hover {
+  border-color: var(--fest-card-hover-border);
+  box-shadow: 0 6px 16px -10px var(--fest-card-hover-ring);
+}
+
+.fest-choice-card-active {
+  background: color-mix(in srgb, var(--fest-accent-strong) 8%, #ffffff);
+  border: 2px solid var(--fest-accent-strong);
+  box-shadow: 0 8px 20px -10px var(--fest-cta-primary-glow);
+}
+
+.fest-choice-card-best-active {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--fest-accent-warm) 14%, #ffffff) 0%,
+    #ffffff 100%
+  );
+  border: 2px solid var(--fest-accent-warm);
+  box-shadow: 0 10px 22px -10px var(--fest-cta-secondary-glow);
+}
+
+.fest-pricing-card-base {
+  background: #ffffff;
+  border: 1.5px solid var(--fest-card-border);
+}
+
+.fest-pricing-card-popular {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--fest-accent-strong) 7%, #ffffff) 0%,
+    #ffffff 48%,
+    color-mix(in srgb, var(--fest-accent-strong) 4%, #ffffff) 100%
+  );
+  border: 2px solid color-mix(in srgb, var(--fest-accent-strong) 55%, #ffffff);
+  box-shadow: 0 12px 28px -14px var(--fest-cta-primary-glow);
+}
+
+.fest-pricing-card-best {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--fest-accent-warm) 12%, #ffffff) 0%,
+    #ffffff 44%,
+    color-mix(in srgb, var(--fest-accent-strong) 6%, #ffffff) 100%
+  );
+  border: 2px solid var(--fest-accent-warm);
+  box-shadow:
+    0 18px 36px -14px var(--fest-cta-secondary-glow),
+    0 0 0 3px color-mix(in srgb, var(--fest-accent-warm) 14%, transparent);
+}
+
+.fest-pricing-ribbon-popular {
+  background: var(--fest-cta-primary-bg);
+  color: var(--fest-cta-primary-text);
+}
+
+.fest-pricing-ribbon-best {
+  background: var(--fest-cta-secondary-bg);
+  color: var(--fest-cta-secondary-text);
+}
+
+.fest-xu-box-best {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--fest-accent-warm) 13%, #ffffff) 0%,
+    #fffbeb 55%,
+    #ffffff 100%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--fest-accent-warm) 42%, #fde68a);
+}
+
+.fest-xu-box-popular {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--fest-accent-strong) 9%, #ffffff) 0%,
+    #ffffff 100%
+  );
+  border: 1.5px solid color-mix(in srgb, var(--fest-accent-strong) 28%, #e2e8f0);
+}
+
 /* Smooth fade-in + subtle upward glide when switching application views */
 @keyframes view-fade-in {
   from {

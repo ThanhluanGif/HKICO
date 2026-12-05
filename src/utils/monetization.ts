@@ -173,7 +173,7 @@ export const EXCLUSIVE_3D_AVATAR_MAP = new Map<AvatarId, Store3DAvatarOffer>(
   EXCLUSIVE_3D_AVATAR_OFFERS.map((item) => [item.id, item])
 );
 
-export type PracticePassPlanId = 'pass_24h' | 'pass_7d' | 'pass_30d';
+export type PracticePassPlanId = 'pass_24h' | 'pass_7d' | 'pass_30d' | 'pass_90d' | 'pass_365d';
 
 export interface PracticePassTier {
   planId: PracticePassPlanId;
@@ -182,6 +182,7 @@ export interface PracticePassTier {
   durationBadge: string;
   priceCoins: number;
   description: string;
+  savingsBadge?: string;
 }
 
 export const PRACTICE_PASS_TIERS: PracticePassTier[] = [
@@ -192,25 +193,46 @@ export const PRACTICE_PASS_TIERS: PracticePassTier[] = [
     durationBadge: '24 giờ',
     priceCoins: 90,
     description:
-      'Mở khóa toàn bộ kho đề luyện tập & trình xem tài liệu trực tuyến có bảo vệ trong 24 giờ.',
+      'Mở khóa nhanh kho đề luyện tập & trình xem tài liệu bảo vệ trực tuyến trong 24 giờ.',
   },
   {
     planId: 'pass_7d',
-    label: 'Gói Tăng Tốc 7 Ngày',
+    label: 'Gói Trải Nghiệm 7 Ngày',
     durationHours: 24 * 7,
     durationBadge: '7 ngày',
     priceCoins: 260,
     description:
-      'Luyện chuyên sâu trộn đề, sinh đề phản xạ & xem giáo trình trên web suốt 7 ngày.',
+      'Phù hợp học thử 2 buổi/tuần, luyện trộn đề & xem giáo trình trên web suốt 7 ngày.',
   },
   {
     planId: 'pass_30d',
-    label: 'Gói Đội Tuyển 30 Ngày',
+    label: 'Gói Tăng Tốc 30 Ngày',
     durationHours: 24 * 30,
     durationBadge: '30 ngày',
     priceCoins: 590,
     description:
-      'Đồng hành trọn tháng ôn đội tuyển HKICO (không cho phép tải/mang tài liệu gốc ra ngoài).',
+      'Đồng hành trọn 1 tháng (~8 buổi luyện tập tại nhà) cùng kho đề & tài liệu HKICO.',
+    savingsBadge: '-47% / ngày',
+  },
+  {
+    planId: 'pass_90d',
+    label: 'Gói Học Kỳ 90 Ngày',
+    durationHours: 24 * 90,
+    durationBadge: '90 ngày',
+    priceCoins: 990,
+    description:
+      'Lộ trình trọn 1 Học kỳ 3 tháng (~24 buổi học 2 buổi/tuần), tối ưu giữ nhịp ôn thi.',
+    savingsBadge: 'Học kỳ · -70%',
+  },
+  {
+    planId: 'pass_365d',
+    label: 'Gói Trọn Năm Mùa Giải',
+    durationHours: 24 * 365,
+    durationBadge: '365 ngày',
+    priceCoins: 1990,
+    description:
+      'An tâm luyện thi suốt 1 năm học trọn mùa giải HKICO (~100 buổi), chỉ ~5,5 Xu/ngày.',
+    savingsBadge: 'Trọn năm · Hời nhất',
   },
 ];
 
@@ -291,26 +313,26 @@ export const COIN_TOPUP_PACKAGES: CoinTopUpPackage[] = [
     coins: 350,
     bonusCoins: 30,
     priceVnd: 49_000,
-    badge: 'Nhẹ ví',
-    description: 'Tổng 380 Xu · Đủ mở Thẻ Luyện 7 Ngày + gói AI Tutor Pro dùng ngay.',
+    badge: 'Trải nghiệm nhẹ ví',
+    description: 'Tổng 380 Xu · Đủ mở Thẻ Trải Nghiệm 7 Ngày + AI Tutor Pro dùng ngay.',
   },
   {
     id: 'conqueror_900',
-    title: 'Gói Tăng Tốc Tuần/Tháng',
+    title: 'Gói Tăng Tốc Học Kỳ',
     coins: 1000,
     bonusCoins: 180,
     priceVnd: 119_000,
-    badge: 'Phổ biến nhất',
-    description: 'Tổng 1.180 Xu · Đủ Thẻ Đội Tuyển 30 Ngày + Avatar 3D + AI Tutor.',
+    badge: 'Phổ biến · Đủ Học kỳ 90N',
+    description: 'Tổng 1.180 Xu · Đủ mở Gói Học Kỳ 90 Ngày (3 tháng) + dư 190 Xu AI & Mascot.',
   },
   {
     id: 'champion_2200',
-    title: 'Gói Quán Quân Mùa Giải',
+    title: 'Gói Quán Quân Trọn Năm',
     coins: 2500,
     bonusCoins: 500,
     priceVnd: 249_000,
-    badge: 'Tiết kiệm nhất',
-    description: 'Tổng 3.000 Xu · Mở Combo 3 môn dài hạn & sưu tầm full Avatar 3D.',
+    badge: 'Hời nhất · Tiết kiệm 36%',
+    description: 'Tổng 3.000 Xu · Mở trọn 1 NĂM (365 ngày) + dư 1.010 Xu mở thêm môn & Mascot 3D.',
   },
 ];
 
@@ -328,6 +350,8 @@ export const DEFAULT_ECONOMY_PRICING: EconomyPricingConfig = {
     pass_24h: 90,
     pass_7d: 260,
     pass_30d: 590,
+    pass_90d: 990,
+    pass_365d: 1990,
   },
   aiPackPricesCoins: {
     ai_pack_5: 40,
@@ -399,6 +423,8 @@ export function sanitizeEconomyPricing(raw: unknown): EconomyPricingConfig {
       pass_24h: clampCoin(rawPass.pass_24h, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_24h),
       pass_7d: clampCoin(rawPass.pass_7d, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_7d),
       pass_30d: clampCoin(rawPass.pass_30d, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_30d),
+      pass_90d: clampCoin(rawPass.pass_90d, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_90d ?? 990),
+      pass_365d: clampCoin(rawPass.pass_365d, DEFAULT_ECONOMY_PRICING.passPricesCoins.pass_365d ?? 1990),
     },
     aiPackPricesCoins: {
       ai_pack_5: clampCoin(rawAi.ai_pack_5, DEFAULT_ECONOMY_PRICING.aiPackPricesCoins.ai_pack_5),
@@ -454,6 +480,102 @@ export function resolveAiProPackOffers(pricing?: EconomyPricingConfig | null): A
 
 export function formatVnd(amount: number): string {
   return `${Math.max(0, Math.round(amount)).toLocaleString('vi-VN')}đ`;
+}
+
+export interface TopUpPackageValueMetric {
+  packageId: CoinTopUpPackage['id'];
+  totalCoins: number;
+  vndPerCoin: number;
+  starterVndPerCoin: number;
+  savingsPercentVsStarter: number;
+  bonusValueVnd: number;
+  isBestValue: boolean;
+  isPopular: boolean;
+  perksVi: string[];
+}
+
+/**
+ * Computes transparent value-comparison metrics across Xu top-up packages so
+ * students & parents clearly see unit cost (đ/Xu), savings %, bonus VNĐ value,
+ * and concrete long-term learning benefits.
+ */
+export function computeTopUpPackageValueMetrics(
+  packages: readonly CoinTopUpPackage[],
+  pricing?: EconomyPricingConfig | null
+): Map<CoinTopUpPackage['id'], TopUpPackageValueMetric> {
+  const tiers = resolvePracticePassTiers(pricing);
+  const pass7 = tiers.find((t) => t.planId === 'pass_7d')?.priceCoins ?? 260;
+  const pass90 = tiers.find((t) => t.planId === 'pass_90d')?.priceCoins ?? 990;
+  const pass365 = tiers.find((t) => t.planId === 'pass_365d')?.priceCoins ?? 1990;
+  const combo90 = getComboAllPassesCoinPrice('pass_90d', 3, pricing);
+
+  const starter = packages[0];
+  const starterTotal = starter ? Math.max(1, starter.coins + starter.bonusCoins) : 380;
+  const starterVndPerCoin = starter ? starter.priceVnd / starterTotal : 49_000 / 380;
+
+  let lowestVndPerCoin = Number.POSITIVE_INFINITY;
+  let bestId: CoinTopUpPackage['id'] = 'champion_2200';
+  for (const pkg of packages) {
+    const total = Math.max(1, pkg.coins + pkg.bonusCoins);
+    const rate = pkg.priceVnd / total;
+    if (rate < lowestVndPerCoin) {
+      lowestVndPerCoin = rate;
+      bestId = pkg.id;
+    }
+  }
+
+  const result = new Map<CoinTopUpPackage['id'], TopUpPackageValueMetric>();
+  for (const pkg of packages) {
+    const totalCoins = Math.max(1, pkg.coins + pkg.bonusCoins);
+    const rawRate = pkg.priceVnd / totalCoins;
+    const vndPerCoin = Math.round(rawRate);
+    const savingsPercentVsStarter = Math.max(
+      0,
+      Math.round((1 - rawRate / Math.max(1, starterVndPerCoin)) * 100)
+    );
+    const bonusValueVnd = Math.round((pkg.bonusCoins * starterVndPerCoin) / 1000) * 1000;
+
+    let perksVi: string[];
+    if (pkg.id === 'starter_300') {
+      const surplus = Math.max(0, totalCoins - pass7);
+      perksVi = [
+        `Mở ngay Thẻ Trải Nghiệm 7 ngày (${pass7} Xu) + dư ${surplus.toLocaleString('vi-VN')} Xu`,
+        'Hoặc đổi hơn 40 lượt AI Tutor Pro giải chi tiết đề HKICO',
+        'Cộng gộp cùng Xu điểm danh 7 ngày miễn phí để lên Thẻ 30 ngày',
+      ];
+    } else if (pkg.id === 'conqueror_900') {
+      const surplus = Math.max(0, totalCoins - pass90);
+      const vndPerDay90 = Math.round(pkg.priceVnd / 90 / 100) * 100;
+      perksVi = [
+        `Đủ mở ngay Gói Học Kỳ 90 ngày (${pass90.toLocaleString('vi-VN')} Xu) — chỉ ~${formatVnd(vndPerDay90)}/ngày`,
+        `Phù hợp lịch học 2 buổi/tuần (~24 buổi) + dư ${surplus.toLocaleString('vi-VN')} Xu`,
+        'Xu dư dùng đổi AI Tutor Pro hoặc mở khóa Mascot / Avatar 3D',
+      ];
+    } else {
+      const surplusYear = Math.max(0, totalCoins - pass365);
+      const surplusCombo90 = Math.max(0, totalCoins - combo90);
+      const vndPerDay365 = Math.round(pkg.priceVnd / 365 / 50) * 50;
+      perksVi = [
+        `Mở trọn 1 NĂM Mùa Giải 365 ngày (${pass365.toLocaleString('vi-VN')} Xu) — chỉ ~${formatVnd(vndPerDay365)}/ngày!`,
+        `Còn dư tới ${surplusYear.toLocaleString('vi-VN')} Xu mở thêm môn Học Kỳ 90 ngày thứ 2`,
+        `Hoặc mở Combo 3 môn Học Kỳ 90 ngày (${combo90.toLocaleString('vi-VN')} Xu) + dư ${surplusCombo90.toLocaleString('vi-VN')} Xu`,
+      ];
+    }
+
+    result.set(pkg.id, {
+      packageId: pkg.id,
+      totalCoins,
+      vndPerCoin,
+      starterVndPerCoin: Math.round(starterVndPerCoin),
+      savingsPercentVsStarter,
+      bonusValueVnd,
+      isBestValue: pkg.id === bestId,
+      isPopular: pkg.id === 'conqueror_900',
+      perksVi,
+    });
+  }
+
+  return result;
 }
 
 // --- GMT+7 Daily & Weekly Coin Reset Helpers ---
@@ -920,6 +1042,8 @@ const COMBO_3_SUBJECT_PASS_PRICES: Record<PracticePassPlanId, number> = {
   pass_24h: 220,
   pass_7d: 650,
   pass_30d: 1490,
+  pass_90d: 2390,
+  pass_365d: 4490,
 };
 
 export function getComboAllPassesCoinPrice(
@@ -1245,8 +1369,14 @@ export function calculateOrderBundleBreakdown(params: {
     };
   }
 
-  const planId: 'pass_7d' | 'pass_30d' =
-    params.targetPassPlan === 'pass_30d' ? 'pass_30d' : 'pass_7d';
+  const planId: 'pass_7d' | 'pass_30d' | 'pass_90d' | 'pass_365d' =
+    params.targetPassPlan === 'pass_365d'
+      ? 'pass_365d'
+      : params.targetPassPlan === 'pass_90d'
+      ? 'pass_90d'
+      : params.targetPassPlan === 'pass_30d'
+      ? 'pass_30d'
+      : 'pass_7d';
   const tier = tiers.find((t) => t.planId === planId)!;
   const permanentSet = new Set(params.permanentSubjects ?? []);
 
@@ -1271,11 +1401,14 @@ export function calculateOrderBundleBreakdown(params: {
   }
 
   const subjectsToUnlock = requestedSubjects.filter((s) => !permanentSet.has(s));
-  const passCostCoins = subjectsToUnlock.length * tier.priceCoins;
+  const passCostCoins =
+    params.autoUnlockMode === 'all_subjects' && subjectsToUnlock.length >= 2
+      ? getComboAllPassesCoinPrice(planId, subjectsToUnlock.length, params.pricing)
+      : subjectsToUnlock.length * tier.priceCoins;
   if (passCostCoins > grossCoins) {
     return {
       valid: false,
-      errorVi: `${pkg.title} (${grossCoins.toLocaleString('vi-VN')} Xu) chưa đủ cho gói tự mở ${tier.durationBadge} (${passCostCoins.toLocaleString('vi-VN')} Xu). Hãy chọn gói Xu lớn hơn hoặc đổi thời hạn 7 ngày.`,
+      errorVi: `${pkg.title} (${grossCoins.toLocaleString('vi-VN')} Xu) chưa đủ cho gói tự mở ${tier.durationBadge} (${passCostCoins.toLocaleString('vi-VN')} Xu). Hãy chọn gói Xu lớn hơn hoặc đổi thời hạn ngắn hơn.`,
       grossCoins,
       passCostCoins,
       netWalletCoins: 0,
@@ -1356,9 +1489,11 @@ export function settlePaidOrderWallet(params: {
 
   if (breakdown.valid && breakdown.subjectsToUnlock.length > 0 && breakdown.passPlan) {
     const nowMs = params.nowMs ?? Date.now();
-    for (const subj of breakdown.subjectsToUnlock) {
-      const passRes = activatePracticePassWithCoins({
-        subject: subj,
+    if (
+      params.order.autoUnlockMode === 'all_subjects' &&
+      breakdown.subjectsToUnlock.length >= 2
+    ) {
+      const comboRes = activateAllPassesWithCoins({
         planId: breakdown.passPlan,
         coinBalance: workingCoins,
         currentPermanentSubjects: params.currentPermanentSubjects,
@@ -1369,16 +1504,40 @@ export function settlePaidOrderWallet(params: {
         nowMs,
         pricing: params.pricing,
       });
-      if (passRes.ok) {
-        workingCoins = passRes.coinBalance;
-        workingPasses = passRes.subjectPasses;
-        unlockedPassSubjects.push(subj);
+      if (comboRes.ok) {
+        workingCoins = comboRes.coinBalance;
+        workingPasses = comboRes.subjectPasses;
+        unlockedPassSubjects.push(...(comboRes.activatedSubjects ?? breakdown.subjectsToUnlock));
+      }
+    } else {
+      for (const subj of breakdown.subjectsToUnlock) {
+        const passRes = activatePracticePassWithCoins({
+          subject: subj,
+          planId: breakdown.passPlan,
+          coinBalance: workingCoins,
+          currentPermanentSubjects: params.currentPermanentSubjects,
+          unlockedSubjects: params.unlockedSubjects,
+          subjectPasses: workingPasses,
+          unlockedAvatars: params.unlockedAvatars,
+          aiProCredits: params.aiProCredits,
+          nowMs,
+          pricing: params.pricing,
+        });
+        if (passRes.ok) {
+          workingCoins = passRes.coinBalance;
+          workingPasses = passRes.subjectPasses;
+          unlockedPassSubjects.push(subj);
+        }
       }
     }
   }
 
   const tierLabel =
-    breakdown.passPlan === 'pass_30d'
+    breakdown.passPlan === 'pass_365d'
+      ? '365 ngày (Trọn năm)'
+      : breakdown.passPlan === 'pass_90d'
+      ? '90 ngày (Học kỳ)'
+      : breakdown.passPlan === 'pass_30d'
       ? '30 ngày'
       : breakdown.passPlan === 'pass_7d'
       ? '7 ngày'

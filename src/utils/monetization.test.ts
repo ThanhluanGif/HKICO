@@ -12,6 +12,7 @@ import {
   calculateOrderBundleBreakdown,
   canGuestOpenLesson,
   computeRevenueReport,
+  computeTopUpPackageValueMetrics,
   createEmptyGuestUsage,
   DAILY_REFILL_AMOUNT,
   DAILY_REFILL_CAP,
@@ -43,8 +44,15 @@ import {
   settlePaidOrderWallet,
   unlockAvatarWithCoins,
 } from './monetization';
-import type { AvatarId, CourseSubject, PaymentOrder } from '../types/exam';
+import type { AvatarId, CourseSubject, PaymentOrder, WebsiteRatingRecord } from '../types/exam';
 import { normalizeAvatarId } from './accountValidation';
+import {
+  computeRatingSatisfactionTrends,
+  createDefaultSmartRatingState,
+  evaluateSmartRatingPrompt,
+  markSmartRatingSnoozed,
+  markSmartRatingSubmitted,
+} from './websiteRatings';
 
 test('Guest usage quota calculations enforce trial caps cleanly', () => {
   const usage = createEmptyGuestUsage();
@@ -337,7 +345,7 @@ test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student cours
   });
   assert.equal(starter30d.valid, false);
 
-  // Champion 2200 (3000 Xu) + all 3 subjects 30d where blockly is permanent -> only charges 2 subjects (1180 Xu)
+  // Champion 2200 (3000 Xu) + all 3 subjects 30d where blockly is permanent -> charges 2-subject Combo (-15% = 1005 Xu)
   const settled = settlePaidOrderWallet({
     coinBalance: 50,
     currentPermanentSubjects: ['blockly'],
@@ -355,8 +363,8 @@ test('Order bundle breakdown and settlePaidOrderWallet auto-unlock student cours
   });
   assert.equal(settled.ok, true);
   if (!settled.ok) return;
-  // 50 + 3000 - (590 * 2) = 1870 Xu
-  assert.equal(settled.coinBalance, 1870);
+  // 50 + 3000 - getComboAllPassesCoinPrice('pass_30d', 2) [1005] = 2045 Xu
+  assert.equal(settled.coinBalance, 2045);
   assert.equal(isSubjectPassActive(settled.subjectPasses, 'scratch', baseNow + 1000), true);
   assert.equal(isSubjectPassActive(settled.subjectPasses, 'python', baseNow + 1000), true);
   assert.equal(settled.subjectPasses.blockly, undefined);
@@ -588,6 +596,209 @@ test('buildUserWalletUpdatePayload rejects NaN/Infinity, clamps bounds, and stri
   assert.deepEqual(validRes.payload.unlockedAvatars, ['mecha_fox_3d', 'owl']);
   assert.equal(validRes.payload.avatarId, 'teacher_mentor_3d');
 });
+
+test('Long-term 90d Semester and 365d Full-Year passes and Best Value Xu metrics work cleanly', () => {
+  const pkgs = resolveCoinTopUpPackages(DEFAULT_ECONOMY_PRICING);
+  const metrics = computeTopUpPackageValueMetrics(pkgs, DEFAULT_ECONOMY_PRICING);
+  const starter = metrics.get('starter_300')!;
+  const conqueror = metrics.get('conqueror_900')!;
+  const champion = metrics.get('champion_2200')!;
+
+  assert.equal(starter.isBestValue, false);
+  assert.equal(conqueror.isPopular, true);
+  assert.equal(champion.isBestValue, true);
+  assert.ok(champion.vndPerCoin < conqueror.vndPerCoin && conqueror.vndPerCoin < starter.vndPerCoin);
+  assert.ok(champion.savingsPercentVsStarter >= 30);
+  assert.ok(champion.bonusValueVnd >= 50_000);
+
+  // Conqueror (1,180 Xu) fits 90-day Semester pass (990 Xu) + 190 Xu surplus
+  const semesterBreakdown = calculateOrderBundleBreakdown({
+    packageId: 'conqueror_900',
+    autoUnlockMode: 'single_subject',
+    targetSubject: 'python',
+    targetPassPlan: 'pass_90d',
+    permanentSubjects: [],
+  });
+  assert.equal(semesterBreakdown.valid, true);
+  assert.equal(semesterBreakdown.passCostCoins, 990);
+  assert.equal(semesterBreakdown.netWalletCoins, 190);
+
+  // Champion (3,000 Xu) fits 365-day Full-Year pass (1,990 Xu) + 1,010 Xu surplus
+  const yearBreakdown = calculateOrderBundleBreakdown({
+    packageId: 'champion_2200',
+    autoUnlockMode: 'single_subject',
+    targetSubject: 'blockly',
+    targetPassPlan: 'pass_365d',
+    permanentSubjects: [],
+  });
+  assert.equal(yearBreakdown.valid, true);
+  assert.equal(yearBreakdown.passCostCoins, 1990);
+  assert.equal(yearBreakdown.netWalletCoins, 1010);
+
+  // Champion (3,000 Xu) also fits Combo 3-subject 90-day Semester pass (2,390 Xu) + 610 Xu surplus
+  const combo90Breakdown = calculateOrderBundleBreakdown({
+    packageId: 'champion_2200',
+    autoUnlockMode: 'all_subjects',
+    targetPassPlan: 'pass_90d',
+    permanentSubjects: [],
+  });
+  assert.equal(combo90Breakdown.valid, true);
+  assert.equal(combo90Breakdown.passCostCoins, 2390);
+  assert.equal(combo90Breakdown.netWalletCoins, 610);
+
+  const nowMs = Date.parse('2026-12-05T00:00:00.000Z');
+  const settled = settlePaidOrderWallet({
+    coinBalance: 100,
+    currentPermanentSubjects: [],
+    unlockedSubjects: [],
+    subjectPasses: {},
+    unlockedAvatars: ['owl'],
+    aiProCredits: 3,
+    order: {
+      packageId: 'champion_2200',
+      autoUnlockMode: 'single_subject',
+      targetSubject: 'blockly',
+      targetPassPlan: 'pass_365d',
+    },
+    nowMs,
+  });
+  assert.equal(settled.ok, true);
+  if (settled.ok) {
+    assert.equal(settled.coinBalance, 1110);
+    assert.equal(settled.passPlanApplied, 'pass_365d');
+    const expMs = Date.parse(settled.subjectPasses.blockly ?? '');
+    assert.equal(Math.round((expMs - nowMs) / (24 * 3600_000)), 365);
+  }
+});
+
+test('Smart periodic rating prompt enforces dwell, snooze, and periodic re-check + trend analytics', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const t0 = Date.parse('2026-11-01T00:00:00.000Z');
+  let state = createDefaultSmartRatingState(t0);
+
+  // Never pops up immediately on arrival (dwell < 45s)
+  const arrival = evaluateSmartRatingPrompt({
+    state: { ...state, activeSecondsTotal: 300 },
+    nowMs: t0 + 10_000,
+    sessionDwellSec: 15,
+    completedExamsCount: 2,
+    userRole: 'student',
+    isBusyOrInExam: false,
+  });
+  assert.equal(arrival.shouldPrompt, false);
+
+  // Never pops up during active exam or for superadmin
+  const inExam = evaluateSmartRatingPrompt({
+    state: { ...state, activeSecondsTotal: 300 },
+    nowMs: t0 + 60_000,
+    sessionDwellSec: 60,
+    completedExamsCount: 1,
+    userRole: 'student',
+    isBusyOrInExam: true,
+  });
+  assert.equal(inExam.shouldPrompt, false);
+
+  // Triggers first milestone after >= 180s active usage & >= 45s dwell
+  const firstPrompt = evaluateSmartRatingPrompt({
+    state: { ...state, activeSecondsTotal: 195 },
+    nowMs: t0 + 195_000,
+    sessionDwellSec: 60,
+    completedExamsCount: 0,
+    userRole: 'student',
+    isBusyOrInExam: false,
+  });
+  assert.equal(firstPrompt.shouldPrompt, true);
+  assert.equal(firstPrompt.reason, 'first_usage_milestone');
+
+  // Snooze suppresses for 3 days
+  state = markSmartRatingSnoozed({ ...state, activeSecondsTotal: 195 }, t0 + 200_000);
+  const duringSnooze = evaluateSmartRatingPrompt({
+    state,
+    nowMs: t0 + 2 * DAY,
+    sessionDwellSec: 90,
+    completedExamsCount: 1,
+    userRole: 'student',
+    isBusyOrInExam: false,
+  });
+  assert.equal(duringSnooze.shouldPrompt, false);
+
+  // Submit a 3-star rating → triggers periodic re-check after 7 days (faster follow-up for <=3★)
+  state = markSmartRatingSubmitted(state, 3, 1, t0 + 4 * DAY);
+  const tooEarlyRecheck = evaluateSmartRatingPrompt({
+    state: { ...state, activeSecondsSinceLastRating: 240 },
+    nowMs: t0 + 9 * DAY,
+    sessionDwellSec: 60,
+    completedExamsCount: 2,
+    userRole: 'student',
+    isBusyOrInExam: false,
+  });
+  assert.equal(tooEarlyRecheck.shouldPrompt, false);
+
+  const dueRecheck = evaluateSmartRatingPrompt({
+    state: { ...state, activeSecondsSinceLastRating: 240 },
+    nowMs: t0 + 12 * DAY,
+    sessionDwellSec: 60,
+    completedExamsCount: 2,
+    userRole: 'student',
+    isBusyOrInExam: false,
+  });
+  assert.equal(dueRecheck.shouldPrompt, true);
+  assert.equal(dueRecheck.reason, 'periodic_recheck');
+  assert.equal(dueRecheck.previousStars, 3);
+  assert.equal(dueRecheck.cycleNumber, 2);
+
+  // Trend analytics tracks 30-day delta and repeat-rater improvement (3★ -> 5★ = +2★)
+  const nowMs = Date.parse('2026-12-05T00:00:00.000Z');
+  const mkRating = (
+    id: string,
+    userId: string,
+    stars: 1 | 2 | 3 | 4 | 5,
+    createdAt: string
+  ): WebsiteRatingRecord => ({
+    id,
+    userId,
+    visitorId: userId,
+    userRole: 'student',
+    userName: `Hoc Sinh ${userId}`,
+    userCode: userId,
+    userEmail: `${userId}@example.com`,
+    stars,
+    comment: '',
+    autoReplyMessage: 'Cảm ơn bạn',
+    requiresFollowUp: stars < 3,
+    followUpQuestion: '',
+    followUpAnswer: '',
+    followUpAnsweredAt: null,
+    superadminReply: '',
+    superadminRepliedAt: null,
+    superadminRepliedBy: '',
+    createdAt,
+    updatedAt: createdAt,
+  });
+
+  const trends = computeRatingSatisfactionTrends(
+    [
+      mkRating('r1', 'stu1', 3, '2026-10-20T00:00:00.000Z'),
+      mkRating('r2', 'stu1', 5, '2026-12-01T00:00:00.000Z'),
+      mkRating('r3', 'stu2', 4, '2026-10-25T00:00:00.000Z'),
+      mkRating('r4', 'stu2', 4, '2026-12-02T00:00:00.000Z'),
+    ],
+    nowMs
+  );
+  assert.equal(trends.recent30dCount, 2);
+  assert.equal(trends.recent30dAvg, 4.5);
+  assert.equal(trends.previous30dCount, 2);
+  assert.equal(trends.previous30dAvg, 3.5);
+  assert.equal(trends.avgDelta, 1);
+  assert.equal(trends.repeatRatersCount, 2);
+  assert.equal(trends.improvedCount, 1);
+  assert.equal(trends.steadyCount, 1);
+  assert.equal(trends.declinedCount, 0);
+  const stu1Journey = trends.repeatJourneys.find((j) => j.userKey === 'stu1');
+  assert.ok(stu1Journey);
+  assert.equal(stu1Journey.deltaStars, 2);
+});
+
 
 
 

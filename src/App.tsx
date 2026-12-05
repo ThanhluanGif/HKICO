@@ -79,6 +79,7 @@ import {
   deleteUserAttemptFromCloud,
   fetchBusinessLegalProfile,
   fetchEconomyState,
+  fetchMyWebsiteRatings,
   isPaymentConfigReady,
   loadLocalBankConfigFallback,
   markOrderStudentReportedPaid,
@@ -173,8 +174,17 @@ import type {
   EconomyPricingConfig,
   LegalDocumentId,
   ServerBankConfigFallback,
+  StarRatingValue,
   TrafficVisitorRole,
 } from './types/exam';
+import {
+  evaluateSmartRatingPrompt,
+  loadSmartRatingState,
+  markSmartRatingSnoozed,
+  markSmartRatingSubmitted,
+  saveSmartRatingState,
+  type SmartRatingPromptDecision,
+} from './utils/websiteRatings';
 import { DEFAULT_BUSINESS_LEGAL_PROFILE } from './utils/legalCompliance';
 import {
   checkDeviceSlotBeforeEnter,
@@ -499,6 +509,10 @@ export default function App() {
   const [pendingQuestionSeed, setPendingQuestionSeed] =
     useState<PendingChatbotQuestionSeed | null>(null);
   const [ratingModalOpen, setRatingModalOpen] = useState(false);
+  const [autoRatingPrompt, setAutoRatingPrompt] =
+    useState<SmartRatingPromptDecision | null>(null);
+  const sessionDwellSecRef = useRef(0);
+  const autoRatingTriggeredThisSessionRef = useRef(false);
   const [legalProfile, setLegalProfile] = useState<BusinessLegalProfile>(
     DEFAULT_BUSINESS_LEGAL_PROFILE
   );
@@ -1397,6 +1411,136 @@ export default function App() {
       return true;
     });
   }, [isGuest, guestAttempts, cloudAttempts, isAdmin, allowedSubjects, combinedQuestionsMap]);
+
+  // --- Smart Usage-Based & Periodic Re-Rating Prompt Controller ---
+  const smartRatingAccountKey = useMemo(() => {
+    if (isGuest || !accountDoc) return 'guest';
+    return accountDoc.uid || accountDoc.accountId || 'guest';
+  }, [isGuest, accountDoc]);
+
+  const currentRatingVisitorRole: TrafficVisitorRole = useMemo(() => {
+    if (isGuest || !accountDoc) return 'guest';
+    if (accountDoc.role === 'superadmin') return 'superadmin';
+    if (accountDoc.role === 'teacher') return 'teacher';
+    return 'student';
+  }, [isGuest, accountDoc]);
+
+  const isUserActiveInApp = (authPhase === 'ready' && Boolean(accountDoc)) || isGuest;
+
+  // Hydrate last rating metadata from server/Firestore so switching devices respects periodic cadence
+  useEffect(() => {
+    if (!isUserActiveInApp || currentRatingVisitorRole === 'superadmin') return;
+    let active = true;
+    autoRatingTriggeredThisSessionRef.current = false;
+    void fetchMyWebsiteRatings().then((mine) => {
+      if (!active || mine.length === 0) return;
+      const sorted = [...mine].sort(
+        (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)
+      );
+      const latest = sorted[0];
+      const latestMs = Date.parse(latest.createdAt);
+      if (!Number.isFinite(latestMs)) return;
+      const cur = loadSmartRatingState(smartRatingAccountKey);
+      const needsSync =
+        cur.ratingCount < mine.length ||
+        cur.lastRatedAtMs === null ||
+        latestMs > cur.lastRatedAtMs;
+      if (needsSync) {
+        saveSmartRatingState(smartRatingAccountKey, {
+          ...cur,
+          lastRatedAtMs: latestMs,
+          lastRatedStars: latest.stars,
+          ratingCount: Math.max(cur.ratingCount, mine.length),
+          examsCompletedAtLastRating: Math.max(cur.examsCompletedAtLastRating, attempts.length),
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isUserActiveInApp, currentRatingVisitorRole, smartRatingAccountKey]);
+
+  const ratingUiBusy =
+    view === 'exam' ||
+    ratingModalOpen ||
+    storeOpen ||
+    chatbotOpen ||
+    studyDocModal !== null ||
+    legalModalDoc !== null ||
+    deviceConflict !== null ||
+    deviceDisplacedMessage !== null ||
+    notificationQueue.length > 0;
+
+  useEffect(() => {
+    if (!isUserActiveInApp || currentRatingVisitorRole === 'superadmin') return;
+    const TICK_SEC = 15;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      sessionDwellSecRef.current += TICK_SEC;
+      const cur = loadSmartRatingState(smartRatingAccountKey);
+      const updated = {
+        ...cur,
+        activeSecondsTotal: cur.activeSecondsTotal + TICK_SEC,
+        activeSecondsSinceLastRating: cur.activeSecondsSinceLastRating + TICK_SEC,
+      };
+      saveSmartRatingState(smartRatingAccountKey, updated);
+
+      if (autoRatingTriggeredThisSessionRef.current || ratingUiBusy) return;
+      const decision = evaluateSmartRatingPrompt({
+        state: updated,
+        nowMs: Date.now(),
+        sessionDwellSec: sessionDwellSecRef.current,
+        completedExamsCount: attempts.length,
+        userRole: currentRatingVisitorRole,
+        isBusyOrInExam: ratingUiBusy,
+      });
+      if (decision.shouldPrompt) {
+        autoRatingTriggeredThisSessionRef.current = true;
+        setAutoRatingPrompt(decision);
+        setRatingModalOpen(true);
+      }
+    }, TICK_SEC * 1000);
+    return () => window.clearInterval(timer);
+  }, [
+    isUserActiveInApp,
+    currentRatingVisitorRole,
+    smartRatingAccountKey,
+    attempts.length,
+    ratingUiBusy,
+  ]);
+
+  const handleOpenManualRating = useCallback(() => {
+    setAutoRatingPrompt(null);
+    setRatingModalOpen(true);
+  }, []);
+
+  const handleCloseRatingModal = useCallback(() => {
+    if (autoRatingPrompt?.shouldPrompt) {
+      const cur = loadSmartRatingState(smartRatingAccountKey);
+      saveSmartRatingState(smartRatingAccountKey, markSmartRatingSnoozed(cur));
+    }
+    setRatingModalOpen(false);
+    setAutoRatingPrompt(null);
+  }, [autoRatingPrompt, smartRatingAccountKey]);
+
+  const handleSnoozeAutoRatingPrompt = useCallback(() => {
+    const cur = loadSmartRatingState(smartRatingAccountKey);
+    saveSmartRatingState(smartRatingAccountKey, markSmartRatingSnoozed(cur));
+    setRatingModalOpen(false);
+    setAutoRatingPrompt(null);
+  }, [smartRatingAccountKey]);
+
+  const handleSmartRatingSubmitted = useCallback(
+    (stars: StarRatingValue) => {
+      const cur = loadSmartRatingState(smartRatingAccountKey);
+      saveSmartRatingState(
+        smartRatingAccountKey,
+        markSmartRatingSubmitted(cur, stars, attempts.length)
+      );
+      setAutoRatingPrompt(null);
+    },
+    [smartRatingAccountKey, attempts.length]
+  );
 
   const activeSession = useMemo(() => {
     const source = isGuest ? guestActiveSession : cloudActiveSession;
@@ -3293,13 +3437,16 @@ export default function App() {
             ownedMascots={ownedMascots}
             onEquipMascot={(id) => void handleEquipMascot(id)}
             onOpenFullChatbot={() => handleOpenChatbot('chat')}
-            onOpenRating={() => setRatingModalOpen(true)}
+            onOpenRating={handleOpenManualRating}
           />
         )}
         <WebsiteRatingModal
           isOpen={ratingModalOpen}
-          onClose={() => setRatingModalOpen(false)}
+          onClose={handleCloseRatingModal}
           userRole="guest"
+          autoPromptDecision={autoRatingPrompt}
+          onRatingSubmitted={handleSmartRatingSubmitted}
+          onSnoozeAutoPrompt={handleSnoozeAutoRatingPrompt}
         />
         <LegalPolicyModal
           isOpen={legalModalDoc !== null}
@@ -3766,25 +3913,20 @@ export default function App() {
           weeklyCanClaimToday={!isGuest && weeklyCheckInStatus.canClaimToday}
           onOpenWeeklyCheckIn={() => handleOpenStore('rewards')}
           onOpenFullChatbot={() => handleOpenChatbot('chat')}
-          onOpenRating={() => setRatingModalOpen(true)}
+          onOpenRating={handleOpenManualRating}
         />
       )}
 
       <WebsiteRatingModal
         isOpen={ratingModalOpen}
-        onClose={() => setRatingModalOpen(false)}
-        userRole={
-          isGuest || !accountDoc
-            ? 'guest'
-            : accountDoc.role === 'superadmin'
-            ? 'superadmin'
-            : accountDoc.role === 'teacher'
-            ? 'teacher'
-            : 'student'
-        }
+        onClose={handleCloseRatingModal}
+        userRole={currentRatingVisitorRole}
         userName={profile.name}
         userCode={profile.studentCode}
         userEmail={profile.email}
+        autoPromptDecision={autoRatingPrompt}
+        onRatingSubmitted={handleSmartRatingSubmitted}
+        onSnoozeAutoPrompt={handleSnoozeAutoRatingPrompt}
       />
 
       <LegalPolicyModal

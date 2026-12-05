@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
+  CalendarClock,
   CheckCircle2,
   HeartHandshake,
   MessageSquareHeart,
   Send,
   Sparkles,
   Star,
+  TrendingDown,
+  TrendingUp,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +29,7 @@ import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import {
   formatRoleLabelVi,
   LOW_RATING_QUICK_REASONS,
+  SmartRatingPromptDecision,
   STAR_RATING_LABELS,
 } from '../utils/websiteRatings';
 
@@ -35,6 +40,9 @@ interface WebsiteRatingModalProps {
   userName?: string;
   userCode?: string;
   userEmail?: string;
+  autoPromptDecision?: SmartRatingPromptDecision | null;
+  onRatingSubmitted?: (stars: StarRatingValue) => void;
+  onSnoozeAutoPrompt?: () => void;
 }
 
 export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
@@ -44,6 +52,9 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
   userName = '',
   userCode = '',
   userEmail = '',
+  autoPromptDecision = null,
+  onRatingSubmitted,
+  onSnoozeAutoPrompt,
 }) => {
   const [selectedStars, setSelectedStars] = useState<StarRatingValue | null>(null);
   const [hoverStars, setHoverStars] = useState<StarRatingValue | null>(null);
@@ -109,6 +120,7 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
       setSubmittedRating(res.rating);
       if (res.summary) setSummary(res.summary);
       setMyRatings((prev) => [res.rating, ...prev.filter((r) => r.id !== res.rating.id)]);
+      onRatingSubmitted?.(selectedStars);
       setComment('');
       setFollowUpDraft('');
     } finally {
@@ -184,6 +196,36 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
 
         {/* Body */}
         <div className="p-5 sm:p-6 space-y-5 overflow-y-auto">
+          {autoPromptDecision?.shouldPrompt && !submittedRating && (
+            <div className="rounded-2xl border border-sky-200 bg-gradient-to-r from-sky-50 via-white to-amber-50/70 p-4 space-y-2 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#0B2242] px-2.5 py-1 text-[11px] font-extrabold text-amber-300">
+                  <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                  {autoPromptDecision.reason === 'periodic_recheck'
+                    ? `Đánh giá định kỳ · Lần #${autoPromptDecision.cycleNumber}`
+                    : 'Mốc trải nghiệm thực tế'}
+                </span>
+                {autoPromptDecision.previousStars !== null && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600">
+                    Lần trước:
+                    <strong className="font-mono text-amber-700">
+                      {autoPromptDecision.previousStars}★
+                    </strong>
+                    {autoPromptDecision.daysSinceLastRating !== null && (
+                      <span>({autoPromptDecision.daysSinceLastRating} ngày trước)</span>
+                    )}
+                  </span>
+                )}
+              </div>
+              <p className="text-sm font-extrabold text-[#0B2242]">
+                {autoPromptDecision.headlineVi}
+              </p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {autoPromptDecision.subtitleVi}
+              </p>
+            </div>
+          )}
+
           {summary && summary.totalCount > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 to-white px-4 py-3 text-xs">
               <div className="flex items-center gap-2.5">
@@ -396,7 +438,7 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
                 </div>
 
                 {/* Fixed-height preview slot prevents any vertical jumping while moving across stars */}
-                <div className="min-h-[58px] flex flex-col items-center justify-center gap-1">
+                <div className="min-h-[68px] flex flex-col items-center justify-center gap-1.5">
                   {starMeta ? (
                     <>
                       <span
@@ -406,6 +448,36 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
                         {starMeta.title}
                       </span>
                       <p className="text-[11.5px] text-slate-600">{starMeta.subtitle}</p>
+                      {autoPromptDecision?.previousStars != null && activeStarPreview != null && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-0.5 text-[11px] font-bold ${
+                            activeStarPreview > autoPromptDecision.previousStars
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : activeStarPreview < autoPromptDecision.previousStars
+                              ? 'border-rose-200 bg-rose-50 text-rose-800'
+                              : 'border-slate-200 bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          {activeStarPreview > autoPromptDecision.previousStars ? (
+                            <TrendingUp className="h-3 w-3" aria-hidden="true" />
+                          ) : activeStarPreview < autoPromptDecision.previousStars ? (
+                            <TrendingDown className="h-3 w-3" aria-hidden="true" />
+                          ) : null}
+                          <span>
+                            So với lần trước ({autoPromptDecision.previousStars}★)
+                          </span>
+                          <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                          <strong className="font-mono">
+                            {activeStarPreview}★ (
+                            {activeStarPreview > autoPromptDecision.previousStars
+                              ? `+${activeStarPreview - autoPromptDecision.previousStars}★ Cải thiện`
+                              : activeStarPreview < autoPromptDecision.previousStars
+                              ? `${activeStarPreview - autoPromptDecision.previousStars}★ Cần khắc phục`
+                              : 'Giữ vững'}
+                            )
+                          </strong>
+                        </span>
+                      )}
                     </>
                   ) : (
                     <p className="text-xs font-medium text-slate-500">
@@ -471,13 +543,23 @@ export const WebsiteRatingModal: React.FC<WebsiteRatingModalProps> = ({
               )}
 
               <div className="flex flex-wrap items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Đóng
-                </button>
+                {autoPromptDecision?.shouldPrompt && onSnoozeAutoPrompt ? (
+                  <button
+                    type="button"
+                    onClick={onSnoozeAutoPrompt}
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Nhắc lại sau 3 ngày
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                )}
                 <button
                   type="submit"
                   disabled={submitting}

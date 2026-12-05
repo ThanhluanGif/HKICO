@@ -41,6 +41,7 @@ import {
   calculateOrderBundleBreakdown,
   COIN_MISSIONS,
   CoinMissionId,
+  computeTopUpPackageValueMetrics,
   EXCLUSIVE_3D_AVATAR_OFFERS,
   formatVnd,
   getComboAllPassesCoinPrice,
@@ -188,11 +189,11 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   const [selectedPlanBySubject, setSelectedPlanBySubject] = useState<
     Record<CourseSubject, PracticePassPlanId>
   >({
-    scratch: 'pass_7d',
-    blockly: 'pass_7d',
-    python: 'pass_7d',
+    scratch: 'pass_90d',
+    blockly: 'pass_90d',
+    python: 'pass_90d',
   });
-  const [comboPlanId, setComboPlanId] = useState<PracticePassPlanId>('pass_7d');
+  const [comboPlanId, setComboPlanId] = useState<PracticePassPlanId>('pass_90d');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [autoUnlockMode, setAutoUnlockMode] =
@@ -202,7 +203,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
     return locked ?? 'blockly';
   });
   const [autoTargetPassPlan, setAutoTargetPassPlan] =
-    useState<'pass_7d' | 'pass_30d'>('pass_7d');
+    useState<Exclude<PaymentPassPlanChoice, ''>>('pass_90d');
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [qrSourceMode, setQrSourceMode] = useState<'sepay' | 'vietqr' | 'error'>('sepay');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -213,6 +214,10 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   const livePackages = useMemo(
     () => resolveCoinTopUpPackages(pricingConfig),
     [pricingConfig]
+  );
+  const packageValueMetrics = useMemo(
+    () => computeTopUpPackageValueMetrics(livePackages, pricingConfig),
+    [livePackages, pricingConfig]
   );
   const livePassTiers = useMemo(
     () => resolvePracticePassTiers(pricingConfig),
@@ -345,19 +350,19 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
         initial={{ opacity: 0, scale: 0.97, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.2 }}
-        className="w-full max-w-4xl max-h-[90vh] overflow-hidden rounded-3xl border border-sky-200/90 bg-white shadow-[0_24px_60px_-14px_rgba(11,34,66,0.42)] flex flex-col"
+        className="w-full max-w-5xl max-h-[92vh] overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-14px_rgba(11,34,66,0.42)] flex flex-col"
       >
         {/* SteamLab TL Store Header */}
-        <div className="steam-hero-mesh px-5 sm:px-6 py-4 text-white flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="rounded-2xl bg-gradient-to-br from-[#FF8800] to-amber-400 p-2 text-slate-950 shadow-sm">
+        <div className="steam-hero-mesh px-5 sm:px-6 py-4 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="rounded-2xl bg-gradient-to-br from-[#FF8800] to-amber-400 p-2 text-slate-950 shadow-sm shrink-0">
               <Crown className="h-6 w-6" aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 id="arena-store-title" className="text-base sm:text-lg font-extrabold tracking-tight">
                 Cửa hàng Học tập &amp; Ví Xu SteamLab TL
               </h2>
-              <p className="text-xs text-sky-100/90">
+              <p className="text-xs text-white/85">
                 {isGuest
                   ? 'Chế độ Khách xem trước · Đăng nhập để lưu Xu, mở khóa môn thi & Avatar 3D'
                   : 'Thanh toán VietQR 24/7 · Điểm danh nhận thưởng mỗi ngày · Mở khóa môn học & Avatar 3D'}
@@ -365,41 +370,41 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF8800]/20 border border-amber-300/45 px-3 py-1.5 text-xs font-extrabold text-amber-200">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400/20 border border-amber-300/45 px-3 py-1.5 text-xs font-extrabold text-amber-200">
               <Coins className="h-4 w-4 text-amber-300" aria-hidden="true" />
               <span className="tabular-nums">{coinBalance.toLocaleString('vi-VN')} Xu</span>
             </div>
-            <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 border border-sky-300/35 px-3 py-1.5 text-xs font-bold text-sky-100">
-              <Bot className="h-4 w-4 text-sky-300" aria-hidden="true" />
+            <div className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 border border-white/25 px-3 py-1.5 text-xs font-bold text-white">
+              <Bot className="h-4 w-4 text-amber-200" aria-hidden="true" />
               <span className="tabular-nums">{aiProCredits} AI Pro</span>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Đóng cửa hàng Xu"
-              className="rounded-xl bg-white/10 p-1.5 text-white hover:bg-white/20 transition-colors cursor-pointer"
+              className="rounded-xl bg-white/15 p-1.5 text-white hover:bg-white/25 transition-colors cursor-pointer"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* Weekly 7-Day Check-In Progress Strip (Replaces old auto coin reset) */}
-        <div className="border-b border-sky-100 bg-gradient-to-r from-sky-50/85 via-white to-amber-50/85 px-5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+        {/* Weekly 7-Day Check-In Progress Strip (Festival-Adaptive) */}
+        <div className="fest-nav-subbar border-b px-5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] shrink-0">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#0B2242]">
-              <CalendarCheck2 className="h-3.5 w-3.5 text-[#0099D6]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 font-semibold fest-heading-ink">
+              <CalendarCheck2 className="h-3.5 w-3.5 fest-accent-strong" aria-hidden="true" />
               <span>
                 Đăng nhập 7 ngày tuần này:{' '}
-                <strong className="font-mono font-extrabold text-[#0099D6] tabular-nums">
+                <strong className="font-mono font-extrabold fest-accent-strong tabular-nums">
                   {weeklyCheckInStatus.claimedCount}/7 ngày
                 </strong>
               </span>
             </span>
             <span className="hidden md:inline text-slate-300">|</span>
-            <span className="inline-flex items-center gap-1 font-semibold text-amber-900">
-              <Crown className="h-3.5 w-3.5 text-[#FF8800]" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1 font-semibold fest-accent-warm">
+              <Crown className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Quà Ngày 7: Linh vật 3D Rồng Vàng Hoàng Kim + 120 Xu</span>
             </span>
           </div>
@@ -407,15 +412,15 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('rewards')}
-              className="rounded-lg bg-[#FF8800] px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
+              className="fest-store-pill-warm rounded-lg px-2.5 py-1 text-[11px] font-extrabold hover:brightness-105 cursor-pointer"
             >
               Điểm danh ngay →
             </button>
           )}
         </div>
 
-        {/* Organized 5-Group Navigation Tabs */}
-        <div className="border-b border-slate-200 bg-white px-5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        {/* Organized 5-Group Navigation Tabs (Festival-Adaptive) */}
+        <div className="border-b border-slate-200 bg-white px-5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap gap-1.5">
             {(
               [
@@ -436,16 +441,16 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                     setActiveTab(tab.id);
                     setFeedback(null);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all cursor-pointer ${
                     active
-                      ? 'bg-gradient-to-r from-[#0B2242] to-[#0099D6] text-white shadow-xs'
-                      : 'border border-slate-200/80 bg-slate-50 text-slate-600 hover:bg-sky-50 hover:text-[#0B2242]'
+                      ? 'fest-nav-active'
+                      : 'border border-slate-200/80 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-amber-300' : ''}`} aria-hidden="true" />
+                  <Icon className={`h-3.5 w-3.5 ${active ? 'text-amber-200' : ''}`} aria-hidden="true" />
                   {tab.label}
                   {tab.id === 'rewards' && !isGuest && weeklyCheckInStatus.canClaimToday && (
-                    <span className="h-2 w-2 rounded-full bg-[#FF8800]" />
+                    <span className="h-2 w-2 rounded-full bg-amber-400" />
                   )}
                 </button>
               );
@@ -496,18 +501,23 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5 bg-slate-50/40">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-5 sm:p-6 space-y-5 bg-slate-50/40">
 
           {activeTab === 'courses' && (
             <div className="space-y-5">
-              <div className="rounded-2xl border border-sky-200/90 bg-gradient-to-r from-sky-50 via-white to-amber-50/70 p-4 flex items-start gap-3 text-xs sm:text-sm text-[#0B2242] shadow-2xs">
-                <ShieldCheck className="h-5 w-5 text-[#0099D6] shrink-0 mt-0.5" aria-hidden="true" />
-                <div className="space-y-1">
-                  <div className="font-bold">
-                    Kích hoạt Thẻ Luyện Tập HKICO theo môn (Scratch · Blockly · Python)
+              <div className="fest-store-banner rounded-2xl overflow-hidden">
+                <div className="fest-top-ribbon h-1 w-full" aria-hidden="true" />
+                <div className="p-4 flex items-start gap-3 text-xs sm:text-sm">
+                  <div className="h-9 w-9 rounded-xl fest-store-pill-strong flex items-center justify-center shrink-0">
+                    <ShieldCheck className="h-5 w-5" aria-hidden="true" />
                   </div>
-                  <div className="text-xs text-slate-600 leading-relaxed">
-                    Mở khóa ngay kho đề thi chuẩn quốc tế, giáo trình trực tuyến và chấm điểm tự động theo thời hạn linh hoạt (24 giờ / 7 ngày / 30 ngày).
+                  <div className="space-y-1 min-w-0">
+                    <div className="font-extrabold fest-heading-ink">
+                      Kích hoạt Thẻ Luyện Tập HKICO theo môn (Scratch · Blockly · Python)
+                    </div>
+                    <div className="text-xs text-slate-700 leading-relaxed">
+                      Mở khóa ngay kho đề thi chuẩn quốc tế, giáo trình trực tuyến và chấm điểm tự động với thời hạn linh hoạt (7 ngày / 30 ngày / Học kỳ 90 ngày / Trọn năm 365 ngày — cộng dồn không mất ngày thừa).
+                    </div>
                   </div>
                 </div>
               </div>
@@ -581,37 +591,70 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
 
                         {!permanentOwned && (
                           <div className="space-y-1.5 pt-1">
-                            <div className="text-[11px] font-bold text-slate-500">
-                              Chọn gói thời hạn:
+                            <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                              <span>Chọn thời hạn đồng hành:</span>
+                              <span className="text-emerald-700">Cộng dồn không mất ngày</span>
                             </div>
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {livePassTiers.map((tier) => {
-                                const isChosen = selectedPlanId === tier.planId;
-                                return (
-                                  <button
-                                    key={tier.planId}
-                                    type="button"
-                                    onClick={() =>
-                                      setSelectedPlanBySubject((prev) => ({
-                                        ...prev,
-                                        [offer.subject]: tier.planId,
-                                      }))
-                                    }
-                                    className={`rounded-xl border px-2 py-1.5 text-center transition-colors cursor-pointer ${
-                                      isChosen
-                                        ? 'border-blue-600 bg-blue-50 text-blue-900'
-                                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-white'
-                                    }`}
-                                  >
-                                    <div className="text-[11px] font-bold">
-                                      {tier.durationBadge}
-                                    </div>
-                                    <div className="font-mono text-[11px] font-extrabold text-amber-700">
-                                      {tier.priceCoins} Xu
-                                    </div>
-                                  </button>
-                                );
-                              })}
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {livePassTiers
+                                .filter((t) => t.planId !== 'pass_24h')
+                                .map((tier) => {
+                                  const isChosen = selectedPlanId === tier.planId;
+                                  const isLongTerm =
+                                    tier.planId === 'pass_90d' || tier.planId === 'pass_365d';
+                                  const days = Math.max(1, Math.round(tier.durationHours / 24));
+                                  const coinsPerDay = (tier.priceCoins / days).toFixed(
+                                    days >= 90 ? 1 : 0
+                                  );
+                                  return (
+                                    <button
+                                      key={tier.planId}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedPlanBySubject((prev) => ({
+                                          ...prev,
+                                          [offer.subject]: tier.planId,
+                                        }))
+                                      }
+                                      className={`rounded-xl px-2.5 py-2 text-left cursor-pointer ${
+                                        isChosen
+                                          ? tier.planId === 'pass_365d'
+                                            ? 'fest-choice-card-best-active'
+                                            : 'fest-choice-card-active'
+                                          : 'fest-choice-card'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="text-[11px] font-extrabold fest-heading-ink">
+                                          {tier.planId === 'pass_90d'
+                                            ? '90N · Học kỳ'
+                                            : tier.planId === 'pass_365d'
+                                            ? '365N · Cả năm'
+                                            : tier.durationBadge}
+                                        </span>
+                                        {isLongTerm && (
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold ${
+                                              tier.planId === 'pass_365d'
+                                                ? 'fest-store-pill-warm'
+                                                : 'fest-store-pill-strong'
+                                            }`}
+                                          >
+                                            {tier.planId === 'pass_365d' ? 'Hời nhất' : '-70%'}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="mt-0.5 flex items-baseline justify-between gap-1">
+                                        <span className="font-mono text-[11.5px] font-extrabold text-amber-700">
+                                          {tier.priceCoins.toLocaleString('vi-VN')} Xu
+                                        </span>
+                                        <span className="font-mono text-[9.5px] text-slate-500">
+                                          ~{coinsPerDay} Xu/N
+                                        </span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
                             </div>
                           </div>
                         )}
@@ -702,29 +745,31 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 shrink-0">
-                      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
-                        {livePassTiers.map((tier) => {
-                          const tierPrice = getComboAllPassesCoinPrice(
-                            tier.planId,
-                            nonPermanentSubjects.length,
-                            pricingConfig
-                          );
-                          const active = comboPlanId === tier.planId;
-                          return (
-                            <button
-                              key={tier.planId}
-                              type="button"
-                              onClick={() => setComboPlanId(tier.planId)}
-                              className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-blue-700 text-white'
-                                  : 'text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {tier.durationBadge} ({tierPrice} Xu)
-                            </button>
-                          );
-                        })}
+                      <div className="flex flex-wrap rounded-xl border border-slate-200 bg-white p-1 gap-1">
+                        {livePassTiers
+                          .filter((t) => t.planId !== 'pass_24h')
+                          .map((tier) => {
+                            const tierPrice = getComboAllPassesCoinPrice(
+                              tier.planId,
+                              nonPermanentSubjects.length,
+                              pricingConfig
+                            );
+                            const active = comboPlanId === tier.planId;
+                            return (
+                              <button
+                                key={tier.planId}
+                                type="button"
+                                onClick={() => setComboPlanId(tier.planId)}
+                                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-blue-700 text-white'
+                                    : 'text-slate-700 hover:bg-slate-100'
+                                }`}
+                              >
+                                {tier.durationBadge} ({tierPrice.toLocaleString('vi-VN')} Xu)
+                              </button>
+                            );
+                          })}
                       </div>
 
                       {missingCombo > 0 ? (
@@ -1388,36 +1433,93 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                   </div>
                 )}
 
-                {/* Auto-unlock configuration panel */}
-                {paymentConfig.autoUnlockEnabled && !isGuest && !activePendingOrder && (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                        <Sparkles className="h-4 w-4 text-blue-700" aria-hidden="true" />
-                        Tùy chọn tự động mở gói cho Học sinh ngay khi thanh toán về tài khoản
+                {/* Luminous Festival-Adaptive Spotlight Banner (Stacked layout — never crushes text at any width) */}
+                {!activePendingOrder && (
+                  <div className="fest-store-banner rounded-2xl overflow-hidden">
+                    <div className="fest-top-ribbon h-1.5 w-full" aria-hidden="true" />
+                    <div className="p-4 sm:p-5 space-y-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="space-y-1 min-w-0">
+                          <div className="inline-flex items-center gap-1.5 rounded-full fest-store-pill-warm px-3 py-1 text-[11px] font-extrabold tracking-wide shadow-2xs">
+                            <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Lộ trình tiết kiệm cho học sinh ôn 2 buổi/tuần &amp; cả năm HKICO</span>
+                          </div>
+                          <h3 className="text-sm sm:text-base font-extrabold fest-heading-ink leading-snug">
+                            Mở khóa dài hạn trọn Học Kỳ hoặc Cả Năm — không lo gia hạn lắt nhắt mỗi tuần
+                          </h3>
+                          <p className="text-xs text-slate-700 leading-relaxed">
+                            Chọn <strong className="fest-heading-ink">Gói Học Kỳ 90 Ngày (~1.300đ/ngày)</strong> hoặc{' '}
+                            <strong className="fest-accent-warm">Trọn Năm 365 Ngày (chỉ ~680đ/ngày)</strong> để đồng hành xuyên suốt mùa giải HKICO với mức giá tối ưu nhất.
+                          </p>
+                        </div>
                       </div>
-                      <span className="text-[11px] text-slate-500">
-                        Tiền Xu dư còn lại được cộng vào ví HKICO
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                        <div className="rounded-xl bg-white/95 border border-slate-200/90 px-3.5 py-2.5 flex items-center gap-2.5 shadow-2xs">
+                          <div className="h-8 w-8 rounded-lg fest-store-pill-strong flex items-center justify-center shrink-0">
+                            <CalendarCheck2 className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-slate-900 leading-tight">Cộng dồn thời hạn</div>
+                            <div className="text-[11px] text-slate-600 leading-tight mt-0.5">Không bao giờ mất ngày còn thừa</div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white/95 border border-slate-200/90 px-3.5 py-2.5 flex items-center gap-2.5 shadow-2xs">
+                          <div className="h-8 w-8 rounded-lg fest-store-pill-warm flex items-center justify-center shrink-0">
+                            <Gift className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-slate-900 leading-tight">Điểm danh tích Xu</div>
+                            <div className="text-[11px] text-slate-600 leading-tight mt-0.5">Tự tích Xu gia hạn &amp; đổi Mascot</div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-white/95 border border-slate-200/90 px-3.5 py-2.5 flex items-center gap-2.5 shadow-2xs">
+                          <div className="h-8 w-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-extrabold text-slate-900 leading-tight">Xu dư lưu vĩnh viễn</div>
+                            <div className="text-[11px] text-slate-600 leading-tight mt-0.5">Dùng mở thêm môn &amp; AI Tutor Pro</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Auto-unlock configuration panel (Festival-Adaptive + Structured 4-Card Duration Selector) */}
+                {paymentConfig.autoUnlockEnabled && !isGuest && !activePendingOrder && (
+                  <div className="rounded-2xl border border-slate-200/90 bg-slate-50/75 p-4 sm:p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs sm:text-sm font-extrabold fest-heading-ink flex items-center gap-1.5">
+                        <Sparkles className="h-4 w-4 fest-accent-strong" aria-hidden="true" />
+                        Tùy chọn tự động kích hoạt ngay khi chuyển khoản về tài khoản
+                      </div>
+                      <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-bold text-emerald-800">
+                        ✓ 100% Xu dư giữ nguyên trong ví HKICO
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {/* Step 1: Unlock Mode */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {(
                         [
                           {
                             mode: 'single_subject' as const,
-                            title: 'Tự động mở 1 môn',
-                            desc: 'Mở Thẻ Luyện Tập cho môn bạn chọn + giữ Xu dư',
+                            title: 'Tự động mở 1 môn học',
+                            desc: 'Kích hoạt Thẻ dài hạn cho môn chọn + giữ Xu dư',
                           },
                           {
                             mode: 'all_subjects' as const,
-                            title: 'Tự động mở cả 3 môn',
-                            desc: 'Mở cả Scratch + Blockly + Python cùng lúc',
+                            title: 'Mở Combo cả 3 môn (-15%)',
+                            desc: 'Scratch + Blockly + Python ưu đãi giá Combo',
                           },
                           {
                             mode: 'coins_only' as const,
                             title: 'Chỉ nạp Xu vào ví',
-                            desc: 'Nhận 100% Xu để tự chọn mua sau',
+                            desc: 'Nhận 100% Xu · Tự do đổi Thẻ, Mascot & AI sau',
                           },
                         ] as const
                       ).map((opt) => {
@@ -1427,64 +1529,185 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                             key={opt.mode}
                             type="button"
                             onClick={() => setAutoUnlockMode(opt.mode)}
-                            className={`text-left rounded-xl border p-3 transition-colors cursor-pointer ${
-                              active
-                                ? 'border-blue-600 bg-blue-50/90 text-blue-950 shadow-2xs'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                            className={`text-left rounded-xl p-3.5 cursor-pointer ${
+                              active ? 'fest-choice-card-active' : 'fest-choice-card'
                             }`}
                           >
-                            <div className="text-xs font-bold">{opt.title}</div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-xs font-extrabold ${active ? 'fest-heading-ink' : 'text-slate-800'}`}>
+                                {opt.title}
+                              </span>
+                              <span
+                                className={`h-4 w-4 rounded-full border flex items-center justify-center shrink-0 ${
+                                  active
+                                    ? 'fest-store-pill-strong border-transparent'
+                                    : 'border-slate-300 bg-white'
+                                }`}
+                              >
+                                {active && <Check className="h-2.5 w-2.5" aria-hidden="true" />}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-600 mt-1 leading-snug">{opt.desc}</div>
                           </button>
                         );
                       })}
                     </div>
 
                     {autoUnlockMode !== 'coins_only' && (
-                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                      <div className="space-y-3.5 pt-2 border-t border-slate-200/80">
                         {autoUnlockMode === 'single_subject' && (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-semibold text-slate-700">Môn mở:</span>
-                            <div className="flex gap-1">
-                              {SUBJECT_ORDER.map((subj) => (
-                                <button
-                                  key={subj}
-                                  type="button"
-                                  onClick={() => setAutoTargetSubject(subj)}
-                                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                                    autoTargetSubject === subj
-                                      ? 'border-blue-600 bg-blue-700 text-white'
-                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {SUBJECT_INFO[subj].label}
-                                </button>
-                              ))}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-extrabold fest-heading-ink min-w-[82px]">
+                              Chọn môn mở:
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {SUBJECT_ORDER.map((subj) => {
+                                const isPicked = autoTargetSubject === subj;
+                                return (
+                                  <button
+                                    key={subj}
+                                    type="button"
+                                    onClick={() => setAutoTargetSubject(subj)}
+                                    className={`rounded-xl px-3.5 py-1.5 text-xs font-extrabold transition-all cursor-pointer ${
+                                      isPicked
+                                        ? 'fest-store-pill-strong shadow-xs'
+                                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                    }`}
+                                  >
+                                    {SUBJECT_INFO[subj].label}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
 
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-semibold text-slate-700">Thời hạn gói:</span>
-                          <div className="flex gap-1">
+                        {/* Step 2: Crisp 4-Card Duration Selector Grid */}
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold fest-heading-ink">
+                              Chọn thời hạn đồng hành:
+                            </span>
+                            <span className="text-[11px] font-semibold text-slate-600">
+                              {autoUnlockMode === 'all_subjects'
+                                ? 'Đang tính giá ưu đãi Combo 3 môn (-15%)'
+                                : 'Thời hạn càng dài — chi phí mỗi ngày càng rẻ'}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                             {livePassTiers
-                              .filter((t) => t.planId === 'pass_7d' || t.planId === 'pass_30d')
-                              .map((plan) => (
-                                <button
-                                  key={plan.planId}
-                                  type="button"
-                                  onClick={() =>
-                                    setAutoTargetPassPlan(plan.planId as 'pass_7d' | 'pass_30d')
-                                  }
-                                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold cursor-pointer ${
-                                    autoTargetPassPlan === plan.planId
-                                      ? 'border-emerald-600 bg-emerald-700 text-white'
-                                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {plan.durationBadge} ({plan.priceCoins} Xu/môn)
-                                </button>
-                              ))}
+                              .filter(
+                                (t) =>
+                                  t.planId === 'pass_7d' ||
+                                  t.planId === 'pass_30d' ||
+                                  t.planId === 'pass_90d' ||
+                                  t.planId === 'pass_365d'
+                              )
+                              .map((plan) => {
+                                const selected = autoTargetPassPlan === plan.planId;
+                                const isYear = plan.planId === 'pass_365d';
+                                const isSemester = plan.planId === 'pass_90d';
+                                const isMonth = plan.planId === 'pass_30d';
+                                const days = Math.max(1, Math.round(plan.durationHours / 24));
+                                const effectiveSubjectsCount =
+                                  autoUnlockMode === 'all_subjects'
+                                    ? Math.max(1, nonPermanentSubjects.length)
+                                    : 1;
+                                const displayCoins =
+                                  autoUnlockMode === 'all_subjects' && effectiveSubjectsCount >= 2
+                                    ? getComboAllPassesCoinPrice(
+                                        plan.planId,
+                                        effectiveSubjectsCount,
+                                        pricingConfig
+                                      )
+                                    : plan.priceCoins;
+                                const coinsPerDay = (plan.priceCoins / days).toFixed(
+                                  days >= 90 ? 1 : 0
+                                );
+
+                                const titleLabel = isYear
+                                  ? 'Trọn Năm 365N'
+                                  : isSemester
+                                  ? 'Học Kỳ 90N'
+                                  : isMonth
+                                  ? '1 Tháng · 30N'
+                                  : 'Thử 7 Ngày';
+
+                                const cadenceNote = isYear
+                                  ? '~100 buổi · Cả mùa giải'
+                                  : isSemester
+                                  ? '~24 buổi · 2 buổi/tuần'
+                                  : isMonth
+                                  ? '~8 buổi · Ôn ngắn hạn'
+                                  : '2 buổi · Trải nghiệm';
+
+                                return (
+                                  <button
+                                    key={plan.planId}
+                                    type="button"
+                                    onClick={() =>
+                                      setAutoTargetPassPlan(
+                                        plan.planId as Exclude<PaymentPassPlanChoice, ''>
+                                      )
+                                    }
+                                    className={`relative text-left rounded-2xl p-3 flex flex-col justify-between gap-2 cursor-pointer ${
+                                      selected
+                                        ? isYear
+                                          ? 'fest-choice-card-best-active -translate-y-0.5'
+                                          : 'fest-choice-card-active -translate-y-0.5'
+                                        : 'fest-choice-card'
+                                    }`}
+                                  >
+                                    <div className="flex items-start justify-between gap-1.5">
+                                      <span className="text-xs font-extrabold fest-heading-ink leading-tight">
+                                        {titleLabel}
+                                      </span>
+                                      {isYear ? (
+                                        <span className="fest-store-pill-warm shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-black uppercase tracking-tight">
+                                          Hời nhất
+                                        </span>
+                                      ) : isSemester ? (
+                                        <span className="fest-store-pill-strong shrink-0 rounded-md px-1.5 py-0.5 text-[9.5px] font-extrabold">
+                                          -70%
+                                        </span>
+                                      ) : isMonth ? (
+                                        <span className="shrink-0 rounded-md bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[9.5px] font-extrabold">
+                                          -47%
+                                        </span>
+                                      ) : (
+                                        <span className="shrink-0 rounded-md bg-slate-100 text-slate-600 px-1.5 py-0.5 text-[9.5px] font-bold">
+                                          Thử
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div>
+                                      <div className="flex items-baseline gap-1">
+                                        <span className="font-mono text-base font-black text-amber-700 tabular-nums">
+                                          {displayCoins.toLocaleString('vi-VN')}
+                                        </span>
+                                        <span className="text-[11px] font-bold text-slate-600">
+                                          Xu{autoUnlockMode === 'all_subjects' ? '/combo' : '/môn'}
+                                        </span>
+                                      </div>
+                                      <div className="mt-0.5 flex items-center justify-between gap-1 text-[10.5px]">
+                                        <span className="text-slate-600 truncate">{cadenceNote}</span>
+                                        <span className="font-mono font-bold text-emerald-700 shrink-0">
+                                          ~{coinsPerDay} Xu/N
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {selected && (
+                                      <div className="flex items-center gap-1 text-[10.5px] font-extrabold fest-accent-strong">
+                                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                        <span>Đang chọn thời hạn này</span>
+                                      </div>
+                                    )}
+                                  </button>
+                                );
+                              })}
                           </div>
                         </div>
                       </div>
@@ -1492,7 +1715,8 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* High-Conversion 3-Tier Xu Pricing Table (Festival-Adaptive) */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch pt-1">
                   {livePackages.map((pkg) => {
                     const effectiveMode: PaymentAutoUnlockMode = paymentConfig.autoUnlockEnabled
                       ? autoUnlockMode
@@ -1507,114 +1731,234 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                       permanentSubjects: effectivePermanentSubjects,
                       pricing: pricingConfig,
                     });
-                    const isPopular = pkg.id === 'conqueror_900';
+                    const metric = packageValueMetrics.get(pkg.id);
+                    const totalCoins = pkg.coins + pkg.bonusCoins;
+                    const isBestValue = metric?.isBestValue ?? pkg.id === 'champion_2200';
+                    const isPopular = metric?.isPopular ?? pkg.id === 'conqueror_900';
+
                     return (
                       <div
                         key={pkg.id}
-                        className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-shadow ${
-                          isPopular
-                            ? 'border-blue-400 bg-gradient-to-b from-blue-50/45 via-white to-amber-50/25 shadow-md ring-2 ring-blue-500/15'
-                            : 'border-slate-200 bg-white shadow-xs hover:shadow-md'
+                        className={`relative rounded-3xl flex flex-col justify-between overflow-hidden transition-all ${
+                          isBestValue
+                            ? 'fest-pricing-card-best'
+                            : isPopular
+                            ? 'fest-pricing-card-popular'
+                            : 'fest-pricing-card-base shadow-xs hover:shadow-md'
                         }`}
                       >
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`rounded-lg px-2.5 py-0.5 text-[11px] font-bold ${
-                                isPopular
-                                  ? 'bg-gradient-to-r from-blue-700 to-sky-600 text-white'
-                                  : 'bg-blue-50 text-blue-700'
-                              }`}
-                            >
-                              {pkg.badge}
-                            </span>
-                            <span className="text-sm font-extrabold text-slate-900">
-                              {formatVnd(pkg.priceVnd)}
-                            </span>
-                          </div>
-                          <h4 className="text-base font-extrabold text-slate-900">
-                            {pkg.title}
-                          </h4>
-                          <div className="inline-flex items-center gap-1.5 text-lg font-extrabold text-amber-600">
-                            <Coins className="h-5 w-5" aria-hidden="true" />
+                        {/* Top Highlight Ribbon (Adapts to active Festival Theme — bright & vibrant) */}
+                        {isBestValue ? (
+                          <div className="fest-pricing-ribbon-best px-4 py-2.5 text-center flex items-center justify-center gap-1.5 text-[11px] font-black tracking-wide">
+                            <Crown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                             <span>
-                              {(pkg.coins + pkg.bonusCoins).toLocaleString('vi-VN')} Xu
+                              HỜI NHẤT · TIẾT KIỆM {metric?.savingsPercentVsStarter ?? 36}% SO VỚI GÓI LẺ
                             </span>
                           </div>
-                          {pkg.bonusCoins > 0 && (
-                            <p className="text-[11px] font-bold text-emerald-700">
-                              Đã gồm +{pkg.bonusCoins.toLocaleString('vi-VN')} Xu thưởng
-                            </p>
-                          )}
-                          <p className="text-xs text-slate-600 leading-relaxed">
-                            {pkg.description}
-                          </p>
-                          {!isGuest && (
+                        ) : isPopular ? (
+                          <div className="fest-pricing-ribbon-popular px-4 py-2.5 text-center flex items-center justify-center gap-1.5 text-[11px] font-extrabold tracking-wide">
+                            <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>PHỔ BIẾN NHẤT · ĐỦ GÓI HỌC KỲ 90 NGÀY</span>
+                          </div>
+                        ) : (
+                          <div className="bg-slate-100/90 px-4 py-2.5 text-center text-[11px] font-bold text-slate-600 border-b border-slate-200/80">
+                            {pkg.badge || 'Trải nghiệm nhẹ ví'}
+                          </div>
+                        )}
+
+                        <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                          <div className="space-y-3">
+                            {/* Title & Price */}
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <h4 className="text-base font-extrabold fest-heading-ink leading-snug">
+                                  {pkg.title}
+                                </h4>
+                                <p className="text-[11px] text-slate-600 mt-0.5">
+                                  {isBestValue
+                                    ? 'Tối ưu nhất cho lộ trình cả năm HKICO'
+                                    : isPopular
+                                    ? 'Tối ưu cho học sinh ôn 2 buổi/tuần'
+                                    : 'Dùng thử nhanh & bổ sung lượt AI Pro'}
+                                </p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="font-mono text-lg sm:text-xl font-black fest-heading-ink tabular-nums leading-none">
+                                  {formatVnd(pkg.priceVnd)}
+                                </div>
+                                <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10.5px]">
+                                  {metric && metric.savingsPercentVsStarter > 0 && (
+                                    <span className="text-slate-400 line-through">
+                                      {metric.starterVndPerCoin}đ
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`font-extrabold ${
+                                      isBestValue
+                                        ? 'fest-accent-warm'
+                                        : isPopular
+                                        ? 'fest-accent-strong'
+                                        : 'text-slate-600'
+                                    }`}
+                                  >
+                                    {metric ? `${metric.vndPerCoin}đ/Xu` : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Big Xu Showcase Box */}
                             <div
-                              className={`rounded-lg border px-2.5 py-2 text-[11px] font-medium ${
-                                breakdown.valid
-                                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
-                                  : 'border-amber-200 bg-amber-50 text-amber-900'
+                              className={`rounded-2xl p-3.5 space-y-1.5 ${
+                                isBestValue
+                                  ? 'fest-xu-box-best'
+                                  : isPopular
+                                  ? 'fest-xu-box-popular'
+                                  : 'border border-slate-200/90 bg-slate-50/70'
                               }`}
                             >
-                              {breakdown.valid ? breakdown.summaryVi : breakdown.errorVi}
+                              <div className="flex items-baseline justify-between gap-2">
+                                <div className="inline-flex items-center gap-1.5 text-2xl font-black text-amber-600 font-mono tabular-nums">
+                                  <Coins className="h-5 w-5 text-amber-500 shrink-0" aria-hidden="true" />
+                                  <span>{totalCoins.toLocaleString('vi-VN')} Xu</span>
+                                </div>
+                                {metric && metric.savingsPercentVsStarter > 0 && (
+                                  <span
+                                    className={`rounded-lg px-2 py-0.5 text-[10.5px] font-extrabold ${
+                                      isBestValue
+                                        ? 'fest-store-pill-warm'
+                                        : 'fest-store-pill-strong'
+                                    }`}
+                                  >
+                                    Rẻ hơn {metric.savingsPercentVsStarter}%
+                                  </span>
+                                )}
+                              </div>
+                              {pkg.bonusCoins > 0 && (
+                                <div className="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                                  <span className="font-extrabold text-emerald-700">
+                                    ✓ Tặng miễn phí +{pkg.bonusCoins.toLocaleString('vi-VN')} Xu thưởng
+                                  </span>
+                                  {metric && metric.bonusValueVnd >= 1000 && (
+                                    <span className="font-mono font-bold text-emerald-800 bg-emerald-100/90 rounded-md px-1.5 py-0.5">
+                                      ≈ {formatVnd(metric.bonusValueVnd)}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
+
+                            {/* Concrete Perks Checklist */}
+                            {metric && metric.perksVi.length > 0 && (
+                              <ul className="space-y-1.5 pt-0.5">
+                                {metric.perksVi.map((perk, idx) => (
+                                  <li
+                                    key={idx}
+                                    className="flex items-start gap-2 text-[11.5px] text-slate-700 leading-snug"
+                                  >
+                                    <CheckCircle2
+                                      className={`h-3.5 w-3.5 shrink-0 mt-0.5 ${
+                                        isBestValue
+                                          ? 'fest-accent-warm'
+                                          : isPopular
+                                          ? 'fest-accent-strong'
+                                          : 'text-emerald-600'
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                    <span className={isBestValue && idx === 0 ? 'font-bold fest-heading-ink' : ''}>
+                                      {perk}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+
+                            {/* Live Auto-Unlock Breakdown Preview */}
+                            {!isGuest && (
+                              <div
+                                className={`rounded-xl border px-3 py-2 text-[11px] font-semibold leading-snug ${
+                                  breakdown.valid
+                                    ? 'border-emerald-200 bg-emerald-50/75 text-emerald-900'
+                                    : 'border-amber-200 bg-amber-50/90 text-amber-900'
+                                }`}
+                              >
+                                {breakdown.valid ? breakdown.summaryVi : breakdown.errorVi}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Primary Action CTA (Festival-Adaptive) */}
+                          {isGuest ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onRequestSignIn();
+                              }}
+                              className={`w-full rounded-xl py-2.5 text-xs font-extrabold transition-all cursor-pointer ${
+                                isBestValue
+                                  ? 'steam-cta-orange'
+                                  : isPopular
+                                  ? 'steam-cta-cyan'
+                                  : 'border border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                              }`}
+                            >
+                              Đăng nhập để nạp Xu
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={
+                                !bankReady ||
+                                Boolean(activePendingOrder) ||
+                                !breakdown.valid ||
+                                busyId === `create_${pkg.id}`
+                              }
+                              onClick={() =>
+                                void handleAction(`create_${pkg.id}`, async () => {
+                                  const res = await onCreatePaymentOrder({
+                                    packageId: pkg.id,
+                                    autoUnlockMode: effectiveMode,
+                                    targetSubject:
+                                      effectiveMode === 'single_subject'
+                                        ? autoTargetSubject
+                                        : '',
+                                    targetPassPlan:
+                                      effectiveMode === 'coins_only'
+                                        ? ''
+                                        : autoTargetPassPlan,
+                                  });
+                                  if (!res.ok) return { ok: false, message: res.message };
+                                  return {
+                                    ok: true,
+                                    message:
+                                      res.messageVi ??
+                                      `Đã tạo mã QR chuyển khoản ${res.order.transferCode}. Vui lòng quét mã ở khung phía trên.`,
+                                  };
+                                })
+                              }
+                              className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-3 text-xs sm:text-[13px] font-extrabold disabled:opacity-50 transition-all cursor-pointer ${
+                                isBestValue
+                                  ? 'steam-cta-orange'
+                                  : isPopular
+                                  ? 'steam-cta-cyan'
+                                  : 'bg-slate-800 text-white hover:bg-slate-900'
+                              }`}
+                            >
+                              <QrCode className="h-4 w-4" aria-hidden="true" />
+                              {busyId === `create_${pkg.id}`
+                                ? 'Đang tạo mã QR...'
+                                : activePendingOrder
+                                ? 'Đang có đơn chờ CK ở trên'
+                                : isBestValue
+                                ? 'Chọn Gói Hời Nhất · Tạo QR'
+                                : isPopular
+                                ? 'Chọn Gói Học Kỳ · Tạo QR'
+                                : 'Tạo mã QR chuyển khoản'}
+                            </button>
                           )}
                         </div>
-
-                        {isGuest ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onClose();
-                              onRequestSignIn();
-                            }}
-                            className="w-full rounded-xl border border-slate-300 bg-slate-100 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
-                          >
-                            Đăng nhập để nạp Xu
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={
-                              !bankReady ||
-                              Boolean(activePendingOrder) ||
-                              !breakdown.valid ||
-                              busyId === `create_${pkg.id}`
-                            }
-                            onClick={() =>
-                              void handleAction(`create_${pkg.id}`, async () => {
-                                const res = await onCreatePaymentOrder({
-                                  packageId: pkg.id,
-                                  autoUnlockMode: effectiveMode,
-                                  targetSubject:
-                                    effectiveMode === 'single_subject'
-                                      ? autoTargetSubject
-                                      : '',
-                                  targetPassPlan:
-                                    effectiveMode === 'coins_only'
-                                      ? ''
-                                      : autoTargetPassPlan,
-                                });
-                                if (!res.ok) return { ok: false, message: res.message };
-                                return {
-                                  ok: true,
-                                  message:
-                                    res.messageVi ??
-                                    `Đã tạo mã QR chuyển khoản ${res.order.transferCode}. Vui lòng quét mã ở khung phía trên.`,
-                                };
-                              })
-                            }
-                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
-                          >
-                            <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                            {busyId === `create_${pkg.id}`
-                              ? 'Đang tạo mã QR...'
-                              : activePendingOrder
-                              ? 'Đang có đơn chờ CK ở trên'
-                              : 'Tạo mã QR chuyển khoản'}
-                          </button>
-                        )}
                       </div>
                     );
                   })}

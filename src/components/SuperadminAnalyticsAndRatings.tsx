@@ -46,6 +46,7 @@ import {
 } from '../types/exam';
 import { formatTrafficReportCsv, getGmt7TrafficParts } from '../utils/trafficAnalytics';
 import {
+  computeRatingSatisfactionTrends,
   computeWebsiteRatingSummary,
   DEFAULT_RATING_AUTO_REPLIES,
   formatRoleLabelVi,
@@ -648,6 +649,11 @@ export const SuperadminRatingsPanel: React.FC = () => {
     setReplySendingId(null);
   };
 
+  const trendSummary = useMemo(
+    () => computeRatingSatisfactionTrends(ratings),
+    [ratings]
+  );
+
   const filteredRatings = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return ratings.filter((r) => {
@@ -776,6 +782,139 @@ export const SuperadminRatingsPanel: React.FC = () => {
             })}
           </div>
         </div>
+      </div>
+
+      {/* Periodic Satisfaction Trend & Repeat-Rater Analytics */}
+      <div className="rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/50 via-white to-sky-50/40 p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-indigo-700" aria-hidden="true" />
+              Biến động Mức độ Hài lòng định kỳ (Chu kỳ tự động 7–14 ngày)
+            </h3>
+            <p className="text-[11.5px] text-slate-600">
+              Hệ thống tự mời học sinh đánh giá sau mốc trải nghiệm thực tế và mời cập nhật lại mỗi 14 ngày (hoặc 7 ngày nếu trước đó ≤3★) để đo tiến triển hài lòng.
+            </p>
+          </div>
+          {trendSummary.avgDelta !== null && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1 text-xs font-extrabold font-mono ${
+                trendSummary.avgDelta > 0
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : trendSummary.avgDelta < 0
+                  ? 'border-rose-200 bg-rose-50 text-rose-800'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+              }`}
+            >
+              {trendSummary.avgDelta > 0 ? (
+                <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : trendSummary.avgDelta < 0 ? (
+                <TrendingDown className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : null}
+              {trendSummary.avgDelta > 0
+                ? `+${trendSummary.avgDelta.toFixed(1)}★ so với 30 ngày trước`
+                : trendSummary.avgDelta < 0
+                ? `${trendSummary.avgDelta.toFixed(1)}★ so với 30 ngày trước`
+                : 'Ổn định so với 30 ngày trước'}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-xl border border-slate-200/90 bg-white p-3.5 space-y-1">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+              30 ngày gần nhất
+            </span>
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-xl font-extrabold text-slate-900">
+                {trendSummary.recent30dCount > 0 ? `${trendSummary.recent30dAvg.toFixed(1)}★` : '—'}
+              </span>
+              <span className="text-[11px] text-slate-500">
+                ({trendSummary.recent30dCount} lượt)
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              30 ngày trước đó:{' '}
+              <strong className="font-mono text-slate-700">
+                {trendSummary.previous30dCount > 0
+                  ? `${trendSummary.previous30dAvg.toFixed(1)}★ (${trendSummary.previous30dCount} lượt)`
+                  : 'Chưa có dữ liệu'}
+              </strong>
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/90 bg-white p-3.5 space-y-1">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+              Người đánh giá định kỳ (&ge;2 lần)
+            </span>
+            <p className="font-mono text-xl font-extrabold text-indigo-900 tabular-nums">
+              {trendSummary.repeatRatersCount}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              <span className="rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-emerald-800">
+                ↑ Tăng: {trendSummary.improvedCount}
+              </span>
+              <span className="rounded-md bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-slate-700">
+                = Ổn định: {trendSummary.steadyCount}
+              </span>
+              <span className="rounded-md bg-rose-50 border border-rose-200 px-1.5 py-0.5 text-rose-800">
+                ↓ Giảm: {trendSummary.declinedCount}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/90 bg-white p-3.5 space-y-1">
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+              Quy tắc mời tự động
+            </span>
+            <ul className="text-[11px] text-slate-600 space-y-0.5 leading-snug">
+              <li>• Lần đầu: sau 3 phút học hoặc 1 bài luyện</li>
+              <li>• Nhắc lại định kỳ: 14 ngày (4–5★) · 7 ngày (≤3★)</li>
+              <li>• Không cắt ngang lúc đang làm bài thi</li>
+            </ul>
+          </div>
+        </div>
+
+        {trendSummary.repeatJourneys.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Hành trình thay đổi hài lòng của học viên đánh giá nhiều lần
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-44 overflow-y-auto pr-1">
+              {trendSummary.repeatJourneys.slice(0, 12).map((journey) => (
+                <div
+                  key={journey.userKey}
+                  className="flex items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{journey.displayName}</p>
+                    <p className="text-[10.5px] text-slate-500">
+                      {formatRoleLabelVi(journey.userRole)} · {journey.totalRatings} lần ·{' '}
+                      <span className="font-mono text-slate-700">
+                        {journey.historyStars.map((s) => `${s}★`).join(' → ')}
+                      </span>
+                    </p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-lg border px-2 py-0.5 font-mono text-[11px] font-extrabold ${
+                      journey.deltaStars > 0
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : journey.deltaStars < 0
+                        ? 'border-rose-200 bg-rose-50 text-rose-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {journey.deltaStars > 0
+                      ? `+${journey.deltaStars}★`
+                      : journey.deltaStars < 0
+                      ? `${journey.deltaStars}★`
+                      : '0★'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Auto-Reply Template Configurator (1★ - 5★) */}

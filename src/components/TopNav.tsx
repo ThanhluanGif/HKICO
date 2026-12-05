@@ -171,7 +171,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       label: 'Học tập & Ôn luyện',
       icon: Flame,
       iconChipClass: 'bg-orange-100 text-[#FF8800]',
-      guide: 'Chuyên đề kiến thức trọng tâm, giáo trình PDF & thiết lập lịch nhắc ôn thi mỗi ngày.',
+      guide: 'Chuyên đề kiến thức trọng tâm, xem Lịch sử & phân tích Lỗi sai, và thiết lập lịch nhắc ôn thi mỗi ngày.',
       items: [
         {
           id: 'knowledge',
@@ -179,6 +179,13 @@ export const TopNav: React.FC<TopNavProps> = ({
           desc: 'Chuyên đề Scratch, Blockly, Python & tài liệu PDF',
           icon: Flame,
           iconChipClass: 'bg-orange-100 text-[#FF8800]',
+        },
+        {
+          id: 'history',
+          label: 'Lịch sử & Lỗi sai',
+          desc: 'Tổng hợp bài đã làm & phân tích lỗ hổng kiến thức',
+          icon: History,
+          iconChipClass: 'bg-violet-100 text-violet-700',
         },
         {
           id: 'reminders',
@@ -194,7 +201,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       label: 'Thành tích & Xếp hạng',
       icon: Trophy,
       iconChipClass: 'bg-amber-100 text-amber-700',
-      guide: 'Xem Bảng Vàng Vinh Danh Học sinh, lịch sử làm bài và Bảng xếp hạng Olympiad toàn hệ thống.',
+      guide: 'Xem Bảng Vàng Vinh Danh Học sinh và Bảng xếp hạng Olympiad toàn hệ thống.',
       items: [
         {
           id: 'honor',
@@ -209,13 +216,6 @@ export const TopNav: React.FC<TopNavProps> = ({
           desc: 'Top thí sinh điểm cao & tốc độ giải đề nổi bật',
           icon: Trophy,
           iconChipClass: 'bg-orange-100 text-orange-700',
-        },
-        {
-          id: 'history',
-          label: 'Lịch sử & Lỗi sai',
-          desc: 'Tổng hợp bài đã làm & phân tích lỗ hổng kiến thức',
-          icon: History,
-          iconChipClass: 'bg-violet-100 text-violet-700',
         },
       ],
     },

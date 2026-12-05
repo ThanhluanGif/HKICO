@@ -4338,7 +4338,14 @@ function normalizeAutoUnlockMode(raw: unknown): PaymentAutoUnlockMode {
 }
 
 function normalizePassPlanChoice(raw: unknown): PaymentPassPlanChoice {
-  if (raw === 'pass_7d' || raw === 'pass_30d') return raw;
+  if (
+    raw === 'pass_7d' ||
+    raw === 'pass_30d' ||
+    raw === 'pass_90d' ||
+    raw === 'pass_365d'
+  ) {
+    return raw;
+  }
   return '';
 }
 
@@ -4588,6 +4595,10 @@ export async function createStudentPaymentOrder(params: {
   const cleanPassPlan: PaymentPassPlanChoice =
     params.autoUnlockMode === 'coins_only'
       ? ''
+      : params.targetPassPlan === 'pass_365d'
+      ? 'pass_365d'
+      : params.targetPassPlan === 'pass_90d'
+      ? 'pass_90d'
       : params.targetPassPlan === 'pass_30d'
       ? 'pass_30d'
       : 'pass_7d';
