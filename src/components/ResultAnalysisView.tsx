@@ -28,6 +28,7 @@ import { getQuestionPdfFigures } from '../data/examFigureManifest';
 import { APP_VISUALS } from '../utils/visualAssets';
 import { BlockNodeView } from './BlockVisual';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
+import { ResilientImage } from './ResilientImage';
 
 interface ResultAnalysisViewProps {
   attempt: ExamAttempt;
@@ -176,11 +177,14 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
       {/* Unified Executive Score Summary Card with Olympiad Awards Visual Banner */}
       <section className="surface-card rounded-2xl overflow-hidden">
         <div className="relative h-32 sm:h-40 w-full overflow-hidden bg-slate-900">
-          <img
+          <ResilientImage
             src={APP_VISUALS.olympiadAwards.src}
             alt={APP_VISUALS.olympiadAwards.alt}
             referrerPolicy="no-referrer"
+            loading="eager"
+            decoding="async"
             className="h-full w-full object-cover object-center"
+            fallback={<div className="h-full w-full bg-gradient-to-r from-[#0B2242] via-[#123866] to-[#0099D6]" />}
           />
           <div
             aria-hidden="true"
@@ -469,11 +473,29 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                               : 'Chưa chọn (Bỏ qua)'}
                           </span>
                           {selectedImg ? (
-                            <img
+                            <ResilientImage
                               src={selectedImg}
                               alt={`Đáp án ${ans.selectedOption}`}
                               referrerPolicy="no-referrer"
+                              loading="eager"
+                              decoding="async"
                               className="max-h-36 w-auto max-w-full rounded-lg border border-slate-200 bg-white p-1.5 object-contain"
+                              fallback={
+                                <>
+                                  {selectedObj?.code && (
+                                    <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                                      <code>{selectedObj.code}</code>
+                                    </pre>
+                                  )}
+                                  {selectedObj?.blocks && (
+                                    <div className="flex flex-col items-start gap-1 overflow-x-auto">
+                                      {selectedObj.blocks.map((b, bIdx) => (
+                                        <BlockNodeView key={bIdx} node={b} />
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              }
                             />
                           ) : (
                             <>
@@ -502,11 +524,29 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                             {correctObj?.text ?? (correctObj?.code ? 'Đoạn mã:' : '(Hình / Khối lệnh)')}
                           </span>
                           {correctImg ? (
-                            <img
+                            <ResilientImage
                               src={correctImg}
                               alt={`Đáp án chuẩn ${ans.correctOption}`}
                               referrerPolicy="no-referrer"
+                              loading="eager"
+                              decoding="async"
                               className="max-h-36 w-auto max-w-full rounded-lg border border-emerald-200 bg-white p-1.5 object-contain"
+                              fallback={
+                                <>
+                                  {correctObj?.code && (
+                                    <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
+                                      <code>{correctObj.code}</code>
+                                    </pre>
+                                  )}
+                                  {correctObj?.blocks && (
+                                    <div className="flex flex-col items-start gap-1 overflow-x-auto">
+                                      {correctObj.blocks.map((b, bIdx) => (
+                                        <BlockNodeView key={bIdx} node={b} />
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              }
                             />
                           ) : (
                             <>

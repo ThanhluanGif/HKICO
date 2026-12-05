@@ -28,6 +28,7 @@ import {
 import { getQuestionPdfFigures } from '../data/examFigureManifest';
 import { BlockNodeView } from './BlockVisual';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
+import { ResilientImage } from './ResilientImage';
 
 interface ExamWorkspaceProps {
   session: ActiveExamSession;
@@ -572,14 +573,30 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                             </span>
                           )}
                           {optionPdfImage ? (
-                            <div className="rounded-lg border border-slate-200/90 bg-white p-2 inline-block max-w-full">
-                              <img
-                                src={optionPdfImage}
-                                alt={`Hình đáp án ${opt.letter} chuẩn tài liệu`}
-                                referrerPolicy="no-referrer"
-                                className="max-h-44 w-auto max-w-full object-contain rounded"
-                              />
-                            </div>
+                            <ResilientImage
+                              src={optionPdfImage}
+                              alt={`Hình đáp án ${opt.letter} chuẩn tài liệu`}
+                              referrerPolicy="no-referrer"
+                              loading="eager"
+                              decoding="async"
+                              className="max-h-44 w-auto max-w-full object-contain rounded-lg border border-slate-200/90 bg-white p-2"
+                              fallback={
+                                <>
+                                  {opt.code && (
+                                    <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
+                                      <code>{opt.code}</code>
+                                    </pre>
+                                  )}
+                                  {opt.blocks && (
+                                    <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
+                                      {opt.blocks.map((b, bIdx) => (
+                                        <BlockNodeView key={bIdx} node={b} />
+                                      ))}
+                                    </div>
+                                  )}
+                                </>
+                              }
+                            />
                           ) : (
                             <>
                               {opt.code && (

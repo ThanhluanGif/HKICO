@@ -31,6 +31,7 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
   useEffect(() => {
     setViewMode('pdf');
     setZoomedUrl(null);
+    setFailedUrls({});
   }, [questionId]);
 
   useEffect(() => {
@@ -45,7 +46,17 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
   const validPdfFigures = pdfFigures.filter((url) => !failedUrls[url]);
 
   if (validPdfFigures.length === 0) {
-    return fallbackVisual ? <QuestionVisualRenderer visual={fallbackVisual} /> : null;
+    if (fallbackVisual) {
+      return <QuestionVisualRenderer visual={fallbackVisual} />;
+    }
+    if (pdfFigures.length > 0) {
+      return (
+        <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-3.5 py-2.5 text-xs font-medium text-amber-900">
+          Không thể tải hình minh họa đề thi lúc này. Vui lòng thử tải lại trang nếu cần xem hình gốc.
+        </div>
+      );
+    }
+    return null;
   }
 
   const labelBase = sourceLabel || 'Hình chuẩn từ tài liệu HKICO';

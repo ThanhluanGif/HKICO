@@ -60,6 +60,7 @@ import {
 } from '../utils/subjectReflexGenerators';
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
 import { QuestionVisualRenderer } from './BlockVisual';
+import { ResilientImage } from './ResilientImage';
 import {
   RoadmapLaunchTarget,
   TeacherKnowledgeRoadmapPanel,
@@ -898,12 +899,20 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                         onClick={() => setZoomedFigure(fig)}
                         className="group relative w-full bg-slate-50/70 p-4 flex items-center justify-center min-h-[155px] border-b border-slate-100 cursor-zoom-in"
                       >
-                        <img
+                        <ResilientImage
                           src={fig.imageUrl}
                           alt={fig.title}
-                          loading="lazy"
+                          loading="eager"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           className="max-h-40 w-auto max-w-full object-contain rounded"
+                          fallback={
+                            <div className="flex flex-col items-center justify-center gap-1.5 text-center text-slate-500 px-3 py-4">
+                              <ImageIcon className="h-6 w-6 text-blue-600" aria-hidden="true" />
+                              <span className="text-xs font-semibold text-slate-700">{fig.title}</span>
+                              <span className="text-[11px] text-slate-500">Trang {fig.pdfPage} · Không tải được ảnh</span>
+                            </div>
+                          }
                         />
                         <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-2 py-1 text-[11px] font-semibold text-slate-600 group-hover:border-blue-300 group-hover:text-blue-700">
                           <Maximize2 className="h-3 w-3" aria-hidden="true" />
@@ -1737,11 +1746,22 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                           }
                           className="w-full rounded-xl border border-slate-200 bg-white p-3 flex items-center justify-center hover:border-blue-400 transition-colors cursor-zoom-in"
                         >
-                          <img
+                          <ResilientImage
                             src={previewImg}
                             alt={`Hình minh họa Câu ${q.number}`}
+                            loading="eager"
+                            decoding="async"
                             referrerPolicy="no-referrer"
                             className="max-h-56 w-auto max-w-full object-contain rounded"
+                            fallback={
+                              q.visual ? (
+                                <QuestionVisualRenderer visual={q.visual} />
+                              ) : (
+                                <span className="text-xs font-medium text-slate-500 py-3">
+                                  Không tải được hình minh họa Câu {q.number}
+                                </span>
+                              )
+                            }
                           />
                         </button>
                       ) : (

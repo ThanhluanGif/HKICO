@@ -65,6 +65,7 @@ import { DailyCoinGoalCard } from './DailyCoinGoalCard';
 import { StudentAvatar } from './StudentAvatar';
 import { StudentProgressChart } from './StudentProgressChart';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { ResilientImage } from './ResilientImage';
 import { WeeklyCheckInBoard } from './WeeklyCheckInBoard';
 import { DashboardHonorSpotlight } from './StudentHonorWallView';
 import { FestivalGreetingBanner } from './FestivalOverlay';
@@ -672,13 +673,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         APP_VISUALS.courses[subj].logoBgClass
                       } ${isSelected ? 'border-white/25' : 'border-slate-200/80'}`}
                     >
-                      <img
+                      <ResilientImage
                         src={APP_VISUALS.courses[subj].src}
                         alt=""
                         width={52}
                         height={32}
                         aria-hidden="true"
+                        loading="eager"
+                        decoding="async"
                         className="h-full w-full object-contain"
+                        fallback={<span className="font-mono text-xs font-extrabold">{info.label.slice(0, 2).toUpperCase()}</span>}
                       />
                     </div>
                     <div className="min-w-0">
@@ -835,10 +839,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
               <div className="relative z-10 flex flex-col items-center gap-3 text-center">
                 <div className="h-28 w-36 rounded-3xl bg-white/95 backdrop-blur-xs p-4 shadow-[0_18px_36px_-10px_rgba(11,34,66,0.45)] border-2 border-white/90 flex items-center justify-center animate-sttl-float">
-                  <img
+                  <ResilientImage
                     src={APP_VISUALS.courses[selectedSubject].src}
                     alt={APP_VISUALS.courses[selectedSubject].alt}
+                    loading="eager"
+                    decoding="async"
                     className="h-full w-full object-contain"
+                    fallback={
+                      <span className="font-display text-lg font-extrabold text-[#0B2242]">
+                        {subjectMeta.label}
+                      </span>
+                    }
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -1105,11 +1116,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
           <div className="flex items-start gap-4">
             <div className="relative h-14 w-22 sm:h-16 sm:w-28 rounded-xl overflow-hidden border border-slate-200/80 shrink-0 bg-slate-100">
-              <img
+              <ResilientImage
                 src={APP_VISUALS.classroomHub.src}
                 alt={APP_VISUALS.classroomHub.alt}
                 referrerPolicy="no-referrer"
+                loading="eager"
+                decoding="async"
                 className="h-full w-full object-cover"
+                fallback={
+                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-blue-600 to-sky-500 text-white">
+                    <GraduationCap className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                }
               />
             </div>
             <div>

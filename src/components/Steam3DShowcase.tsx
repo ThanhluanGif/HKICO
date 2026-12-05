@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CourseSubject, SUBJECT_INFO, SUBJECT_ORDER } from '../types/exam';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { ResilientImage } from './ResilientImage';
 
 interface SteamSubjectCardProps {
   subject: CourseSubject;
@@ -137,10 +138,17 @@ export const SteamSubjectCard: React.FC<SteamSubjectCardProps> = ({
           style={{ transform: 'translateZ(26px)' }}
           className={`relative z-10 h-20 w-24 rounded-2xl border-2 border-white/80 p-3 flex items-center justify-center shadow-[0_14px_26px_-8px_rgba(11,34,66,0.35)] transition-transform duration-300 group-hover:scale-108 group-hover:-translate-y-1 ${courseLogo.logoBgClass}`}
         >
-          <img
+          <ResilientImage
             src={courseLogo.src}
             alt={courseLogo.alt}
+            loading="eager"
+            decoding="async"
             className="h-full w-full object-contain drop-shadow-sm"
+            fallback={
+              <span className="font-display text-sm font-extrabold text-[#0B2242]">
+                {SUBJECT_INFO[subject].label}
+              </span>
+            }
           />
           <span className="absolute -bottom-2 -right-2 inline-flex h-7 w-7 items-center justify-center rounded-xl border border-white bg-[#0B2242] text-amber-300 shadow-sm">
             <PropIcon className="h-3.5 w-3.5" aria-hidden="true" />

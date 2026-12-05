@@ -25,6 +25,7 @@ import {
 } from '../utils/chatMedia';
 import { BlockNodeView } from './BlockVisual';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
+import { ResilientImage } from './ResilientImage';
 
 export interface AttachedQuestionDraft {
   id: string;
@@ -268,11 +269,22 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                             </div>
                           )}
                           {optFigureUrl && (
-                            <img
+                            <ResilientImage
                               src={optFigureUrl}
                               alt={`Hình minh họa phương án ${opt.letter}`}
                               referrerPolicy="no-referrer"
+                              loading="eager"
+                              decoding="async"
                               className="max-h-32 w-auto rounded-lg border border-slate-200 bg-white p-1 object-contain"
+                              fallback={
+                                opt.blocks && opt.blocks.length > 0 ? (
+                                  <div className="flex flex-col gap-1 pt-0.5">
+                                    {opt.blocks.map((block, bi) => (
+                                      <BlockNodeView key={bi} node={block} />
+                                    ))}
+                                  </div>
+                                ) : null
+                              }
                             />
                           )}
                           {opt.code && (

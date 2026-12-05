@@ -16,6 +16,7 @@ import {
 import { BusinessLegalProfile, LegalDocumentId } from '../types/exam';
 import { LEGAL_DOCUMENT_TABS } from '../utils/legalCompliance';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { ResilientImage } from './ResilientImage';
 import { FestivalThemeDefinition } from '../utils/festivalThemes';
 import { FestivalAnimatedIcon } from './FestivalAnimatedIcons';
 
@@ -51,13 +52,20 @@ export const SiteLegalFooter: React.FC<SiteLegalFooterProps> = ({
           <div className="lg:col-span-5 rounded-2xl border border-sky-200/80 bg-white/95 p-5 shadow-2xs space-y-3">
             <div className="flex items-center gap-3">
               <div className="rounded-xl border border-sky-100 bg-sky-50/70 p-1.5 shrink-0">
-                <img
+                <ResilientImage
                   src={APP_VISUALS.brandLogo.src}
                   alt={APP_VISUALS.brandLogo.alt}
                   width={96}
                   height={34}
+                  loading="eager"
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   className="h-8 w-auto object-contain mix-blend-multiply"
+                  fallback={
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B2242] font-mono text-[11px] font-extrabold text-amber-300">
+                      STTL
+                    </span>
+                  }
                 />
               </div>
               <div>

@@ -57,6 +57,7 @@ import {
   StudentAvatar,
 } from './StudentAvatar';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { ResilientImage } from './ResilientImage';
 import type { MessagingLaunchTarget } from './MessagingHub';
 import type { StoreTabId } from './ArenaStoreModal';
 import {
@@ -676,12 +677,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <section aria-labelledby="profile-classroom-heading" className="surface-card rounded-2xl overflow-hidden">
             <div className="relative h-32 sm:h-36 w-full bg-slate-900 overflow-hidden">
-              <img
+              <ResilientImage
                 src={APP_VISUALS.classroomHub.src}
                 alt={APP_VISUALS.classroomHub.alt}
                 width={1280}
                 height={853}
-                loading="lazy"
+                loading="eager"
+                decoding="async"
                 className="h-full w-full object-cover object-center opacity-55"
               />
               <div
@@ -1427,13 +1429,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 >
                   <div>
                     <div className={`relative h-32 w-full flex items-center justify-center p-5 overflow-hidden ${APP_VISUALS.courses[subj].logoBgClass}`}>
-                      <img
+                      <ResilientImage
                         src={APP_VISUALS.courses[subj].src}
                         alt={APP_VISUALS.courses[subj].alt}
                         width={160}
                         height={88}
-                        loading="lazy"
+                        loading="eager"
+                        decoding="async"
                         className="h-18 w-auto max-w-full object-contain grayscale opacity-55"
+                        fallback={<span className="font-display text-base font-bold text-slate-600">{info.label}</span>}
                       />
                       <div className="absolute inset-0 bg-slate-900/35 flex items-center justify-center">
                         <span className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-white">
@@ -1498,13 +1502,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               >
                 <div>
                   <div className={`relative h-32 w-full flex items-center justify-center p-5 overflow-hidden border-b border-slate-100 ${APP_VISUALS.courses[subj].logoBgClass}`}>
-                    <img
+                    <ResilientImage
                       src={APP_VISUALS.courses[subj].src}
                       alt={APP_VISUALS.courses[subj].alt}
                       width={160}
                       height={88}
-                      loading="lazy"
+                      loading="eager"
+                      decoding="async"
                       className="h-20 w-auto max-w-full object-contain"
+                      fallback={<span className="font-display text-base font-bold text-[#0B2242]">{info.label}</span>}
                     />
                   </div>
 

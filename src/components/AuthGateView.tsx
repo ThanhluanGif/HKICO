@@ -30,6 +30,8 @@ import {
   SteamTactileBadgesStrip,
 } from './Steam3DShowcase';
 import { SteamMascot3DCanvas } from './SteamMascot3DCanvas';
+import { SttlMascot } from './SttlMascot';
+import { ResilientImage } from './ResilientImage';
 
 export type LoginRoleTab = 'student' | 'teacher' | 'parent';
 
@@ -233,11 +235,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         />
         <div className="mx-auto max-w-7xl px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2.5 sm:gap-3 shrink-0">
-            <img
+            <ResilientImage
               src={APP_VISUALS.brandLogo.src}
               alt={APP_VISUALS.brandLogo.alt}
               referrerPolicy="no-referrer"
+              loading="eager"
+              decoding="async"
               className="h-9 sm:h-10 w-auto object-contain mix-blend-multiply"
+              fallback={
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B2242] font-mono text-xs font-extrabold text-amber-300">
+                  STTL
+                </span>
+              }
             />
             <span aria-hidden="true" className="h-6 w-px bg-slate-200/90" />
             <div className="flex flex-col leading-tight">
@@ -280,11 +289,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <div className="px-5 sm:px-6 pt-5 pb-3 border-b border-slate-100 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <img
+                    <ResilientImage
                       src={APP_VISUALS.brandLogo.src}
                       alt={APP_VISUALS.brandLogo.alt}
                       referrerPolicy="no-referrer"
+                      loading="eager"
+                      decoding="async"
                       className="h-8 w-auto object-contain mix-blend-multiply"
+                      fallback={
+                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[#0B2242] font-mono text-[11px] font-extrabold text-amber-300">
+                          STTL
+                        </span>
+                      }
                     />
                     <span className="font-display text-sm font-extrabold text-[#0B2242]">
                       SteamLab TL Arena
@@ -784,17 +800,39 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             </div>
 
             <div className="relative overflow-hidden rounded-3xl steam-hero-mesh border border-sky-400/30 p-4 sm:p-5 text-white">
-              <div className="flex flex-col sm:flex-row items-center gap-4">
+              <ResilientImage
+                src={APP_VISUALS.heroArena.src}
+                alt={APP_VISUALS.heroArena.alt}
+                loading="eager"
+                decoding="async"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20 mix-blend-luminosity select-none"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#071730]/85 via-[#0B2242]/65 to-transparent"
+              />
+              <div className="relative z-10 flex flex-col sm:flex-row items-center gap-4">
                 <div className="shrink-0">
                   <SteamMascot3DCanvas size={180} />
                 </div>
-                <div className="space-y-2 text-center sm:text-left">
+                <div className="space-y-2.5 text-center sm:text-left">
                   <p className="text-sm font-extrabold text-white">
                     Một tài khoản đồng hành trọn lộ trình HKICO
                   </p>
                   <p className="text-xs text-sky-100/90 leading-relaxed">
                     Học sinh luyện tập &amp; tích lũy XP, Giáo viên giao bài và xem thống kê lớp, Phụ huynh nắm bắt tiến độ học tập minh bạch từng ngày.
                   </p>
+                  <div className="inline-flex items-center gap-2.5 rounded-2xl border border-white/25 bg-white/95 px-3 py-1.5 text-left shadow-sm">
+                    <SttlMascot variant="buddy" size="xs" animate={false} />
+                    <div className="leading-tight">
+                      <p className="font-mono text-[10px] font-extrabold uppercase tracking-wide text-[#0B2242]">
+                        STTL Mascot 3D
+                      </p>
+                      <p className="text-[11px] font-bold text-[#0099D6]">
+                        Đồng hành &amp; Dẫn lối
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

@@ -25,6 +25,7 @@ import {
 import { UserRole } from '../types/exam';
 import { StudentAvatar } from './StudentAvatar';
 import { SttlMascot } from './SttlMascot';
+import { ResilientImage } from './ResilientImage';
 import { APP_VISUALS } from '../utils/visualAssets';
 import { FestivalThemeDefinition, FestivalThemeSelection } from '../utils/festivalThemes';
 import { FestivalThemeSwitcher } from './FestivalThemeSwitcher';
@@ -289,13 +290,20 @@ export const TopNav: React.FC<TopNavProps> = ({
           aria-label="SteamLab TL — HKICO Arena (Về Kho đề thi)"
           className="inline-flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 cursor-pointer rounded-xl py-1 transition-transform hover:scale-[1.01]"
         >
-          <img
+          <ResilientImage
             src={APP_VISUALS.brandLogo.src}
             alt={APP_VISUALS.brandLogo.alt}
             width={112}
             height={40}
+            loading="eager"
+            decoding="async"
             referrerPolicy="no-referrer"
             className="h-9 sm:h-10 w-auto object-contain mix-blend-multiply"
+            fallback={
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B2242] font-mono text-xs font-extrabold text-amber-300">
+                STTL
+              </span>
+            }
           />
           <span
             aria-hidden="true"

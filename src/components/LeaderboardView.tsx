@@ -17,6 +17,7 @@ import {
 import { sanitizePublicDisplayName } from '../utils/gamificationXp';
 import { getGmt7WeekKey } from '../utils/monetization';
 import { StudentAvatar } from './StudentAvatar';
+import { ResilientImage } from './ResilientImage';
 import { APP_VISUALS } from '../utils/visualAssets';
 
 interface LeaderboardViewProps {
@@ -92,9 +93,11 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       <header className="relative overflow-hidden rounded-2xl border border-slate-200/90 bg-slate-900 shadow-sm">
-        <img
+        <ResilientImage
           src={APP_VISUALS.olympiadAwards.src}
           alt={APP_VISUALS.olympiadAwards.alt}
+          loading="eager"
+          decoding="async"
           referrerPolicy="no-referrer"
           className="absolute inset-0 h-full w-full object-cover object-center opacity-50"
         />

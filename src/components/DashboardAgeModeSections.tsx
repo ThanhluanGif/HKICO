@@ -29,6 +29,7 @@ import {
 } from '../types/exam';
 import { AchievementSummary } from '../utils/achievements';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { ResilientImage } from './ResilientImage';
 import { StudentAvatar } from './StudentAvatar';
 
 interface ElementaryDashboardProps {
@@ -219,10 +220,17 @@ export const ElementaryDashboardHeroAndCards: React.FC<ElementaryDashboardProps>
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <img
+                    <ResilientImage
                       src={APP_VISUALS.courses[selectedSubject].src}
                       alt={SUBJECT_INFO[selectedSubject].label}
+                      loading="eager"
+                      decoding="async"
                       className="h-12 w-12 rounded-2xl bg-white p-1.5 object-contain border border-white shadow-xs shrink-0"
+                      fallback={
+                        <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white text-xs font-extrabold text-[#0B2242] border border-white shadow-xs shrink-0">
+                          {SUBJECT_INFO[selectedSubject].label.slice(0, 2).toUpperCase()}
+                        </span>
+                      }
                     />
                     <div>
                       <span className="inline-block rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-extrabold text-slate-700">

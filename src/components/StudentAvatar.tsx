@@ -348,7 +348,7 @@ export const AVATAR_CATALOG: AvatarCatalogItem[] = [
     id: 'cat',
     label: 'Mèo Scratch 3D',
     tagline: 'Sáng tạo không giới hạn',
-    modelUrl: `${FLUENT_3D}/Cat%20face/3D/cat_face_3d.png`,
+    modelUrl: `${FLUENT_3D}/Cat/3D/cat_3d.png`,
     roles: ['student'],
     bgClass: 'bg-gradient-to-b from-orange-50 to-amber-100/70',
     borderClass: 'border-orange-200',
@@ -701,6 +701,241 @@ const Exclusive3DSvg: React.FC<{ id: AvatarId; sizePx: number }> = ({ id, sizePx
   }
 };
 
+interface HumanPortraitTheme {
+  bgStart: string;
+  bgEnd: string;
+  hair: string;
+  shirt: string;
+  accent: string;
+  hasCap?: boolean;
+  hasGradCap?: boolean;
+  hasGlasses?: boolean;
+  isFemale?: boolean;
+}
+
+const HUMAN_PORTRAIT_THEMES: Partial<Record<AvatarId, HumanPortraitTheme>> = {
+  student_grad_3d: {
+    bgStart: '#38BDF8',
+    bgEnd: '#1D4ED8',
+    hair: '#1E293B',
+    shirt: '#0F172A',
+    accent: '#FBBF24',
+    hasGradCap: true,
+  },
+  student_boy_3d: {
+    bgStart: '#FBBF24',
+    bgEnd: '#EA580C',
+    hair: '#292524',
+    shirt: '#2563EB',
+    accent: '#FDE047',
+  },
+  student_girl_3d: {
+    bgStart: '#FB7185',
+    bgEnd: '#DB2777',
+    hair: '#3F271E',
+    shirt: '#EC4899',
+    accent: '#FDE68A',
+    isFemale: true,
+  },
+  student_cap_3d: {
+    bgStart: '#60A5FA',
+    bgEnd: '#0369A1',
+    hair: '#0F172A',
+    shirt: '#0284C7',
+    accent: '#FF8800',
+    hasCap: true,
+  },
+  teacher_mentor_3d: {
+    bgStart: '#34D399',
+    bgEnd: '#047857',
+    hair: '#1E293B',
+    shirt: '#0F766E',
+    accent: '#FBBF24',
+    hasGlasses: true,
+  },
+  teacher_tech_3d: {
+    bgStart: '#A78BFA',
+    bgEnd: '#4338CA',
+    hair: '#1E1B4B',
+    shirt: '#312E81',
+    accent: '#38BDF8',
+    hasGlasses: true,
+  },
+  teacher_glasses_3d: {
+    bgStart: '#2DD4BF',
+    bgEnd: '#0F766E',
+    hair: '#451A03',
+    shirt: '#0D9488',
+    accent: '#FEF08A',
+    hasGlasses: true,
+    isFemale: true,
+  },
+  admin_director_3d: {
+    bgStart: '#6366F1',
+    bgEnd: '#1E1B4B',
+    hair: '#0F172A',
+    shirt: '#0B2242',
+    accent: '#F59E0B',
+    hasGlasses: true,
+  },
+  admin_leader_3d: {
+    bgStart: '#3B82F6',
+    bgEnd: '#1E3A8A',
+    hair: '#1F2937',
+    shirt: '#1E293B',
+    accent: '#38BDF8',
+  },
+};
+
+/** Full-color 3D SVG fallback portraits used whenever external CDN avatars fail or load offline. */
+const StandardPortraitSvg: React.FC<{ id: AvatarId; sizePx: number }> = ({ id, sizePx }) => {
+  const human = HUMAN_PORTRAIT_THEMES[id];
+  if (human) {
+    const gid = `hp-${id}`;
+    return (
+      <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+        <defs>
+          <radialGradient id={gid} cx="35%" cy="25%" r="75%">
+            <stop offset="0%" stopColor={human.bgStart} />
+            <stop offset="100%" stopColor={human.bgEnd} />
+          </radialGradient>
+        </defs>
+        <circle cx="40" cy="40" r="35" fill={`url(#${gid})`} />
+        <path d="M16 70 C19 54, 61 54, 64 70 Z" fill={human.shirt} />
+        <path d="M35 55 L40 64 L45 55 Z" fill={human.accent} />
+        {human.isFemale && (
+          <path d="M21 36 C21 20, 59 20, 59 36 V54 H21 Z" fill={human.hair} />
+        )}
+        <circle cx="40" cy="36" r="15.5" fill="#FDE2C8" />
+        <path d="M24 34 C24 19, 56 19, 56 34 C51 27, 29 27, 24 34 Z" fill={human.hair} />
+        {human.hasGradCap && (
+          <>
+            <polygon points="18,22 40,12 62,22 40,30" fill="#0F172A" stroke={human.accent} strokeWidth="1.5" />
+            <line x1="57" y1="23" x2="57" y2="35" stroke={human.accent} strokeWidth="2.2" />
+            <circle cx="57" cy="36" r="2.2" fill={human.accent} />
+          </>
+        )}
+        {human.hasCap && (
+          <>
+            <path d="M24 27 C26 16, 54 16, 56 27 Z" fill={human.accent} />
+            <rect x="23" y="25" width="38" height="4.5" rx="2.2" fill="#0F172A" />
+          </>
+        )}
+        <circle cx="34.5" cy="37" r="2.3" fill="#0F172A" />
+        <circle cx="45.5" cy="37" r="2.3" fill="#0F172A" />
+        {human.hasGlasses && (
+          <g fill="none" stroke="#0F172A" strokeWidth="1.8">
+            <rect x="29" y="33" width="10" height="8" rx="3" />
+            <rect x="41" y="33" width="10" height="8" rx="3" />
+            <line x1="39" y1="37" x2="41" y2="37" />
+          </g>
+        )}
+        <path d="M35.5 44.5 Q40 48.5 44.5 44.5" fill="none" stroke="#9A3412" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  switch (id) {
+    case 'cat':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#FDBA74" />
+          <polygon points="19,32 18,13 35,23" fill="#EA580C" />
+          <polygon points="61,32 62,13 45,23" fill="#EA580C" />
+          <circle cx="40" cy="43" r="21" fill="#FB923C" />
+          <ellipse cx="40" cy="48" rx="13" ry="10" fill="#FFF7ED" />
+          <circle cx="33" cy="40" r="3" fill="#0F172A" />
+          <circle cx="47" cy="40" r="3" fill="#0F172A" />
+          <polygon points="40,45 37,48 43,48" fill="#F43F5E" />
+          <path d="M35 51 Q40 55 45 51" fill="none" stroke="#7C2D12" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'fox':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#FED7AA" />
+          <polygon points="18,34 19,12 36,24" fill="#C2410C" />
+          <polygon points="62,34 61,12 44,24" fill="#C2410C" />
+          <path d="M18 36 C18 22, 62 22, 62 36 L40 64 Z" fill="#EA580C" />
+          <path d="M22 42 L40 64 L58 42 Q40 48 22 42 Z" fill="#FFFBEB" />
+          <circle cx="32.5" cy="38" r="2.8" fill="#0F172A" />
+          <circle cx="47.5" cy="38" r="2.8" fill="#0F172A" />
+          <circle cx="40" cy="54" r="3.2" fill="#0F172A" />
+        </svg>
+      );
+    case 'owl':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#0B2242" />
+          <ellipse cx="40" cy="44" rx="22" ry="23" fill="#1E40AF" />
+          <ellipse cx="40" cy="52" rx="13" ry="12" fill="#E0F2FE" />
+          <circle cx="32" cy="36" r="8" fill="#FFFFFF" stroke="#FF8800" strokeWidth="2.5" />
+          <circle cx="48" cy="36" r="8" fill="#FFFFFF" stroke="#FF8800" strokeWidth="2.5" />
+          <circle cx="32" cy="36" r="3.4" fill="#0F172A" />
+          <circle cx="48" cy="36" r="3.4" fill="#0F172A" />
+          <polygon points="40,40 36,46 44,46" fill="#F59E0B" />
+        </svg>
+      );
+    case 'rocket':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#1E1B4B" />
+          <path d="M40 12 C52 24, 54 44, 48 56 H32 C26 44, 28 24, 40 12 Z" fill="#F8FAFC" />
+          <path d="M40 12 C45 18, 48 24, 49 28 H31 C32 24, 35 18, 40 12 Z" fill="#EF4444" />
+          <circle cx="40" cy="37" r="6.5" fill="#38BDF8" stroke="#0B2242" strokeWidth="2.2" />
+          <polygon points="31,46 21,58 32,56" fill="#F97316" />
+          <polygon points="49,46 59,58 48,56" fill="#F97316" />
+          <polygon points="36,56 40,68 44,56" fill="#FACC15" />
+        </svg>
+      );
+    case 'robot':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#0F766E" />
+          <line x1="40" y1="11" x2="40" y2="21" stroke="#CBD5E1" strokeWidth="3" />
+          <circle cx="40" cy="11" r="4" fill="#F59E0B" />
+          <rect x="20" y="21" width="40" height="36" rx="11" fill="#F1F5F9" />
+          <rect x="25" y="28" width="30" height="14" rx="5" fill="#0F172A" />
+          <circle cx="33" cy="35" r="3.5" fill="#2DD4BF" />
+          <circle cx="47" cy="35" r="3.5" fill="#2DD4BF" />
+          <rect x="31" y="46" width="18" height="5" rx="2.5" fill="#64748B" />
+        </svg>
+      );
+    case 'astronaut':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#0B2242" />
+          <circle cx="40" cy="40" r="23" fill="#F8FAFC" stroke="#94A3B8" strokeWidth="2" />
+          <rect x="23" y="28" width="34" height="22" rx="10" fill="#1E3A8A" />
+          <path d="M27 33 Q33 30 39 33" stroke="#7DD3FC" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+          <circle cx="33" cy="40" r="2.6" fill="#FDE047" />
+          <circle cx="47" cy="40" r="2.6" fill="#FDE047" />
+        </svg>
+      );
+    case 'python':
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#064E3B" />
+          <path d="M26 52 C22 36, 32 22, 46 24 C56 26, 58 36, 48 42 C38 47, 46 58, 56 54" fill="none" stroke="#34D399" strokeWidth="10" strokeLinecap="round" />
+          <circle cx="51" cy="29" r="2.5" fill="#0F172A" />
+          <circle cx="40" cy="54" r="4" fill="#FACC15" />
+        </svg>
+      );
+    case 'trophy':
+    case 'admin_crown_3d':
+    default:
+      return (
+        <svg viewBox="0 0 80 80" width={sizePx} height={sizePx} className="drop-shadow-sm">
+          <circle cx="40" cy="40" r="35" fill="#FEF3C7" />
+          <path d="M24 20 H56 V36 C56 47, 49 53, 40 53 C31 53, 24 47, 24 36 Z" fill="#F59E0B" stroke="#B45309" strokeWidth="2" />
+          <rect x="36" y="53" width="8" height="9" fill="#D97706" />
+          <rect x="28" y="61" width="24" height="6" rx="3" fill="#92400E" />
+          <polygon points="40,26 43,33 50,33 44,37 46,44 40,40 34,44 36,37 30,33 37,33" fill="#FEF08A" />
+        </svg>
+      );
+  }
+};
+
 export function getDefaultAvatarForRole(role?: UserRole): AvatarId {
   if (role === 'superadmin') return 'admin_director_3d';
   if (role === 'teacher') return 'teacher_mentor_3d';
@@ -758,16 +993,7 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
     if (isCustomPhoto3D || EXCLUSIVE_3D_AVATAR_MAP.has(item.id)) {
       return <Exclusive3DSvg id={item.id} sizePx={dims.px} />;
     }
-    if (role === 'superadmin') {
-      return <ShieldCheck className={dims.img} aria-hidden="true" />;
-    }
-    if (resolvedId === 'robot' || resolvedId === 'python') {
-      return <Cpu className={dims.img} aria-hidden="true" />;
-    }
-    if (resolvedId === 'trophy' || resolvedId === 'admin_crown_3d') {
-      return <Award className={dims.img} aria-hidden="true" />;
-    }
-    return <UserRound className={dims.img} aria-hidden="true" />;
+    return <StandardPortraitSvg id={item.id} sizePx={dims.px} />;
   };
 
   return (
@@ -786,7 +1012,8 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
           width={dims.px}
           height={dims.px}
           referrerPolicy="no-referrer"
-          loading="lazy"
+          loading="eager"
+          decoding="async"
           onError={() => setImgFailed(true)}
           className={
             isCustomPhoto3D
