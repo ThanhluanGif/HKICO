@@ -25,10 +25,10 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     label: 'Scratch',
     shortTitle: 'Scratch · Lớp 1–4',
     title: 'HKICO Scratch',
-    gradeRange: 'Lớp 2 – 4',
+    gradeRange: 'Lớp 1 – 4',
     subtitle: 'Tư duy khối lệnh trực quan, tọa độ sân khấu, nhân vật & clone',
     description:
-      'Bộ 12 đề thi HKICO môn Scratch (240 câu hỏi) gồm 9 đề chuẩn Quốc gia FERMAT và 3 đề HKICO Quốc tế dành cho học sinh Tiểu học khối 2, 3, 4 với sơ đồ sân khấu, bút vẽ Pen và khối lệnh Scratch 3.0 trực quan.',
+      'Bộ 12 đề thi HKICO môn Scratch (240 câu hỏi) gồm 9 đề chuẩn Quốc gia FERMAT và 3 đề HKICO Quốc tế dành cho học sinh Tiểu học khối 1, 2, 3, 4 với sơ đồ sân khấu, bút vẽ Pen và khối lệnh Scratch 3.0 trực quan.',
     pdfUrl: '/assets/study-docs/hkico-scratch-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Scratch (PDF)',
     examCount: 12,

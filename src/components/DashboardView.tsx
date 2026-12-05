@@ -660,15 +660,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => onSelectSubject(subj)}
-                  className={`relative flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                  className={`relative flex flex-col lg:flex-row lg:items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
                     isSelected
                       ? activeTabStyle
                       : 'bg-transparent text-slate-700 hover:bg-slate-100/90'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-2.5 min-w-0">
                     <div
-                      className={`h-11 w-16 rounded-lg flex items-center justify-center p-1.5 shrink-0 border ${
+                      className={`h-10 w-12 lg:h-11 lg:w-16 rounded-lg flex items-center justify-center p-1.5 shrink-0 border ${
                         APP_VISUALS.courses[subj].logoBgClass
                       } ${isSelected ? 'border-white/25' : 'border-slate-200/80'}`}
                     >
@@ -682,11 +682,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       />
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-sm font-bold whitespace-nowrap">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-bold">
                         <span>{info.label}</span>
                         <span
-                          className={`font-mono text-xs font-medium ${
-                            isSelected ? 'text-slate-300' : 'text-slate-500'
+                          className={`font-mono text-[11px] font-medium ${
+                            isSelected ? 'text-slate-200' : 'text-slate-500'
                           }`}
                         >
                           · {info.gradeRange}
@@ -694,7 +694,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       </div>
                       <p
                         className={`text-xs truncate mt-0.5 ${
-                          isSelected ? 'text-slate-300' : 'text-slate-500'
+                          isSelected ? 'text-slate-200' : 'text-slate-500'
                         }`}
                       >
                         {info.examCount} đề · {info.questionCount} câu chuẩn
@@ -703,7 +703,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </div>
                   <span
                     className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap shrink-0 ${
-                      isSelected ? 'text-blue-300' : 'text-slate-500'
+                      isSelected ? 'text-amber-200' : 'text-slate-500'
                     }`}
                   >
                     {subjDoneCount}/{info.examCount} đề

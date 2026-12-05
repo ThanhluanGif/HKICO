@@ -306,14 +306,14 @@ export const TopNav: React.FC<TopNavProps> = ({
               eventId={activeFestivalTheme.id}
               variant="primary"
               size="sm"
-              className="hidden md:inline-flex"
+              className="hidden lg:inline-flex"
             />
           ) : (
             <SttlMascot
               variant="buddy"
               size="xs"
               animate={false}
-              className="hidden md:inline-flex"
+              className="hidden lg:inline-flex"
             />
           )}
           <span className="hidden sm:flex flex-col leading-tight">
@@ -330,13 +330,13 @@ export const TopNav: React.FC<TopNavProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {isGuest ? (
-            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 whitespace-nowrap shadow-2xs">
+            <span className="hidden xl:inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 whitespace-nowrap shadow-2xs">
               <Sparkles className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden={true} />
               <span>Khách thử ({guestExamsRemaining} bài còn lại)</span>
             </span>
           ) : (
             <span
-              className={`hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shadow-2xs ${roleMeta.className}`}
+              className={`hidden xl:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold whitespace-nowrap shadow-2xs ${roleMeta.className}`}
             >
               <RoleIcon className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
               <span>{roleMeta.label}</span>
@@ -354,7 +354,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             >
               <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="tabular-nums">{coinBalance.toLocaleString('vi-VN')} Xu</span>
-              <span className="hidden lg:inline rounded-md bg-black/15 px-1.5 py-0.5 text-[10px] font-extrabold">
+              <span className="hidden xl:inline rounded-md bg-black/15 px-1.5 py-0.5 text-[10px] font-extrabold">
                 Cửa hàng
               </span>
             </button>
@@ -367,10 +367,10 @@ export const TopNav: React.FC<TopNavProps> = ({
             data-mascot-guide="Xem hồ sơ thành tích, mã học sinh và bộ sưu tập Avatar 3D của bạn."
             title={`${profileLabel}: ${userLabel}`}
             aria-label={`Mở ${profileLabel} của ${userLabel}`}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-sky-200/90 bg-sky-50/60 pl-1.5 pr-2.5 text-xs font-medium text-slate-700 hover:bg-sky-100/70 hover:border-[#0099D6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex h-9 items-center gap-2 rounded-xl border border-sky-200/90 bg-sky-50/60 pl-1.5 pr-2 sm:pr-2.5 text-xs font-medium text-slate-700 hover:bg-sky-100/70 hover:border-[#0099D6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <StudentAvatar avatarId={avatarId} role={role} size="xs" />
-            <span className="hidden sm:inline max-w-[125px] truncate font-semibold text-slate-800">
+            <span className="hidden lg:inline max-w-[125px] truncate font-semibold text-slate-800">
               {userLabel}
             </span>
           </button>
@@ -381,7 +381,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               onClick={onPrimaryAction}
               data-mascot-title={hasActiveSession ? 'Tiếp tục làm bài' : 'Vào thi thử ngay'}
               data-mascot-guide="Bắt đầu nhanh bài thi thử HKICO có chấm điểm tự động và đồng hồ đếm ngược chuẩn thi thật."
-              className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl steam-cta-cyan px-3 sm:px-3.5 text-xs font-extrabold text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden lg:inline-flex h-9 items-center gap-1.5 rounded-xl steam-cta-cyan px-3 sm:px-3.5 text-xs font-extrabold text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
               <span>{hasActiveSession ? 'Tiếp tục làm bài' : isGuest ? 'Thi thử (5 câu)' : 'Thi thử ngay'}</span>
