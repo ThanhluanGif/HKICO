@@ -282,6 +282,12 @@ import {
 } from './utils/appRoutes';
 import { buildQuestionContextPayload } from './utils/chatGuardrails';
 import {
+  countUnreadSupportReplies,
+  loadSeenSupportReplyKeys,
+  mergeSeenSupportReplyKeys,
+  saveSeenSupportReplyKeys,
+} from './utils/supportReadState';
+import {
   analyzeTopicPerformance,
   buildAnswerRecords,
   calculateHkicoScore,
@@ -538,6 +544,7 @@ export default function App() {
   // Contact Chatbot & Website Star Rating modal state
   const [chatbotOpen, setChatbotOpen] = useState(false);
   const [chatbotTab, setChatbotTab] = useState<ChatbotInitialTab>('chat');
+  const [seenSupportReplyKeys, setSeenSupportReplyKeys] = useState<string[]>([]);
   const [pendingQuestionSeed, setPendingQuestionSeed] =
     useState<PendingChatbotQuestionSeed | null>(null);
   const [ratingModalOpen, setRatingModalOpen] = useState(false);
@@ -3744,10 +3751,33 @@ export default function App() {
     };
   }, [topicPerformance, subjectAttempts, attempts.length]);
 
+  useEffect(() => {
+    if (!accountUid) {
+      setSeenSupportReplyKeys([]);
+      return;
+    }
+    setSeenSupportReplyKeys(loadSeenSupportReplyKeys(accountUid));
+  }, [accountUid]);
+
   const repliedSupportCount = useMemo(
-    () => studentSupportMessages.filter((m) => m.status === 'replied').length,
-    [studentSupportMessages]
+    () => countUnreadSupportReplies(studentSupportMessages, seenSupportReplyKeys),
+    [studentSupportMessages, seenSupportReplyKeys]
   );
+
+  const handleMarkSupportRepliesSeen = useCallback(() => {
+    if (!accountUid) return;
+    setSeenSupportReplyKeys((prev) => {
+      const next = mergeSeenSupportReplyKeys(prev, studentSupportMessages);
+      if (
+        next.length === prev.length &&
+        next.every((val, idx) => val === prev[idx])
+      ) {
+        return prev;
+      }
+      saveSeenSupportReplyKeys(accountUid, next);
+      return next;
+    });
+  }, [accountUid, studentSupportMessages]);
 
   const adminOpenSupportCount = useMemo(
     () => (isSuperadmin ? adminSupportMessages.filter((m) => m.status === 'open').length : 0),
@@ -3759,10 +3789,31 @@ export default function App() {
     [attempts, activeSession]
   );
 
-  const handleOpenChatbot = useCallback((initialTab: ChatbotInitialTab = 'chat') => {
-    setChatbotTab(initialTab);
-    setChatbotOpen(true);
-  }, []);
+  const handleRefreshSupportMessages = useCallback(() => {
+    if (authPhase !== 'ready' || !accountUid || !accountRole) return;
+    void fetchSupportMessagesForScopeCached(
+      accountRole as UserRole,
+      accountUid,
+      true
+    )
+      .then((list) => {
+        if (isSuperadminRole(accountRole)) {
+          setAdminSupportMessages(list);
+        } else {
+          setStudentSupportMessages(list);
+        }
+      })
+      .catch(() => {});
+  }, [authPhase, accountUid, accountRole]);
+
+  const handleOpenChatbot = useCallback(
+    (initialTab: ChatbotInitialTab = 'chat') => {
+      setChatbotTab(initialTab);
+      setChatbotOpen(true);
+      handleRefreshSupportMessages();
+    },
+    [handleRefreshSupportMessages]
+  );
 
   const handleAskChatbotAboutQuestion = useCallback(
     ({
@@ -3930,7 +3981,7 @@ export default function App() {
             equippedMascot={equippedMascot}
             ownedMascots={ownedMascots}
             onEquipMascot={(id) => void handleEquipMascot(id)}
-            onOpenFullChatbot={() => handleOpenChatbot('chat')}
+            onOpenFullChatbot={(tab) => handleOpenChatbot(tab ?? 'chat')}
             onOpenRating={handleOpenManualRating}
           />
         )}
@@ -4430,11 +4481,15 @@ export default function App() {
           isGuest={isGuest}
           isSignedIn={!isGuest && Boolean(accountDoc)}
           userName={profile.name}
+          grade={profile.grade}
           activeSubject={effectiveSubject}
+          allowedSubjects={allowedSubjects}
           badgeCount={isSuperadmin ? adminOpenSupportCount : repliedSupportCount}
           badgeTitle={
             isSuperadmin && adminOpenSupportCount > 0
               ? `${adminOpenSupportCount} tin nhắn Chatbot đang chờ Superadmin trả lời`
+              : !isSuperadmin && repliedSupportCount > 0
+              ? `Kỹ thuật / Admin đã phản hồi ${repliedSupportCount} tin nhắn — Bấm để xem!`
               : undefined
           }
           equippedMascot={equippedMascot}
@@ -4443,7 +4498,7 @@ export default function App() {
           onOpenMascotStore={() => handleOpenStore('mascots')}
           weeklyCanClaimToday={!isGuest && weeklyCheckInStatus.canClaimToday}
           onOpenWeeklyCheckIn={() => handleOpenStore('rewards')}
-          onOpenFullChatbot={() => handleOpenChatbot('chat')}
+          onOpenFullChatbot={(tab) => handleOpenChatbot(tab ?? 'chat')}
           onOpenRating={handleOpenManualRating}
         />
       )}
@@ -4501,6 +4556,9 @@ export default function App() {
         pendingQuestionSeed={pendingQuestionSeed}
         onClearPendingQuestionSeed={() => setPendingQuestionSeed(null)}
         studentMessages={studentSupportMessages}
+        unreadReplyCount={isSuperadmin ? 0 : repliedSupportCount}
+        onMarkSupportRepliesSeen={handleMarkSupportRepliesSeen}
+        onRefreshSupportMessages={handleRefreshSupportMessages}
         isGuest={isGuest}
         guestRemainingMessages={guestRemainingQuotas.aiMessagesRemaining}
         onConsumeGuestMessage={handleConsumeGuestMessage}

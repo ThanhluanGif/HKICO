@@ -5211,6 +5211,7 @@ export async function sendSupportMessageToCloud(params: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    invalidateFirestoreCachePrefix('support:');
     return { ok: true, messageId };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -5279,6 +5280,7 @@ export async function adminReplySupportMessage(
       repliedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    invalidateFirestoreCachePrefix('support:');
     return { ok: true };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -7816,7 +7818,7 @@ export async function fetchSupportMessagesForScopeCached(
       const snap = await getDocs(
         query(
           collection(db, 'support_messages'),
-          where('userId', '==', safeId),
+          where('profileId', '==', safeId),
           limit(40)
         )
       );

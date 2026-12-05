@@ -1588,6 +1588,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       }
       setReplyDrafts((prev) => ({ ...prev, [msg.id]: '' }));
       setReplySuccessById((prev) => ({ ...prev, [msg.id]: true }));
+      onRefreshData?.();
     } catch (error) {
       setReplyErrorById((prev) => ({
         ...prev,

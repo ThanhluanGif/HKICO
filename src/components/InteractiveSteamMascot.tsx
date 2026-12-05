@@ -15,13 +15,14 @@ import {
 } from 'lucide-react';
 import { BotMood } from './BotMascot3D';
 import { SteamMascot3DCanvas } from './SteamMascot3DCanvas';
-import { CourseSubject, SUBJECT_INFO, UserRole } from '../types/exam';
+import { CourseSubject, UserRole } from '../types/exam';
 import {
   MASCOT_CATALOG,
   MASCOT_CATALOG_MAP,
   MascotId,
   isMascotOwned,
 } from '../utils/weeklyLoginAndMascots';
+import { generateMascotQuickReply } from '../utils/mascotKnowledge';
 
 interface GuideBubbleState {
   title: string;
@@ -34,7 +35,9 @@ interface InteractiveSteamMascotProps {
   isGuest?: boolean;
   isSignedIn: boolean;
   userName?: string;
+  grade?: string;
   activeSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
   badgeCount?: number;
   badgeTitle?: string;
   equippedMascot?: MascotId;
@@ -43,7 +46,7 @@ interface InteractiveSteamMascotProps {
   onOpenMascotStore?: () => void;
   weeklyCanClaimToday?: boolean;
   onOpenWeeklyCheckIn?: () => void;
-  onOpenFullChatbot: () => void;
+  onOpenFullChatbot: (tab?: 'chat' | 'message') => void;
   onOpenRating: () => void;
 }
 
@@ -90,48 +93,14 @@ const IDLE_TIPS_BY_ROLE: Record<'guest' | UserRole, Array<{ title: string; messa
   ],
 };
 
-function generateMascotQuickReply(
-  input: string,
-  context: { userName?: string; activeSubject?: CourseSubject; isSignedIn: boolean; mascotName: string }
-): string {
-  const q = input.trim().toLowerCase();
-  const subjLabel = SUBJECT_INFO[context.activeSubject ?? 'blockly'].label;
-  const greeting = context.userName ? `Bạn ${context.userName} ơi, ` : '';
-
-  if (q.includes('điểm') || q.includes('tính điểm') || q.includes('+4') || q.includes('-1')) {
-    return `${greeting}HKICO chấm điểm theo chuẩn quốc tế: mỗi câu đúng +4 điểm (hoặc theo trọng số phần A/B/C), bỏ trống 0 điểm, và chọn sai bị trừ -1 điểm! Vì vậy câu nào chưa chắc chắn, em có thể đánh dấu cờ xem lại trước khi nộp nhé.`;
-  }
-  if (
-    q.includes('xu') ||
-    q.includes('điểm danh') ||
-    q.includes('7 ngày') ||
-    q.includes('mascot') ||
-    q.includes('linh vật') ||
-    q.includes('cửa hàng')
-  ) {
-    return `${greeting}bây giờ Xu nhận qua Bảng Đăng nhập 7 ngày theo tuần (Ngày 1 → Ngày 7 tăng dần Xu & lượt AI Pro). Đặc biệt điểm danh đủ Ngày 7 sẽ được tặng miễn phí Linh vật 3D Rồng Vàng Hoàng Kim, hoặc em có thể dùng Xu mua các Mascot 3D khác trong Cửa hàng để thay thế ở góc phải màn hình nhé!`;
-  }
-  if (q.includes('vinh danh') || q.includes('bảng vàng')) {
-    return `${greeting}hãy vào mục "Thành tích & Xếp hạng → Vinh danh Học sinh" để ngắm Bục Top 3 Huy chương và gửi tràng pháo tay cổ vũ các bạn học sinh xuất sắc nhé!`;
-  }
-  if (q.includes('bắt đầu') || q.includes('học') || q.includes('ôn') || q.includes('thi') || q.includes('môn')) {
-    return `${greeting}lộ trình chuẩn nhất cho môn ${subjLabel} là: (1) Xem 1–2 chuyên đề ở "Ôn luyện kiến thức", (2) Làm thử chế độ "Luyện tập" để xem lời giải ngay từng câu, rồi (3) Thử sức "Thi thử thời gian thực" để đo huy chương dự kiến!`;
-  }
-  if (q.includes('đăng nhập') || q.includes('mã học sinh') || q.includes('mật khẩu')) {
-    return 'Học sinh đăng nhập bằng Mã học sinh (dạng TE-XXXXXX) và mật khẩu do Giáo viên cấp. Giáo viên và Superadmin đăng nhập bằng nút Google đã được phân quyền nhé!';
-  }
-  if (q.includes('đánh giá') || q.includes('sao') || q.includes('góp ý')) {
-    return 'Bạn bấm nút "Đánh giá ★" màu vàng cam ngay phía trên linh vật 3D để chấm từ 1★ đến 5★ nhé! Superadmin luôn lắng nghe và chăm sóc tận tâm mọi góp ý của học sinh & giáo viên.';
-  }
-  return `${greeting}mình là ${context.mascotName}! Mình đã ghi nhận câu hỏi "${input.trim()}" — bạn có thể kéo xoay mô hình 3D của mình 360° hoặc bấm "Gia sư AI 3D" bên dưới để hỏi chi tiết bài tập nhé!`;
-}
-
 export const InteractiveSteamMascot: React.FC<InteractiveSteamMascotProps> = ({
   role = 'student',
   isGuest = false,
   isSignedIn,
   userName,
+  grade,
   activeSubject = 'blockly',
+  allowedSubjects,
   badgeCount = 0,
   badgeTitle,
   equippedMascot,
@@ -249,10 +218,14 @@ export const InteractiveSteamMascot: React.FC<InteractiveSteamMascotProps> = ({
     if (!clean) return;
     const userMsg = { id: `u_${Date.now()}`, sender: 'user' as const, text: clean };
     const replyText = generateMascotQuickReply(clean, {
+      role: isGuest ? 'guest' : role,
       userName,
+      grade,
       activeSubject,
+      allowedSubjects,
       isSignedIn,
       mascotName: activeMascotMeta.name,
+      unreadSupportReplies: !isSuperadmin ? badgeCount : 0,
     });
     const botMsg = { id: `b_${Date.now() + 1}`, sender: 'bot' as const, text: replyText };
     setMiniMessages((prev) => [...prev.slice(-8), userMsg, botMsg]);
@@ -365,6 +338,26 @@ export const InteractiveSteamMascot: React.FC<InteractiveSteamMascotProps> = ({
               </div>
             </div>
 
+            {/* Unread Technical / Admin Reply Callout */}
+            {!isSuperadmin && badgeCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setChatOpen(false);
+                  onOpenFullChatbot('message');
+                }}
+                className="w-full bg-gradient-to-r from-emerald-50 to-sky-50 border-b border-emerald-200 px-3 py-2 flex items-center justify-between gap-2 text-left hover:from-emerald-100 hover:to-sky-100 transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-emerald-950">
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                  Kỹ thuật / Admin vừa phản hồi {badgeCount} tin nhắn!
+                </span>
+                <span className="rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white shrink-0">
+                  Xem ngay
+                </span>
+              </button>
+            )}
+
             {/* Quick Weekly Check-in Callout if available today */}
             {weeklyCanClaimToday && onOpenWeeklyCheckIn && (
               <button
@@ -408,9 +401,10 @@ export const InteractiveSteamMascot: React.FC<InteractiveSteamMascotProps> = ({
             {/* Quick Prompts */}
             <div className="px-3 py-2 border-t border-slate-100 bg-white flex flex-wrap gap-1.5">
               {[
-                'Điểm danh 7 ngày nhận Mascot?',
                 'Cách tính điểm HKICO?',
-                'Bảng Vàng Vinh Danh ở đâu?',
+                'Tự đổi mật khẩu ở đâu?',
+                'Lớp 1 học môn gì?',
+                'Kỹ thuật phản hồi xem ở đâu?',
               ].map((prompt) => (
                 <button
                   key={prompt}
@@ -452,12 +446,12 @@ export const InteractiveSteamMascot: React.FC<InteractiveSteamMascotProps> = ({
                   type="button"
                   onClick={() => {
                     setChatOpen(false);
-                    onOpenFullChatbot();
+                    onOpenFullChatbot(!isSuperadmin && badgeCount > 0 ? 'message' : 'chat');
                   }}
                   className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl steam-cta-cyan py-2 px-2.5 text-xs font-extrabold text-white cursor-pointer"
                 >
                   <Bot className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Gia sư AI 3D</span>
+                  <span>{!isSuperadmin && badgeCount > 0 ? 'Xem phản hồi KT' : 'Gia sư AI 3D'}</span>
                   {badgeCount > 0 && (
                     <span className="rounded-md bg-amber-400 px-1.5 py-0.5 font-mono text-[10px] font-extrabold text-slate-950 tabular-nums">
                       {badgeCount}
@@ -560,20 +554,20 @@ export const InteractiveSteamMascot: React.FC<InteractiveSteamMascotProps> = ({
               />
             )}
           </div>
-          {weeklyCanClaimToday ? (
+          {badgeCount > 0 ? (
+            <span
+              title={badgeTitle}
+              className="absolute -top-1.5 -left-1.5 inline-flex items-center justify-center rounded-full bg-emerald-500 border border-white px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold text-white shadow-xs tabular-nums"
+            >
+              {badgeCount}
+            </span>
+          ) : weeklyCanClaimToday ? (
             <span
               title="Điểm danh 7 ngày hôm nay đang chờ nhận!"
               className="absolute -top-1.5 -left-1.5 inline-flex items-center gap-0.5 rounded-full bg-amber-400 px-1.5 py-0.5 text-[9px] font-extrabold text-slate-950 shadow-xs"
             >
               <Sparkles className="h-2.5 w-2.5" aria-hidden="true" />
               Quà
-            </span>
-          ) : badgeCount > 0 ? (
-            <span
-              title={badgeTitle}
-              className="absolute -top-1.5 -left-1.5 inline-flex items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-slate-950 shadow-xs tabular-nums"
-            >
-              {badgeCount}
             </span>
           ) : (
             <span className="absolute -top-1.5 -left-1.5 inline-flex items-center gap-0.5 rounded-full bg-[#FF8800] px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow-xs">

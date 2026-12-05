@@ -88,6 +88,9 @@ interface ContactChatbotModalProps {
   pendingQuestionSeed?: PendingChatbotQuestionSeed | null;
   onClearPendingQuestionSeed?: () => void;
   studentMessages?: SupportMessage[];
+  unreadReplyCount?: number;
+  onMarkSupportRepliesSeen?: () => void;
+  onRefreshSupportMessages?: () => void;
   isGuest?: boolean;
   guestRemainingMessages?: number;
   onConsumeGuestMessage?: () => boolean;
@@ -260,6 +263,9 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   pendingQuestionSeed = null,
   onClearPendingQuestionSeed,
   studentMessages = [],
+  unreadReplyCount,
+  onMarkSupportRepliesSeen,
+  onRefreshSupportMessages,
   isGuest = false,
   guestRemainingMessages = GUEST_QUOTAS.MAX_AI_MESSAGES,
   onConsumeGuestMessage,
@@ -352,6 +358,13 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
   }, [chatTurns, chatLoading, activeTab, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== 'tech_support' || !isSignedIn) return;
+    if (studentMessages.some((m) => m.status === 'replied')) {
+      onMarkSupportRepliesSeen?.();
+    }
+  }, [isOpen, activeTab, isSignedIn, studentMessages, onMarkSupportRepliesSeen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -728,12 +741,15 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
       }
       setDirectMessage('');
       setDirectSentNotice(true);
+      onRefreshSupportMessages?.();
     } finally {
       setSendingDirect(false);
     }
   };
 
   const repliedCount = studentMessages.filter((m) => m.status === 'replied').length;
+  const unreadTechBadgeCount =
+    typeof unreadReplyCount === 'number' ? unreadReplyCount : 0;
   const lastAssistantId = [...chatTurns]
     .reverse()
     .find((t) => t.role === 'assistant' && t.id !== 'welcome_bot')?.id;
@@ -954,21 +970,21 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
                 }`}
               >
                 <Wrench className="h-4 w-4" aria-hidden="true" />
-                {repliedCount > 0 && (
+                {unreadTechBadgeCount > 0 && (
                   <span
                     className="sm:hidden absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums"
-                    aria-label={`${repliedCount} phản hồi mới`}
+                    aria-label={`${unreadTechBadgeCount} phản hồi mới`}
                   >
-                    {repliedCount}
+                    {unreadTechBadgeCount}
                   </span>
                 )}
               </span>
               <span className="min-w-0 w-full sm:w-auto">
                 <span className="flex items-center justify-center sm:justify-start gap-1 text-[11px] sm:text-xs font-bold leading-tight">
                   <span className="sm:truncate">Hỗ trợ kỹ thuật</span>
-                  {repliedCount > 0 && (
+                  {unreadTechBadgeCount > 0 && (
                     <span className="hidden sm:inline font-mono text-[10px] font-bold text-emerald-700 tabular-nums shrink-0">
-                      ({repliedCount})
+                      ({unreadTechBadgeCount})
                     </span>
                   )}
                 </span>
@@ -1513,9 +1529,16 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
             {/* Student Sent Messages & Admin Replies */}
             {isSignedIn && (
               <div className="border-t border-slate-200 pt-4 space-y-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Lịch sử tin nhắn đã gửi tới Admin ({studentMessages.length})
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Lịch sử tin nhắn đã gửi tới Admin ({studentMessages.length})
+                  </h3>
+                  {repliedCount > 0 && (
+                    <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-800">
+                      {repliedCount} phản hồi · Đã đánh dấu đã xem
+                    </span>
+                  )}
+                </div>
                 {studentMessages.length === 0 ? (
                   <p className="text-xs text-slate-500">
                     Chưa có tin nhắn trực tiếp nào. Khi bạn gửi tin nhắn bên trên, phản hồi của thầy/cô sẽ hiển thị ngay tại đây.

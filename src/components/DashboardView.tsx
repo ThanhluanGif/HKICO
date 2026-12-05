@@ -789,7 +789,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="button"
                   onClick={() => onStartExam(featuredMockId, 'mock')}
                   data-mascot-title={`Thi thử Chung kết ${subjectMeta.label}`}
-                  data-mascot-guide="Bắt đầu bài thi thử tính giờ thực tế với công thức điểm HKICO (+4 / 0 / -1)."
+                  data-mascot-guide="Bắt đầu bài thi thử tính giờ thực tế với công thức điểm HKICO (Vòng loại +2đ, Chung kết +4đ, sai -1đ, bỏ trống 0đ)."
                   className="inline-flex items-center gap-2 rounded-xl steam-cta-cyan px-4.5 py-2.5 text-sm font-extrabold text-white whitespace-nowrap cursor-pointer"
                 >
                   <Clock className="h-4 w-4" aria-hidden="true" />
