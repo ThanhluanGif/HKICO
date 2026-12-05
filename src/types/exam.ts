@@ -373,6 +373,12 @@ export interface LeaderboardEntry {
   completedAt: string;
   isCurrentUser?: boolean;
   isAppParticipant?: boolean;
+  xp?: number;
+  level?: number;
+  streakDays?: number;
+  weeklyXp?: number;
+  classId?: string;
+  weekKey?: string;
 }
 
 export interface ReminderSettings {
@@ -386,7 +392,7 @@ export interface ReminderSettings {
   lastDismissedDate: string | null; // YYYY-MM-DD
 }
 
-export type UserRole = 'superadmin' | 'teacher' | 'student';
+export type UserRole = 'superadmin' | 'teacher' | 'student' | 'parent';
 
 export type AccountStatus = 'active' | 'suspended';
 
@@ -441,6 +447,8 @@ export interface TeacherAccount {
   canAutoApproveClasses?: boolean;
   canManageStudents: boolean;
   status: AccountStatus;
+  credentialVersion?: number;
+  hasPassword?: boolean;
   notes: string;
   claimedUid: string | null;
   createdByUid: string;
@@ -509,6 +517,17 @@ export interface StudentProfile {
   role?: UserRole;
   isGuest?: boolean;
   status?: AccountStatus;
+  linkedStudentAccountId?: string;
+  linkedStudentCode?: string;
+  linkedStudentName?: string;
+  xp?: number;
+  level?: number;
+  streakDays?: number;
+  longestStreak?: number;
+  lastStudyDateKey?: string;
+  badgeIds?: string[];
+  weeklyXp?: number;
+  weeklyXpWeekKey?: string;
 }
 
 export interface ProvisionedStudentAccount {
@@ -566,6 +585,17 @@ export interface UserAccountDoc {
   avatarId?: AvatarId;
   role: UserRole;
   status: AccountStatus;
+  linkedStudentAccountId?: string;
+  linkedStudentCode?: string;
+  linkedStudentName?: string;
+  xp?: number;
+  level?: number;
+  streakDays?: number;
+  longestStreak?: number;
+  lastStudyDateKey?: string;
+  badgeIds?: string[];
+  weeklyXp?: number;
+  weeklyXpWeekKey?: string;
   reminderSettings: ReminderSettings;
 }
 

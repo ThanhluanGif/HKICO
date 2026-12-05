@@ -14,6 +14,8 @@ import {
   getSubjectByExamId,
   mergeAndRankLeaderboard,
 } from '../utils/scoring';
+import { sanitizePublicDisplayName } from '../utils/gamificationXp';
+import { getGmt7WeekKey } from '../utils/monetization';
 import { StudentAvatar } from './StudentAvatar';
 import { APP_VISUALS } from '../utils/visualAssets';
 
@@ -43,6 +45,9 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   );
   const [filterExamId, setFilterExamId] = useState<number | 'all'>('all');
   const [scopeFilter, setScopeFilter] = useState<'app_only' | 'all'>('app_only');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'week'>('all');
+
+  const currentWeekKey = getGmt7WeekKey();
 
   const effectiveFilterSubject: 'all' | CourseSubject = isSingleCourseLocked
     ? lockedSubject
@@ -56,7 +61,23 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     [exams, effectiveFilterSubject]
   );
 
-  const ranked = mergeAndRankLeaderboard(seedEntries, userAttempts, filterExamId, {
+  const periodScopedSeed = useMemo(() => {
+    if (periodFilter === 'all') return seedEntries;
+    return seedEntries.filter((e) => {
+      if (e.weekKey) return e.weekKey === currentWeekKey;
+      if (!e.completedAt) return false;
+      return getGmt7WeekKey(new Date(e.completedAt)) === currentWeekKey;
+    });
+  }, [seedEntries, periodFilter, currentWeekKey]);
+
+  const periodScopedUserAttempts = useMemo(() => {
+    if (periodFilter === 'all') return userAttempts;
+    return userAttempts.filter(
+      (a) => getGmt7WeekKey(new Date(a.completedAt)) === currentWeekKey
+    );
+  }, [userAttempts, periodFilter, currentWeekKey]);
+
+  const ranked = mergeAndRankLeaderboard(periodScopedSeed, periodScopedUserAttempts, filterExamId, {
     onlyAppParticipants: scopeFilter === 'app_only',
     filterSubject: effectiveFilterSubject,
   });
@@ -224,6 +245,36 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               </button>
             </div>
 
+            {/* Period Filter: All Time vs This Week */}
+            <div
+              role="group"
+              aria-label="Lọc theo tuần"
+              className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1"
+            >
+              <button
+                type="button"
+                onClick={() => setPeriodFilter('all')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  periodFilter === 'all'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tất cả
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodFilter('week')}
+                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  periodFilter === 'week'
+                    ? 'bg-white text-[#0099D6] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Tuần này
+              </button>
+            </div>
+
             <div className="flex items-center gap-2">
               <label
                 htmlFor="leaderboard-exam-select"
@@ -279,7 +330,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
               <thead className="border-b border-slate-200/80 bg-slate-50/75 text-xs font-semibold text-slate-500">
                 <tr>
                   <th className="px-5 py-3.5 w-20">Hạng</th>
-                  <th className="px-5 py-3.5">Thí sinh & Trường</th>
+                  <th className="px-5 py-3.5">Tên hiển thị (Bảo mật)</th>
                   <th className="px-5 py-3.5">Môn & Đề thi</th>
                   <th className="px-5 py-3.5 text-right">Độ chính xác</th>
                   <th className="px-5 py-3.5 text-right">Thời gian</th>
@@ -327,17 +378,21 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
                           <StudentAvatar avatarId={row.avatarId} size="sm" />
                           <div>
                             <div className="font-bold text-slate-900">
-                              {row.studentName}
+                              {sanitizePublicDisplayName(row.studentName)}
                               {row.isCurrentUser && (
                                 <span className="ml-1.5 text-xs font-bold text-blue-700">
                                   (Bạn)
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-slate-500 mt-0.5">
-                              {row.school}
+                            <div className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                              {typeof row.level === 'number' && (
+                                <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-800">
+                                  Lv.{row.level}
+                                </span>
+                              )}
                               {!row.isAppParticipant && (
-                                <span className="text-slate-400"> · Tham chiếu</span>
+                                <span className="text-slate-400">Tham chiếu</span>
                               )}
                             </div>
                           </div>

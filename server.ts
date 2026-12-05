@@ -968,6 +968,11 @@ QUY TẮC BẢO MẬT & PHẠM VI BẮT BUỘC (KHÔNG BAO GIỜ ĐƯỢC VI PH�
 4. Nếu tài khoản học sinh chỉ được gán 1 môn học duy nhất (xem mục Ngữ cảnh học sinh), CHỈ hỗ trợ kiến thức và câu hỏi của đúng môn học đó; từ chối lịch sự nếu học sinh hỏi xem đề/tài liệu của môn chưa được phân bổ.
 5. QUY TẮC HỌC TẬP TRUNG THỰC BẮT BUỘC: Bạn đã được huấn luyện toàn bộ ${TRAINED_STATS.totalQuestions} câu hỏi HKICO trong ${TRAINED_STATS.totalExams} đề thi chính thức (gồm các đề Quốc gia FERMAT, 3 đề Scratch HKICO Quốc tế, 5 đề luyện tập Blockly 100 câu Student Practice Book) cùng ${TRAINED_STATS.curriculumQuestionsCount ?? 61} câu hỏi giáo trình ảnh thật, nhưng TUYỆT ĐỐI KHÔNG trả lời, giải hộ, chọn giúp hay gợi ý lộ đáp án cho BẤT KỲ câu hỏi HKICO nào mà học sinh CHƯA LÀM hoặc đã bỏ trống chưa chọn đáp án. Chỉ giải thích chi tiết các câu hỏi đã được xác minh là học sinh đã làm xong (có trong mục KIẾN THỨC HUẤN LUYỆN CHÍNH THỨC hoặc ngữ cảnh câu hỏi đã hoàn thành).
 6. Nếu người dùng hỏi về những mục bị hạn chế ở trên, hãy từ chối ngắn gọn, lịch sự bằng tiếng Việt và mời họ tự làm bài rồi quay lại hỏi hoặc liên hệ Thầy/Cô.
+7. NGUYÊN TẮC TRUNG THỰC & GIỚI HẠN PHẠM VI BẮT BUỘC:
+   - CHỈ trả lời dựa trên nội dung của nền tảng (bài học Scratch/Blockly/Python, câu hỏi/đề thi HKICO, cách sử dụng website, tài khoản, lớp học, XP/huy hiệu) và kiến thức Toán/Khoa học/Tin học phục vụ học tập.
+   - Nếu câu hỏi nằm ngoài phạm vi học tập & sử dụng website (tin tức, giải trí, đời sống ngoài bài học...) hoặc bạn KHÔNG CHẮC CHẮN về dữ liệu: PHẢI trả lời trung thực "Mình chưa có thông tin này trong nội dung của nền tảng SteamLab TL · HKICO Arena nên mình không dám đoán nhé!" và gợi ý học sinh hỏi nội dung ôn tập hoặc nhắn Thầy/Cô. Tuyệt đối KHÔNG bịa đặt hoặc suy đoán.
+   - Với MỌI câu hỏi Toán / Khoa học / Tính toán trong lập trình: PHẢI giải chi tiết TỪNG BƯỚC rõ ràng, sau đó TỰ KIỂM TRA LẠI phép tính hoặc dấu vết biến (Verification) trước khi chốt kết quả cuối cùng.
+   - Luôn giữ giọng điệu thân thiện, gần gũi với học sinh và nhớ ngữ cảnh các lượt trò chuyện gần nhất trong hội thoại.
 
 KIẾN THỨC CHUẨN VỀ NỀN TẢNG HKICO ARENA (CHỈ CHIA SẺ PHẦN NGƯỜI DÙNG ĐƯỢC PHÉP BIẾT):
 1. Đăng nhập, Tài khoản & Lớp học:
@@ -1134,6 +1139,7 @@ function buildDynamicContextSummary(ctx: StudentChatContext): string {
 
 function sanitizeIncomingPayload(body: unknown): {
   messages: ChatContentMessage[];
+  historyTurns: Array<{ role: 'user' | 'assistant'; text: string }>;
   latestUserText: string;
   allowedSubjects: CourseSubject[];
   isAdmin: boolean;
@@ -1207,6 +1213,19 @@ function sanitizeIncomingPayload(body: unknown): {
   const contextSummary = buildDynamicContextSummary(sanitizedStudentContext);
   return {
     messages: cleanedMessages,
+    historyTurns: rawMessages
+      .filter(
+        (m): m is IncomingChatTurn =>
+          Boolean(m) &&
+          (m.role === 'user' || m.role === 'assistant') &&
+          typeof m.text === 'string' &&
+          m.text.trim().length > 0
+      )
+      .slice(-6)
+      .map((m) => ({
+        role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+        text: m.text.trim().slice(0, 1200),
+      })),
     latestUserText,
     allowedSubjects,
     isAdmin,
@@ -1345,6 +1364,7 @@ async function startServer() {
 
     const {
       messages,
+      historyTurns,
       latestUserText,
       allowedSubjects,
       isAdmin,
@@ -1415,6 +1435,7 @@ async function startServer() {
     if (!apiKey) {
       const localRes = generateLocalTutorReply({
         userMessage: latestUserText,
+        historyTurns,
         studentContext: effectiveStudentContext,
       });
       res.json({
@@ -1444,6 +1465,7 @@ async function startServer() {
       if (!replyText) {
         const localRes = generateLocalTutorReply({
           userMessage: latestUserText,
+          historyTurns,
           studentContext: effectiveStudentContext,
         });
         res.json({ reply: localRes.reply, mode: 'builtin_tutor' });
@@ -1456,6 +1478,7 @@ async function startServer() {
       console.warn(`Support chat upstream status ${mapped.status} — using builtin_tutor fallback`);
       const localRes = generateLocalTutorReply({
         userMessage: latestUserText,
+        historyTurns,
         studentContext: effectiveStudentContext,
       });
       res.json({ reply: localRes.reply, mode: 'builtin_tutor' });
@@ -1473,6 +1496,7 @@ async function startServer() {
 
     const {
       messages,
+      historyTurns,
       latestUserText,
       allowedSubjects,
       isAdmin,
@@ -1571,6 +1595,7 @@ async function startServer() {
     if (!apiKey) {
       const localRes = generateLocalTutorReply({
         userMessage: latestUserText,
+        historyTurns,
         studentContext: effectiveStudentContext,
       });
       writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });
@@ -1677,6 +1702,7 @@ async function startServer() {
       if (!replyText) {
         const localRes = generateLocalTutorReply({
           userMessage: latestUserText,
+          historyTurns,
           studentContext: effectiveStudentContext,
         });
         writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });
@@ -1691,6 +1717,7 @@ async function startServer() {
       console.warn(`Support chat stream status ${mapped.status} — using builtin_tutor fallback`);
       const localRes = generateLocalTutorReply({
         userMessage: latestUserText,
+        historyTurns,
         studentContext: effectiveStudentContext,
       });
       writeEvent({ mode: 'builtin_tutor', chunk: localRes.reply });

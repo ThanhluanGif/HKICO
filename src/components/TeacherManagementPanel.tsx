@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Edit3,
   GraduationCap,
+  KeyRound,
   Lock,
   Mail,
   MessageSquare,
@@ -24,9 +25,11 @@ import {
 import {
   superadminDeleteTeacherAccount,
   superadminProvisionTeacherAccount,
+  superadminSetOrResetTeacherPassword,
   superadminUpdateTeacherAccount,
 } from '../services/accountService';
 import {
+  generateStudentPassword,
   generateUniqueTeacherCode,
   normalizeStudentCode,
 } from '../utils/accountValidation';
@@ -72,9 +75,14 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
   const [canAutoApproveClasses, setCanAutoApproveClasses] = useState(false);
   const [canManageStudents, setCanManageStudents] = useState(true);
   const [notes, setNotes] = useState('');
+  const [initialPassword, setInitialPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [createdNotice, setCreatedNotice] = useState<string | null>(null);
+  const [pwTeacher, setPwTeacher] = useState<TeacherAccount | null>(null);
+  const [newTeacherPw, setNewTeacherPw] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+  const [pwNotice, setPwNotice] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [editingTeacher, setEditingTeacher] = useState<TeacherAccount | null>(null);
@@ -145,18 +153,20 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
         canAutoApproveClasses,
         canManageStudents,
         notes,
+        password: initialPassword.trim() || undefined,
       });
       if (!res.ok) {
         setFormError(res.errorVi);
         return;
       }
       setCreatedNotice(
-        `Đã cấp tài khoản Giáo viên ${res.teacherCode} (${res.email}). Giáo viên chỉ cần đăng nhập Google bằng đúng email này để kích hoạt.`
+        `Đã cấp tài khoản Giáo viên ${res.teacherCode} (${res.email}) · Mật khẩu đăng nhập nhanh: ${res.initialPassword}. Giáo viên có thể đăng nhập bằng Google hoặc bằng Mã GV + Mật khẩu trên tab Giáo viên.`
       );
       setEmail('');
       setFullName('');
       setPhone('');
       setNotes('');
+      setInitialPassword('');
       const nextSet = new Set(usedCodes);
       nextSet.add(res.teacherCode);
       teacherCodeTouchedRef.current = false;
@@ -365,6 +375,20 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ví dụ: Phụ trách đội tuyển Python..."
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="tch-pw" className="text-xs font-semibold text-slate-700 block">
+              Mật khẩu đăng nhập nhanh (tùy chọn)
+            </label>
+            <input
+              id="tch-pw"
+              type="text"
+              value={initialPassword}
+              onChange={(e) => setInitialPassword(e.target.value)}
+              placeholder="Để trống để tự tạo 8 ký tự..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900"
             />
           </div>
         </div>
@@ -577,6 +601,18 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        setPwTeacher(t);
+                        setNewTeacherPw(generateStudentPassword(8));
+                        setPwNotice(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-blue-50 cursor-pointer"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
+                      Mật khẩu
+                    </button>
+                    <button
+                      type="button"
                       disabled={actionBusyId === t.id}
                       onClick={() => void handleToggleStatus(t)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
@@ -606,6 +642,91 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Password Reset Modal */}
+      {pwTeacher && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                Đặt mật khẩu đăng nhập · {pwTeacher.teacherCode}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setPwTeacher(null)}
+                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Giáo viên <strong>{pwTeacher.fullName}</strong> có thể dùng Mã{' '}
+              <span className="font-mono font-bold">{pwTeacher.teacherCode}</span> và mật khẩu này để đăng nhập trực tiếp nếu không dùng Google.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newTeacherPw}
+                onChange={(e) => setNewTeacherPw(e.target.value)}
+                placeholder="Tối thiểu 4 ký tự"
+                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono text-slate-900"
+              />
+              <button
+                type="button"
+                onClick={() => setNewTeacherPw(generateStudentPassword(8))}
+                className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                Tạo ngẫu nhiên
+              </button>
+            </div>
+            {pwNotice && (
+              <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                {pwNotice}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPwTeacher(null)}
+                className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                disabled={pwSaving}
+                onClick={async () => {
+                  setPwSaving(true);
+                  setPwNotice(null);
+                  try {
+                    const res = await superadminSetOrResetTeacherPassword(
+                      superadminUid,
+                      pwTeacher,
+                      newTeacherPw
+                    );
+                    if (!res.ok) {
+                      setPwNotice(res.errorVi);
+                    } else {
+                      setPwNotice(
+                        `Đã lưu mật khẩu mới: ${res.password} (Mã GV: ${pwTeacher.teacherCode}).`
+                      );
+                    }
+                  } finally {
+                    setPwSaving(false);
+                  }
+                }}
+                className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
+              >
+                {pwSaving ? 'Đang lưu...' : 'Lưu mật khẩu'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Edit Teacher Modal */}
       {editingTeacher && (

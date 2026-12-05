@@ -32,7 +32,100 @@ export interface LocalTutorStudentContext {
 
 export interface LocalTutorInput {
   userMessage: string;
+  historyTurns?: Array<{ role: 'user' | 'assistant'; text: string }>;
   studentContext?: LocalTutorStudentContext;
+}
+
+const UNKNOWN_PLATFORM_INFO_REPLY =
+  'Mình chưa có thông tin này trong nội dung bài học và hướng dẫn của nền tảng SteamLab TL · HKICO Arena nên mình không đoán nhé! Mình có thể giúp em giải thích câu hỏi đã làm trong Scratch/Blockly/Python, hướng dẫn từng bước bài Toán/Khoa học liên quan đến lập trình, hoặc giải đáp cách dùng website (tài khoản, lớp học, cách tính điểm HKICO, XP/huy hiệu).';
+
+function trySolveVerifiedStepByStepMath(rawQuery: string, queryNorm: string): string | null {
+  // 1. Polygon exterior angle for Scratch/Blockly/Logo turtle graphics
+  const polyMatch = queryNorm.match(
+    /(?:da\s*giac(?:\s*deu)?|hinh)\s*(\d{1,2})\s*canh|(\d{1,2})\s*canh.*(?:goc\s*quay|ngoai)/
+  );
+  if (polyMatch && /\b(goc|quay|pen|rua|turtle|da\s*giac)\b/.test(queryNorm)) {
+    const sides = Number(polyMatch[1] || polyMatch[2]);
+    if (sides >= 3 && sides <= 36) {
+      const extAngle = Number((360 / sides).toFixed(2));
+      const checkTotal = Number((extAngle * sides).toFixed(2));
+      return [
+        `**Giải từng bước bài toán góc quay đa giác đều ${sides} cạnh:**`,
+        `• **Bước 1:** Tổng các góc quay ngoài để đi hết một vòng khép kín luôn là \`360°\`.`,
+        `• **Bước 2:** Chia đều cho ${sides} cạnh: \`360° / ${sides} = ${extAngle}°\`.`,
+        `• **Tự kiểm tra lại kết quả:** Lấy \`${sides} × ${extAngle}° = ${checkTotal}°\` (khớp \`360°\` nên phép tính chính xác!).`,
+        `• **Kết luận:** Mỗi góc quay ở mỗi đỉnh là **${extAngle}°**.`,
+      ].join('\n');
+    }
+  }
+
+  // 2. Modulo / division check (common in Blockly & Python HKICO)
+  const modMatch = rawQuery.match(/(-?\d+)\s*(?:%|chia\s*lay\s*du|mod)\s*(-?\d+)/i);
+  if (modMatch) {
+    const a = Number(modMatch[1]);
+    const b = Number(modMatch[2]);
+    if (Number.isFinite(a) && Number.isFinite(b) && b !== 0 && Math.abs(a) <= 1_000_000) {
+      const q = Math.trunc(a / b);
+      const rJs = a % b;
+      const rPy = ((a % b) + Math.abs(b)) % Math.abs(b);
+      const qPy = Math.floor(a / b);
+      const verifyPy = qPy * b + rPy;
+      return [
+        `**Giải từng bước phép chia lấy dư \`${a} % ${b}\`:**`,
+        `• **Bước 1:** Tìm thương nguyên \`${a} // ${b} = ${qPy}\`.`,
+        `• **Bước 2:** Lấy số bị chia trừ đi tích: \`${a} - (${qPy} × ${b}) = ${rPy}\`.`,
+        ...(rJs !== rPy
+          ? [`• *(Lưu ý: Nếu dùng số âm, Python ra \`${rPy}\`, một số ngôn ngữ khác tính theo dấu số bị chia là \`${rJs}\`; HKICO đa số dùng số dương).*`]
+          : []),
+        `• **Tự kiểm tra lại kết quả:** \`${qPy} × ${b} + ${rPy} = ${verifyPy}\` (khớp đúng bằng \`${a}\`, đồng thời \`0 <= ${rPy} < ${Math.abs(b)}\`).`,
+        `• **Kết luận:** Kết quả là **${rPy}**${q !== qPy ? '' : ''}.`,
+      ].join('\n');
+    }
+  }
+
+  // 3. Explicit arithmetic question (e.g. "Tính 12 * 8 - 6" or "15 + 27 = ?")
+  const mathAsk =
+    /\b(tinh|ket\s*qua|bang\s*bao\s*nhieu|gia\s*tri|phep\s*tinh)\b/.test(queryNorm) ||
+    /[=]$|=\s*\?/.test(rawQuery);
+  const exprMatch = rawQuery.match(/(?:^|\s)(-?\d{1,5})\s*([+\-*/])\s*(-?\d{1,5})(?:\s|$|\?|=)/);
+  if (mathAsk && exprMatch && !/\bcau\s*\d+|de\s*so/i.test(queryNorm)) {
+    const a = Number(exprMatch[1]);
+    const op = exprMatch[2];
+    const b = Number(exprMatch[3]);
+    if (op === '/' && b === 0) {
+      return '• **Lưu ý Toán học:** Phép chia cho `0` không xác định, nên biểu thức này không tính được em nhé!';
+    }
+    const ans =
+      op === '+'
+        ? a + b
+        : op === '-'
+        ? a - b
+        : op === '*'
+        ? a * b
+        : Number((a / b).toFixed(4));
+    const checkDesc =
+      op === '+'
+        ? `${ans} - ${b} = ${a}`
+        : op === '-'
+        ? `${ans} + ${b} = ${a}`
+        : op === '*'
+        ? `${ans} / ${b} = ${a}`
+        : `${ans} × ${b} = ${Number((ans * b).toFixed(2))}`;
+    return [
+      `**Giải từng bước phép tính \`${a} ${op} ${b}\`:**`,
+      `• **Bước 1:** Xác định hai số hạng \`${a}\` và \`${b}\` cùng phép toán \`${op}\`.`,
+      `• **Bước 2:** Thực hiện tính ra kết quả **${ans}**.`,
+      `• **Tự kiểm tra lại kết quả:** Thử ngược lại \`${checkDesc}\` → Khớp chính xác!`,
+    ].join('\n');
+  }
+
+  return null;
+}
+
+function isOutOfScopeQuery(queryNorm: string): boolean {
+  return /\b(thoi\s*tiet|du\s*bao\s*thoi\s*tiet|gia\s*vang|ty\s*gia|chung\s*khoan|bitcoin|crypto|bong\s*da|world\s*cup|ca\s*si|dien\s*vien|nau\s*an|mon\s*pho|cong\s*thuc\s*nau|benh\s*tat|thuoc\s*chua|thu\s*do\s*(nuoc|cua)|chien\s*tranh|tong\s*thong|chinh\s*tri)\b/.test(
+    queryNorm
+  );
 }
 
 export interface LocalTutorOutput {
@@ -308,6 +401,32 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
   const queryNorm = normalizeQuery(input.userMessage);
   const qCtx = ctx.questionContext;
 
+  // 1b. Early out-of-scope check so non-platform trivia never triggers generic coding hints
+  if (isOutOfScopeQuery(queryNorm) && !qCtx) {
+    return {
+      reply: sanitizeAssistantOutput(UNKNOWN_PLATFORM_INFO_REPLY),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  // 1c. Multi-turn follow-up resolution (remember last 4 turns if current message is short/elliptical)
+  const history = Array.isArray(input.historyTurns) ? input.historyTurns.slice(-6) : [];
+  const isShortFollowUp =
+    history.length >= 2 &&
+    queryNorm.length <= 65 &&
+    /\b(lai|ngan\s*gon|chi\s*tiet\s*hon|vi\s*du|buoc\s*truoc|vua\s*roi|tai\s*sao\s*vay|chua\s*hieu|cau\s*do)\b/.test(
+      queryNorm
+    );
+  const prevUserQuery = isShortFollowUp
+    ? [...history]
+        .reverse()
+        .find((t) => t.role === 'user' && normalizeQuery(t.text) !== queryNorm)?.text ?? ''
+    : '';
+  const prevAssistantReply = isShortFollowUp
+    ? [...history].reverse().find((t) => t.role === 'assistant')?.text ?? ''
+    : '';
+
   // 2. Trained 528-question HKICO knowledge lookup + strict unattempted-question lock
   const knowledgeHit = resolveQuestionQueryFromKnowledgeBase({
     userMessage: input.userMessage,
@@ -401,19 +520,18 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
     return { reply: sanitizeAssistantOutput(reply), blocked: false, source: 'builtin_tutor' };
   }
 
-  // 4. HKICO Scoring & Medal Awards
+  // 4. HKICO Scoring & Medal Awards (aligned 100% with exams.ts preliminary/final config)
   if (
     /\b(tinh\s*diem|thang\s*diem|tru\s*diem|bo\s*trong|huy\s*chuong|xep\s*giai|diem\s*nen|cong\s*thuc)\b/.test(
       queryNorm
     )
   ) {
     const reply = [
-      '**Công thức tính điểm chuẩn HKICO trên hệ thống:**',
+      '**Công thức tính điểm chuẩn HKICO trên nền tảng SteamLab TL:**',
       '',
-      '• **Trả lời đúng:** `+4 điểm` (đề 20 câu) hoặc `+5 điểm` (đề 16 câu Vòng loại).',
-      '• **Trả lời sai:** bị trừ `-1 điểm`.',
-      '• **Bỏ trống (không chọn):** `0 điểm` (không bị trừ điểm).',
-      '• **Điểm nền (Base points):** `+20 điểm` cộng sẵn (tổng điểm tối đa mỗi đề là `100 điểm`).',
+      '• **Vòng loại Quốc gia (Preliminary):** 16 câu (45 phút) — điểm gốc `+16`, đúng `+2 điểm`, sai `-1 điểm`, bỏ trống `0 điểm` (tối đa `48 điểm`).',
+      '• **Vòng Chung kết Quốc gia (National Final):** 20 câu (60 phút) — điểm gốc `+20`, đúng `+4 điểm`, sai `-1 điểm`, bỏ trống `0 điểm` (tối đa `100 điểm`).',
+      '• **Vòng Chung kết Quốc tế:** 24 câu (90 phút) — điểm gốc `+24`, đúng `+5 điểm`, sai `-1 điểm`, bỏ trống `0 điểm` (tối đa `144 điểm`).',
       '',
       '**Chiến thuật làm bài thi thử áp lực thời gian:**',
       '• Với câu em chưa chắc chắn sau khi loại trừ, nên bấm **“Bỏ chọn (0đ)”** thay vì đoán bừa để tránh mất `-1 điểm`.',
@@ -511,7 +629,59 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
     return { reply: sanitizeAssistantOutput(reply), blocked: false, source: 'builtin_tutor' };
   }
 
-  // 8. Subject-specific conceptual tutoring fallback
+  // 7b. Step-by-step verified Math / Coding arithmetic solver (with self-check)
+  const verifiedStepMath = trySolveVerifiedStepByStepMath(input.userMessage, queryNorm);
+  if (verifiedStepMath) {
+    return {
+      reply: sanitizeAssistantOutput(verifiedStepMath),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  // 7c. Multi-turn follow-up summary when asking to clarify the previous turn
+  if (isShortFollowUp && prevAssistantReply) {
+    const snippet = sanitizeContextString(prevAssistantReply.replace(/\n+/g, ' '), 220);
+    return {
+      reply: sanitizeAssistantOutput(
+        [
+          prevUserQuery
+            ? `Mình tóm tắt lại ngắn gọn ý chính từ câu hỏi trước (**"${sanitizeContextString(prevUserQuery, 80)}"**) nhé:`
+            : 'Mình giải thích lại thật ngắn gọn theo ý vừa trao đổi nhé:',
+          '',
+          `• ${snippet}`,
+          '• **Mẹo nhớ nhanh:** Khi đọc code/toán, em cứ viết ra giấy giá trị biến ở từng lượt để tự kiểm tra lại kết quả cuối cùng nhé!',
+        ].join('\n')
+      ),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  // 8. Subject-specific conceptual tutoring ONLY when the user explicitly asks about an HKICO subject/topic
+  const isPlatformOrStudyConceptQuery =
+    /\b(scratch|blockly|python|vong\s*lap|loop|bien|variable|ham|function|danh\s*sach|list|chuoi|slice|range|toa\s*do|clone|pen|but\s*ve|dieu\s*kien|mutator|on\s*luyen|luyen\s*tap|xp|cap\s*do|huy\s*hieu|streak|xu|cua\s*hang|bang\s*xep\s*hang|phu\s*huynh|hkico|chao|xin\s*chao|hello|hi)\b/.test(
+      queryNorm
+    );
+
+  if (!isPlatformOrStudyConceptQuery) {
+    return {
+      reply: sanitizeAssistantOutput(UNKNOWN_PLATFORM_INFO_REPLY),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
+  if (/^(xin\s*chao|chao|hello|hi)\b/.test(queryNorm) && queryNorm.length <= 24) {
+    return {
+      reply: sanitizeAssistantOutput(
+        `Chào em! Mình là Trợ lý Học tập thân thiện của **SteamLab TL · HKICO Arena** (đang đồng hành môn **${subjectMeta.title}**). Em cần giải thích câu hỏi đã làm, xem cách tính điểm, lộ trình ôn tập hay hỏi cách dùng website cứ nhắn mình nhé!`
+      ),
+      blocked: false,
+      source: 'builtin_tutor',
+    };
+  }
+
   const conceptHints: Record<CourseSubject, string[]> = {
     scratch: [
       '• **Tọa độ sân khấu:** `x` từ `-240` đến `240` (ngang), `y` từ `-180` đến `180` (dọc); tâm sân khấu là `(0, 0)`.',
@@ -531,14 +701,11 @@ export function generateLocalTutorReply(input: LocalTutorInput): LocalTutorOutpu
   };
 
   const reply = [
-    `Mình đã nhận câu hỏi của em về **${subjectMeta.title}**! Để mình giải thích sát nhất với bài em đang gặp khó khăn:`,
+    `Ghi nhớ trọng tâm môn **${subjectMeta.title}** trên nền tảng SteamLab TL:`,
     '',
-    '• Nếu em muốn hỏi **một câu cụ thể mà em đã làm xong**, em chỉ cần nhắn theo dạng **“Giải thích Câu 5 Đề số 1”** hoặc bấm **“Hỏi Chatbot: Vì sao em sai?”** ngay dưới câu hỏi đó — mình đã học toàn bộ câu hỏi trong hệ thống để phân tích từng bước và chỉ ra lỗi nhầm ngay lập tức (lưu ý: mình sẽ không trả lời các câu hỏi em chưa làm).',
-    '',
-    `**Ghi nhớ nhanh hay gặp trong đề ${subjectMeta.label}:**`,
     ...conceptHints[activeSubject],
     '',
-    'Em cũng có thể hỏi cụ thể về: **Cách tính điểm HKICO**, **Các tính năng làm mới / reset**, **Lộ trình ôn tập**, hoặc **Thông tin lớp học** nhé!',
+    '• Nếu em muốn hỏi **một câu cụ thể đã làm**, hãy nhắn dạng **“Giải thích Câu 5 Đề số 1”** hoặc bấm **“Hỏi Chatbot: Vì sao em sai?”** ngay dưới câu hỏi đó nhé!',
   ].join('\n');
 
   return {

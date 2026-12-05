@@ -742,17 +742,16 @@ export const ContactChatbotModal: React.FC<ContactChatbotModalProps> = ({
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
       aria-labelledby="contact-chatbot-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-4"
+      className="fixed inset-x-2 bottom-2 sm:inset-x-auto sm:bottom-5 sm:right-5 z-50 flex justify-end pointer-events-none"
     >
       <div
-        className={`w-full ${
-          expanded ? 'max-w-4xl h-[92vh]' : 'max-w-2xl max-h-[90vh]'
-        } flex flex-col rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.25)] overflow-hidden transition-all`}
+        className={`pointer-events-auto w-full ${
+          expanded
+            ? 'sm:w-[620px] max-w-[96vw] h-[86vh]'
+            : 'sm:w-[440px] max-h-[82vh]'
+        } flex flex-col rounded-2xl border border-sky-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(11,34,66,0.28)] overflow-hidden transition-all`}
       >
         {/* Header */}
         <header className="border-b border-slate-200/85 bg-white px-4 sm:px-5 pt-4 pb-3.5 space-y-3.5">

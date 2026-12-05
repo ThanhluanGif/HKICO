@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -11,6 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { getCachedOrFetch } from '../utils/firestoreCache';
 import {
   auth,
   db,
@@ -562,6 +564,139 @@ export function subscribeLearningRoadmapsForUser(params: {
   return () => {
     unsubs.forEach((fn) => fn());
   };
+}
+
+/**
+ * Quota-friendly cached one-shot reader for `knowledge_resources`.
+ * Avoids keeping 1-3 permanent `onSnapshot` listeners open across the whole session.
+ */
+export async function fetchKnowledgeResourcesForUser(params: {
+  role: 'superadmin' | 'teacher' | 'student' | 'parent';
+  teacherId?: string;
+  studentClassId?: string;
+  studentAccountId?: string;
+  forceRefresh?: boolean;
+}): Promise<TeacherKnowledgeResource[]> {
+  const key = `kr:${params.role}:${params.teacherId ?? ''}:${params.studentClassId ?? ''}:${params.studentAccountId ?? ''}`;
+  return getCachedOrFetch(
+    key,
+    async () => {
+      const colRef = collection(db, 'knowledge_resources');
+      const queries: Array<ReturnType<typeof query>> = [];
+      if (params.role === 'superadmin') {
+        queries.push(query(colRef, limit(100)));
+      } else if (params.role === 'teacher') {
+        if (params.teacherId) {
+          queries.push(query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+        }
+        queries.push(query(colRef, where('scope', '==', 'subject'), limit(80)));
+      } else {
+        queries.push(query(colRef, where('scope', '==', 'subject'), limit(60)));
+        if (params.studentClassId) {
+          queries.push(
+            query(
+              colRef,
+              where('scope', '==', 'class'),
+              where('classId', '==', params.studentClassId),
+              limit(60)
+            )
+          );
+        }
+        if (params.studentAccountId) {
+          queries.push(
+            query(
+              colRef,
+              where('scope', '==', 'student'),
+              where('studentAccountId', '==', params.studentAccountId),
+              limit(40)
+            )
+          );
+        }
+      }
+
+      const merged = new Map<string, TeacherKnowledgeResource>();
+      await Promise.all(
+        queries.map((q) =>
+          getDocs(q)
+            .then((snap) => {
+              snap.docs.forEach((d) =>
+                merged.set(d.id, mapKnowledgeResourceDoc(d.id, d.data() as Record<string, unknown>))
+              );
+            })
+            .catch(() => {})
+        )
+      );
+      return Array.from(merged.values()).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt)
+      );
+    },
+    { ttlMs: 120_000, forceRefresh: params.forceRefresh }
+  );
+}
+
+/**
+ * Quota-friendly cached one-shot reader for `learning_roadmaps`.
+ */
+export async function fetchLearningRoadmapsForUser(params: {
+  role: 'superadmin' | 'teacher' | 'student' | 'parent';
+  teacherId?: string;
+  studentClassId?: string;
+  studentAccountId?: string;
+  forceRefresh?: boolean;
+}): Promise<AiLearningRoadmap[]> {
+  const key = `roadmaps:${params.role}:${params.teacherId ?? ''}:${params.studentClassId ?? ''}:${params.studentAccountId ?? ''}`;
+  return getCachedOrFetch(
+    key,
+    async () => {
+      const colRef = collection(db, 'learning_roadmaps');
+      const queries: Array<ReturnType<typeof query>> = [];
+      if (params.role === 'superadmin') {
+        queries.push(query(colRef, limit(100)));
+      } else if (params.role === 'teacher') {
+        if (params.teacherId) {
+          queries.push(query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+        }
+      } else {
+        if (params.studentAccountId) {
+          queries.push(
+            query(
+              colRef,
+              where('targetType', '==', 'student'),
+              where('studentAccountId', '==', params.studentAccountId),
+              limit(40)
+            )
+          );
+        }
+        if (params.studentClassId) {
+          queries.push(
+            query(
+              colRef,
+              where('targetType', '==', 'class'),
+              where('classId', '==', params.studentClassId),
+              limit(40)
+            )
+          );
+        }
+      }
+
+      const merged = new Map<string, AiLearningRoadmap>();
+      await Promise.all(
+        queries.map((q) =>
+          getDocs(q)
+            .then((snap) => {
+              snap.docs.forEach((d) =>
+                merged.set(d.id, mapLearningRoadmapDoc(d.id, d.data() as Record<string, unknown>))
+              );
+            })
+            .catch(() => {})
+        )
+      );
+      return Array.from(merged.values()).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt)
+      );
+    },
+    { ttlMs: 120_000, forceRefresh: params.forceRefresh }
+  );
 }
 
 /** Calls the server-side Gemini endpoint to synthesize a structured multi-week HKICO learning roadmap. */

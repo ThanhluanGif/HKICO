@@ -67,6 +67,13 @@ const IDLE_TIPS_BY_ROLE: Record<'guest' | UserRole, Array<{ title: string; messa
         'Điểm danh 7 ngày mỗi tuần để nhận Xu và Linh vật 3D Rồng Hoàng Kim cực xịn — thay thế trực tiếp cho mình ở góc phải màn hình!',
     },
   ],
+  parent: [
+    {
+      title: 'Đồng hành cùng Phụ huynh',
+      message:
+        'Phụ huynh có thể theo dõi điểm số, chuỗi Streak, huy hiệu, chuyên đề con cần ôn và hỗ trợ khóa học trực tiếp tại đây!',
+    },
+  ],
   teacher: [
     {
       title: 'Đồng hành cùng Thầy/Cô',

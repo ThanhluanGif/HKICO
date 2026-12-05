@@ -133,6 +133,10 @@ export function isStaffRole(role: UserRole | 'admin' | null | undefined): boolea
   return role === 'superadmin' || role === 'teacher' || role === 'admin';
 }
 
+export function isParentRole(role: UserRole | 'admin' | null | undefined): boolean {
+  return role === 'parent';
+}
+
 /**
  * Resolves the exact list of HKICO courses a user is allowed to access.
  * - Superadmins can access all 3 courses (Scratch, Blockly, Python).
@@ -527,6 +531,7 @@ export interface TeacherAccountDraftInput {
   canAutoApproveClasses?: boolean;
   canManageStudents?: boolean;
   notes?: string;
+  password?: string;
 }
 
 export interface TeacherAccountValidationResult {
@@ -543,6 +548,7 @@ export interface TeacherAccountValidationResult {
     canAutoApproveClasses: boolean;
     canManageStudents: boolean;
     notes: string;
+    password?: string;
   };
 }
 
@@ -645,6 +651,15 @@ export function validateTeacherAccountInput(
     };
   }
 
+  let cleanPassword: string | undefined;
+  if (input.password && input.password.trim().length > 0) {
+    const pwRes = validateStudentPassword(input.password);
+    if (!pwRes.valid) {
+      return { valid: false, errorVi: pwRes.errorVi };
+    }
+    cleanPassword = pwRes.password;
+  }
+
   return {
     valid: true,
     sanitized: {
@@ -658,6 +673,7 @@ export function validateTeacherAccountInput(
       canAutoApproveClasses: capabilities.canAutoApproveClasses,
       canManageStudents: capabilities.canManageStudents,
       notes,
+      ...(cleanPassword ? { password: cleanPassword } : {}),
     },
   };
 }
@@ -863,6 +879,52 @@ export function mergeLiveUserProfile(
     unlockedAvatars: latest.unlockedAvatars,
     aiProCredits: latest.aiProCredits,
     avatarId: latest.avatarId,
+    ...(latest.linkedStudentAccountId || prev.linkedStudentAccountId
+      ? {
+          linkedStudentAccountId:
+            latest.linkedStudentAccountId ?? prev.linkedStudentAccountId,
+        }
+      : {}),
+    ...(latest.linkedStudentCode || prev.linkedStudentCode
+      ? { linkedStudentCode: latest.linkedStudentCode ?? prev.linkedStudentCode }
+      : {}),
+    ...(latest.linkedStudentName || prev.linkedStudentName
+      ? { linkedStudentName: latest.linkedStudentName ?? prev.linkedStudentName }
+      : {}),
+    ...(typeof latest.xp === 'number'
+      ? { xp: latest.xp }
+      : typeof prev.xp === 'number'
+      ? { xp: prev.xp }
+      : {}),
+    ...(typeof latest.level === 'number'
+      ? { level: latest.level }
+      : typeof prev.level === 'number'
+      ? { level: prev.level }
+      : {}),
+    ...(typeof latest.streakDays === 'number'
+      ? { streakDays: latest.streakDays }
+      : typeof prev.streakDays === 'number'
+      ? { streakDays: prev.streakDays }
+      : {}),
+    ...(typeof latest.longestStreak === 'number'
+      ? { longestStreak: latest.longestStreak }
+      : typeof prev.longestStreak === 'number'
+      ? { longestStreak: prev.longestStreak }
+      : {}),
+    ...(latest.lastStudyDateKey || prev.lastStudyDateKey
+      ? { lastStudyDateKey: latest.lastStudyDateKey ?? prev.lastStudyDateKey }
+      : {}),
+    ...(latest.badgeIds || prev.badgeIds
+      ? { badgeIds: latest.badgeIds ?? prev.badgeIds }
+      : {}),
+    ...(typeof latest.weeklyXp === 'number'
+      ? { weeklyXp: latest.weeklyXp }
+      : typeof prev.weeklyXp === 'number'
+      ? { weeklyXp: prev.weeklyXp }
+      : {}),
+    ...(latest.weeklyXpWeekKey || prev.weeklyXpWeekKey
+      ? { weeklyXpWeekKey: latest.weeklyXpWeekKey ?? prev.weeklyXpWeekKey }
+      : {}),
     ...(prev.role === 'teacher'
       ? prev.allowedSubjects
         ? { allowedSubjects: prev.allowedSubjects }

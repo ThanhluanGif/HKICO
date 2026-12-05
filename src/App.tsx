@@ -15,7 +15,10 @@ import { deleteDoc, doc } from 'firebase/firestore';
 import { MotionConfig } from 'motion/react';
 import { Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AdminView } from './components/AdminView';
+import {
+  AdminView
+} from './components/AdminView';
+import { ParentDashboardView } from './components/ParentDashboardView';
 import { ArenaStoreModal, StoreTabId } from './components/ArenaStoreModal';
 import { AuthGateView } from './components/AuthGateView';
 import { InteractiveSteamMascot } from './components/InteractiveSteamMascot';
@@ -77,12 +80,27 @@ import {
   createStudentPaymentOrder,
   DEFAULT_PAYMENT_CONFIG,
   deleteUserAttemptFromCloud,
+  fetchAllClassesCached,
+  fetchAllStudentAccountsCached,
+  fetchAllTeacherAccounts,
+  fetchAllUserProfilesCached,
   fetchBusinessLegalProfile,
   fetchEconomyState,
+  fetchLeaderboardFromCloud,
+  fetchMyClassDetailsCached,
+  fetchMyTeacherAccount,
   fetchMyWebsiteRatings,
+  fetchParentChildBundle,
+  fetchSupportMessagesForScopeCached,
+  fetchTeacherClassesCached,
+  fetchTeacherStudentAccountsCached,
+  fetchTeacherUserProfilesCached,
+  fetchUserAttemptsCached,
   isPaymentConfigReady,
+  linkGoogleParentToStudent,
   loadLocalBankConfigFallback,
   markOrderStudentReportedPaid,
+  persistGamificationProgress,
   recordWebsiteVisit,
   redeemPromoOrReferralCode,
   refreshUserProfileDocFromServer,
@@ -90,30 +108,20 @@ import {
   resolveAuthenticatedAccount,
   saveActiveSessionToCloud,
   saveCompletedAttemptToCloud,
+  signInAsParentWithStudentCode,
   signInWithStudentCodeAndPassword,
+  signInWithTeacherCodeAndPassword,
   subscribeActiveSession,
-  subscribeAllClasses,
   subscribeAllPaymentOrders,
-  subscribeAllStudentAccounts,
-  subscribeAllSupportMessages,
-  subscribeAllTeacherAccounts,
-  subscribeAllUserProfiles,
-  subscribeLeaderboardFromCloud,
-  subscribeMyClassDetails,
   subscribeMyPaymentOrders,
-  subscribeMyTeacherAccount,
   subscribePaymentConfig,
   subscribePaymentEventsStream,
-  subscribeStudentSupportMessages,
-  subscribeTeacherClasses,
-  subscribeTeacherStudentAccounts,
-  subscribeTeacherUserProfiles,
-  subscribeUserAttempts,
   subscribeUserProfileDoc,
   superadminConfirmPaymentOrderPaid,
   updateUserPreferencesInCloud,
   updateUserWalletInCloud,
 } from './services/accountService';
+import { reconcileGamificationStats } from './utils/gamificationXp';
 import {
   detectRealtimePaymentTransitions,
   type PaymentOrderRealtimeSnapshot,
@@ -206,8 +214,8 @@ import {
   unlockDocPassWithCoins,
 } from './utils/studyDocAccess';
 import {
-  subscribeKnowledgeResourcesForUser,
-  subscribeLearningRoadmapsForUser,
+  fetchKnowledgeResourcesForUser,
+  fetchLearningRoadmapsForUser,
 } from './services/knowledgeResourceService';
 import {
   isConversationUnread,
@@ -244,6 +252,7 @@ import {
   TeacherAccount,
   TeacherKnowledgeResource,
   UserAccountDoc,
+  UserRole,
 } from './types/exam';
 import {
   getAllowedSubjectsForAccount,
@@ -373,6 +382,15 @@ export default function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [accountDoc, setAccountDoc] = useState<UserAccountDoc | null>(null);
   const skipNextAuthResolveRef = useRef(false);
+  const preferredLoginRoleRef = useRef<'student' | 'teacher' | 'parent'>('student');
+  const [pendingParentLink, setPendingParentLink] = useState<{
+    email: string;
+    displayName: string;
+  } | null>(null);
+  const [parentChildProfile, setParentChildProfile] = useState<UserAccountDoc | null>(null);
+  const [parentChildAttempts, setParentChildAttempts] = useState<ExamAttempt[]>([]);
+  const [parentChildClass, setParentChildClass] = useState<ClassGroup | null>(null);
+  const [loadingParentChild, setLoadingParentChild] = useState(false);
 
   // Guest Try-Free & Arena Coin Store state
   const [guestMode, setGuestMode] = useState(false);
@@ -407,9 +425,9 @@ export default function App() {
   );
   const [serverBankFallback, setServerBankFallback] =
     useState<ServerBankConfigFallback | null>(() => loadLocalBankConfigFallback());
-  const [adminInitialSection, setAdminInitialSection] = useState<'overview' | 'payments' | 'support' | undefined>(
-    undefined
-  );
+  const [adminInitialSection, setAdminInitialSection] = useState<
+    'overview' | 'classes' | 'students' | 'tracking' | 'payments' | 'support' | undefined
+  >(undefined);
   const [myReferralCode, setMyReferralCode] = useState('');
   const [redeemedReferralCode, setRedeemedReferralCode] = useState<string | null>(null);
   const [claimedMissions, setClaimedMissions] = useState<string[]>([]);
@@ -586,13 +604,19 @@ export default function App() {
       pendingDeviceLoginRef.current = null;
       setGuestMode(false);
       setAccountDoc(userDoc);
+      setPendingParentLink(null);
       setSelectedSubject(
         userDoc.preferredSubject
           ? normalizeSubject(userDoc.preferredSubject)
           : getSubjectByGrade(userDoc.grade)
       );
       setAuthPhase('ready');
-      if (options?.resetViewToDashboard) {
+      const isStaff = isStaffRole(userDoc.role);
+      if (isStaff) {
+        setView((curr) =>
+          options?.resetViewToDashboard || curr === 'dashboard' ? 'admin' : curr
+        );
+      } else if (options?.resetViewToDashboard) {
         setView('dashboard');
       }
     },
@@ -667,6 +691,10 @@ export default function App() {
         setClaimedDeviceSession(null);
         pendingDeviceLoginRef.current = null;
         setDeviceConflict(null);
+        setPendingParentLink(null);
+        setParentChildProfile(null);
+        setParentChildAttempts([]);
+        setParentChildClass(null);
         setAuthPhase('signed_out');
         return;
       }
@@ -679,18 +707,29 @@ export default function App() {
       setAuthPhase('loading');
       setAuthError(null);
       try {
-        const res = await resolveAuthenticatedAccount(user);
+        const res = await resolveAuthenticatedAccount(
+          user,
+          preferredLoginRoleRef.current
+        );
         if (res.state === 'ready') {
+          setPendingParentLink(null);
           await enterSessionWithDeviceCheck(res.userDoc, {
             isCodeLogin: false,
             resetViewToDashboard: false,
           });
+        } else if (res.state === 'needs_parent_link') {
+          setGuestMode(false);
+          setAccountDoc(null);
+          setPendingParentLink({ email: res.email, displayName: res.displayName });
+          setAuthPhase('signed_out');
         } else if (res.state === 'suspended') {
           setGuestMode(false);
           setAccountDoc(null);
+          setPendingParentLink(null);
           setAuthPhase('suspended');
         } else {
           setAccountDoc(null);
+          setPendingParentLink(null);
           if (res.reasonVi) setAuthError(res.reasonVi);
           setAuthPhase('signed_out');
           if (!user.isAnonymous || Boolean(res.reasonVi)) {
@@ -703,6 +742,7 @@ export default function App() {
             ? error.message
             : 'Không thể kết nối hồ sơ tài khoản.'
         );
+        setPendingParentLink(null);
         setAuthPhase('signed_out');
         void signOut(auth);
       }
@@ -717,127 +757,199 @@ export default function App() {
   const accountTeacherId = accountDoc?.teacherId ?? '';
   const accountEntityId = accountDoc?.accountId ?? '';
   const accountEmail = accountDoc?.email ?? '';
+  const linkedStudentAccountId = accountDoc?.linkedStudentAccountId ?? '';
 
-  // Attach Firestore realtime listeners ONLY when auth is ready and identity primitives change
+  const refreshParentChildData = useCallback(
+    async (forceRefresh = true) => {
+      if (accountRole !== 'parent' || !linkedStudentAccountId) return;
+      setLoadingParentChild(true);
+      try {
+        const bundle = await fetchParentChildBundle(
+          linkedStudentAccountId,
+          accountClassId,
+          forceRefresh
+        );
+        setParentChildProfile(bundle.childProfile);
+        setParentChildAttempts(bundle.childAttempts);
+        setParentChildClass(bundle.childClass);
+      } finally {
+        setLoadingParentChild(false);
+      }
+    },
+    [accountRole, linkedStudentAccountId, accountClassId]
+  );
+
+  // Quota-friendly Firestore hydration + selective realtime listeners (Nhiệm vụ 1)
   useEffect(() => {
     if (authPhase !== 'ready' || !accountUid || !accountRole) return;
+    let active = true;
 
-    const unsubAttempts = subscribeUserAttempts(accountUid, setCloudAttempts);
-    const unsubSession = subscribeActiveSession(accountUid, setCloudActiveSession);
-    const unsubLeaderboard = subscribeLeaderboardFromCloud(
-      accountUid,
-      setCloudLeaderboard
-    );
-
-    const unsubStudentMsgs = subscribeStudentSupportMessages(
-      accountUid,
-      setStudentSupportMessages
-    );
-
-    let unsubMyClass: (() => void) | undefined;
-    if (accountClassId) {
-      unsubMyClass = subscribeMyClassDetails(
-        accountClassId,
-        setMyClass,
-        setMyClassmates
-      );
-    } else {
-      setMyClass(null);
-      setMyClassmates([]);
-    }
-
-    let unsubAdminAccounts: (() => void) | undefined;
-    let unsubAdminUsers: (() => void) | undefined;
-    let unsubAdminClasses: (() => void) | undefined;
-    let unsubAdminMsgs: (() => void) | undefined;
-    let unsubTeachers: (() => void) | undefined;
-    let unsubMyTeacherAcc: (() => void) | undefined;
-    let unsubAdminPaymentOrders: (() => void) | undefined;
     const isSup = isSuperadminRole(accountRole);
     const tid = accountTeacherId || accountEntityId;
+    const isParent = accountRole === 'parent';
 
+    // Realtime listeners ONLY where live updates matter during a session
+    const unsubSession =
+      accountRole === 'student'
+        ? subscribeActiveSession(accountUid, setCloudActiveSession)
+        : () => {};
     const unsubPaymentConfig = subscribePaymentConfig(setPaymentConfig);
-    const unsubMyPaymentOrders = subscribeMyPaymentOrders(accountUid, setMyPaymentOrders);
+    const unsubMyPaymentOrders = subscribeMyPaymentOrders(
+      accountUid,
+      setMyPaymentOrders
+    );
+    const unsubAdminPaymentOrders = isSup
+      ? subscribeAllPaymentOrders(setAdminPaymentOrders)
+      : undefined;
 
-    if (isSup) {
-      unsubAdminAccounts = subscribeAllStudentAccounts(setAdminStudentAccounts);
-      unsubAdminUsers = subscribeAllUserProfiles(setAdminUserProfiles);
-      unsubAdminClasses = subscribeAllClasses(setAdminClasses);
-      unsubAdminMsgs = subscribeAllSupportMessages(setAdminSupportMessages);
-      unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
-      unsubAdminPaymentOrders = subscribeAllPaymentOrders(setAdminPaymentOrders);
-    } else if (accountRole === 'teacher') {
-      unsubAdminClasses = subscribeTeacherClasses(tid, accountEmail, setAdminClasses, accountUid);
-      unsubAdminAccounts = subscribeTeacherStudentAccounts(tid, setAdminStudentAccounts, accountUid);
-      unsubAdminUsers = subscribeTeacherUserProfiles(tid, setAdminUserProfiles);
-      unsubTeachers = subscribeAllTeacherAccounts(setAdminTeachers);
-      if (tid) {
-        unsubMyTeacherAcc = subscribeMyTeacherAccount(tid, (teacherAcc) => {
-          if (!teacherAcc || teacherAcc.status === 'suspended') {
-            setAuthPhase('suspended');
-            setAccountDoc(null);
-            return;
-          }
-          setAccountDoc((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  displayName: teacherAcc.fullName || prev.displayName,
-                  phone: teacherAcc.phone ?? prev.phone,
-                  school: teacherAcc.school || prev.school,
-                  studentCode: teacherAcc.teacherCode || prev.studentCode,
-                  accountId: teacherAcc.id || prev.accountId,
-                  teacherId: teacherAcc.id || prev.teacherId,
-                  allowedSubjects: teacherAcc.allowedSubjects,
-                  canCreateClasses: teacherAcc.canCreateClasses,
-                  canAutoApproveClasses: Boolean(teacherAcc.canAutoApproveClasses),
-                  canManageStudents: teacherAcc.canManageStudents,
-                }
-              : prev
+    // One-shot cached hydration (cuts ~18 permanent onSnapshot listeners down to cached getDocs!)
+    const hydrateData = async () => {
+      try {
+        if (isParent && linkedStudentAccountId) {
+          setLoadingParentChild(true);
+          const bundle = await fetchParentChildBundle(
+            linkedStudentAccountId,
+            accountClassId,
+            false
           );
-        });
+          if (active) {
+            setParentChildProfile(bundle.childProfile);
+            setParentChildAttempts(bundle.childAttempts);
+            setParentChildClass(bundle.childClass);
+            setCloudAttempts(bundle.childAttempts);
+            setMyClass(bundle.childClass);
+            setLoadingParentChild(false);
+          }
+        } else {
+          setParentChildProfile(null);
+          setParentChildAttempts([]);
+          setParentChildClass(null);
+          const [attemptsData, classBundle] = await Promise.all([
+            fetchUserAttemptsCached(accountUid, 60, false).catch(() => []),
+            accountClassId
+              ? fetchMyClassDetailsCached(accountClassId, false).catch(() => ({
+                  cls: null,
+                  members: [],
+                }))
+              : Promise.resolve({ cls: null, members: [] }),
+          ]);
+          if (active) {
+            setCloudAttempts(attemptsData);
+            setMyClass(classBundle.cls);
+            setMyClassmates(classBundle.members);
+          }
+        }
+
+        const [lbData, supportData] = await Promise.all([
+          fetchLeaderboardFromCloud(accountUid, 60, false).catch(() => []),
+          fetchSupportMessagesForScopeCached(
+            accountRole as UserRole,
+            accountUid,
+            false
+          ).catch(() => []),
+        ]);
+        if (active) {
+          setCloudLeaderboard(lbData);
+          if (isSup) {
+            setAdminSupportMessages(supportData);
+            setStudentSupportMessages([]);
+          } else {
+            setStudentSupportMessages(supportData);
+          }
+        }
+
+        if (isSup) {
+          const [accs, usersList, clsList, teachersList] = await Promise.all([
+            fetchAllStudentAccountsCached(false).catch(() => []),
+            fetchAllUserProfilesCached(false).catch(() => []),
+            fetchAllClassesCached(false).catch(() => []),
+            fetchAllTeacherAccounts(false).catch(() => []),
+          ]);
+          if (active) {
+            setAdminStudentAccounts(accs);
+            setAdminUserProfiles(usersList);
+            setAdminClasses(clsList);
+            setAdminTeachers(teachersList);
+          }
+        } else if (accountRole === 'teacher') {
+          const [clsList, accs, usersList, myTeacherAcc] = await Promise.all([
+            fetchTeacherClassesCached(tid, accountEmail, accountUid, false).catch(
+              () => []
+            ),
+            fetchTeacherStudentAccountsCached(tid, accountUid, false).catch(() => []),
+            fetchTeacherUserProfilesCached(tid, false).catch(() => []),
+            tid ? fetchMyTeacherAccount(tid, false).catch(() => undefined) : Promise.resolve(undefined),
+          ]);
+          if (active) {
+            setAdminClasses(clsList);
+            setAdminStudentAccounts(accs);
+            setAdminUserProfiles(usersList);
+            if (myTeacherAcc && myTeacherAcc.status === 'suspended') {
+              setAuthPhase('suspended');
+              setAccountDoc(null);
+              return;
+            }
+            if (myTeacherAcc) {
+              setAccountDoc((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      displayName: myTeacherAcc.fullName || prev.displayName,
+                      phone: myTeacherAcc.phone ?? prev.phone,
+                      school: myTeacherAcc.school || prev.school,
+                      studentCode: myTeacherAcc.teacherCode || prev.studentCode,
+                      accountId: myTeacherAcc.id || prev.accountId,
+                      teacherId: myTeacherAcc.id || prev.teacherId,
+                      allowedSubjects: myTeacherAcc.allowedSubjects,
+                      canCreateClasses: myTeacherAcc.canCreateClasses,
+                      canAutoApproveClasses: Boolean(myTeacherAcc.canAutoApproveClasses),
+                      canManageStudents: myTeacherAcc.canManageStudents,
+                    }
+                  : prev
+              );
+            }
+          }
+        }
+
+        const scopedRole: 'superadmin' | 'teacher' | 'student' | 'parent' = isSup
+          ? 'superadmin'
+          : accountRole === 'teacher'
+          ? 'teacher'
+          : isParent
+          ? 'parent'
+          : 'student';
+
+        const [krList, rmList] = await Promise.all([
+          fetchKnowledgeResourcesForUser({
+            role: scopedRole,
+            teacherId: tid,
+            studentClassId: accountClassId,
+            studentAccountId: isParent ? linkedStudentAccountId : accountEntityId,
+          }).catch(() => []),
+          fetchLearningRoadmapsForUser({
+            role: scopedRole,
+            teacherId: tid,
+            studentClassId: accountClassId,
+            studentAccountId: isParent ? linkedStudentAccountId : accountEntityId,
+          }).catch(() => []),
+        ]);
+        if (active) {
+          setKnowledgeResources(krList);
+          setLearningRoadmaps(rmList);
+        }
+      } catch (err) {
+        console.warn('Cached data hydration warning:', err);
       }
-    }
+    };
 
-    const scopedRole: 'superadmin' | 'teacher' | 'student' = isSup
-      ? 'superadmin'
-      : accountRole === 'teacher'
-      ? 'teacher'
-      : 'student';
-
-    const unsubResources = subscribeKnowledgeResourcesForUser({
-      role: scopedRole,
-      teacherId: tid,
-      studentClassId: accountClassId,
-      studentAccountId: accountEntityId,
-      onData: setKnowledgeResources,
-    });
-
-    const unsubRoadmaps = subscribeLearningRoadmapsForUser({
-      role: scopedRole,
-      teacherId: tid,
-      studentClassId: accountClassId,
-      studentAccountId: accountEntityId,
-      onData: setLearningRoadmaps,
-    });
+    void hydrateData();
 
     return () => {
-      unsubAttempts();
+      active = false;
       unsubSession();
-      unsubLeaderboard();
-      unsubStudentMsgs();
       unsubPaymentConfig();
       unsubMyPaymentOrders();
-      unsubMyClass?.();
-      unsubAdminAccounts?.();
-      unsubAdminUsers?.();
-      unsubAdminClasses?.();
-      unsubAdminMsgs?.();
-      unsubTeachers?.();
-      unsubMyTeacherAcc?.();
       unsubAdminPaymentOrders?.();
-      unsubResources();
-      unsubRoadmaps();
     };
   }, [
     authPhase,
@@ -847,6 +959,7 @@ export default function App() {
     accountTeacherId,
     accountEntityId,
     accountEmail,
+    linkedStudentAccountId,
   ]);
 
   // Website traffic telemetry (hourly, monthly & yearly analytics for Superadmin)
@@ -1087,8 +1200,12 @@ export default function App() {
   }, [accountRole]);
 
   useEffect(() => {
-    if (authPhase !== 'ready' || !accountUid || !actorId) {
-      setConversations([]);
+    if (
+      authPhase !== 'ready' ||
+      !accountUid ||
+      !actorId ||
+      (view !== 'messages' && view !== 'admin')
+    ) {
       return;
     }
     const teacherClassIds = teacherActiveClassIdsKey
@@ -1108,6 +1225,7 @@ export default function App() {
     actorId,
     messagingRole,
     teacherActiveClassIdsKey,
+    view,
   ]);
 
   const unreadMessagesCount = useMemo(
@@ -1597,6 +1715,13 @@ export default function App() {
       unlockedAvatars: accountDoc.unlockedAvatars ?? [],
       coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
       aiProCredits: accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS,
+      xp: accountDoc.xp,
+      level: accountDoc.level,
+      streakDays: accountDoc.streakDays,
+      longestStreak: accountDoc.longestStreak,
+      badgeIds: accountDoc.badgeIds,
+      weeklyXp: accountDoc.weeklyXp,
+      weeklyXpWeekKey: accountDoc.weeklyXpWeekKey,
       role: accountDoc.role,
       status: accountDoc.status,
     };
@@ -1701,6 +1826,7 @@ export default function App() {
   useEffect(() => {
     void getRedirectResult(auth).catch((err: unknown) => {
       const code = (err as { code?: string })?.code ?? '';
+      if (!code) return;
       if (code === 'auth/unauthorized-domain') {
         setAuthError(
           formatUnauthorizedDomainError(
@@ -1708,56 +1834,74 @@ export default function App() {
             auth.app.options.projectId
           )
         );
+        return;
       }
+      if (code === 'auth/network-request-failed') {
+        setAuthError(
+          'Mất kết nối mạng khi hoàn tất đăng nhập Google. Vui lòng kiểm tra Wi-Fi/4G và thử lại.'
+        );
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err ?? '');
+      setAuthError(
+        message
+          ? `Đăng nhập Google qua chuyển hướng gặp lỗi (${code}): ${message}`
+          : 'Không thể hoàn tất đăng nhập Google qua chuyển hướng. Vui lòng thử lại.'
+      );
     });
   }, []);
 
-  const handleGoogleSignIn = useCallback(async () => {
-    setAuthError(null);
-    skipNextAuthResolveRef.current = false;
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error) {
-      const code = (error as { code?: string })?.code ?? '';
-      if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
-      ) {
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirectError) {
+  const handleGoogleSignIn = useCallback(
+    async (roleTab: 'student' | 'teacher' | 'parent' = 'teacher') => {
+      preferredLoginRoleRef.current = roleTab;
+      setAuthError(null);
+      skipNextAuthResolveRef.current = false;
+      try {
+        await signInWithPopup(auth, googleProvider);
+      } catch (error) {
+        const code = (error as { code?: string })?.code ?? '';
+        if (
+          code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment'
+        ) {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch (redirectError) {
+            setAuthError(
+              redirectError instanceof Error
+                ? `Không thể chuyển hướng đăng nhập Google: ${redirectError.message}`
+                : 'Không thể đăng nhập Google trên trình duyệt này.'
+            );
+            return;
+          }
+        }
+        if (code === 'auth/unauthorized-domain') {
           setAuthError(
-            redirectError instanceof Error
-              ? `Không thể chuyển hướng đăng nhập Google: ${redirectError.message}`
-              : 'Không thể đăng nhập Google trên trình duyệt này.'
+            formatUnauthorizedDomainError(
+              window.location.hostname,
+              auth.app.options.projectId
+            )
           );
           return;
         }
-      }
-      if (code === 'auth/unauthorized-domain') {
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          setAuthError('Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.');
+          return;
+        }
         setAuthError(
-          formatUnauthorizedDomainError(
-            window.location.hostname,
-            auth.app.options.projectId
-          )
+          error instanceof Error
+            ? `Đăng nhập Google không thành công: ${error.message}`
+            : 'Không thể mở cửa sổ đăng nhập Google.'
         );
-        return;
       }
-      if (code === 'auth/popup-closed-by-user') {
-        setAuthError('Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.');
-        return;
-      }
-      setAuthError(
-        error instanceof Error
-          ? `Đăng nhập Google không thành công: ${error.message}`
-          : 'Không thể mở cửa sổ đăng nhập Google.'
-      );
-    }
-  }, []);
+    },
+    []
+  );
 
   const handleCodePasswordSignIn = useCallback(
     async (studentCode: string, password: string) => {
+      preferredLoginRoleRef.current = 'student';
       setAuthError(null);
       skipNextAuthResolveRef.current = true;
       try {
@@ -1784,6 +1928,99 @@ export default function App() {
     },
     [enterSessionWithDeviceCheck]
   );
+
+  const handleTeacherCodeSignIn = useCallback(
+    async (teacherCode: string, password: string) => {
+      preferredLoginRoleRef.current = 'teacher';
+      setAuthError(null);
+      skipNextAuthResolveRef.current = true;
+      try {
+        const res = await signInWithTeacherCodeAndPassword(teacherCode, password);
+        if (res.ok) {
+          await enterSessionWithDeviceCheck(res.userDoc, {
+            isCodeLogin: true,
+            resetViewToDashboard: true,
+          });
+          return { ok: true };
+        }
+        skipNextAuthResolveRef.current = false;
+        return res;
+      } catch (error) {
+        skipNextAuthResolveRef.current = false;
+        return {
+          ok: false,
+          errorVi:
+            error instanceof Error
+              ? error.message
+              : 'Đăng nhập bằng Mã giáo viên không thành công.',
+        };
+      }
+    },
+    [enterSessionWithDeviceCheck]
+  );
+
+  const handleParentCodeSignIn = useCallback(
+    async (studentCode: string, password: string) => {
+      preferredLoginRoleRef.current = 'parent';
+      setAuthError(null);
+      skipNextAuthResolveRef.current = true;
+      try {
+        const res = await signInAsParentWithStudentCode(studentCode, password);
+        if (res.ok) {
+          await enterSessionWithDeviceCheck(res.userDoc, {
+            isCodeLogin: true,
+            resetViewToDashboard: true,
+          });
+          return { ok: true };
+        }
+        skipNextAuthResolveRef.current = false;
+        return res;
+      } catch (error) {
+        skipNextAuthResolveRef.current = false;
+        return {
+          ok: false,
+          errorVi:
+            error instanceof Error
+              ? error.message
+              : 'Đăng nhập Phụ huynh không thành công.',
+        };
+      }
+    },
+    [enterSessionWithDeviceCheck]
+  );
+
+  const handleLinkGoogleParent = useCallback(
+    async (studentCode: string, password: string) => {
+      preferredLoginRoleRef.current = 'parent';
+      setAuthError(null);
+      try {
+        const res = await linkGoogleParentToStudent(studentCode, password);
+        if (res.ok) {
+          setPendingParentLink(null);
+          await enterSessionWithDeviceCheck(res.userDoc, {
+            isCodeLogin: false,
+            resetViewToDashboard: true,
+          });
+          return { ok: true };
+        }
+        return res;
+      } catch (error) {
+        return {
+          ok: false,
+          errorVi:
+            error instanceof Error
+              ? error.message
+              : 'Không thể liên kết tài khoản Phụ huynh với học sinh.',
+        };
+      }
+    },
+    [enterSessionWithDeviceCheck]
+  );
+
+  const handleCancelPendingParentLink = useCallback(async () => {
+    setPendingParentLink(null);
+    await signOut(auth).catch(() => {});
+  }, []);
 
   const handleSignOut = useCallback(async () => {
     skipNextAuthResolveRef.current = false;
@@ -1815,11 +2052,18 @@ export default function App() {
       }
       if (current.isAnonymous) {
         try {
-          await deleteDoc(doc(db, 'student_sessions', current.uid));
+          await Promise.all([
+            deleteDoc(doc(db, 'student_sessions', current.uid)).catch(() => {}),
+            deleteDoc(doc(db, 'teacher_sessions', current.uid)).catch(() => {}),
+          ]);
         } catch {
           // Best-effort cleanup
         }
       }
+      setPendingParentLink(null);
+      setParentChildProfile(null);
+      setParentChildAttempts([]);
+      setParentChildClass(null);
       await signOut(auth);
     }
   }, [claimedDeviceSession]);
@@ -3079,12 +3323,36 @@ export default function App() {
         setGuestAttempts((prev) => [newAttempt, ...prev]);
         setGuestActiveSession(null);
       } else if (accountDoc) {
+        const nextAttempts = [newAttempt, ...cloudAttempts];
+        const reconciled = reconcileGamificationStats({
+          existingXp: accountDoc.xp,
+          existingStreakDays: accountDoc.streakDays,
+          existingLongestStreak: accountDoc.longestStreak,
+          existingLastStudyDateKey: accountDoc.lastStudyDateKey,
+          existingWeeklyXp: accountDoc.weeklyXp,
+          existingWeeklyXpWeekKey: accountDoc.weeklyXpWeekKey,
+          existingBadgeIds: accountDoc.badgeIds,
+          allAttempts: nextAttempts,
+          allExams: ALL_EXAMS,
+          allowedSubjects,
+          selectedSubject: effectiveSubject,
+          newAttempt,
+        });
+
         setCloudAttempts((prev) => [newAttempt, ...prev]);
         setCloudActiveSession(null);
         void saveCompletedAttemptToCloud(
           accountDoc.uid,
           newAttempt,
-          profile.avatarId
+          profile.avatarId,
+          {
+            xp: reconciled.xp,
+            level: reconciled.level,
+            streakDays: reconciled.streakDays,
+            weeklyXp: reconciled.weeklyXp,
+            classId: accountDoc.classId,
+            weekKey: reconciled.weeklyXpWeekKey,
+          }
         );
 
         const answeredCount = answers.filter((a) => !a.isSkipped).length;
@@ -3093,12 +3361,38 @@ export default function App() {
           answeredCount,
           mode: finalSession.mode,
         });
+        const currentCoins = accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS;
+        const nextCoins = Math.min(1_000_000, currentCoins + earnedCoins);
+
+        setAccountDoc((prev) =>
+          prev
+            ? {
+                ...prev,
+                coinBalance: nextCoins,
+                xp: reconciled.xp,
+                level: reconciled.level,
+                streakDays: reconciled.streakDays,
+                longestStreak: reconciled.longestStreak,
+                lastStudyDateKey: reconciled.lastStudyDateKey,
+                badgeIds: reconciled.badgeIds,
+                weeklyXp: reconciled.weeklyXp,
+                weeklyXpWeekKey: reconciled.weeklyXpWeekKey,
+              }
+            : prev
+        );
+
+        void persistGamificationProgress(accountDoc.uid, {
+          xp: reconciled.xp,
+          level: reconciled.level,
+          streakDays: reconciled.streakDays,
+          longestStreak: reconciled.longestStreak,
+          lastStudyDateKey: reconciled.lastStudyDateKey,
+          badgeIds: reconciled.badgeIds,
+          weeklyXp: reconciled.weeklyXp,
+          weeklyXpWeekKey: reconciled.weeklyXpWeekKey,
+        });
+
         if (earnedCoins > 0) {
-          const currentCoins = accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS;
-          const nextCoins = Math.min(1_000_000, currentCoins + earnedCoins);
-          setAccountDoc((prev) =>
-            prev ? { ...prev, coinBalance: nextCoins } : prev
-          );
           void updateUserWalletInCloud(accountDoc.uid, { coinBalance: nextCoins }).catch(
             (err) => {
               console.warn(
@@ -3107,14 +3401,22 @@ export default function App() {
               );
             }
           );
-          pushNotification({
-            kind: 'coin',
-            title: `Thưởng +${earnedCoins} Xu từ bài thi!`,
-            message: `Chúc mừng ${profile.name}! Bạn vừa nhận +${earnedCoins} Xu HKICO từ bài làm này (Tổng ví: ${nextCoins.toLocaleString('vi-VN')} Xu).`,
-            mascotVariant: 'buddy',
-            acknowledgeLabel: 'Xem phân tích kết quả',
-          });
         }
+
+        const badgeSuffix =
+          reconciled.newlyUnlockedBadgeTitles.length > 0
+            ? ` · Mở khóa huy hiệu: ${reconciled.newlyUnlockedBadgeTitles.join(', ')}!`
+            : '';
+        pushNotification({
+          kind: 'coin',
+          title:
+            earnedCoins > 0
+              ? `Hoàn thành! +${reconciled.xpGained} XP & +${earnedCoins} Xu`
+              : `Hoàn thành! +${reconciled.xpGained} XP`,
+          message: `Chúc mừng ${profile.name}! ${reconciled.xpBreakdownVi} (Cấp ${reconciled.level} · Chuỗi ${reconciled.streakDays} ngày)${badgeSuffix}`,
+          mascotVariant: 'buddy',
+          acknowledgeLabel: 'Xem phân tích kết quả',
+        });
       }
 
       setSelectedAttemptId(newAttempt.id);
@@ -3417,6 +3719,11 @@ export default function App() {
           authError={authError}
           onGoogleSignIn={handleGoogleSignIn}
           onCodePasswordSignIn={handleCodePasswordSignIn}
+          onTeacherCodeSignIn={handleTeacherCodeSignIn}
+          onParentCodeSignIn={handleParentCodeSignIn}
+          pendingParentLink={pendingParentLink}
+          onLinkGoogleParent={handleLinkGoogleParent}
+          onCancelPendingParentLink={handleCancelPendingParentLink}
           onSignOut={handleSignOut}
           onOpenChatbot={handleOpenChatbot}
           onOpenRating={() => setRatingModalOpen(true)}
@@ -3555,6 +3862,11 @@ export default function App() {
         avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
         onOpenStore={() => handleOpenStore('rewards')}
+        onOpenChatbot={(tab) => handleOpenChatbot(tab)}
+        onSelectAdminSection={(section) => {
+          setAdminInitialSection(section);
+          setView('admin');
+        }}
         onRequestSignIn={() => handleRequestSignInFromGuest()}
         onSignOut={() => void handleSignOut()}
         activeFestivalTheme={activeFestivalTheme}
@@ -3834,7 +4146,27 @@ export default function App() {
         {(view === 'dashboard' ||
           (view === 'exam' && !activeSession) ||
           (view === 'result' && !inspectedAttempt) ||
-          (view === 'admin' && !isAdmin)) && (
+          (view === 'admin' && !isAdmin)) &&
+          accountDoc?.role === 'parent' && (
+            <ParentDashboardView
+              parentProfile={accountDoc}
+              childProfile={parentChildProfile}
+              childAttempts={parentChildAttempts}
+              childClass={parentChildClass ?? myClass}
+              exams={ALL_EXAMS}
+              loadingChildData={loadingParentChild}
+              onRefreshChildData={() => void refreshParentChildData(true)}
+              onOpenMessages={() => handleSelectTab('messages')}
+              onOpenChatbot={handleOpenChatbot}
+              onOpenStore={() => handleOpenStore('courses')}
+            />
+          )}
+
+        {(view === 'dashboard' ||
+          (view === 'exam' && !activeSession) ||
+          (view === 'result' && !inspectedAttempt) ||
+          (view === 'admin' && !isAdmin)) &&
+          accountDoc?.role !== 'parent' && (
           <DashboardView
             exams={allowedExams}
             attempts={attempts}

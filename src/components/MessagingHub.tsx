@@ -122,6 +122,10 @@ const ROLE_BADGE_MAP: Record<UserRole, { label: string; cls: string }> = {
     label: 'Học sinh',
     cls: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   },
+  parent: {
+    label: 'Phụ huynh',
+    cls: 'bg-amber-100 text-amber-800 border-amber-200',
+  },
 };
 
 const REQUEST_CATEGORY_LABELS: Record<Exclude<PermissionRequestCategory, ''>, string> = {

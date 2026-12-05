@@ -6,14 +6,18 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Coins,
   FileText,
+  Filter,
   Flame,
   GraduationCap,
   Lock,
   Play,
   QrCode,
+  Search,
   Shuffle,
   Sparkles,
   Target,
@@ -47,6 +51,7 @@ import {
   generateSmartRecommendations,
 } from '../utils/scoring';
 import { AchievementSummary } from '../utils/achievements';
+import { getLevelProgress } from '../utils/gamificationXp';
 import { CoinMissionId } from '../utils/monetization';
 import { AchievementDashboardWidget } from './AchievementShowcase';
 import { DailyCoinGoalCard } from './DailyCoinGoalCard';
@@ -157,6 +162,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   achievementSummary,
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'todo' | 'done'>('all');
+  const [practiceSearch, setPracticeSearch] = useState('');
+  const [openGroups, setOpenGroups] = useState<{
+    preliminary: boolean;
+    national_final: boolean;
+  }>({ preliminary: true, national_final: true });
+  const [visiblePerGroup, setVisiblePerGroup] = useState<{
+    preliminary: number;
+    national_final: number;
+  }>({ preliminary: 6, national_final: 6 });
   const [festivalBannerDismissed, setFestivalBannerDismissed] = useState(false);
 
   const subjectMeta = SUBJECT_INFO[selectedSubject];
@@ -188,7 +203,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   );
 
   const doneToday = countQuestionsDoneToday(attempts);
-  const streak = calculateStudyStreak(attempts);
+  const streak = Math.max(profile.streakDays ?? 0, calculateStudyStreak(attempts));
+  const totalXp = profile.xp ?? attempts.length * 40;
+  const levelInfo = useMemo(() => getLevelProgress(totalXp), [totalXp]);
   const latestSubjectAttempt = subjectAttempts[0] ?? null;
 
   const avgAccuracy =
@@ -215,9 +232,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return [...matching].sort((a, b) => b.score.finalScore - a.score.finalScore)[0];
   };
 
-  const filteredExams = subjectExams.filter((e) =>
-    roundFilter === 'all' ? true : e.roundType === roundFilter
-  );
+  const filteredExams = useMemo(() => {
+    const q = practiceSearch.trim().toLowerCase();
+    return subjectExams.filter((e) => {
+      if (roundFilter !== 'all' && e.roundType !== roundFilter) return false;
+      const done = subjectAttempts.some((a) => a.examId === e.id);
+      if (statusFilter === 'done' && !done) return false;
+      if (statusFilter === 'todo' && done) return false;
+      if (!q) return true;
+      return (
+        e.title.toLowerCase().includes(q) ||
+        e.subtitle.toLowerCase().includes(q) ||
+        e.yearLabel.toLowerCase().includes(q)
+      );
+    });
+  }, [subjectExams, subjectAttempts, roundFilter, statusFilter, practiceSearch]);
+
+  const groupedPracticeExams = useMemo(() => {
+    const preliminary = filteredExams.filter((e) => e.roundType === 'preliminary');
+    const national_final = filteredExams.filter((e) => e.roundType !== 'preliminary');
+    return [
+      {
+        key: 'preliminary' as const,
+        title: 'Nhóm Cơ bản · Vòng loại Quốc gia (Preliminary)',
+        badge: 'Cơ bản',
+        items: preliminary,
+      },
+      {
+        key: 'national_final' as const,
+        title: 'Nhóm Nâng cao · Chung kết Quốc gia (National Final)',
+        badge: 'Nâng cao',
+        items: national_final,
+      },
+    ].filter((g) => g.items.length > 0);
+  }, [filteredExams]);
+
+  const continueExamTarget = useMemo(() => {
+    if (activeSession && typeof activeSession.examId === 'number') {
+      return subjectExams.find((e) => e.id === activeSession.examId) ?? null;
+    }
+    const nextTodo = subjectExams.find(
+      (e) => !subjectAttempts.some((a) => a.examId === e.id)
+    );
+    return nextTodo ?? subjectExams[0] ?? null;
+  }, [activeSession, subjectExams, subjectAttempts]);
 
   const weakestTopic =
     subjectTopicPerformance.find((t) => t.totalAttempted > 0 && t.status === 'weak') ??
@@ -722,6 +780,108 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
+      {/* XP Level Progress + Prominent "Tiếp tục học" & "Gợi ý cho bạn" Focus Hub (Missions 4 & 5) */}
+      <section aria-label="Tiến độ cấp độ và tiếp tục học" className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-5 rounded-2xl border border-sky-200/90 bg-white p-4.5 sm:p-5 shadow-2xs flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#0B2242] text-amber-300 font-mono text-sm font-extrabold shrink-0">
+                Lv.{levelInfo.level}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#0099D6]">
+                  {levelInfo.rankTitleVi}
+                </p>
+                <p className="text-sm font-extrabold text-slate-900 truncate">
+                  {levelInfo.totalXp.toLocaleString('vi-VN')} XP · Chuỗi {streak} ngày
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenAchievements}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+            >
+              {achievementSummary.unlockedCount}/{achievementSummary.totalCount} huy hiệu
+            </button>
+          </div>
+          <div className="space-y-1">
+            <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#0099D6] via-sky-500 to-[#FF8800] transition-all"
+                style={{ width: `${levelInfo.progressPercent}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+              <span>Cấp {levelInfo.level}</span>
+              <span>
+                {levelInfo.currentLevelXp}/{levelInfo.nextLevelRequiredXp} XP lên cấp {levelInfo.level + 1}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="lg:col-span-7 rounded-2xl border border-amber-200/90 bg-gradient-to-r from-sky-50/75 via-white to-amber-50/75 p-4.5 sm:p-5 shadow-2xs grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+          <div className="space-y-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#0B2242] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+              <Play className="h-3 w-3 fill-current text-amber-300" aria-hidden="true" />
+              Tiếp tục học
+            </span>
+            {activeSession ? (
+              <>
+                <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                  {activeSession.examTitle}
+                </h3>
+                <button
+                  type="button"
+                  onClick={onResumeSession}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0099D6] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-sky-700 cursor-pointer"
+                >
+                  Tiếp tục bài đang làm
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </>
+            ) : continueExamTarget ? (
+              <>
+                <h3 className="text-sm font-extrabold text-slate-900 leading-snug line-clamp-2">
+                  {continueExamTarget.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onStartExam(continueExamTarget.id, 'practice')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0099D6] px-3.5 py-2 text-xs font-extrabold text-white hover:bg-sky-700 cursor-pointer"
+                >
+                  Ôn tiếp đề kế tiếp
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+          </div>
+
+          <div className="space-y-2 sm:border-l sm:border-slate-200/80 sm:pl-4">
+            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-900">
+              <Sparkles className="h-3 w-3 text-[#FF8800]" aria-hidden="true" />
+              Gợi ý cho bạn
+            </span>
+            {subjectRecommendations[0] ? (
+              <>
+                <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                  Chủ đề {subjectRecommendations[0].label}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => onStartWeakDrill(subjectRecommendations[0])}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-950 hover:bg-amber-50 cursor-pointer"
+                >
+                  Luyện {subjectRecommendations[0].suggestedQuestionIds.length} câu gợi ý
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </section>
+
       {/* Daily Coin Earning Goal & Progress Visualizer */}
       <DailyCoinGoalCard
         attempts={attempts}
@@ -1049,9 +1209,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Exam Library Grid */}
-      <section aria-labelledby="exam-list-heading" className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      {/* Compact Grouped Practice & Exam Library (Accordion + Search + Filters + Pagination) */}
+      <section aria-labelledby="exam-list-heading" className="space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="flex items-start gap-3">
             <span
               className={`inline-flex h-10 w-10 items-center justify-center rounded-xl shrink-0 mt-0.5 ${
@@ -1066,188 +1226,239 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
             <div>
               <h2 id="exam-list-heading" className="text-xl font-extrabold text-slate-900">
-                Bộ {subjectExams.length} Đề thi {subjectMeta.title} ({subjectMeta.questionCount} câu chuẩn)
+                Danh sách Luyện tập &amp; Đề thi {subjectMeta.title} ({filteredExams.length}/{subjectExams.length} mục)
               </h2>
               <p className="text-sm text-slate-600 mt-0.5">
-                Chọn <strong className="text-slate-800">Thi thử áp lực</strong> để tính giờ thực, hoặc{' '}
-                <strong className="text-slate-800">Ôn tập từng câu</strong> để xem đáp án và giải thích chi tiết.
+                Gom nhóm theo độ khó &amp; vòng thi. Chọn <strong className="text-slate-800">Ôn tập</strong> để xem giải thích hoặc <strong className="text-slate-800">Thi thử</strong> tính giờ.
               </p>
             </div>
           </div>
 
-          <div
-            role="group"
-            aria-label="Lọc theo vòng thi"
-            className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 p-1 self-start"
+          <button
+            type="button"
+            onClick={() => onOpenKnowledge('curriculum')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-bold text-[#0B2242] hover:bg-sky-100 self-start lg:self-auto cursor-pointer"
           >
-            <button
-              type="button"
-              onClick={() => setRoundFilter('all')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                roundFilter === 'all'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+            Chuyển sang Bài học chuyên đề →
+          </button>
+        </div>
+
+        {/* Search + Difficulty + Completion Status Filter Bar */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-2xs">
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={practiceSearch}
+              onChange={(e) => setPracticeSearch(e.target.value)}
+              placeholder="Tìm tên đề, chuyên đề hoặc năm..."
+              className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-xs sm:text-sm text-slate-900 focus:bg-white focus:border-[#0099D6] focus:outline-none"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
+              <Filter className="h-3.5 w-3.5" aria-hidden="true" />
+              Lọc:
+            </span>
+            <select
+              aria-label="Lọc theo mức độ"
+              value={roundFilter}
+              onChange={(e) =>
+                setRoundFilter(e.target.value as 'all' | 'preliminary' | 'national_final')
+              }
+              className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 cursor-pointer"
             >
-              Tất cả ({subjectExams.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoundFilter('preliminary')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                roundFilter === 'preliminary'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              <option value="all">Mọi độ khó</option>
+              <option value="preliminary">Cơ bản (Vòng loại QG)</option>
+              <option value="national_final">Nâng cao (Chung kết QG)</option>
+            </select>
+
+            <select
+              aria-label="Lọc theo trạng thái hoàn thành"
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as 'all' | 'todo' | 'done')
+              }
+              className="h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 cursor-pointer"
             >
-              Vòng loại QG
-            </button>
-            <button
-              type="button"
-              onClick={() => setRoundFilter('national_final')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                roundFilter === 'national_final'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Chung kết QG
-            </button>
+              <option value="all">Tất cả trạng thái</option>
+              <option value="todo">Chưa làm</option>
+              <option value="done">Đã hoàn thành</option>
+            </select>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredExams.map((exam) => {
-            const best = bestScoreForExam(exam.id);
-            const isActiveThis = activeSession?.examId === exam.id;
-            const bestPct = best
-              ? Math.max(0, Math.min(100, Math.round((best.score.finalScore / exam.maxScore) * 100)))
-              : 0;
+        {/* Grouped Accordion Practice Lists */}
+        {groupedPracticeExams.length === 0 ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2">
+            <p className="text-sm font-semibold text-slate-700">
+              Không tìm thấy bài luyện tập hoặc đề thi nào khớp với bộ lọc.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setPracticeSearch('');
+                setRoundFilter('all');
+                setStatusFilter('all');
+              }}
+              className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              Xóa bộ lọc
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            {groupedPracticeExams.map((group) => {
+              const isExpanded = openGroups[group.key];
+              const visibleCount = visiblePerGroup[group.key];
+              const visibleItems = group.items.slice(0, visibleCount);
+              const doneInGroup = group.items.filter((e) =>
+                subjectAttempts.some((a) => a.examId === e.id)
+              ).length;
 
-            const isFinalRound = exam.roundType !== 'preliminary';
-            const topRibbonClass = isFinalRound
-              ? 'from-amber-500 to-orange-500'
-              : selectedSubject === 'scratch'
-              ? 'from-orange-500 to-amber-400'
-              : selectedSubject === 'python'
-              ? 'from-emerald-600 to-teal-500'
-              : 'from-blue-600 to-sky-500';
-            const primaryBtnClass =
-              selectedSubject === 'scratch'
-                ? 'bg-orange-600 hover:bg-orange-700'
-                : selectedSubject === 'python'
-                ? 'bg-emerald-700 hover:bg-emerald-800'
-                : 'bg-blue-700 hover:bg-blue-800';
-
-            return (
-              <article
-                key={exam.id}
-                className="surface-card rounded-2xl overflow-hidden flex flex-col justify-between transition-colors hover:border-slate-300"
-              >
+              return (
                 <div
-                  aria-hidden="true"
-                  className={`h-1 w-full bg-gradient-to-r ${topRibbonClass}`}
-                />
-                <div className="p-5 flex-1 flex flex-col justify-between">
-                <div className="space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                        isFinalRound
-                          ? 'border-amber-200 bg-amber-50 text-amber-800'
-                          : 'border-sky-200 bg-sky-50 text-sky-800'
-                      }`}
-                    >
-                      {isFinalRound ? (
-                        <Trophy className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  key={group.key}
+                  className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden shadow-2xs"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() =>
+                      setOpenGroups((prev) => ({
+                        ...prev,
+                        [group.key]: !prev[group.key],
+                      }))
+                    }
+                    className="w-full px-4 sm:px-5 py-3.5 bg-slate-50/80 border-b border-slate-100 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 transition-colors cursor-pointer"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      {isExpanded ? (
+                        <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" aria-hidden="true" />
                       ) : (
-                        <Award className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <ChevronRight className="h-4 w-4 text-slate-500 shrink-0" aria-hidden="true" />
                       )}
-                      {isFinalRound ? 'Chung kết QG' : 'Vòng loại QG'} · {exam.yearLabel}
+                      <span className="text-sm sm:text-base font-extrabold text-slate-900">
+                        {group.title}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                          group.key === 'national_final'
+                            ? 'bg-amber-100 text-amber-900'
+                            : 'bg-sky-100 text-[#0B2242]'
+                        }`}
+                      >
+                        {group.badge}
+                      </span>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-slate-600 tabular-nums shrink-0">
+                      {doneInGroup}/{group.items.length} đã làm
                     </span>
-                    <span className="font-mono tabular-nums text-slate-400">
-                      Tr. {exam.pdfStartPage}
-                    </span>
-                  </div>
+                  </button>
 
-                  <div>
-                    <h3 className="text-[17px] font-bold text-slate-900 leading-snug">
-                      {exam.title}
-                    </h3>
-                    <p className="text-xs sm:text-[13px] text-slate-600 mt-1 line-clamp-2">
-                      {exam.subtitle}
-                    </p>
-                  </div>
+                  {isExpanded && (
+                    <div className="divide-y divide-slate-100">
+                      {visibleItems.map((exam) => {
+                        const best = bestScoreForExam(exam.id);
+                        const isActiveThis = activeSession?.examId === exam.id;
+                        const bestPct = best
+                          ? Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                Math.round((best.score.finalScore / exam.maxScore) * 100)
+                              )
+                            )
+                          : 0;
+                        const isFinalRound = exam.roundType !== 'preliminary';
+                        const primaryBtnClass =
+                          selectedSubject === 'scratch'
+                            ? 'bg-orange-600 hover:bg-orange-700'
+                            : selectedSubject === 'python'
+                            ? 'bg-emerald-700 hover:bg-emerald-800'
+                            : 'bg-blue-700 hover:bg-blue-800';
 
-                  <div className="grid grid-cols-3 gap-2 border-y border-slate-100 py-3 text-xs">
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">Số câu</span>
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        {exam.questionCount} câu
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">Thời gian</span>
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        {exam.durationMinutes} phút
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 block text-[11px]">Thang điểm</span>
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        +{exam.correctPoints}/-{exam.wrongPenalty} ({exam.maxScore}đ)
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5 text-xs">
-                    {best ? (
-                      <>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            Kỷ lục: {best.score.finalScore}/{exam.maxScore}đ
-                          </span>
-                          <span className="font-mono text-slate-500 tabular-nums">
-                            {best.score.accuracyPercent}% đúng
-                          </span>
-                        </div>
-                        <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                        return (
                           <div
-                            className="h-full rounded-full bg-emerald-600"
-                            style={{ width: `${bestPct}%` }}
-                          />
-                        </div>
-                      </>
-                    ) : (
-                      <p className="text-slate-400">Chưa có kết quả — sẵn sàng thử sức</p>
-                    )}
-                  </div>
-                </div>
+                            key={exam.id}
+                            className="px-4 sm:px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
+                          >
+                            <div className="min-w-0 space-y-1 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-sm sm:text-[15px] font-bold text-slate-900">
+                                  {exam.title}
+                                </h3>
+                                <span
+                                  className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                    isFinalRound
+                                      ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                      : 'bg-sky-50 text-sky-800 border border-sky-200'
+                                  }`}
+                                >
+                                  {isFinalRound ? 'Nâng cao' : 'Cơ bản'} · {exam.yearLabel}
+                                </span>
+                                {best && (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                                    <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                                    {best.score.finalScore}/{exam.maxScore}đ ({bestPct}%)
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500">
+                                {exam.questionCount} câu · {exam.durationMinutes} phút
+                                {!best && ' · Chưa làm'}
+                              </p>
+                            </div>
 
-                <div className="mt-5 flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onStartExam(exam.id, 'mock')}
-                    className={`flex-1 rounded-xl px-3 py-2.5 text-xs font-semibold text-white transition-colors whitespace-nowrap cursor-pointer shadow-xs ${primaryBtnClass}`}
-                  >
-                    {isActiveThis && activeSession?.mode === 'mock'
-                      ? 'Đang thi thử...'
-                      : 'Thi thử áp lực'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onStartExam(exam.id, 'practice')}
-                    className="flex-1 rounded-xl border border-slate-200/90 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:border-slate-300 transition-colors whitespace-nowrap cursor-pointer"
-                  >
-                    Ôn tập từng câu
-                  </button>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => onStartExam(exam.id, 'practice')}
+                                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
+                              >
+                                Ôn tập
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onStartExam(exam.id, 'mock')}
+                                className={`rounded-xl px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap cursor-pointer shadow-xs ${primaryBtnClass}`}
+                              >
+                                {isActiveThis && activeSession?.mode === 'mock'
+                                  ? 'Đang thi...'
+                                  : 'Thi thử'}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {group.items.length > visibleCount && (
+                        <div className="px-4 py-3 bg-slate-50/40 text-center">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVisiblePerGroup((prev) => ({
+                                ...prev,
+                                [group.key]: prev[group.key] + 6,
+                              }))
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-1.5 text-xs font-bold text-[#0099D6] hover:bg-sky-50 cursor-pointer"
+                          >
+                            Xem thêm {Math.min(6, group.items.length - visibleCount)} mục nữa (còn {group.items.length - visibleCount})
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-                </div>
-              </article>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
     </div>
   );
