@@ -1020,12 +1020,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {onOpenStore && (
                 <button
                   type="button"
-                  onClick={() => onOpenStore('courses')}
-                  title="Mở Cửa hàng Xu & Thẻ luyện tập (Hồi Xu 00:00 hằng ngày & Thứ 2 GMT+7)"
+                  onClick={() => onOpenStore('rewards')}
+                  title="Mở Cửa hàng Xu, Điểm danh 7 ngày & Linh vật Mascot 3D"
                   className="inline-flex items-center gap-1 rounded-xl bg-amber-100 border border-amber-300/80 px-2.5 py-1 text-[11px] font-extrabold text-amber-900 hover:bg-amber-200/75 cursor-pointer"
                 >
                   <Coins className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                  {coinBalance.toLocaleString('vi-VN')} Xu · Hồi Ngày/Tuần
+                  {coinBalance.toLocaleString('vi-VN')} Xu · Điểm danh 7 ngày
                 </button>
               )}
               {savedNotice && (

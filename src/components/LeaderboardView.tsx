@@ -24,6 +24,7 @@ interface LeaderboardViewProps {
   profile: StudentProfile;
   allowedSubjects: CourseSubject[];
   onOpenProfile: () => void;
+  onOpenHonorWall?: () => void;
 }
 
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
@@ -33,6 +34,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   profile,
   allowedSubjects,
   onOpenProfile,
+  onOpenHonorWall,
 }) => {
   const isSingleCourseLocked = allowedSubjects.length === 1;
   const lockedSubject = allowedSubjects[0];
@@ -96,17 +98,29 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenProfile}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/95 px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-white transition-colors self-start md:self-auto cursor-pointer shadow-xs shrink-0"
-          >
-            <StudentAvatar avatarId={profile.avatarId} role={profile.role} size="xs" />
-            <UserCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
-            <span>
-              {profile.name} · {profile.grade}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-auto shrink-0">
+            {onOpenHonorWall && (
+              <button
+                type="button"
+                onClick={onOpenHonorWall}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs sm:text-sm font-extrabold text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer shadow-xs"
+              >
+                <Award className="h-4 w-4" aria-hidden="true" />
+                <span>Bảng Vàng Vinh Danh</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/95 px-3.5 py-2 text-sm font-semibold text-slate-800 hover:bg-white transition-colors cursor-pointer shadow-xs"
+            >
+              <StudentAvatar avatarId={profile.avatarId} role={profile.role} size="xs" />
+              <UserCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
+              <span>
+                {profile.name} · {profile.grade}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 

@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -67,6 +68,26 @@ import {
   resolveAutoReplyMessage,
   sanitizeRatingAutoReplyTemplates,
 } from './src/utils/websiteRatings';
+import {
+  createEmptyWeeklyCheckInState,
+  DEFAULT_FREE_MASCOT_IDS,
+  evaluateWeeklyCheckInClaim,
+  MASCOT_CATALOG_MAP,
+  MascotId,
+  normalizeMascotId,
+  sanitizeOwnedMascots,
+  sanitizeWeeklyCheckInState,
+  WeeklyCheckInState,
+} from './src/utils/weeklyLoginAndMascots';
+import {
+  FestivalConfigPayload,
+  normalizeFestivalSelection,
+} from './src/utils/festivalThemes';
+import {
+  DEFAULT_SEED_HONOR_ROLL,
+  HonorRollRecord,
+  sanitizeHonorRollRecord,
+} from './src/utils/honorRoll';
 
 dotenv.config();
 
@@ -624,9 +645,80 @@ const DATA_PERSIST_DIR = process.env.HKICO_DATA_DIR?.trim() || os.tmpdir();
 const TRAFFIC_STATE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-traffic-state.json');
 const RATINGS_STATE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-ratings-state.json');
 const LEGAL_PROFILE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-legal-profile.json');
+const GAMIFICATION_STATE_PATH = path.join(DATA_PERSIST_DIR, 'hkico-gamification-state.json');
 
 let trafficState: TrafficStoreState = createEmptyTrafficState();
 let legalProfileState: BusinessLegalProfile = { ...DEFAULT_BUSINESS_LEGAL_PROFILE };
+
+interface ServerGamificationState {
+  weeklyCheckInByUid: Record<string, WeeklyCheckInState>;
+  ownedMascotsByUid: Record<string, MascotId[]>;
+  equippedMascotByUid: Record<string, MascotId>;
+  honorRoll: HonorRollRecord[];
+  festivalConfig: FestivalConfigPayload;
+}
+
+const gamificationState: ServerGamificationState = {
+  weeklyCheckInByUid: {},
+  ownedMascotsByUid: {},
+  equippedMascotByUid: {},
+  honorRoll: [...DEFAULT_SEED_HONOR_ROLL],
+  festivalConfig: {
+    globalTheme: 'auto',
+    updatedAt: new Date().toISOString(),
+  },
+};
+
+function loadGamificationState(): void {
+  try {
+    if (!fs.existsSync(GAMIFICATION_STATE_PATH)) return;
+    const raw = JSON.parse(
+      fs.readFileSync(GAMIFICATION_STATE_PATH, 'utf8')
+    ) as Partial<ServerGamificationState>;
+    if (raw.weeklyCheckInByUid && typeof raw.weeklyCheckInByUid === 'object') {
+      gamificationState.weeklyCheckInByUid = raw.weeklyCheckInByUid;
+    }
+    if (raw.ownedMascotsByUid && typeof raw.ownedMascotsByUid === 'object') {
+      gamificationState.ownedMascotsByUid = raw.ownedMascotsByUid;
+    }
+    if (raw.equippedMascotByUid && typeof raw.equippedMascotByUid === 'object') {
+      gamificationState.equippedMascotByUid = raw.equippedMascotByUid;
+    }
+    if (Array.isArray(raw.honorRoll) && raw.honorRoll.length > 0) {
+      const sanitized = raw.honorRoll
+        .map((r) => sanitizeHonorRollRecord(r))
+        .filter((r): r is HonorRollRecord => r !== null);
+      if (sanitized.length > 0) {
+        gamificationState.honorRoll = sanitized.slice(0, 200);
+      }
+    }
+    if (raw.festivalConfig && typeof raw.festivalConfig === 'object') {
+      gamificationState.festivalConfig = {
+        globalTheme: normalizeFestivalSelection(raw.festivalConfig.globalTheme),
+        updatedAt:
+          typeof raw.festivalConfig.updatedAt === 'string'
+            ? raw.festivalConfig.updatedAt
+            : new Date().toISOString(),
+        updatedBy:
+          typeof raw.festivalConfig.updatedBy === 'string'
+            ? raw.festivalConfig.updatedBy
+            : undefined,
+      };
+    }
+  } catch {
+    // Ignore corrupt gamification state
+  }
+}
+
+function saveGamificationState(): void {
+  try {
+    fs.writeFileSync(GAMIFICATION_STATE_PATH, JSON.stringify(gamificationState), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+loadGamificationState();
 
 interface ServerRatingsState {
   templates: RatingAutoReplyTemplates;
@@ -3045,16 +3137,235 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
     });
   });
 
+  // --- Weekly 7-Day Check-In, 3D Mascot Store, Honor Roll & Vietnam Festival Themes ---
+  app.get('/api/gamification/me', async (req, res) => {
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+    const decoded = authHeader ? await verifyFirebaseIdToken(authHeader) : null;
+    if (!decoded) {
+      res.json({
+        ok: true,
+        weeklyCheckIn: createEmptyWeeklyCheckInState(),
+        ownedMascots: [...DEFAULT_FREE_MASCOT_IDS],
+        equippedMascot: 'owl' as MascotId,
+        festivalConfig: gamificationState.festivalConfig,
+      });
+      return;
+    }
+
+    const weeklyCheckIn = sanitizeWeeklyCheckInState(
+      gamificationState.weeklyCheckInByUid[decoded.uid]
+    );
+    const ownedMascots = sanitizeOwnedMascots(
+      gamificationState.ownedMascotsByUid[decoded.uid]
+    );
+    const equippedRaw = gamificationState.equippedMascotByUid[decoded.uid];
+    const equippedMascot =
+      equippedRaw && (ownedMascots.includes(equippedRaw) || decoded.email === ADMIN_EMAIL)
+        ? equippedRaw
+        : 'owl';
+
+    res.json({
+      ok: true,
+      weeklyCheckIn,
+      ownedMascots,
+      equippedMascot,
+      festivalConfig: gamificationState.festivalConfig,
+    });
+  });
+
+  app.post('/api/gamification/weekly-checkin/claim', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để điểm danh nhận thưởng 7 ngày.' });
+      return;
+    }
+    const prevState = sanitizeWeeklyCheckInState(
+      gamificationState.weeklyCheckInByUid[decoded.uid]
+    );
+    const prevOwned = sanitizeOwnedMascots(
+      gamificationState.ownedMascotsByUid[decoded.uid]
+    );
+    const claimRes = evaluateWeeklyCheckInClaim({
+      currentState: prevState,
+      ownedMascots: prevOwned,
+      now: new Date(),
+    });
+    if (!claimRes.ok) {
+      res.status(409).json({ error: claimRes.errorVi });
+      return;
+    }
+
+    gamificationState.weeklyCheckInByUid[decoded.uid] = claimRes.nextState;
+    gamificationState.ownedMascotsByUid[decoded.uid] = claimRes.nextOwnedMascots;
+    saveGamificationState();
+
+    res.json({
+      ok: true,
+      dayClaimed: claimRes.dayClaimed,
+      coinsGranted: claimRes.coinsGranted,
+      aiCreditsGranted: claimRes.aiCreditsGranted,
+      unlockedMascotId: claimRes.unlockedMascotId,
+      weeklyCheckIn: claimRes.nextState,
+      ownedMascots: claimRes.nextOwnedMascots,
+      message: claimRes.messageVi,
+    });
+  });
+
+  app.post('/api/gamification/mascots/unlock', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để mở khóa Linh vật Mascot 3D.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { mascotId?: unknown };
+    const mascotId = normalizeMascotId(body.mascotId);
+    const catalogItem = MASCOT_CATALOG_MAP.get(mascotId);
+    if (!catalogItem) {
+      res.status(400).json({ error: 'Linh vật Mascot không hợp lệ.' });
+      return;
+    }
+    const owned = sanitizeOwnedMascots(gamificationState.ownedMascotsByUid[decoded.uid]);
+    const nextOwned = Array.from(new Set([...owned, mascotId]));
+    gamificationState.ownedMascotsByUid[decoded.uid] = nextOwned;
+    saveGamificationState();
+
+    res.json({
+      ok: true,
+      ownedMascots: nextOwned,
+      mascotId,
+    });
+  });
+
+  app.post('/api/gamification/mascots/equip', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded) {
+      res.status(401).json({ error: 'Vui lòng đăng nhập để trang bị Linh vật Mascot 3D.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { mascotId?: unknown };
+    const mascotId = normalizeMascotId(body.mascotId);
+    const owned = sanitizeOwnedMascots(gamificationState.ownedMascotsByUid[decoded.uid]);
+    const isAdminUser = decoded.email === ADMIN_EMAIL && decoded.emailVerified;
+    if (!isAdminUser && !owned.includes(mascotId)) {
+      res.status(403).json({ error: 'Bạn chưa sở hữu Linh vật Mascot 3D này.' });
+      return;
+    }
+    gamificationState.equippedMascotByUid[decoded.uid] = mascotId;
+    saveGamificationState();
+
+    res.json({
+      ok: true,
+      equippedMascot: mascotId,
+    });
+  });
+
+  app.get('/api/honor-roll', (_req, res) => {
+    res.json({
+      ok: true,
+      records: gamificationState.honorRoll,
+    });
+  });
+
+  app.post('/api/honor-roll', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || !decoded.emailVerified || decoded.isAnonymous) {
+      res.status(403).json({ error: 'Chỉ Giáo viên hoặc Superadmin mới có quyền tạo Vinh danh học sinh.' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const isSuperadminUser = decoded.email === ADMIN_EMAIL;
+    const record = sanitizeHonorRollRecord({
+      ...body,
+      id: `honor_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      nominatedByRole: isSuperadminUser ? 'superadmin' : 'teacher',
+      applauseCount: 1,
+      createdAt: new Date().toISOString(),
+    });
+    if (!record) {
+      res.status(400).json({ error: 'Vui lòng nhập đầy đủ họ tên học sinh và danh hiệu vinh danh.' });
+      return;
+    }
+    gamificationState.honorRoll = [record, ...gamificationState.honorRoll].slice(0, 200);
+    saveGamificationState();
+    res.json({
+      ok: true,
+      record,
+      records: gamificationState.honorRoll,
+    });
+  });
+
+  app.delete('/api/honor-roll/:id', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || !decoded.emailVerified || decoded.isAnonymous) {
+      res.status(403).json({ error: 'Không có quyền xóa mục vinh danh này.' });
+      return;
+    }
+    const targetId = String(req.params.id ?? '').trim();
+    gamificationState.honorRoll = gamificationState.honorRoll.filter((r) => r.id !== targetId);
+    saveGamificationState();
+    res.json({
+      ok: true,
+      records: gamificationState.honorRoll,
+    });
+  });
+
+  app.post('/api/honor-roll/:id/applaud', (req, res) => {
+    const targetId = String(req.params.id ?? '').trim();
+    const match = gamificationState.honorRoll.find((r) => r.id === targetId);
+    if (!match) {
+      res.status(404).json({ error: 'Không tìm thấy mục vinh danh.' });
+      return;
+    }
+    match.applauseCount = Math.min(999_999, (match.applauseCount || 0) + 1);
+    saveGamificationState();
+    res.json({
+      ok: true,
+      id: match.id,
+      applauseCount: match.applauseCount,
+    });
+  });
+
+  app.get('/api/festival-theme', (_req, res) => {
+    res.json({
+      ok: true,
+      config: gamificationState.festivalConfig,
+    });
+  });
+
+  app.put('/api/festival-theme', async (req, res) => {
+    const decoded = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!decoded || decoded.email !== ADMIN_EMAIL || !decoded.emailVerified) {
+      res.status(403).json({ error: 'Chỉ Superadmin mới có quyền đổi giao diện lễ hội mặc định toàn hệ thống.' });
+      return;
+    }
+    const body = (req.body ?? {}) as { globalTheme?: unknown };
+    gamificationState.festivalConfig = {
+      globalTheme: normalizeFestivalSelection(body.globalTheme),
+      updatedAt: new Date().toISOString(),
+      updatedBy: decoded.email,
+    };
+    saveGamificationState();
+    res.json({
+      ok: true,
+      config: gamificationState.festivalConfig,
+    });
+  });
+
   app.use('/api', (_req, res) => {
     res.status(404).json({
       error: 'API endpoint không tồn tại trên máy chủ (hãy cập nhật và khởi động lại server).',
     });
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -3086,7 +3397,7 @@ TRẢ VỀ JSON ĐÚNG SCHEMA:
   }, 12_000);
   sepayBackgroundTimer.unref();
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`HKICO Arena server running on http://0.0.0.0:${PORT}`);
   });
 }

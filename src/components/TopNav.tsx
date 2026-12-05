@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Award,
   Bell,
   BookOpen,
   ChevronDown,
@@ -21,12 +22,16 @@ import { UserRole } from '../types/exam';
 import { StudentAvatar } from './StudentAvatar';
 import { SttlMascot } from './SttlMascot';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { FestivalThemeDefinition, FestivalThemeSelection } from '../utils/festivalThemes';
+import { FestivalThemeSwitcher } from './FestivalThemeSwitcher';
+import { FestivalAnimatedIcon } from './FestivalAnimatedIcons';
 
 export type AppTab =
   | 'dashboard'
   | 'knowledge'
   | 'history'
   | 'leaderboard'
+  | 'honor'
   | 'messages'
   | 'reminders'
   | 'profile'
@@ -50,6 +55,12 @@ interface TopNavProps {
   onOpenStore?: () => void;
   onRequestSignIn?: () => void;
   onSignOut: () => void;
+  activeFestivalTheme?: FestivalThemeDefinition;
+  selectedFestivalTheme?: FestivalThemeSelection;
+  festivalEffectsEnabled?: boolean;
+  onSelectFestivalTheme?: (selection: FestivalThemeSelection) => void;
+  onToggleFestivalEffects?: () => void;
+  onApplyGlobalFestivalTheme?: (selection: FestivalThemeSelection) => Promise<void>;
 }
 
 type NavGroupId = 'study' | 'progress' | 'community';
@@ -116,6 +127,12 @@ export const TopNav: React.FC<TopNavProps> = ({
   onOpenStore,
   onRequestSignIn,
   onSignOut,
+  activeFestivalTheme,
+  selectedFestivalTheme = 'auto',
+  festivalEffectsEnabled = true,
+  onSelectFestivalTheme,
+  onToggleFestivalEffects,
+  onApplyGlobalFestivalTheme,
 }) => {
   const [openGroup, setOpenGroup] = useState<NavGroupId | null>(null);
   const navRef = useRef<HTMLElement | null>(null);
@@ -177,21 +194,28 @@ export const TopNav: React.FC<TopNavProps> = ({
       label: 'Thành tích & Xếp hạng',
       icon: Trophy,
       iconChipClass: 'bg-amber-100 text-amber-700',
-      guide: 'Xem lịch sử làm bài, phân tích lỗi sai với AI và Bảng xếp hạng Olympiad toàn hệ thống.',
+      guide: 'Xem Bảng Vàng Vinh Danh Học sinh, lịch sử làm bài và Bảng xếp hạng Olympiad toàn hệ thống.',
       items: [
         {
-          id: 'history',
-          label: 'Lịch sử & Lỗi sai',
-          desc: 'Tổng hợp bài đã làm & phân tích lỗ hổng kiến thức',
-          icon: History,
-          iconChipClass: 'bg-violet-100 text-violet-700',
+          id: 'honor',
+          label: 'Vinh danh Học sinh',
+          desc: 'Bảng Vàng tiêu biểu, Bục Top 3 Huy chương & Giấy khen',
+          icon: Award,
+          iconChipClass: 'bg-amber-100 text-amber-700',
         },
         {
           id: 'leaderboard',
           label: 'Bảng xếp hạng',
           desc: 'Top thí sinh điểm cao & tốc độ giải đề nổi bật',
           icon: Trophy,
-          iconChipClass: 'bg-amber-100 text-amber-700',
+          iconChipClass: 'bg-orange-100 text-orange-700',
+        },
+        {
+          id: 'history',
+          label: 'Lịch sử & Lỗi sai',
+          desc: 'Tổng hợp bài đã làm & phân tích lỗ hổng kiến thức',
+          icon: History,
+          iconChipClass: 'bg-violet-100 text-violet-700',
         },
       ],
     },
@@ -200,7 +224,7 @@ export const TopNav: React.FC<TopNavProps> = ({
       label: 'Kết nối & Tiện ích',
       icon: MessageSquare,
       iconChipClass: 'bg-sky-100 text-[#0099D6]',
-      guide: 'Tin nhắn lớp học, Hồ sơ thành tích cá nhân & Cửa hàng Xu / Avatar 3D.',
+      guide: 'Tin nhắn lớp học, Hồ sơ thành tích cá nhân & Cửa hàng Xu / Mascot 3D / Avatar 3D.',
       items: [
         {
           id: 'messages',
@@ -221,8 +245,8 @@ export const TopNav: React.FC<TopNavProps> = ({
           ? [
               {
                 action: 'store' as const,
-                label: 'Cửa hàng Xu & Avatar 3D',
-                desc: 'Nạp Xu QR, mở thẻ luyện môn, AI Pro & Avatar 3D',
+                label: 'Cửa hàng Xu & Mascot 3D',
+                desc: 'Điểm danh 7 ngày, mua Linh vật Mascot 3D & Avatar 3D',
                 icon: Coins,
                 iconChipClass: 'bg-amber-100 text-amber-700',
               },
@@ -241,11 +265,11 @@ export const TopNav: React.FC<TopNavProps> = ({
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-sky-200/80 bg-white/95 backdrop-blur-md shadow-[0_4px_20px_-6px_rgba(11,34,66,0.12)]">
-      {/* SteamLab TL Brand Accent Line */}
+    <header className="sticky top-0 z-30 border-b fest-header-shell backdrop-blur-md shadow-[0_4px_20px_-6px_rgba(11,34,66,0.12)]">
+      {/* Festival-Adaptive Brand Accent Ribbon */}
       <div
         aria-hidden="true"
-        className="h-[3.5px] w-full bg-gradient-to-r from-[#0B2242] via-[#0099D6] to-[#FF8800]"
+        className="h-[4px] w-full fest-top-ribbon"
       />
 
       {/* Tier 1: Brand Identity + Role + Wallet + Profile + Primary CTA */}
@@ -273,18 +297,29 @@ export const TopNav: React.FC<TopNavProps> = ({
             aria-hidden="true"
             className="hidden sm:inline-block h-6 w-px bg-slate-200"
           />
-          <SttlMascot
-            variant="buddy"
-            size="xs"
-            animate={false}
-            className="hidden md:inline-flex"
-          />
+          {activeFestivalTheme && activeFestivalTheme.id !== 'default' ? (
+            <FestivalAnimatedIcon
+              eventId={activeFestivalTheme.id}
+              variant="primary"
+              size="sm"
+              className="hidden md:inline-flex"
+            />
+          ) : (
+            <SttlMascot
+              variant="buddy"
+              size="xs"
+              animate={false}
+              className="hidden md:inline-flex"
+            />
+          )}
           <span className="hidden sm:flex flex-col leading-tight">
-            <span className="font-display text-[15px] font-extrabold tracking-tight text-[#0B2242]">
-              SteamLab <span className="text-[#0099D6]">TL</span> · HKICO
+            <span className="font-display text-[15px] font-extrabold tracking-tight fest-heading-ink">
+              SteamLab <span className="fest-accent-strong">TL</span> · HKICO
             </span>
-            <span className="text-[10.5px] font-bold text-[#FF8800]">
-              steamlabtl.online · Đấu trường Tin học
+            <span className="text-[10.5px] font-bold fest-accent-warm">
+              {activeFestivalTheme && activeFestivalTheme.id !== 'default'
+                ? `${activeFestivalTheme.shortName} · steamlabtl.online`
+                : 'steamlabtl.online · Đấu trường Tin học'}
             </span>
           </span>
         </button>
@@ -311,11 +346,11 @@ export const TopNav: React.FC<TopNavProps> = ({
               data-mascot-title="Cửa hàng Xu & Avatar 3D"
               data-mascot-guide="Mở Cửa hàng Xu để đổi Avatar 3D, kích hoạt Vé ôn tập, mở khóa tài liệu hoặc nạp Xu QR 24/7!"
               title="Mở Cửa hàng Xu HKICO"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl steam-cta-orange px-3 text-xs font-extrabold text-slate-950 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl steam-cta-orange px-3 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Coins className="h-3.5 w-3.5 text-slate-950 shrink-0" aria-hidden="true" />
+              <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="tabular-nums">{coinBalance.toLocaleString('vi-VN')} Xu</span>
-              <span className="hidden lg:inline rounded-md bg-slate-950/15 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950">
+              <span className="hidden lg:inline rounded-md bg-black/15 px-1.5 py-0.5 text-[10px] font-extrabold">
                 Cửa hàng
               </span>
             </button>
@@ -373,8 +408,8 @@ export const TopNav: React.FC<TopNavProps> = ({
         </div>
       </div>
 
-      {/* Tier 2: Compact Grouped Feature Hubs (Scalable for upcoming modules) */}
-      <div className="border-t border-sky-100 bg-gradient-to-r from-sky-50/70 via-white to-amber-50/50">
+      {/* Tier 2: Compact Grouped Feature Hubs (Festival-Adaptive Tints) */}
+      <div className="border-t fest-nav-subbar">
         <nav
           ref={navRef}
           aria-label="Thanh menu nhóm chức năng"
@@ -393,13 +428,13 @@ export const TopNav: React.FC<TopNavProps> = ({
               data-mascot-guide="Kho 35 đề thi chuẩn HKICO (Scratch, Blockly, Python) kèm chế độ Luyện tập và Thi thử tính giờ."
               className={`inline-flex h-9 items-center gap-2 rounded-xl px-3 text-xs sm:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
                 activeTab === 'dashboard'
-                  ? 'bg-gradient-to-r from-[#0B2242] to-[#0099D6] text-white font-bold shadow-[0_3px_0_#071730]'
-                  : 'border border-sky-200/80 bg-white text-[#0B2242] font-semibold hover:border-[#0099D6] hover:bg-sky-50/60'
+                  ? 'fest-nav-active font-bold'
+                  : 'border border-slate-200/90 bg-white fest-heading-ink font-semibold hover:bg-slate-50'
               }`}
             >
               <span
                 className={`inline-flex h-6 w-6 items-center justify-center rounded-lg shrink-0 ${
-                  activeTab === 'dashboard' ? 'bg-white/15 text-amber-300' : 'bg-sky-100 text-[#0099D6]'
+                  activeTab === 'dashboard' ? 'bg-white/20 text-amber-200' : 'bg-slate-100 fest-accent-strong'
                 }`}
               >
                 <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
@@ -424,13 +459,13 @@ export const TopNav: React.FC<TopNavProps> = ({
                     data-mascot-guide={group.guide}
                     className={`inline-flex h-9 items-center gap-2 rounded-xl px-3 text-xs sm:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
                       isActive || isOpen
-                        ? 'bg-gradient-to-r from-[#0B2242] to-[#0099D6] text-white font-bold shadow-[0_3px_0_#071730]'
-                        : 'border border-slate-200/90 bg-white text-slate-700 font-semibold hover:border-sky-300 hover:bg-sky-50/50 hover:text-[#0B2242]'
+                        ? 'fest-nav-active font-bold'
+                        : 'border border-slate-200/90 bg-white text-slate-700 font-semibold hover:bg-slate-50'
                     }`}
                   >
                     <span
                       className={`inline-flex h-6 w-6 items-center justify-center rounded-lg shrink-0 ${
-                        isActive || isOpen ? 'bg-white/15 text-amber-300' : group.iconChipClass
+                        isActive || isOpen ? 'bg-white/20 text-amber-200' : group.iconChipClass
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" aria-hidden={true} />
@@ -509,42 +544,56 @@ export const TopNav: React.FC<TopNavProps> = ({
             })}
           </div>
 
-          {/* Dedicated Admin Hub Button */}
-          {isAdmin && (
-            <button
-              type="button"
-              aria-current={activeTab === 'admin' ? 'page' : undefined}
-              onClick={() => {
-                setOpenGroup(null);
-                onSelectTab('admin');
-              }}
-              data-mascot-title={role === 'teacher' ? 'Quản lý Lớp & HS' : 'Quản trị Hệ thống'}
-              data-mascot-guide={
-                role === 'superadmin'
-                  ? 'Trung tâm điều hành Superadmin: Biểu đồ báo cáo, Lượng truy cập, Đánh giá 1–5★, Thanh toán & Pháp lý.'
-                  : 'Quản lý lớp học, cấp tài khoản học sinh, theo dõi kết quả và tạo lộ trình học AI.'
-              }
-              className={`inline-flex h-9 items-center gap-2 rounded-xl px-3 text-xs sm:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
-                activeTab === 'admin'
-                  ? 'bg-gradient-to-r from-[#0B2242] to-[#FF8800] text-white font-bold shadow-[0_3px_0_#071730]'
-                  : 'border border-amber-300/90 bg-amber-50/75 text-[#0B2242] font-bold hover:bg-amber-100'
-              }`}
-            >
-              <span
-                className={`inline-flex h-6 w-6 items-center justify-center rounded-lg shrink-0 ${
-                  activeTab === 'admin' ? 'bg-white/15 text-amber-200' : 'bg-amber-200/70 text-[#0B2242]'
+          {/* Right Side: Festival Theme Switcher + Admin Hub Button */}
+          <div className="flex items-center gap-2 shrink-0">
+            {activeFestivalTheme && onSelectFestivalTheme && onToggleFestivalEffects && (
+              <FestivalThemeSwitcher
+                activeTheme={activeFestivalTheme}
+                selectedTheme={selectedFestivalTheme}
+                effectsEnabled={festivalEffectsEnabled}
+                isSuperadmin={role === 'superadmin'}
+                onSelectTheme={onSelectFestivalTheme}
+                onToggleEffects={onToggleFestivalEffects}
+                onApplyGlobalTheme={onApplyGlobalFestivalTheme}
+              />
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                aria-current={activeTab === 'admin' ? 'page' : undefined}
+                onClick={() => {
+                  setOpenGroup(null);
+                  onSelectTab('admin');
+                }}
+                data-mascot-title={role === 'teacher' ? 'Quản lý Lớp & HS' : 'Quản trị Hệ thống'}
+                data-mascot-guide={
+                  role === 'superadmin'
+                    ? 'Trung tâm điều hành Superadmin: Biểu đồ báo cáo, Lượng truy cập, Đánh giá 1–5★, Thanh toán & Pháp lý.'
+                    : 'Quản lý lớp học, cấp tài khoản học sinh, theo dõi kết quả và tạo lộ trình học AI.'
+                }
+                className={`inline-flex h-9 items-center gap-2 rounded-xl px-3 text-xs sm:text-[13px] whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === 'admin'
+                    ? 'bg-gradient-to-r from-[#0B2242] to-[#FF8800] text-white font-bold shadow-[0_3px_0_#071730]'
+                    : 'border border-amber-300/90 bg-amber-50/75 text-[#0B2242] font-bold hover:bg-amber-100'
                 }`}
               >
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              </span>
-              <span>{role === 'teacher' ? 'Quản lý Lớp & HS' : 'Quản trị Hệ thống'}</span>
-              {role === 'superadmin' && pendingApprovalsCount > 0 && (
-                <span className="rounded-full bg-[#FF8800] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-slate-950 tabular-nums">
-                  {pendingApprovalsCount > 9 ? '9+' : pendingApprovalsCount}
+                <span
+                  className={`inline-flex h-6 w-6 items-center justify-center rounded-lg shrink-0 ${
+                    activeTab === 'admin' ? 'bg-white/15 text-amber-200' : 'bg-amber-200/70 text-[#0B2242]'
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                 </span>
-              )}
-            </button>
-          )}
+                <span>{role === 'teacher' ? 'Quản lý Lớp & HS' : 'Quản trị Hệ thống'}</span>
+                {role === 'superadmin' && pendingApprovalsCount > 0 && (
+                  <span className="rounded-full bg-[#FF8800] px-1.5 py-0.5 text-[10px] font-extrabold leading-none text-slate-950 tabular-nums">
+                    {pendingApprovalsCount > 9 ? '9+' : pendingApprovalsCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </nav>
       </div>
     </header>

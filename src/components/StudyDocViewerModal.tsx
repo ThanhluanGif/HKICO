@@ -20,11 +20,18 @@ import {
 import type { CourseSubject, UserRole } from '../types/exam';
 import { SUBJECT_INFO } from '../types/exam';
 import {
+  EMPTY_VIOLATION_STATE,
   formatDocRemainingTimeVi,
+  getActiveDocLockoutRemainingMs,
+  isPreemptiveCaptureModifier,
   isScreenshotOrCaptureShortcut,
+  normalizeViolationState,
+  recordStudyDocViolation,
+  STUDY_DOC_GUARD_POLICY,
   STUDY_DOC_PASS_PLANS,
   StudyDocAccessDecision,
   StudyDocPassPlanId,
+  StudyDocViolationState,
 } from '../utils/studyDocAccess';
 import { SttlMascot } from './SttlMascot';
 
@@ -54,7 +61,44 @@ interface StudyDocViewerModalProps {
   onClose: () => void;
 }
 
-const MAX_CAPTURE_WARNINGS = 3;
+const MAX_CAPTURE_WARNINGS = STUDY_DOC_GUARD_POLICY.MAX_VIOLATIONS;
+
+function getGuardStorageKey(identity?: {
+  studentCode?: string;
+  email?: string;
+  displayName?: string;
+}): string {
+  const seed = (
+    identity?.studentCode ||
+    identity?.email ||
+    identity?.displayName ||
+    'guest'
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '_');
+  return `sttl_doc_guard_v2_${seed || 'guest'}`;
+}
+
+function loadViolationState(storageKey: string): StudyDocViolationState {
+  if (typeof window === 'undefined') return { ...EMPTY_VIOLATION_STATE };
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return { ...EMPTY_VIOLATION_STATE };
+    return normalizeViolationState(JSON.parse(raw) as Partial<StudyDocViolationState>);
+  } catch {
+    return { ...EMPTY_VIOLATION_STATE };
+  }
+}
+
+function saveViolationState(storageKey: string, state: StudyDocViolationState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota / iframe restrictions
+  }
+}
 
 export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
   isOpen,
@@ -82,6 +126,7 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
 
   // Canvas PDF rendering state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const instantBlackoutRef = useRef<HTMLDivElement | null>(null);
   const pdfDocRef = useRef<unknown>(null);
   const renderTaskRef = useRef<{ cancel?: () => void } | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
@@ -89,23 +134,46 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
   const [zoomScale, setZoomScale] = useState<number>(1.25);
   const [pdfLoading, setPdfLoading] = useState<boolean>(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [canvasRenderNonce, setCanvasRenderNonce] = useState<number>(0);
 
-  // Live countdown tick for timed Xu passes
+  // Live countdown tick for timed Xu passes & lockout/cooldown timers
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const expiredNotifiedRef = useRef<boolean>(false);
 
-  // Anti-screenshot / Anti-capture shield state
+  // Persistent anti-screenshot / anti-capture shield state
+  const guardStorageKey = useMemo(
+    () => getGuardStorageKey(viewerIdentity),
+    [viewerIdentity]
+  );
+  const [violationState, setViolationState] = useState<StudyDocViolationState>(() =>
+    loadViolationState(guardStorageKey)
+  );
+  const violationStateRef = useRef<StudyDocViolationState>(violationState);
+  violationStateRef.current = violationState;
+
   const [privacyShieldReason, setPrivacyShieldReason] = useState<string | null>(null);
-  const [captureAttempts, setCaptureAttempts] = useState<number>(0);
+  const privacyShieldReasonRef = useRef<string | null>(privacyShieldReason);
+  privacyShieldReasonRef.current = privacyShieldReason;
+
+  const [preemptiveBlackout, setPreemptiveBlackout] = useState<boolean>(false);
+  const preemptiveBlackoutRef = useRef<boolean>(false);
+  preemptiveBlackoutRef.current = preemptiveBlackout;
 
   const subjectMeta = SUBJECT_INFO[subject];
 
-  const watermarkText = useMemo(() => {
-    const code = viewerIdentity?.studentCode?.trim() || 'KHACH-HOC-THU';
-    const name = viewerIdentity?.displayName?.trim() || 'Thành viên STTL';
-    const email = viewerIdentity?.email?.trim() || 'STTL Protected';
-    return `STTL · ${code} · ${name} · ${email}`;
-  }, [viewerIdentity]);
+  const viewerStudentCode = viewerIdentity?.studentCode?.trim() || 'KHACH-HOC-THU';
+  const viewerDisplayName = viewerIdentity?.displayName?.trim() || 'Thành viên STTL';
+  const viewerEmail = viewerIdentity?.email?.trim() || 'no-email@sttl.protected';
+
+  const highContrastIdentityLine = useMemo(
+    () => `ID: ${viewerStudentCode} · ${viewerEmail}`,
+    [viewerStudentCode, viewerEmail]
+  );
+
+  const watermarkText = useMemo(
+    () => `STTL · ${viewerStudentCode} · ${viewerDisplayName} · ${viewerEmail}`,
+    [viewerStudentCode, viewerDisplayName, viewerEmail]
+  );
 
   const liveRemainingMs = useMemo(() => {
     if (!access.expiresAt) return null;
@@ -114,26 +182,88 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
     return Math.max(0, exp - nowMs);
   }, [access.expiresAt, nowMs]);
 
-  // Reset modal state on open / document change
+  const lockoutRemainingMs = useMemo(
+    () => getActiveDocLockoutRemainingMs(violationState, nowMs),
+    [violationState, nowMs]
+  );
+  const isLockedOut = lockoutRemainingMs > 0;
+  const captureAttempts = violationState.count;
+  const isViewerObscured = Boolean(privacyShieldReason || preemptiveBlackout || isLockedOut);
+
+  // Synchronously wipe canvas pixels & show opaque DOM blackout BEFORE React re-renders
+  const wipeCanvasAndBlackoutNow = useCallback(() => {
+    if (renderTaskRef.current?.cancel) {
+      try {
+        renderTaskRef.current.cancel();
+      } catch {
+        // Ignore cancellation errors
+      }
+      renderTaskRef.current = null;
+    }
+    const canvas = canvasRef.current;
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.save();
+        ctx.fillStyle = '#071730';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+      canvas.style.visibility = 'hidden';
+    }
+    if (instantBlackoutRef.current) {
+      instantBlackoutRef.current.style.display = 'flex';
+    }
+  }, []);
+
+  const restoreCanvasVisibility = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (canvas) {
+      canvas.style.visibility = 'visible';
+    }
+    if (instantBlackoutRef.current) {
+      instantBlackoutRef.current.style.display = 'none';
+    }
+    setCanvasRenderNonce((n) => n + 1);
+  }, []);
+
+  // Reset modal navigation state on open / document change, while PRESERVING persisted violations & active lock
   useEffect(() => {
     if (!isOpen) return;
+    const freshNow = Date.now();
+    const persisted = loadViolationState(guardStorageKey);
+    violationStateRef.current = persisted;
+    setViolationState(persisted);
     setCurrentPage(page && page > 0 ? Math.floor(page) : 1);
     setZoomScale(1.25);
     setUnlockFeedback(null);
     setPrivacyShieldReason(null);
-    setCaptureAttempts(0);
+    setPreemptiveBlackout(false);
     expiredNotifiedRef.current = false;
-    setNowMs(Date.now());
-  }, [isOpen, pdfUrl, page]);
+    setNowMs(freshNow);
+    setCanvasRenderNonce((n) => n + 1);
+  }, [isOpen, pdfUrl, page, guardStorageKey]);
 
-  // Live countdown timer when viewing under timed access
+  // Live tick whenever timed pass or temporary security lockout is active
   useEffect(() => {
-    if (!isOpen || !access.allowed || !access.expiresAt) return;
+    if (!isOpen || !access.allowed) return;
+    const needsTick = Boolean(access.expiresAt) || isLockedOut;
+    if (!needsTick) return;
     const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
+      const now = Date.now();
+      setNowMs(now);
+      if (violationStateRef.current.lockedUntilMs && violationStateRef.current.lockedUntilMs <= now) {
+        const cleared = normalizeViolationState(violationStateRef.current, now);
+        violationStateRef.current = cleared;
+        saveViolationState(guardStorageKey, cleared);
+        setViolationState(cleared);
+        setPrivacyShieldReason(null);
+        setPreemptiveBlackout(false);
+        restoreCanvasVisibility();
+      }
+    }, 500);
     return () => window.clearInterval(timer);
-  }, [isOpen, access.allowed, access.expiresAt]);
+  }, [isOpen, access.allowed, access.expiresAt, isLockedOut, guardStorageKey, restoreCanvasVisibility]);
 
   // Auto-close and notify when timed Xu pass expires mid-read
   useEffect(() => {
@@ -147,79 +277,130 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
 
   const triggerPrivacyShield = useCallback(
     (reason: string, countAsViolation: boolean) => {
+      // 1. Wipe canvas pixels synchronously before any OS compositor snapshot completes
+      wipeCanvasAndBlackoutNow();
+      setPreemptiveBlackout(false);
       setPrivacyShieldReason(reason);
-      if (countAsViolation) {
-        setCaptureAttempts((prev) => {
-          const next = prev + 1;
-          if (next >= MAX_CAPTURE_WARNINGS) {
-            window.setTimeout(() => {
-              onSecurityIncident?.({ reason, closedViewer: true });
-              onClose();
-            }, 60);
-          } else {
-            onSecurityIncident?.({ reason, closedViewer: false });
-          }
-          return next;
+
+      if (!countAsViolation) return;
+
+      const now = Date.now();
+      const recorded = recordStudyDocViolation({
+        prevState: violationStateRef.current,
+        reason,
+        nowMs: now,
+      });
+
+      violationStateRef.current = recorded.nextState;
+      saveViolationState(guardStorageKey, recorded.nextState);
+      setViolationState(recorded.nextState);
+      setNowMs(now);
+
+      if (!recorded.debounced) {
+        onSecurityIncident?.({
+          reason: `${reason} (Vi phạm ${recorded.nextState.count}/${MAX_CAPTURE_WARNINGS} · Tạm khóa ${formatDocRemainingTimeVi(recorded.lockDurationMs)}).`,
+          closedViewer: false,
         });
       }
     },
-    [onClose, onSecurityIncident]
+    [guardStorageKey, onSecurityIncident, wipeCanvasAndBlackoutNow]
   );
 
-  // Body print shield + keyboard / window blur / visibility anti-screenshot guards
+  const handleSuperadminResetLockout = useCallback(() => {
+    const clean = { ...EMPTY_VIOLATION_STATE };
+    violationStateRef.current = clean;
+    saveViolationState(guardStorageKey, clean);
+    setViolationState(clean);
+    setPrivacyShieldReason(null);
+    setPreemptiveBlackout(false);
+    restoreCanvasVisibility();
+  }, [guardStorageKey, restoreCanvasVisibility]);
+
+  // Body print shield + zero-lag synchronous anti-screenshot / blur / visibility / copy guards
   useEffect(() => {
-    if (!isOpen || !access.allowed) return;
+    if (!isOpen || !access.allowed || isLockedOut) return;
     document.body.classList.add('sttl-doc-shield-active');
+
+    const overwriteClipboardWarning = () => {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        void navigator.clipboard
+          .writeText(
+            'Tài liệu STTL được bảo vệ bản quyền — Không cho phép sao chép hoặc chụp màn hình.'
+          )
+          .catch(() => undefined);
+      }
+    };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isScreenshotOrCaptureShortcut(e)) {
         e.preventDefault();
         e.stopPropagation();
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          void navigator.clipboard
-            .writeText('Tài liệu STTL được bảo vệ bản quyền — Không cho phép sao chép hoặc chụp màn hình.')
-            .catch(() => undefined);
-        }
+        wipeCanvasAndBlackoutNow();
+        overwriteClipboardWarning();
         triggerPrivacyShield(
-          'Phát hiện tổ hợp phím chụp màn hình, in ấn hoặc sao chép tài liệu. Nội dung đã được che tức thời để bảo vệ bản quyền STTL.',
+          'Phát hiện tổ hợp phím chụp màn hình, in ấn, DevTools hoặc sao chép tài liệu. Nội dung trang đã bị xóa trắng khỏi bộ nhớ hiển thị ngay lập tức.',
           true
         );
+        return;
+      }
+
+      // Pre-emptive zero-lag blackout the instant Cmd/Win/Ctrl+Shift is pressed (BEFORE OS takes screenshot)
+      if (isPreemptiveCaptureModifier(e)) {
+        wipeCanvasAndBlackoutNow();
+        setPreemptiveBlackout(true);
       }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.key === 'PrintScreen' || e.code === 'PrintScreen') {
         e.preventDefault();
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          void navigator.clipboard
-            .writeText('Tài liệu STTL được bảo vệ bản quyền — Không cho phép chụp màn hình.')
-            .catch(() => undefined);
-        }
+        wipeCanvasAndBlackoutNow();
+        overwriteClipboardWarning();
         triggerPrivacyShield(
-          'Phát hiện phím PrintScreen (Chụp màn hình). Màn hình tài liệu đã bị khóa bảo vệ.',
+          'Phát hiện phím PrintScreen (Chụp màn hình). Bộ nhớ hình ảnh tài liệu đã bị xóa trắng để bảo vệ bản quyền STTL.',
           true
         );
+        return;
+      }
+
+      // If user released modifier keys without completing a screenshot or losing focus, restore canvas cleanly
+      if (
+        preemptiveBlackoutRef.current &&
+        !privacyShieldReasonRef.current &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey
+      ) {
+        setPreemptiveBlackout(false);
+        restoreCanvasVisibility();
       }
     };
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        wipeCanvasAndBlackoutNow();
         triggerPrivacyShield(
-          'Bạn vừa chuyển khỏi cửa sổ tài liệu hoặc mở công cụ chụp màn hình ngoài. Tài liệu được che tự động để chống chụp lén.',
-          false
+          'Phát hiện rời khỏi tab tài liệu hoặc mở công cụ chụp/quay màn hình ngoài. Nội dung tài liệu đã bị xóa khỏi màn hình và ghi nhận cảnh báo.',
+          true
         );
       }
     };
 
     const handleWindowBlur = () => {
+      wipeCanvasAndBlackoutNow();
       triggerPrivacyShield(
-        'Cửa sổ trình duyệt mất tiêu điểm (có thể đang mở Snipping Tool / công cụ chụp ảnh). Bấm nút bên dưới để tiếp tục đọc.',
-        false
+        'Cửa sổ trình duyệt mất tiêu điểm (phát hiện mở Snipping Tool / công cụ chụp ảnh ngoài hoặc chuyển ứng dụng). Trang tài liệu đã bị xóa trắng tức thời.',
+        true
       );
+    };
+
+    const handlePageHide = () => {
+      wipeCanvasAndBlackoutNow();
     };
 
     const handleBeforePrint = (e: Event) => {
       e.preventDefault();
+      wipeCanvasAndBlackoutNow();
       triggerPrivacyShield(
         'Chức năng in ấn và xuất PDF đã bị vô hiệu hóa đối với tài liệu bản quyền STTL.',
         true
@@ -228,6 +409,8 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
 
     const handleCopyOrCut = (e: ClipboardEvent) => {
       e.preventDefault();
+      wipeCanvasAndBlackoutNow();
+      overwriteClipboardWarning();
       triggerPrivacyShield(
         'Không thể sao chép nội dung từ tài liệu bảo vệ bản quyền STTL.',
         true
@@ -237,6 +420,7 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     window.addEventListener('keyup', handleKeyUp, { capture: true });
     window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('beforeprint', handleBeforePrint);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     document.addEventListener('copy', handleCopyOrCut);
@@ -247,16 +431,24 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
       window.removeEventListener('keyup', handleKeyUp, { capture: true });
       window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeprint', handleBeforePrint);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       document.removeEventListener('copy', handleCopyOrCut);
       document.removeEventListener('cut', handleCopyOrCut);
     };
-  }, [isOpen, access.allowed, triggerPrivacyShield]);
+  }, [
+    isOpen,
+    access.allowed,
+    isLockedOut,
+    triggerPrivacyShield,
+    wipeCanvasAndBlackoutNow,
+    restoreCanvasVisibility,
+  ]);
 
   // Load PDF via pdfjs-dist into memory for protected canvas rendering
   useEffect(() => {
-    if (!isOpen || !access.allowed || !pdfUrl.trim()) return;
+    if (!isOpen || !access.allowed || isLockedOut || !pdfUrl.trim()) return;
     let cancelled = false;
 
     const loadPdf = async () => {
@@ -312,9 +504,9 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
         void existing.destroy().catch(() => undefined);
       }
     };
-  }, [isOpen, access.allowed, pdfUrl]);
+  }, [isOpen, access.allowed, isLockedOut, pdfUrl]);
 
-  // Render active page to canvas with baked-in forensic identity watermark
+  // Render active page to canvas with baked-in dense forensic identity + live timestamp watermark
   useEffect(() => {
     const pdfDoc = pdfDocRef.current as {
       getPage: (n: number) => Promise<{
@@ -328,7 +520,16 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
     } | null;
 
     const canvas = canvasRef.current;
-    if (!isOpen || !access.allowed || !pdfDoc || !canvas || numPages <= 0) return;
+    if (
+      !isOpen ||
+      !access.allowed ||
+      isViewerObscured ||
+      !pdfDoc ||
+      !canvas ||
+      numPages <= 0
+    ) {
+      return;
+    }
 
     let cancelled = false;
     const renderPage = async () => {
@@ -338,7 +539,7 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
         }
         const safePage = Math.max(1, Math.min(numPages, currentPage));
         const pdfPage = await pdfDoc.getPage(safePage);
-        if (cancelled) return;
+        if (cancelled || privacyShieldReasonRef.current || preemptiveBlackoutRef.current) return;
 
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const viewport = pdfPage.getViewport({ scale: zoomScale * dpr });
@@ -346,6 +547,7 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
         canvas.height = Math.round(viewport.height);
         canvas.style.width = `${Math.round(viewport.width / dpr)}px`;
         canvas.style.height = `${Math.round(viewport.height / dpr)}px`;
+        canvas.style.visibility = 'visible';
 
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
@@ -357,25 +559,42 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
         });
         renderTaskRef.current = task;
         await task.promise;
-        if (cancelled) return;
+        if (cancelled || privacyShieldReasonRef.current || preemptiveBlackoutRef.current) {
+          wipeCanvasAndBlackoutNow();
+          return;
+        }
 
-        // Bake diagonal forensic watermark directly into canvas pixels
+        // Bake high-contrast dual-stroke forensic watermark (ID + Email + live timestamp) directly into canvas pixels
         ctx.save();
-        ctx.fillStyle = 'rgba(11, 37, 69, 0.13)';
-        ctx.font = `700 ${Math.max(14, Math.round(16 * dpr))}px "Be Vietnam Pro", sans-serif`;
+        const nowStamp = new Date().toLocaleString('vi-VN', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        });
+        const stamp = `${highContrastIdentityLine} · ${nowStamp}`;
+        ctx.font = `800 ${Math.max(13, Math.round(14 * dpr))}px "JetBrains Mono", "Be Vietnam Pro", monospace`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const stamp = `${watermarkText} · ${new Date().toLocaleDateString('vi-VN')}`;
-        const stepX = Math.max(320 * dpr, canvas.width / 2.2);
-        const stepY = Math.max(220 * dpr, canvas.height / 3.4);
-        for (let y = stepY * 0.45; y < canvas.height + stepY; y += stepY) {
-          for (let x = stepX * 0.45; x < canvas.width + stepX; x += stepX) {
+        ctx.lineWidth = Math.max(2, 2.5 * dpr);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.fillStyle = 'rgba(7, 23, 48, 0.24)';
+        const stepX = Math.max(260 * dpr, canvas.width / 2.4);
+        const stepY = Math.max(165 * dpr, canvas.height / 4.2);
+        let rowIdx = 0;
+        for (let y = stepY * 0.35; y < canvas.height + stepY; y += stepY) {
+          const offsetX = rowIdx % 2 === 1 ? stepX * 0.45 : 0;
+          for (let x = -stepX * 0.2 + offsetX; x < canvas.width + stepX; x += stepX) {
             ctx.save();
             ctx.translate(x, y);
             ctx.rotate((-24 * Math.PI) / 180);
+            ctx.strokeText(stamp, 0, 0);
             ctx.fillText(stamp, 0, 0);
             ctx.restore();
           }
+          rowIdx += 1;
         }
         ctx.restore();
       } catch (err) {
@@ -393,7 +612,18 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
         renderTaskRef.current.cancel();
       }
     };
-  }, [isOpen, access.allowed, numPages, currentPage, zoomScale, watermarkText]);
+  }, [
+    isOpen,
+    access.allowed,
+    isViewerObscured,
+    numPages,
+    currentPage,
+    zoomScale,
+    highContrastIdentityLine,
+    watermarkText,
+    canvasRenderNonce,
+    wipeCanvasAndBlackoutNow,
+  ]);
 
   const handleUnlockPlanClick = async (planId: StudyDocPassPlanId) => {
     if (!onUnlockWithCoins || unlockBusyPlan) return;
@@ -419,7 +649,15 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
       aria-modal="true"
       aria-labelledby="study-doc-viewer-title"
       data-testid="study-doc-viewer-modal"
-      onContextMenu={(e) => e.preventDefault()}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (access.allowed && !isLockedOut) {
+          triggerPrivacyShield(
+            'Đã chặn thao tác chuột phải để ngăn lưu hình ảnh trang tài liệu STTL.',
+            true
+          );
+        }
+      }}
       onDragStart={(e) => e.preventDefault()}
     >
       <div
@@ -735,84 +973,191 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
               </div>
             </div>
 
-            {/* Canvas Stage + Anti-Capture Privacy Curtain */}
+            {/* Canvas Stage + Zero-Lag Anti-Capture Privacy Curtain & Lockout Screen */}
             <div className="relative flex-1 bg-slate-200/80 overflow-auto flex justify-center p-4 sm:p-6">
-              {pdfLoading && (
-                <div className="self-center flex flex-col items-center gap-3 text-slate-700 py-12">
-                  <Loader2 className="h-8 w-8 animate-spin text-blue-700" aria-hidden="true" />
-                  <p className="text-sm font-semibold">
-                    Đang giải mã &amp; đóng dấu bảo mật trang tài liệu STTL...
+              {/* Synchronous DOM-controlled instant blackout overlay (shown at 0ms before React paints) */}
+              <div
+                ref={instantBlackoutRef}
+                aria-hidden="true"
+                className={`${
+                  isViewerObscured ? 'flex' : 'hidden'
+                } fixed inset-0 sm:absolute sm:inset-0 z-10 items-center justify-center bg-[#071730] text-white`}
+              >
+                <div className="text-center space-y-2 px-6">
+                  <EyeOff className="h-8 w-8 text-amber-400 mx-auto" aria-hidden="true" />
+                  <p className="text-sm font-extrabold tracking-wide text-amber-300">
+                    STTL GUARDIAN · ĐÃ XÓA TRẮNG KHUNG HÌNH BẢO VỆ
                   </p>
+                  <p className="font-mono text-xs text-slate-300">{watermarkText}</p>
                 </div>
-              )}
+              </div>
 
-              {!pdfLoading && pdfError && (
-                <div className="self-center max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center space-y-3 shadow-sm">
-                  <AlertTriangle className="h-8 w-8 text-rose-600 mx-auto" aria-hidden="true" />
-                  <p className="text-sm font-bold text-slate-900">
-                    Không thể hiển thị tài liệu PDF
-                  </p>
-                  <p className="text-xs text-slate-600 leading-relaxed">{pdfError}</p>
-                </div>
-              )}
-
-              {!pdfLoading && !pdfError && (
-                <div
-                  className={`relative inline-block bg-white shadow-xl rounded-xl overflow-hidden border border-slate-300 transition-[filter] duration-150 ${
-                    privacyShieldReason ? 'blur-2xl opacity-10' : ''
-                  }`}
-                >
-                  <canvas
-                    ref={canvasRef}
-                    className="block max-w-full h-auto pointer-events-none select-none"
-                  />
-                  {/* Secondary non-blocking transparent shield overlay */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 flex flex-col justify-between p-6 opacity-[0.12]"
-                  >
-                    <div className="text-right font-mono text-[11px] font-extrabold text-slate-900">
-                      {watermarkText}
-                    </div>
-                    <div className="text-left font-mono text-[11px] font-extrabold text-slate-900">
-                      Bản quyền STTL · Không chụp màn hình
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Instant Opaque Privacy Curtain on Screenshot / Blur / Tab Switch */}
-              {privacyShieldReason && (
+              {isLockedOut ? (
                 <div
                   role="alertdialog"
                   aria-modal="true"
-                  data-testid="study-doc-privacy-curtain"
-                  className="fixed inset-0 sm:absolute sm:inset-0 z-20 flex items-center justify-center bg-slate-950/95 p-6 text-white"
+                  aria-labelledby="security-policy-violation-title"
+                  data-testid="security-policy-violation-modal"
+                  className="relative z-30 self-center max-w-lg w-full rounded-3xl border-2 border-rose-500/60 bg-[#0B2545] p-6 sm:p-7 text-center space-y-4 shadow-2xl text-white"
                 >
-                  <div className="max-w-md w-full rounded-3xl border border-sky-400/30 bg-[#0B2545] p-6 text-center space-y-4 shadow-2xl">
-                    <div className="flex justify-center">
-                      <SttlMascot variant="guardian" size="md" animate={false} />
+                  <div className="flex justify-center">
+                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/20 border border-rose-400/40 text-rose-300">
+                      <ShieldAlert className="h-8 w-8" aria-hidden="true" />
                     </div>
-                    <div className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1 text-xs font-extrabold text-slate-950">
-                      <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Đã kích hoạt Khiên khóa chụp màn hình STTL</span>
+                  </div>
+                  <div className="space-y-1">
+                    <p className="font-mono text-[11px] font-extrabold tracking-wider text-rose-300 uppercase">
+                      Security Policy Violation · Khóa tạm thời tức thì
+                    </p>
+                    <h3
+                      id="security-policy-violation-title"
+                      className="text-lg sm:text-xl font-extrabold text-white"
+                    >
+                      Vi phạm Chính sách Bảo mật Tài liệu
+                    </h3>
+                  </div>
+                  <p className="text-sm text-slate-100 leading-relaxed">
+                    {violationState.lastReason ||
+                      privacyShieldReason ||
+                      'Phát hiện hành vi chụp màn hình, sao chép hoặc rời khỏi cửa sổ tài liệu trái phép. Trình xem đã bị khóa tạm thời ngay lập tức.'}
+                  </p>
+                  <div className="rounded-2xl border border-white/15 bg-slate-950/55 px-4 py-3 text-left space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300">Tài khoản ghi nhận:</span>
+                      <span className="font-mono font-bold text-amber-300 truncate">
+                        {highContrastIdentityLine}
+                      </span>
                     </div>
-                    <p className="text-sm text-slate-100 leading-relaxed font-medium">
-                      {privacyShieldReason}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300">Số lần vi phạm:</span>
+                      <span className="font-mono font-extrabold text-rose-300 tabular-nums">
+                        Lần {captureAttempts}/{MAX_CAPTURE_WARNINGS} (Lần 1: 1 phút · Lần 2: 5 phút · Lần 3: 15 phút)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-rose-400/30 bg-rose-500/15 px-4 py-3">
+                    <p className="text-[11px] font-semibold text-rose-200">
+                      Trình xem tài liệu đang bị khóa — Tự động mở lại sau
                     </p>
-                    <p className="text-xs text-sky-200 font-mono tabular-nums">
-                      Số lần cảnh báo phiên này: {captureAttempts}/{MAX_CAPTURE_WARNINGS} (Đạt {MAX_CAPTURE_WARNINGS} lần sẽ tự động đóng tài liệu)
+                    <p className="font-mono text-2xl font-extrabold text-amber-300 tabular-nums mt-0.5">
+                      {formatDocRemainingTimeVi(lockoutRemainingMs)}
                     </p>
+                  </div>
+                  <div className="flex flex-col gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => setPrivacyShieldReason(null)}
-                      className="w-full inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 text-xs sm:text-sm font-extrabold text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer"
+                      onClick={onClose}
+                      className="w-full inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-white/15 px-4 text-xs sm:text-sm font-bold text-white hover:bg-white/25 transition-colors cursor-pointer"
                     >
-                      <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                      Tôi đã hiểu — Tiếp tục xem tài liệu
+                      Đóng trình xem tài liệu
                     </button>
+                    {role === 'superadmin' && (
+                      <button
+                        type="button"
+                        onClick={handleSuperadminResetLockout}
+                        className="w-full inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-amber-300/40 bg-amber-400/15 px-4 text-xs font-bold text-amber-200 hover:bg-amber-400/25 transition-colors cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        Đặt lại bộ đếm &amp; mở khóa ngay (Superadmin)
+                      </button>
+                    )}
                   </div>
                 </div>
+              ) : (
+                <>
+                  {pdfLoading && (
+                    <div className="self-center flex flex-col items-center gap-3 text-slate-700 py-12">
+                      <Loader2 className="h-8 w-8 animate-spin text-blue-700" aria-hidden="true" />
+                      <p className="text-sm font-semibold">
+                        Đang giải mã &amp; đóng dấu bảo mật trang tài liệu STTL...
+                      </p>
+                    </div>
+                  )}
+
+                  {!pdfLoading && pdfError && (
+                    <div className="self-center max-w-md rounded-2xl border border-rose-200 bg-white p-6 text-center space-y-3 shadow-sm">
+                      <AlertTriangle className="h-8 w-8 text-rose-600 mx-auto" aria-hidden="true" />
+                      <p className="text-sm font-bold text-slate-900">
+                        Không thể hiển thị tài liệu PDF
+                      </p>
+                      <p className="text-xs text-slate-600 leading-relaxed">{pdfError}</p>
+                    </div>
+                  )}
+
+                  {!pdfLoading && !pdfError && (
+                    <div
+                      className={`relative inline-block bg-white shadow-xl rounded-xl overflow-hidden border border-slate-300 ${
+                        isViewerObscured ? 'invisible' : ''
+                      }`}
+                    >
+                      <canvas
+                        ref={canvasRef}
+                        className="block max-w-full h-auto pointer-events-none select-none"
+                      />
+
+                      {/* High-Contrast Forensic Visual Watermark Layer (Student ID + Email) */}
+                      <div
+                        aria-hidden="true"
+                        data-testid="study-doc-high-contrast-watermark"
+                        className="pointer-events-none select-none absolute inset-0 z-[5] overflow-hidden"
+                      >
+                        <svg className="h-full w-full" xmlns="http://www.w3.org/2000/svg">
+                          <defs>
+                            <pattern
+                              id="sttl-hc-watermark-grid"
+                              width="340"
+                              height="190"
+                              patternUnits="userSpaceOnUse"
+                              patternTransform="rotate(-24)"
+                            >
+                              <text
+                                x="170"
+                                y="70"
+                                textAnchor="middle"
+                                fontFamily="JetBrains Mono, ui-monospace, monospace"
+                                fontSize="13"
+                                fontWeight="800"
+                                fill="#071730"
+                                fillOpacity="0.34"
+                                stroke="#FFFFFF"
+                                strokeOpacity="0.78"
+                                strokeWidth="3.5"
+                                paintOrder="stroke"
+                              >
+                                {highContrastIdentityLine}
+                              </text>
+                              <text
+                                x="170"
+                                y="92"
+                                textAnchor="middle"
+                                fontFamily="Be Vietnam Pro, sans-serif"
+                                fontSize="10.5"
+                                fontWeight="700"
+                                fill="#B45309"
+                                fillOpacity="0.34"
+                                stroke="#FFFFFF"
+                                strokeOpacity="0.72"
+                                strokeWidth="2.5"
+                                paintOrder="stroke"
+                              >
+                                STTL PROTECTED · DO NOT CAPTURE OR SHARE
+                              </text>
+                            </pattern>
+                          </defs>
+                          <rect width="100%" height="100%" fill="url(#sttl-hc-watermark-grid)" />
+                        </svg>
+
+                        {/* High-contrast corner forensic bands */}
+                        <div className="absolute top-3 right-3 rounded-lg bg-[#071730]/80 border border-white/30 px-2.5 py-1 font-mono text-[11px] font-extrabold text-amber-300 shadow-xs">
+                          {highContrastIdentityLine}
+                        </div>
+                        <div className="absolute bottom-3 left-3 rounded-lg bg-[#071730]/80 border border-white/30 px-2.5 py-1 font-mono text-[11px] font-extrabold text-white shadow-xs">
+                          {highContrastIdentityLine} · STTL GUARDIAN
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </>

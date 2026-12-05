@@ -395,3 +395,188 @@ export function isScreenshotOrCaptureShortcut(evt: CaptureKeyEventLike): boolean
 
   return false;
 }
+
+/**
+ * Detects modifier keys that precede OS-level screenshot chords
+ * (e.g. Win+Shift+S, Cmd+Shift+3/4/5, Ctrl+Shift+S, Alt+PrintScreen)
+ * so the viewer can synchronously blackout the canvas BEFORE the OS captures the frame.
+ */
+export function isPreemptiveCaptureModifier(evt: CaptureKeyEventLike): boolean {
+  const key = (evt.key ?? '').toLowerCase();
+  const code = (evt.code ?? '').toLowerCase();
+
+  if (key === 'meta' || key === 'os' || code === 'metaleft' || code === 'metaright') {
+    return true;
+  }
+  if (evt.metaKey && evt.shiftKey) {
+    return true;
+  }
+  if (evt.ctrlKey && evt.shiftKey) {
+    return true;
+  }
+  if (evt.altKey && (key === 'printscreen' || code === 'printscreen')) {
+    return true;
+  }
+  return false;
+}
+
+export const STUDY_DOC_GUARD_POLICY = {
+  MAX_VIOLATIONS: 3,
+  VIOLATION_WINDOW_MS: 30 * 60 * 1000, // 30 minutes rolling window
+  LOCKOUT_DURATION_MS: 15 * 60 * 1000, // max 15 minutes lockout on strike 3+
+  LOCKOUT_DURATIONS_BY_STRIKE_MS: [
+    60 * 1000, // Strike 1: immediate 1-minute temporary lock
+    5 * 60 * 1000, // Strike 2: immediate 5-minute temporary lock
+    15 * 60 * 1000, // Strike 3+: immediate 15-minute temporary lock
+  ] as readonly number[],
+  DEBOUNCE_MS: 1200, // avoid double-counting keydown + blur from one OS screenshot chord
+} as const;
+
+export interface StudyDocViolationState {
+  count: number;
+  lastViolationAtMs: number;
+  lockedUntilMs: number | null;
+  lastReason: string | null;
+}
+
+export const EMPTY_VIOLATION_STATE: StudyDocViolationState = {
+  count: 0,
+  lastViolationAtMs: 0,
+  lockedUntilMs: null,
+  lastReason: null,
+};
+
+export function normalizeViolationState(
+  raw: Partial<StudyDocViolationState> | null | undefined,
+  nowMs: number = Date.now()
+): StudyDocViolationState {
+  if (!raw || typeof raw !== 'object') {
+    return { ...EMPTY_VIOLATION_STATE };
+  }
+  const lockedUntilMs =
+    typeof raw.lockedUntilMs === 'number' &&
+    Number.isFinite(raw.lockedUntilMs) &&
+    raw.lockedUntilMs > nowMs
+      ? raw.lockedUntilMs
+      : null;
+
+  const lastViolationAtMs =
+    typeof raw.lastViolationAtMs === 'number' && Number.isFinite(raw.lastViolationAtMs)
+      ? raw.lastViolationAtMs
+      : 0;
+
+  const withinWindow =
+    lastViolationAtMs > 0 &&
+    nowMs - lastViolationAtMs <= STUDY_DOC_GUARD_POLICY.VIOLATION_WINDOW_MS;
+
+  const rawCount =
+    typeof raw.count === 'number' && Number.isFinite(raw.count)
+      ? Math.max(0, Math.floor(raw.count))
+      : 0;
+
+  const count = lockedUntilMs
+    ? Math.max(1, rawCount)
+    : withinWindow
+    ? Math.min(rawCount, STUDY_DOC_GUARD_POLICY.MAX_VIOLATIONS)
+    : 0;
+
+  return {
+    count,
+    lastViolationAtMs: count > 0 || lockedUntilMs ? lastViolationAtMs : 0,
+    lockedUntilMs,
+    lastReason:
+      (count > 0 || lockedUntilMs) && typeof raw.lastReason === 'string'
+        ? raw.lastReason
+        : null,
+  };
+}
+
+export function getActiveDocLockoutRemainingMs(
+  state: StudyDocViolationState,
+  nowMs: number = Date.now()
+): number {
+  if (!state.lockedUntilMs || !Number.isFinite(state.lockedUntilMs)) return 0;
+  return Math.max(0, state.lockedUntilMs - nowMs);
+}
+
+export interface RecordViolationResult {
+  nextState: StudyDocViolationState;
+  debounced: boolean;
+  shouldLockout: boolean;
+  lockDurationMs: number;
+}
+
+export function recordStudyDocViolation(params: {
+  prevState: StudyDocViolationState;
+  reason: string;
+  nowMs?: number;
+}): RecordViolationResult {
+  const nowMs = params.nowMs ?? Date.now();
+  const normalized = normalizeViolationState(params.prevState, nowMs);
+
+  // Already temporarily locked — preserve current lock without double-incrementing
+  if (normalized.lockedUntilMs && normalized.lockedUntilMs > nowMs) {
+    return {
+      nextState: {
+        ...normalized,
+        lastReason: params.reason,
+      },
+      debounced: true,
+      shouldLockout: true,
+      lockDurationMs: normalized.lockedUntilMs - nowMs,
+    };
+  }
+
+  // Debounce rapid duplicate events from a single OS screenshot action (e.g., keydown + blur)
+  if (
+    normalized.lastViolationAtMs > 0 &&
+    nowMs - normalized.lastViolationAtMs < STUDY_DOC_GUARD_POLICY.DEBOUNCE_MS
+  ) {
+    const strikeIdx = Math.max(
+      0,
+      Math.min(
+        STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS.length - 1,
+        Math.max(1, normalized.count) - 1
+      )
+    );
+    const lockDurationMs =
+      STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[strikeIdx];
+    return {
+      nextState: {
+        ...normalized,
+        lockedUntilMs: normalized.lockedUntilMs ?? nowMs + lockDurationMs,
+        lastReason: params.reason,
+      },
+      debounced: true,
+      shouldLockout: true,
+      lockDurationMs,
+    };
+  }
+
+  const nextCount = normalized.count + 1;
+  const strikeIdx = Math.max(
+    0,
+    Math.min(
+      STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS.length - 1,
+      nextCount - 1
+    )
+  );
+  const lockDurationMs =
+    STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[strikeIdx];
+
+  const nextState: StudyDocViolationState = {
+    count: nextCount,
+    lastViolationAtMs: nowMs,
+    lockedUntilMs: nowMs + lockDurationMs,
+    lastReason: params.reason,
+  };
+
+  return {
+    nextState,
+    debounced: false,
+    shouldLockout: true,
+    lockDurationMs,
+  };
+}
+
+

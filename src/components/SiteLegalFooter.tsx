@@ -16,6 +16,8 @@ import {
 import { BusinessLegalProfile, LegalDocumentId } from '../types/exam';
 import { LEGAL_DOCUMENT_TABS } from '../utils/legalCompliance';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { FestivalThemeDefinition } from '../utils/festivalThemes';
+import { FestivalAnimatedIcon } from './FestivalAnimatedIcons';
 
 interface SiteLegalFooterProps {
   legalProfile: BusinessLegalProfile;
@@ -23,6 +25,7 @@ interface SiteLegalFooterProps {
   onOpenChatbot?: () => void;
   onOpenRating?: () => void;
   contextLine?: string;
+  activeFestivalTheme?: FestivalThemeDefinition;
 }
 
 export const SiteLegalFooter: React.FC<SiteLegalFooterProps> = ({
@@ -31,15 +34,16 @@ export const SiteLegalFooter: React.FC<SiteLegalFooterProps> = ({
   onOpenChatbot,
   onOpenRating,
   contextLine,
+  activeFestivalTheme,
 }) => {
   const yearNow = new Date().getFullYear();
 
   return (
-    <footer className="mt-auto border-t border-sky-200/90 bg-gradient-to-b from-[#EDF6FD] via-white to-[#FFF9EE] text-slate-700">
-      {/* Bright STEAM Top Ribbon matching SteamLab TL & HKICO */}
+    <footer className="mt-auto border-t fest-footer-shell text-slate-700">
+      {/* Festival-Adaptive Top Ribbon */}
       <div
         aria-hidden="true"
-        className="h-1 w-full bg-gradient-to-r from-[#0099D6] via-[#FF8800] to-[#10B981]"
+        className="h-1.5 w-full fest-footer-ribbon"
       />
       <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 sm:py-10 space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-5 lg:gap-6">
@@ -171,9 +175,9 @@ export const SiteLegalFooter: React.FC<SiteLegalFooterProps> = ({
                 <button
                   type="button"
                   onClick={onOpenRating}
-                  className="inline-flex items-center gap-1.5 rounded-xl steam-cta-orange px-3 py-1.5 text-xs font-extrabold text-slate-950 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl steam-cta-orange px-3 py-1.5 text-xs font-extrabold cursor-pointer"
                 >
-                  <Star className="h-3.5 w-3.5 fill-slate-950 text-slate-950" aria-hidden="true" />
+                  <Star className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                   Đánh giá 1–5★
                 </button>
               )}
@@ -225,13 +229,20 @@ export const SiteLegalFooter: React.FC<SiteLegalFooterProps> = ({
         </div>
 
         {/* Bright Copyright & Trust Bar */}
-        <div className="border-t border-sky-200/80 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px] font-medium text-slate-500">
-          <span>
-            © {yearNow} <strong className="text-[#0B2242]">{legalProfile.businessName}</strong> ({legalProfile.websiteDomain}). Bảo lưu mọi quyền.{' '}
-            {contextLine ? `· ${contextLine}` : ''}
+        <div className="border-t border-slate-200/80 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11.5px] font-medium text-slate-500">
+          <span className="inline-flex items-center gap-2">
+            {activeFestivalTheme && activeFestivalTheme.id !== 'default' && (
+              <FestivalAnimatedIcon eventId={activeFestivalTheme.id} variant="secondary" size="xs" />
+            )}
+            <span>
+              © {yearNow} <strong className="fest-heading-ink">{legalProfile.businessName}</strong> ({legalProfile.websiteDomain}). Bảo lưu mọi quyền.{' '}
+              {contextLine ? `· ${contextLine}` : ''}
+            </span>
           </span>
-          <span className="text-[#0099D6] font-semibold">
-            Môi trường giáo dục STEAM an toàn · Minh bạch thông tin phụ huynh &amp; học sinh
+          <span className="fest-accent-strong font-semibold">
+            {activeFestivalTheme && activeFestivalTheme.id !== 'default'
+              ? `${activeFestivalTheme.name} · Môi trường giáo dục STEAM an toàn`
+              : 'Môi trường giáo dục STEAM an toàn · Minh bạch thông tin phụ huynh & học sinh'}
           </span>
         </div>
       </div>

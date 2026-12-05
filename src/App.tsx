@@ -36,6 +36,11 @@ import {
   KnowledgeTrainingView,
 } from './components/KnowledgeTrainingView';
 import { LeaderboardView } from './components/LeaderboardView';
+import {
+  CreateHonorRollPayload,
+  StudentHonorWallView,
+} from './components/StudentHonorWallView';
+import { FestivalOverlay } from './components/FestivalOverlay';
 import { MessagingHub, MessagingLaunchTarget } from './components/MessagingHub';
 import { ProfileView } from './components/ProfileView';
 import { ReminderView } from './components/ReminderView';
@@ -122,7 +127,6 @@ import {
   DEFAULT_ECONOMY_PRICING,
   DEFAULT_WELCOME_AI_CREDITS,
   DEFAULT_WELCOME_COINS,
-  evaluateAutomaticCoinResets,
   getActivePassSubjects,
   getGmt7DateKey,
   getGmt7WeekKey,
@@ -135,6 +139,35 @@ import {
   saveGuestUsage,
   unlockAvatarWithCoins,
 } from './utils/monetization';
+import {
+  DEFAULT_FREE_MASCOT_IDS,
+  MascotId,
+  WeeklyCheckInState,
+  createEmptyWeeklyCheckInState,
+  getWeeklyCheckInStatus,
+  purchaseMascotWithCoins,
+} from './utils/weeklyLoginAndMascots';
+import {
+  FestivalThemeSelection,
+  resolveActiveFestivalTheme,
+} from './utils/festivalThemes';
+import { DEFAULT_SEED_HONOR_ROLL, HonorRollRecord } from './utils/honorRoll';
+import {
+  applaudHonorRollRecord,
+  claimWeeklyCheckInOnServer,
+  createHonorRollRecordOnServer,
+  deleteHonorRollRecordOnServer,
+  equipMascotOnServer,
+  fetchGamificationState,
+  fetchHonorRollRecords,
+  loadFestivalEffectsEnabled,
+  loadLocalFestivalOverride,
+  loadLocalGamificationState,
+  recordUnlockedMascotOnServer,
+  saveFestivalEffectsEnabled,
+  saveLocalFestivalOverride,
+  updateGlobalFestivalThemeOnServer,
+} from './services/gamificationService';
 import type {
   BusinessLegalProfile,
   EconomyPricingConfig,
@@ -393,8 +426,24 @@ export default function App() {
     deviceId: string;
     isCodeLogin: boolean;
   } | null>(null);
-  const lastCoinResetEvalRef = useRef<string>('');
   const autoOpenedStoreUidRef = useRef<string | null>(null);
+
+  // Weekly 7-Day Check-In, 3D Mascots, Student Hall of Fame & Vietnamese Festival Themes
+  const [weeklyCheckIn, setWeeklyCheckIn] = useState<WeeklyCheckInState>(() =>
+    createEmptyWeeklyCheckInState()
+  );
+  const [ownedMascots, setOwnedMascots] = useState<MascotId[]>(DEFAULT_FREE_MASCOT_IDS);
+  const [equippedMascot, setEquippedMascot] = useState<MascotId>('owl');
+  const [honorRollRecords, setHonorRollRecords] = useState<HonorRollRecord[]>(
+    DEFAULT_SEED_HONOR_ROLL
+  );
+  const [globalFestivalTheme, setGlobalFestivalTheme] =
+    useState<FestivalThemeSelection>('auto');
+  const [localFestivalOverride, setLocalFestivalOverride] =
+    useState<FestivalThemeSelection | null>(() => loadLocalFestivalOverride());
+  const [festivalEffectsEnabled, setFestivalEffectsEnabled] = useState<boolean>(() =>
+    loadFestivalEffectsEnabled()
+  );
 
   // Active course subject ('scratch' | 'blockly' | 'python')
   const [selectedSubject, setSelectedSubject] = useState<CourseSubject>('blockly');
@@ -1084,61 +1133,221 @@ export default function App() {
     [accountDoc?.subjectPasses, nowTick]
   );
 
-  // Automatic GMT+7 daily & weekly Xu resets for authenticated accounts
+  // Load Weekly 7-Day Check-In, 3D Mascots, Honor Roll & Vietnam Festival Theme
+  // (Replaces legacy automatic daily/weekly coin reset)
   useEffect(() => {
-    if (authPhase !== 'ready' || !accountDoc || isSuperadmin) return;
-    const evalRes = evaluateAutomaticCoinResets({
-      coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
-      lastDailyCoinResetKey: accountDoc.lastDailyCoinResetKey,
-      lastWeeklyCoinResetKey: accountDoc.lastWeeklyCoinResetKey,
-      now: nowTick,
-    });
-    if (!evalRes.didChange) return;
+    let cancelled = false;
+    const localSnapshot = loadLocalGamificationState(accountUid);
+    setWeeklyCheckIn(localSnapshot.weeklyCheckIn);
+    setOwnedMascots(localSnapshot.ownedMascots);
+    setEquippedMascot(localSnapshot.equippedMascot);
 
-    const evalKey = `${accountDoc.uid}_${evalRes.nextDailyKey}_${evalRes.nextWeeklyKey}`;
-    if (lastCoinResetEvalRef.current === evalKey) return;
-    lastCoinResetEvalRef.current = evalKey;
+    void fetchGamificationState(accountUid).then((res) => {
+      if (cancelled) return;
+      setWeeklyCheckIn(res.weeklyCheckIn);
+      setOwnedMascots(res.ownedMascots);
+      setEquippedMascot(res.equippedMascot);
+      setGlobalFestivalTheme(res.festivalConfig.globalTheme);
+    });
+
+    void fetchHonorRollRecords().then((records) => {
+      if (cancelled) return;
+      setHonorRollRecords(records);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [accountUid]);
+
+  const selectedFestivalTheme: FestivalThemeSelection =
+    localFestivalOverride ?? globalFestivalTheme;
+
+  const activeFestivalTheme = useMemo(
+    () => resolveActiveFestivalTheme(selectedFestivalTheme, nowTick),
+    [selectedFestivalTheme, nowTick]
+  );
+
+  // Sync full-site festival color palette (CSS custom properties on <html>),
+  // reverting cleanly to default neutral palette while actively taking an exam.
+  useEffect(() => {
+    const appliedFestivalId = view === 'exam' ? 'default' : activeFestivalTheme.id;
+    document.documentElement.dataset.festival = appliedFestivalId;
+    return () => {
+      document.documentElement.dataset.festival = 'default';
+    };
+  }, [activeFestivalTheme.id, view]);
+
+  const weeklyCheckInStatus = useMemo(
+    () => getWeeklyCheckInStatus(weeklyCheckIn, nowTick),
+    [weeklyCheckIn, nowTick]
+  );
+
+  const handleSelectFestivalTheme = useCallback((selection: FestivalThemeSelection) => {
+    setLocalFestivalOverride(selection);
+    saveLocalFestivalOverride(selection);
+  }, []);
+
+  const handleToggleFestivalEffects = useCallback(() => {
+    setFestivalEffectsEnabled((prev) => {
+      const next = !prev;
+      saveFestivalEffectsEnabled(next);
+      return next;
+    });
+  }, []);
+
+  const handleApplyGlobalFestivalTheme = useCallback(
+    async (selection: FestivalThemeSelection) => {
+      const res = await updateGlobalFestivalThemeOnServer(selection);
+      if (res.ok) {
+        setGlobalFestivalTheme(selection);
+        setLocalFestivalOverride(null);
+        saveLocalFestivalOverride(null);
+      }
+    },
+    []
+  );
+
+  const handleEquipMascot = useCallback(
+    async (mascotId: MascotId) => {
+      setEquippedMascot(mascotId);
+      await equipMascotOnServer(accountDoc?.uid ?? null, mascotId);
+    },
+    [accountDoc?.uid]
+  );
+
+  const handleClaimWeeklyCheckIn = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+    unlockedMascotId?: MascotId | null;
+  }> => {
+    if (!accountDoc) {
+      return { ok: false, message: 'Vui lòng đăng nhập để điểm danh 7 ngày nhận Xu.' };
+    }
+    const res = await claimWeeklyCheckInOnServer(accountDoc.uid);
+    if (!res.ok) {
+      return { ok: false, message: res.message };
+    }
+    if (res.weeklyCheckIn) setWeeklyCheckIn(res.weeklyCheckIn);
+    if (res.ownedMascots) setOwnedMascots(res.ownedMascots);
+
+    const coinsDelta = res.coinsGranted ?? 0;
+    const aiDelta = res.aiCreditsGranted ?? 0;
+    const nextCoins = (accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS) + coinsDelta;
+    const nextAiCredits = (accountDoc.aiProCredits ?? DEFAULT_WELCOME_AI_CREDITS) + aiDelta;
 
     setAccountDoc((prev) =>
       prev
         ? {
             ...prev,
-            coinBalance: evalRes.nextCoinBalance,
-            lastDailyCoinResetKey: evalRes.nextDailyKey,
-            lastWeeklyCoinResetKey: evalRes.nextWeeklyKey,
+            coinBalance: nextCoins,
+            aiProCredits: nextAiCredits,
           }
         : prev
     );
-    void updateUserWalletInCloud(accountDoc.uid, {
-      coinBalance: evalRes.nextCoinBalance,
-      lastDailyCoinResetKey: evalRes.nextDailyKey,
-      lastWeeklyCoinResetKey: evalRes.nextWeeklyKey,
-    }).catch((err) => {
-      const msg = err instanceof Error ? err.message : String(err);
-      const isPerm =
-        msg.toLowerCase().includes('không đủ quyền') ||
-        msg.toLowerCase().includes('permission');
-      if (!isPerm && lastCoinResetEvalRef.current === evalKey) {
-        lastCoinResetEvalRef.current = '';
-      }
-      console.warn('Auto coin reset cloud sync skipped:', msg);
-    });
-    if (evalRes.bannerVi) {
-      pushNotification({
-        kind: 'coin',
-        title: 'Cập nhật Xu định kỳ STTL',
-        message: evalRes.bannerVi,
-        mascotVariant: 'buddy',
-        acknowledgeLabel: 'Đã hiểu',
+
+    if (coinsDelta > 0 || aiDelta > 0) {
+      void updateUserWalletInCloud(accountDoc.uid, {
+        coinBalance: nextCoins,
+        aiProCredits: nextAiCredits,
+      }).catch((err) => {
+        console.warn('Weekly check-in wallet sync warning:', err);
       });
     }
-  }, [
-    authPhase,
-    accountDoc,
-    isSuperadmin,
-    nowTick,
-    pushNotification,
-  ]);
+
+    if (res.unlockedMascotId) {
+      pushNotification({
+        kind: 'coin',
+        title: 'Chúc mừng nhận Linh vật Mascot 3D Ngày 7!',
+        message: res.message,
+        mascotVariant: 'buddy',
+        primaryAction: {
+          label: 'Trang bị Mascot góc phải ngay',
+          onClick: () => void handleEquipMascot(res.unlockedMascotId!),
+        },
+        acknowledgeLabel: 'Để sau',
+      });
+    }
+
+    return {
+      ok: true,
+      message: res.message,
+      unlockedMascotId: res.unlockedMascotId ?? null,
+    };
+  }, [accountDoc, handleEquipMascot, pushNotification]);
+
+  const handleUnlockMascot = useCallback(
+    async (mascotId: MascotId): Promise<{ ok: boolean; message: string }> => {
+      if (!accountDoc) {
+        return { ok: false, message: 'Vui lòng đăng nhập để mua Linh vật Mascot 3D.' };
+      }
+      const purchaseRes = purchaseMascotWithCoins({
+        mascotId,
+        coinBalance: accountDoc.coinBalance ?? DEFAULT_WELCOME_COINS,
+        ownedMascots,
+      });
+      if (!purchaseRes.ok) {
+        return { ok: false, message: purchaseRes.errorVi };
+      }
+
+      setAccountDoc((prev) =>
+        prev ? { ...prev, coinBalance: purchaseRes.nextCoinBalance } : prev
+      );
+      setOwnedMascots(purchaseRes.nextOwnedMascots);
+
+      try {
+        await updateUserWalletInCloud(accountDoc.uid, {
+          coinBalance: purchaseRes.nextCoinBalance,
+        });
+      } catch (err) {
+        console.warn('Mascot coin deduction cloud sync warning:', err);
+      }
+
+      const syncedOwned = await recordUnlockedMascotOnServer(accountDoc.uid, mascotId);
+      setOwnedMascots(syncedOwned);
+      return { ok: true, message: purchaseRes.messageVi };
+    },
+    [accountDoc, ownedMascots]
+  );
+
+  const handleCreateHonorRecord = useCallback(
+    async (payload: CreateHonorRollPayload): Promise<{ ok: boolean; message?: string }> => {
+      const res = await createHonorRollRecordOnServer({
+        ...payload,
+        nominatedByName: accountDoc?.displayName || 'Ban Chuyên môn SteamLab TL',
+      });
+      if (res.ok && res.records) {
+        setHonorRollRecords(res.records);
+      }
+      return { ok: res.ok, message: res.message };
+    },
+    [accountDoc?.displayName]
+  );
+
+  const handleDeleteHonorRecord = useCallback(
+    async (recordId: string): Promise<{ ok: boolean; message?: string }> => {
+      const res = await deleteHonorRollRecordOnServer(recordId);
+      if (res.ok && res.records) {
+        setHonorRollRecords(res.records);
+      }
+      return { ok: res.ok, message: res.message };
+    },
+    []
+  );
+
+  const handleApplaudHonorRecord = useCallback(async (recordId: string) => {
+    setHonorRollRecords((prev) =>
+      prev.map((r) => (r.id === recordId ? { ...r, applauseCount: r.applauseCount + 1 } : r))
+    );
+    const res = await applaudHonorRollRecord(recordId);
+    if (res.ok && typeof res.applauseCount === 'number') {
+      setHonorRollRecords((prev) =>
+        prev.map((r) =>
+          r.id === recordId ? { ...r, applauseCount: res.applauseCount! } : r
+        )
+      );
+    }
+  }, []);
 
   const allowedSubjects = useMemo<CourseSubject[]>(() => {
     if (isGuest) return ['scratch', 'blockly', 'python'];
@@ -3054,6 +3263,10 @@ export default function App() {
   ) {
     return (
       <MotionConfig reducedMotion="user">
+        <FestivalOverlay
+          theme={activeFestivalTheme}
+          enabled={festivalEffectsEnabled}
+        />
         <AuthGateView
           mode={authPhase}
           userEmail={firebaseUser?.email}
@@ -3076,6 +3289,9 @@ export default function App() {
           <InteractiveSteamMascot
             isGuest
             isSignedIn={false}
+            equippedMascot={equippedMascot}
+            ownedMascots={ownedMascots}
+            onEquipMascot={(id) => void handleEquipMascot(id)}
             onOpenFullChatbot={() => handleOpenChatbot('chat')}
             onOpenRating={() => setRatingModalOpen(true)}
           />
@@ -3127,6 +3343,8 @@ export default function App() {
       ? 'history'
       : view === 'leaderboard'
       ? 'leaderboard'
+      : view === 'honor'
+      ? 'honor'
       : view === 'messages'
       ? 'messages'
       : view === 'reminders'
@@ -3148,6 +3366,8 @@ export default function App() {
       ? 'history'
       : view === 'leaderboard'
       ? 'leaderboard'
+      : view === 'honor'
+      ? 'honor'
       : view === 'messages'
       ? 'messages'
       : view === 'reminders'
@@ -3161,6 +3381,11 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <div className="min-h-screen flex flex-col bg-auth-canvas text-slate-900">
+      <FestivalOverlay
+        theme={activeFestivalTheme}
+        enabled={festivalEffectsEnabled}
+        disabled={view === 'exam'}
+      />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-blue-700 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
@@ -3182,9 +3407,17 @@ export default function App() {
         userLabel={profile.name}
         avatarId={profile.avatarId}
         onPrimaryAction={handleTopNavPrimaryAction}
-        onOpenStore={() => handleOpenStore('topup')}
+        onOpenStore={() => handleOpenStore('rewards')}
         onRequestSignIn={() => handleRequestSignInFromGuest()}
         onSignOut={() => void handleSignOut()}
+        activeFestivalTheme={activeFestivalTheme}
+        selectedFestivalTheme={selectedFestivalTheme}
+        festivalEffectsEnabled={festivalEffectsEnabled}
+        onSelectFestivalTheme={handleSelectFestivalTheme}
+        onToggleFestivalEffects={handleToggleFestivalEffects}
+        onApplyGlobalFestivalTheme={
+          isSuperadmin ? handleApplyGlobalFestivalTheme : undefined
+        }
       />
 
       <main id="main-content" className="flex-1 pb-14">
@@ -3329,6 +3562,22 @@ export default function App() {
             profile={profile}
             allowedSubjects={allowedSubjects}
             onOpenProfile={() => handleSelectTab('profile')}
+            onOpenHonorWall={() => handleSelectTab('honor')}
+          />
+        )}
+
+        {view === 'honor' && (
+          <StudentHonorWallView
+            records={honorRollRecords}
+            leaderboardEntries={leaderboardSeedEntries}
+            userAttempts={attempts}
+            role={accountDoc?.role ?? 'student'}
+            currentUserName={profile.name}
+            studentAccounts={adminStudentAccounts}
+            onCreateHonor={handleCreateHonorRecord}
+            onDeleteHonor={handleDeleteHonorRecord}
+            onApplaudHonor={handleApplaudHonorRecord}
+            onOpenLeaderboard={() => handleSelectTab('leaderboard')}
           />
         )}
 
@@ -3462,8 +3711,20 @@ export default function App() {
             onOpenReminders={() => setView('reminders')}
             onOpenProfile={() => handleSelectTab('profile')}
             onOpenLeaderboard={() => handleSelectTab('leaderboard')}
+            onOpenHonorWall={() => handleSelectTab('honor')}
             onOpenAchievements={handleOpenAchievements}
-            onOpenStore={(tab = 'topup') => handleOpenStore(tab)}
+            onOpenStore={(tab = 'rewards') => handleOpenStore(tab)}
+            claimedMissions={claimedMissions}
+            onClaimMission={accountDoc ? handleClaimMission : undefined}
+            weeklyCheckIn={weeklyCheckIn}
+            ownedMascots={ownedMascots}
+            equippedMascot={equippedMascot}
+            onClaimWeeklyCheckIn={handleClaimWeeklyCheckIn}
+            onEquipMascot={(id) => void handleEquipMascot(id)}
+            honorRollRecords={honorRollRecords}
+            activeFestivalTheme={activeFestivalTheme}
+            isGuest={isGuest}
+            onRequestSignIn={() => handleRequestSignInFromGuest()}
             achievementSummary={achievementSummary}
           />
         )}
@@ -3476,6 +3737,7 @@ export default function App() {
           onOpenLegalDoc={(docId) => setLegalModalDoc(docId)}
           onOpenChatbot={() => handleOpenChatbot('chat')}
           onOpenRating={() => setRatingModalOpen(true)}
+          activeFestivalTheme={activeFestivalTheme}
           contextLine={
             allowedSubjects.length === 1
               ? `Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
@@ -3497,6 +3759,12 @@ export default function App() {
               ? `${adminOpenSupportCount} tin nhắn Chatbot đang chờ Superadmin trả lời`
               : undefined
           }
+          equippedMascot={equippedMascot}
+          ownedMascots={ownedMascots}
+          onEquipMascot={(id) => void handleEquipMascot(id)}
+          onOpenMascotStore={() => handleOpenStore('mascots')}
+          weeklyCanClaimToday={!isGuest && weeklyCheckInStatus.canClaimToday}
+          onOpenWeeklyCheckIn={() => handleOpenStore('rewards')}
           onOpenFullChatbot={() => handleOpenChatbot('chat')}
           onOpenRating={() => setRatingModalOpen(true)}
         />
@@ -3598,6 +3866,12 @@ export default function App() {
         claimedMissions={claimedMissions}
         dailyExamDoneToday={dailyExamDoneToday}
         weeklyHighAccuracyDone={weeklyHighAccuracyDone}
+        weeklyCheckIn={weeklyCheckIn}
+        ownedMascots={ownedMascots}
+        equippedMascot={equippedMascot}
+        onClaimWeeklyCheckIn={handleClaimWeeklyCheckIn}
+        onUnlockMascot={handleUnlockMascot}
+        onEquipMascot={handleEquipMascot}
         onRedeemCode={handleRedeemCode}
         onClaimMission={handleClaimMission}
         onOpenAdminPayments={() => {
@@ -3638,18 +3912,8 @@ export default function App() {
             'Đăng nhập tài khoản STTL để xem tài liệu khóa học hoặc mở khóa tài liệu chung bằng Xu.'
           );
         }}
-        onSecurityIncident={({ reason, closedViewer }) => {
-          pushNotification({
-            kind: 'document',
-            title: closedViewer
-              ? 'Đã tự động đóng tài liệu để bảo vệ bản quyền'
-              : 'Cảnh báo bảo vệ chống chụp màn hình',
-            message: reason,
-            detail:
-              'Hệ thống STTL Guardian áp dụng lá chắn bảo vệ bản quyền và thủy vân định danh trên mọi tài liệu học tập.',
-            mascotVariant: 'guardian',
-            acknowledgeLabel: 'Tôi đã hiểu',
-          });
+        onSecurityIncident={({ reason }) => {
+          console.warn('[STTL Security Policy Violation]', reason);
         }}
         onPassExpired={(expiredSubject) => {
           setStudyDocModal(null);

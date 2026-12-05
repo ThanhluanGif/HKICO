@@ -10,6 +10,482 @@
   --color-hkico-gold: #f59e0b;
 }
 
+:root,
+[data-festival="default"] {
+  --fest-canvas-bg: #f3f7fc;
+  --fest-canvas-glow-1: rgba(0, 153, 214, 0.14);
+  --fest-canvas-glow-2: rgba(255, 136, 0, 0.12);
+  --fest-canvas-glow-3: rgba(11, 34, 66, 0.07);
+  --fest-dot-color: rgba(0, 153, 214, 0.18);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #0b2242 0%, #0099d6 50%, #ff8800 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #0099d6 0%, #ff8800 50%, #10b981 100%);
+  --fest-header-bg: rgba(255, 255, 255, 0.95);
+  --fest-header-border: rgba(186, 230, 253, 0.85);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(240, 249, 255, 0.82) 0%, rgba(255, 255, 255, 0.96) 50%, rgba(255, 251, 235, 0.65) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #0b2242 0%, #0099d6 100%);
+  --fest-nav-active-shadow: 0 3px 0 #071730;
+  --fest-nav-hover-border: #0099d6;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(203, 213, 225, 0.85);
+  --fest-card-hover-border: rgba(0, 153, 214, 0.45);
+  --fest-card-hover-ring: rgba(0, 153, 214, 0.16);
+
+  --fest-hero-bg: radial-gradient(circle at 12% 18%, rgba(0, 153, 214, 0.36) 0%, transparent 45%), radial-gradient(circle at 88% 16%, rgba(255, 136, 0, 0.3) 0%, transparent 42%), linear-gradient(135deg, #071730 0%, #0b2242 52%, #0d3260 100%);
+  --fest-premium-bg: linear-gradient(135deg, #0b2545 0%, #103263 55%, #0f294d 100%);
+  --fest-premium-border: rgba(30, 58, 138, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #0099d6 0%, #0284c7 55%, #0b2242 100%);
+  --fest-cta-primary-shadow: #071730;
+  --fest-cta-primary-glow: rgba(0, 153, 214, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #ff8800 0%, #f59e0b 55%, #fbbf24 100%);
+  --fest-cta-secondary-shadow: #c26100;
+  --fest-cta-secondary-glow: rgba(255, 136, 0, 0.45);
+  --fest-cta-secondary-text: #0f172a;
+
+  --fest-footer-bg: linear-gradient(180deg, #edf6fd 0%, #ffffff 50%, #fff9ee 100%);
+  --fest-footer-border: rgba(186, 230, 253, 0.9);
+  --fest-accent-strong: #0099d6;
+  --fest-accent-warm: #ff8800;
+  --fest-heading-ink: #0b2242;
+}
+
+/* 🎄 GIÁNG SINH (NOEL): Đỏ Noel · Trắng tuyết · Nâu bánh gừng · Xanh cây thông */
+[data-festival="christmas"] {
+  --fest-canvas-bg: #fcf9f6;
+  --fest-canvas-glow-1: rgba(200, 30, 30, 0.13);
+  --fest-canvas-glow-2: rgba(22, 101, 52, 0.13);
+  --fest-canvas-glow-3: rgba(124, 74, 34, 0.11);
+  --fest-dot-color: rgba(185, 28, 28, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #b91c1c 0%, #dc2626 24%, #ffffff 42%, #7c4a22 66%, #166534 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #166534 0%, #7c4a22 35%, #ffffff 55%, #dc2626 100%);
+  --fest-header-bg: rgba(255, 253, 251, 0.96);
+  --fest-header-border: rgba(185, 28, 28, 0.25);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(254, 242, 242, 0.85) 0%, rgba(255, 255, 255, 0.98) 38%, rgba(254, 243, 199, 0.42) 68%, rgba(240, 253, 244, 0.85) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #b91c1c 0%, #7c4a22 52%, #166534 100%);
+  --fest-nav-active-shadow: 0 3px 0 #5c2810;
+  --fest-nav-hover-border: #166534;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(180, 130, 95, 0.34);
+  --fest-card-hover-border: rgba(22, 101, 52, 0.55);
+  --fest-card-hover-ring: rgba(185, 28, 28, 0.15);
+
+  --fest-hero-bg: radial-gradient(circle at 12% 18%, rgba(220, 38, 38, 0.38) 0%, transparent 45%), radial-gradient(circle at 86% 20%, rgba(180, 105, 50, 0.34) 0%, transparent 42%), linear-gradient(135deg, #14532d 0%, #5c2d16 52%, #991b1b 100%);
+  --fest-premium-bg: linear-gradient(135deg, #14532d 0%, #6b3410 52%, #991b1b 100%);
+  --fest-premium-border: rgba(124, 74, 34, 0.55);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #15803d 0%, #166534 58%, #14532d 100%);
+  --fest-cta-primary-shadow: #052e16;
+  --fest-cta-primary-glow: rgba(22, 101, 52, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #dc2626 0%, #b91c1c 58%, #7c4a22 100%);
+  --fest-cta-secondary-shadow: #6b1414;
+  --fest-cta-secondary-glow: rgba(220, 38, 38, 0.4);
+  --fest-cta-secondary-text: #ffffff;
+
+  --fest-footer-bg: linear-gradient(180deg, #fef2f2 0%, #ffffff 48%, #f0fdf4 100%);
+  --fest-footer-border: rgba(180, 130, 95, 0.38);
+  --fest-accent-strong: #166534;
+  --fest-accent-warm: #b91c1c;
+  --fest-heading-ink: #5c2810;
+}
+
+/* 🧧 TẾT NGUYÊN ĐÁN: Đỏ son · Vàng hoa mai · Kem ấm · Hồng hoa đào */
+[data-festival="tet"] {
+  --fest-canvas-bg: #fffcf5;
+  --fest-canvas-glow-1: rgba(220, 38, 38, 0.14);
+  --fest-canvas-glow-2: rgba(250, 204, 21, 0.18);
+  --fest-canvas-glow-3: rgba(236, 72, 153, 0.1);
+  --fest-dot-color: rgba(220, 38, 38, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #b91c1c 0%, #dc2626 35%, #facc15 70%, #ec4899 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #dc2626 0%, #facc15 50%, #ec4899 100%);
+  --fest-header-bg: rgba(255, 252, 245, 0.96);
+  --fest-header-border: rgba(245, 158, 11, 0.42);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(254, 242, 242, 0.9) 0%, rgba(255, 251, 235, 0.96) 52%, rgba(253, 242, 248, 0.85) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #b91c1c 0%, #d97706 100%);
+  --fest-nav-active-shadow: 0 3px 0 #7f1d1d;
+  --fest-nav-hover-border: #dc2626;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(245, 158, 11, 0.35);
+  --fest-card-hover-border: rgba(220, 38, 38, 0.5);
+  --fest-card-hover-ring: rgba(220, 38, 38, 0.16);
+
+  --fest-hero-bg: radial-gradient(circle at 14% 18%, rgba(250, 204, 21, 0.32) 0%, transparent 45%), radial-gradient(circle at 86% 18%, rgba(236, 72, 153, 0.25) 0%, transparent 42%), linear-gradient(135deg, #7f1d1d 0%, #b91c1c 55%, #b45309 100%);
+  --fest-premium-bg: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 52%, #92400e 100%);
+  --fest-premium-border: rgba(250, 204, 21, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #dc2626 0%, #b91c1c 60%, #991b1b 100%);
+  --fest-cta-primary-shadow: #7f1d1d;
+  --fest-cta-primary-glow: rgba(220, 38, 38, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #facc15 0%, #f59e0b 55%, #d97706 100%);
+  --fest-cta-secondary-shadow: #92400e;
+  --fest-cta-secondary-glow: rgba(245, 158, 11, 0.45);
+  --fest-cta-secondary-text: #450a0a;
+
+  --fest-footer-bg: linear-gradient(180deg, #fef2f2 0%, #fffbeb 52%, #ffffff 100%);
+  --fest-footer-border: rgba(245, 158, 11, 0.4);
+  --fest-accent-strong: #b91c1c;
+  --fest-accent-warm: #d97706;
+  --fest-heading-ink: #7f1d1d;
+}
+
+/* 🏮 TRUNG THU: Chàm đêm trăng · Cam đèn lồng · Vàng rằm · Kem */
+[data-festival="mid_autumn"] {
+  --fest-canvas-bg: #fffbf2;
+  --fest-canvas-glow-1: rgba(49, 46, 129, 0.13);
+  --fest-canvas-glow-2: rgba(234, 88, 12, 0.14);
+  --fest-canvas-glow-3: rgba(250, 204, 21, 0.15);
+  --fest-dot-color: rgba(234, 88, 12, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #1e1b4b 0%, #4338ca 34%, #ea580c 68%, #facc15 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #1e1b4b 0%, #ea580c 55%, #facc15 100%);
+  --fest-header-bg: rgba(255, 253, 248, 0.96);
+  --fest-header-border: rgba(245, 158, 11, 0.4);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(238, 242, 255, 0.86) 0%, rgba(255, 251, 235, 0.96) 55%, rgba(255, 247, 237, 0.9) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #1e1b4b 0%, #c2410c 100%);
+  --fest-nav-active-shadow: 0 3px 0 #1e1b4b;
+  --fest-nav-hover-border: #ea580c;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(251, 146, 60, 0.35);
+  --fest-card-hover-border: rgba(234, 88, 12, 0.55);
+  --fest-card-hover-ring: rgba(234, 88, 12, 0.16);
+
+  --fest-hero-bg: radial-gradient(circle at 82% 18%, rgba(250, 204, 21, 0.38) 0%, transparent 40%), linear-gradient(135deg, #1e1b4b 0%, #312e81 48%, #b45309 100%);
+  --fest-premium-bg: linear-gradient(135deg, #1e1b4b 0%, #4338ca 42%, #c2410c 100%);
+  --fest-premium-border: rgba(250, 204, 21, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #312e81 0%, #4338ca 55%, #1e1b4b 100%);
+  --fest-cta-primary-shadow: #1e1b4b;
+  --fest-cta-primary-glow: rgba(67, 56, 202, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
+  --fest-cta-secondary-shadow: #9a3412;
+  --fest-cta-secondary-glow: rgba(234, 88, 12, 0.45);
+  --fest-cta-secondary-text: #ffffff;
+
+  --fest-footer-bg: linear-gradient(180deg, #eef2ff 0%, #fffbeb 55%, #ffffff 100%);
+  --fest-footer-border: rgba(251, 146, 60, 0.4);
+  --fest-accent-strong: #c2410c;
+  --fest-accent-warm: #d97706;
+  --fest-heading-ink: #1e1b4b;
+}
+
+/* 🇻🇳 QUỐC KHÁNH 2/9 & 30/4–1/5 */
+[data-festival="national_day"],
+[data-festival="reunification"] {
+  --fest-canvas-bg: #fffcf8;
+  --fest-canvas-glow-1: rgba(220, 38, 38, 0.13);
+  --fest-canvas-glow-2: rgba(234, 179, 8, 0.16);
+  --fest-canvas-glow-3: rgba(2, 132, 199, 0.08);
+  --fest-dot-color: rgba(220, 38, 38, 0.15);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #b91c1c 0%, #dc2626 42%, #facc15 76%, #b91c1c 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #dc2626 0%, #facc15 50%, #dc2626 100%);
+  --fest-header-bg: rgba(255, 253, 250, 0.96);
+  --fest-header-border: rgba(220, 38, 38, 0.28);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(254, 242, 242, 0.88) 0%, rgba(255, 255, 255, 0.96) 50%, rgba(254, 249, 195, 0.65) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #991b1b 0%, #dc2626 100%);
+  --fest-nav-active-shadow: 0 3px 0 #7f1d1d;
+  --fest-nav-hover-border: #dc2626;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(239, 68, 68, 0.25);
+  --fest-card-hover-border: rgba(220, 38, 38, 0.5);
+  --fest-card-hover-ring: rgba(220, 38, 38, 0.14);
+
+  --fest-hero-bg: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 56%, #a16207 100%);
+  --fest-premium-bg: linear-gradient(135deg, #7f1d1d 0%, #b91c1c 55%, #92400e 100%);
+  --fest-premium-border: rgba(250, 204, 21, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+  --fest-cta-primary-shadow: #7f1d1d;
+  --fest-cta-primary-glow: rgba(220, 38, 38, 0.4);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #facc15 0%, #eab308 100%);
+  --fest-cta-secondary-shadow: #a16207;
+  --fest-cta-secondary-glow: rgba(234, 179, 8, 0.45);
+  --fest-cta-secondary-text: #450a0a;
+
+  --fest-footer-bg: linear-gradient(180deg, #fef2f2 0%, #ffffff 55%, #fefce8 100%);
+  --fest-footer-border: rgba(220, 38, 38, 0.28);
+  --fest-accent-strong: #b91c1c;
+  --fest-accent-warm: #ca8a04;
+  --fest-heading-ink: #7f1d1d;
+}
+
+/* 🪷 GIỖ TỔ HÙNG VƯƠNG: Nâu trống đồng · Vàng kim · Giấy dó · Đỏ son */
+[data-festival="hung_kings"] {
+  --fest-canvas-bg: #fefcf3;
+  --fest-canvas-glow-1: rgba(120, 53, 15, 0.12);
+  --fest-canvas-glow-2: rgba(217, 119, 6, 0.14);
+  --fest-canvas-glow-3: rgba(153, 27, 27, 0.1);
+  --fest-dot-color: rgba(146, 64, 14, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #78350f 0%, #d97706 45%, #facc15 70%, #991b1b 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #78350f 0%, #d97706 50%, #991b1b 100%);
+  --fest-header-bg: rgba(254, 252, 243, 0.96);
+  --fest-header-border: rgba(180, 83, 9, 0.34);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(254, 243, 199, 0.72) 0%, rgba(255, 255, 255, 0.95) 55%, rgba(254, 242, 242, 0.7) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #78350f 0%, #b45309 100%);
+  --fest-nav-active-shadow: 0 3px 0 #451a03;
+  --fest-nav-hover-border: #b45309;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(180, 83, 9, 0.28);
+  --fest-card-hover-border: rgba(146, 64, 14, 0.55);
+  --fest-card-hover-ring: rgba(180, 83, 9, 0.16);
+
+  --fest-hero-bg: linear-gradient(135deg, #451a03 0%, #78350f 50%, #991b1b 100%);
+  --fest-premium-bg: linear-gradient(135deg, #451a03 0%, #78350f 55%, #9a3412 100%);
+  --fest-premium-border: rgba(217, 119, 6, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #92400e 0%, #78350f 100%);
+  --fest-cta-primary-shadow: #451a03;
+  --fest-cta-primary-glow: rgba(146, 64, 14, 0.4);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  --fest-cta-secondary-shadow: #78350f;
+  --fest-cta-secondary-glow: rgba(217, 119, 6, 0.42);
+  --fest-cta-secondary-text: #291002;
+
+  --fest-footer-bg: linear-gradient(180deg, #fef3c7 0%, #ffffff 55%, #fef2f2 100%);
+  --fest-footer-border: rgba(180, 83, 9, 0.32);
+  --fest-accent-strong: #92400e;
+  --fest-accent-warm: #b91c1c;
+  --fest-heading-ink: #451a03;
+}
+
+/* 🌻 NHÀ GIÁO VIỆT NAM 20/11: Xanh bảng phấn · Vàng hướng dương · Nâu gỗ */
+[data-festival="teachers_day"] {
+  --fest-canvas-bg: #fdfcf7;
+  --fest-canvas-glow-1: rgba(17, 94, 89, 0.12);
+  --fest-canvas-glow-2: rgba(217, 119, 6, 0.15);
+  --fest-canvas-glow-3: rgba(190, 18, 60, 0.08);
+  --fest-dot-color: rgba(17, 94, 89, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #115e59 0%, #0f766e 35%, #f59e0b 72%, #be123c 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #115e59 0%, #f59e0b 55%, #be123c 100%);
+  --fest-header-bg: rgba(255, 254, 249, 0.96);
+  --fest-header-border: rgba(15, 118, 110, 0.28);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(240, 253, 250, 0.85) 0%, rgba(255, 255, 255, 0.96) 50%, rgba(255, 251, 235, 0.85) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #115e59 0%, #b45309 100%);
+  --fest-nav-active-shadow: 0 3px 0 #134e4a;
+  --fest-nav-hover-border: #0f766e;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(15, 118, 110, 0.26);
+  --fest-card-hover-border: rgba(217, 119, 6, 0.55);
+  --fest-card-hover-ring: rgba(15, 118, 110, 0.15);
+
+  --fest-hero-bg: linear-gradient(135deg, #134e4a 0%, #115e59 50%, #92400e 100%);
+  --fest-premium-bg: linear-gradient(135deg, #134e4a 0%, #0f766e 48%, #b45309 100%);
+  --fest-premium-border: rgba(245, 158, 11, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #0f766e 0%, #115e59 100%);
+  --fest-cta-primary-shadow: #134e4a;
+  --fest-cta-primary-glow: rgba(15, 118, 110, 0.4);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+  --fest-cta-secondary-shadow: #92400e;
+  --fest-cta-secondary-glow: rgba(245, 158, 11, 0.42);
+  --fest-cta-secondary-text: #1c1917;
+
+  --fest-footer-bg: linear-gradient(180deg, #f0fdfa 0%, #ffffff 55%, #fffbeb 100%);
+  --fest-footer-border: rgba(15, 118, 110, 0.28);
+  --fest-accent-strong: #0f766e;
+  --fest-accent-warm: #b45309;
+  --fest-heading-ink: #134e4a;
+}
+
+/* 🎈 THIẾU NHI 1/6: Xanh trời · Cam vui nhộn · Xanh lá · Vàng kẹo */
+[data-festival="childrens_day"] {
+  --fest-canvas-bg: #f6fbff;
+  --fest-canvas-glow-1: rgba(2, 132, 199, 0.15);
+  --fest-canvas-glow-2: rgba(249, 115, 22, 0.15);
+  --fest-canvas-glow-3: rgba(22, 163, 74, 0.12);
+  --fest-dot-color: rgba(249, 115, 22, 0.18);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #0284c7 0%, #16a34a 35%, #facc15 68%, #f97316 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #0284c7 0%, #f97316 50%, #16a34a 100%);
+  --fest-header-bg: rgba(255, 255, 255, 0.96);
+  --fest-header-border: rgba(56, 189, 248, 0.45);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(224, 242, 254, 0.85) 0%, rgba(240, 253, 244, 0.9) 50%, rgba(255, 247, 237, 0.88) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #0284c7 0%, #16a34a 100%);
+  --fest-nav-active-shadow: 0 3px 0 #075985;
+  --fest-nav-hover-border: #f97316;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(56, 189, 248, 0.36);
+  --fest-card-hover-border: rgba(249, 115, 22, 0.52);
+  --fest-card-hover-ring: rgba(2, 132, 199, 0.16);
+
+  --fest-hero-bg: linear-gradient(135deg, #0369a1 0%, #0284c7 48%, #15803d 100%);
+  --fest-premium-bg: linear-gradient(135deg, #0369a1 0%, #15803d 54%, #ea580c 100%);
+  --fest-premium-border: rgba(56, 189, 248, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #0284c7 0%, #16a34a 100%);
+  --fest-cta-primary-shadow: #075985;
+  --fest-cta-primary-glow: rgba(2, 132, 199, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f97316 0%, #facc15 100%);
+  --fest-cta-secondary-shadow: #c2410c;
+  --fest-cta-secondary-glow: rgba(249, 115, 22, 0.45);
+  --fest-cta-secondary-text: #0f172a;
+
+  --fest-footer-bg: linear-gradient(180deg, #e0f2fe 0%, #ffffff 55%, #fff7ed 100%);
+  --fest-footer-border: rgba(56, 189, 248, 0.4);
+  --fest-accent-strong: #0284c7;
+  --fest-accent-warm: #f97316;
+  --fest-heading-ink: #075985;
+}
+
+/* 🎒 KHAI GIẢNG 5/9: Xanh đồng phục · Xanh bảng · Vàng trống trường */
+[data-festival="back_to_school"] {
+  --fest-canvas-bg: #f5f9ff;
+  --fest-canvas-glow-1: rgba(29, 78, 216, 0.14);
+  --fest-canvas-glow-2: rgba(5, 150, 105, 0.13);
+  --fest-canvas-glow-3: rgba(245, 158, 11, 0.12);
+  --fest-dot-color: rgba(29, 78, 216, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #1e3a8a 0%, #1d4ed8 42%, #059669 75%, #f59e0b 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #1d4ed8 0%, #059669 50%, #f59e0b 100%);
+  --fest-header-bg: rgba(255, 255, 255, 0.96);
+  --fest-header-border: rgba(147, 197, 253, 0.8);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(239, 246, 255, 0.9) 0%, rgba(255, 255, 255, 0.96) 50%, rgba(236, 253, 245, 0.86) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #1e3a8a 0%, #047857 100%);
+  --fest-nav-active-shadow: 0 3px 0 #172554;
+  --fest-nav-hover-border: #1d4ed8;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(147, 197, 253, 0.55);
+  --fest-card-hover-border: rgba(5, 150, 105, 0.52);
+  --fest-card-hover-ring: rgba(29, 78, 216, 0.15);
+
+  --fest-hero-bg: linear-gradient(135deg, #1e3a8a 0%, #1d4ed8 52%, #047857 100%);
+  --fest-premium-bg: linear-gradient(135deg, #1e3a8a 0%, #0284c7 50%, #047857 100%);
+  --fest-premium-border: rgba(52, 211, 153, 0.4);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #1d4ed8 0%, #047857 100%);
+  --fest-cta-primary-shadow: #172554;
+  --fest-cta-primary-glow: rgba(29, 78, 216, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f59e0b 0%, #fbbf24 100%);
+  --fest-cta-secondary-shadow: #b45309;
+  --fest-cta-secondary-glow: rgba(245, 158, 11, 0.42);
+  --fest-cta-secondary-text: #0f172a;
+
+  --fest-footer-bg: linear-gradient(180deg, #eff6ff 0%, #ffffff 52%, #ecfdf5 100%);
+  --fest-footer-border: rgba(147, 197, 253, 0.75);
+  --fest-accent-strong: #1d4ed8;
+  --fest-accent-warm: #047857;
+  --fest-heading-ink: #1e3a8a;
+}
+
+/* 🌷 PHỤ NỮ 8/3 & 20/10 & VALENTINE 14/2 */
+[data-festival="womens_day_march"],
+[data-festival="womens_day_oct"],
+[data-festival="valentine"] {
+  --fest-canvas-bg: #fff7fa;
+  --fest-canvas-glow-1: rgba(219, 39, 119, 0.13);
+  --fest-canvas-glow-2: rgba(244, 114, 182, 0.15);
+  --fest-canvas-glow-3: rgba(107, 58, 38, 0.08);
+  --fest-dot-color: rgba(219, 39, 119, 0.16);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #be123c 0%, #db2777 45%, #f472b6 76%, #6b3a26 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #be123c 0%, #f472b6 50%, #15803d 100%);
+  --fest-header-bg: rgba(255, 250, 252, 0.96);
+  --fest-header-border: rgba(244, 114, 182, 0.45);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(255, 241, 242, 0.9) 0%, rgba(255, 255, 255, 0.96) 50%, rgba(253, 242, 248, 0.9) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #be123c 0%, #db2777 100%);
+  --fest-nav-active-shadow: 0 3px 0 #881337;
+  --fest-nav-hover-border: #db2777;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(244, 114, 182, 0.34);
+  --fest-card-hover-border: rgba(219, 39, 119, 0.55);
+  --fest-card-hover-ring: rgba(219, 39, 119, 0.15);
+
+  --fest-hero-bg: linear-gradient(135deg, #881337 0%, #be185d 52%, #6b3a26 100%);
+  --fest-premium-bg: linear-gradient(135deg, #881337 0%, #be185d 55%, #9f1239 100%);
+  --fest-premium-border: rgba(249, 168, 212, 0.45);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #db2777 0%, #be123c 100%);
+  --fest-cta-primary-shadow: #881337;
+  --fest-cta-primary-glow: rgba(219, 39, 119, 0.42);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f43f5e 0%, #ec4899 100%);
+  --fest-cta-secondary-shadow: #9f1239;
+  --fest-cta-secondary-glow: rgba(244, 63, 94, 0.4);
+  --fest-cta-secondary-text: #ffffff;
+
+  --fest-footer-bg: linear-gradient(180deg, #fff1f2 0%, #ffffff 55%, #fdf2f8 100%);
+  --fest-footer-border: rgba(244, 114, 182, 0.42);
+  --fest-accent-strong: #be185d;
+  --fest-accent-warm: #e11d48;
+  --fest-heading-ink: #881337;
+}
+
+/* 🎃 HALLOWEEN 31/10: Tím huyền bí · Cam bí ngô · Nâu cổ tích · Vàng nến */
+[data-festival="halloween"] {
+  --fest-canvas-bg: #faf7ff;
+  --fest-canvas-glow-1: rgba(109, 40, 217, 0.14);
+  --fest-canvas-glow-2: rgba(234, 88, 12, 0.15);
+  --fest-canvas-glow-3: rgba(120, 53, 15, 0.1);
+  --fest-dot-color: rgba(109, 40, 217, 0.18);
+
+  --fest-ribbon-gradient: linear-gradient(90deg, #3b0764 0%, #6d28d9 40%, #ea580c 76%, #facc15 100%);
+  --fest-footer-ribbon: linear-gradient(90deg, #581c87 0%, #ea580c 55%, #facc15 100%);
+  --fest-header-bg: rgba(252, 250, 255, 0.96);
+  --fest-header-border: rgba(167, 139, 250, 0.55);
+  --fest-nav-subbar-bg: linear-gradient(90deg, rgba(245, 243, 255, 0.92) 0%, rgba(255, 255, 255, 0.96) 50%, rgba(255, 247, 237, 0.9) 100%);
+  --fest-nav-active-bg: linear-gradient(90deg, #4c1d95 0%, #ea580c 100%);
+  --fest-nav-active-shadow: 0 3px 0 #2e1065;
+  --fest-nav-hover-border: #ea580c;
+
+  --fest-card-bg: #ffffff;
+  --fest-card-border: rgba(167, 139, 250, 0.42);
+  --fest-card-hover-border: rgba(234, 88, 12, 0.58);
+  --fest-card-hover-ring: rgba(109, 40, 217, 0.16);
+
+  --fest-hero-bg: linear-gradient(135deg, #2e1065 0%, #581c87 52%, #c2410c 100%);
+  --fest-premium-bg: linear-gradient(135deg, #2e1065 0%, #581c87 48%, #9a3412 100%);
+  --fest-premium-border: rgba(251, 146, 60, 0.48);
+
+  --fest-cta-primary-bg: linear-gradient(135deg, #6d28d9 0%, #4c1d95 100%);
+  --fest-cta-primary-shadow: #2e1065;
+  --fest-cta-primary-glow: rgba(109, 40, 217, 0.44);
+  --fest-cta-primary-text: #ffffff;
+
+  --fest-cta-secondary-bg: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
+  --fest-cta-secondary-shadow: #9a3412;
+  --fest-cta-secondary-glow: rgba(234, 88, 12, 0.45);
+  --fest-cta-secondary-text: #ffffff;
+
+  --fest-footer-bg: linear-gradient(180deg, #f5f3ff 0%, #ffffff 55%, #fff7ed 100%);
+  --fest-footer-border: rgba(167, 139, 250, 0.48);
+  --fest-accent-strong: #6d28d9;
+  --fest-accent-warm: #ea580c;
+  --fest-heading-ink: #3b0764;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
@@ -19,14 +495,15 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f3f7fc;
+    background-color: var(--fest-canvas-bg);
     background-image:
-      radial-gradient(at 0% 0%, rgba(0, 153, 214, 0.08) 0px, transparent 44%),
-      radial-gradient(at 100% 0%, rgba(255, 136, 0, 0.07) 0px, transparent 40%),
-      radial-gradient(at 50% 100%, rgba(11, 34, 66, 0.05) 0px, transparent 50%);
+      radial-gradient(at 0% 0%, var(--fest-canvas-glow-1) 0px, transparent 44%),
+      radial-gradient(at 100% 0%, var(--fest-canvas-glow-2) 0px, transparent 40%),
+      radial-gradient(at 50% 100%, var(--fest-canvas-glow-3) 0px, transparent 50%);
     color: #0b1528;
     text-rendering: optimizeLegibility;
     overflow-x: hidden;
+    transition: background-color 0.35s ease;
   }
 
   button,
@@ -48,7 +525,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #2563eb;
+    outline: 2px solid var(--fest-accent-strong);
     outline-offset: 2px;
   }
 }
@@ -69,21 +546,69 @@
   scrollbar-width: none;
 }
 
-/* STEAM Academy atmospheric canvas aligned with SteamLab TL & HKICO */
+/* Dynamic Festival-Responsive Atmospheric Canvas */
 .bg-auth-canvas {
-  background-color: #f2f7fd;
+  background-color: var(--fest-canvas-bg);
   background-image:
-    radial-gradient(at 10% 6%, rgba(0, 153, 214, 0.14) 0px, transparent 46%),
-    radial-gradient(at 92% 10%, rgba(255, 136, 0, 0.12) 0px, transparent 42%),
-    radial-gradient(at 50% 92%, rgba(11, 34, 66, 0.07) 0px, transparent 52%),
-    radial-gradient(rgba(0, 153, 214, 0.18) 1.1px, transparent 1.1px);
+    radial-gradient(at 10% 6%, var(--fest-canvas-glow-1) 0px, transparent 46%),
+    radial-gradient(at 92% 10%, var(--fest-canvas-glow-2) 0px, transparent 42%),
+    radial-gradient(at 50% 92%, var(--fest-canvas-glow-3) 0px, transparent 52%),
+    radial-gradient(var(--fest-dot-color) 1.1px, transparent 1.1px);
   background-size: 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+  transition: background-color 0.35s ease;
 }
 
-/* Tactile STEAM 3D Card & Badge Surfaces */
+/* Festival-Adaptive Header, Nav & Footer Shells */
+.fest-top-ribbon {
+  background: var(--fest-ribbon-gradient);
+  transition: background 0.35s ease;
+}
+
+.fest-footer-ribbon {
+  background: var(--fest-footer-ribbon);
+  transition: background 0.35s ease;
+}
+
+.fest-header-shell {
+  background: var(--fest-header-bg);
+  border-color: var(--fest-header-border);
+  transition: background-color 0.35s ease, border-color 0.35s ease;
+}
+
+.fest-nav-subbar {
+  background: var(--fest-nav-subbar-bg);
+  border-color: var(--fest-header-border);
+  transition: background 0.35s ease, border-color 0.35s ease;
+}
+
+.fest-nav-active {
+  background: var(--fest-nav-active-bg);
+  color: #ffffff;
+  box-shadow: var(--fest-nav-active-shadow);
+}
+
+.fest-footer-shell {
+  background: var(--fest-footer-bg);
+  border-color: var(--fest-footer-border);
+  transition: background 0.35s ease, border-color 0.35s ease;
+}
+
+.fest-heading-ink {
+  color: var(--fest-heading-ink);
+}
+
+.fest-accent-strong {
+  color: var(--fest-accent-strong);
+}
+
+.fest-accent-warm {
+  color: var(--fest-accent-warm);
+}
+
+/* Tactile STEAM 3D Card & Badge Surfaces (Festival-Aware) */
 .surface-card {
-  background-color: #ffffff;
-  border: 1px solid rgba(203, 213, 225, 0.85);
+  background-color: var(--fest-card-bg);
+  border: 1px solid var(--fest-card-border);
   box-shadow:
     0 2px 0 rgba(11, 34, 66, 0.05),
     0 8px 22px -10px rgba(11, 34, 66, 0.1);
@@ -91,16 +616,14 @@
 }
 
 .surface-card:hover {
+  border-color: var(--fest-card-hover-border);
   box-shadow:
-    0 4px 0 rgba(0, 153, 214, 0.14),
+    0 4px 0 var(--fest-card-hover-ring),
     0 16px 32px -12px rgba(11, 34, 66, 0.18);
 }
 
 .steam-hero-mesh {
-  background:
-    radial-gradient(circle at 12% 18%, rgba(0, 153, 214, 0.36) 0%, transparent 45%),
-    radial-gradient(circle at 88% 16%, rgba(255, 136, 0, 0.3) 0%, transparent 42%),
-    linear-gradient(135deg, #071730 0%, #0b2242 52%, #0d3260 100%);
+  background: var(--fest-hero-bg);
   box-shadow:
     0 18px 40px -16px rgba(11, 34, 66, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.14);
@@ -121,31 +644,37 @@
 }
 
 .steam-cta-orange {
-  background: linear-gradient(135deg, #ff8800 0%, #f59e0b 55%, #fbbf24 100%);
+  background: var(--fest-cta-secondary-bg);
+  color: var(--fest-cta-secondary-text) !important;
   box-shadow:
-    0 4px 0 #c26100,
-    0 10px 22px -6px rgba(255, 136, 0, 0.45);
+    0 4px 0 var(--fest-cta-secondary-shadow),
+    0 10px 22px -6px var(--fest-cta-secondary-glow);
   transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
 }
 
+.steam-cta-orange svg {
+  color: var(--fest-cta-secondary-text);
+}
+
 .steam-cta-orange:hover {
-  filter: brightness(1.04);
+  filter: brightness(1.05);
   transform: translateY(-1px);
   box-shadow:
-    0 5px 0 #c26100,
-    0 14px 26px -6px rgba(255, 136, 0, 0.52);
+    0 5px 0 var(--fest-cta-secondary-shadow),
+    0 14px 26px -6px var(--fest-cta-secondary-glow);
 }
 
 .steam-cta-orange:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 #c26100;
+  box-shadow: 0 2px 0 var(--fest-cta-secondary-shadow);
 }
 
 .steam-cta-cyan {
-  background: linear-gradient(135deg, #0099d6 0%, #0284c7 55%, #0b2242 100%);
+  background: var(--fest-cta-primary-bg);
+  color: var(--fest-cta-primary-text);
   box-shadow:
-    0 4px 0 #071730,
-    0 10px 22px -6px rgba(0, 153, 214, 0.42);
+    0 4px 0 var(--fest-cta-primary-shadow),
+    0 10px 22px -6px var(--fest-cta-primary-glow);
   transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
 }
 
@@ -156,7 +685,7 @@
 
 .steam-cta-cyan:active {
   transform: translateY(2px);
-  box-shadow: 0 2px 0 #071730;
+  box-shadow: 0 2px 0 var(--fest-cta-primary-shadow);
 }
 
 .surface-3d-sheen {
@@ -184,13 +713,15 @@
 }
 
 .surface-glass-nav {
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--fest-header-bg);
   backdrop-filter: blur(14px);
 }
 
 .surface-card-premium {
-  background: linear-gradient(135deg, #0b2545 0%, #103263 55%, #0f294d 100%);
+  background: var(--fest-premium-bg);
+  border-color: var(--fest-premium-border) !important;
   box-shadow: 0 14px 32px -14px rgba(11, 37, 69, 0.45);
+  transition: background 0.35s ease, border-color 0.35s ease;
 }
 
 .xu-cta-gradient {
@@ -247,6 +778,199 @@
   }
 }
 
+/* Vietnamese Festival & Seasonal GPU-Composited Animations */
+@keyframes festival-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.92;
+  }
+  88% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate3d(var(--fx-drift, 32px), 108vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+
+@keyframes festival-float-up {
+  0% {
+    transform: translate3d(0, 105vh, 0) scale(0.92);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  88% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--fx-drift, -24px), -14vh, 0) scale(1.06);
+    opacity: 0;
+  }
+}
+
+@keyframes festival-santa-fly {
+  0% {
+    transform: translate3d(-260px, 6px, 0) rotate(-2deg);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  30% {
+    transform: translate3d(28vw, -8px, 0) rotate(1.5deg);
+  }
+  65% {
+    transform: translate3d(68vw, 10px, 0) rotate(-1.5deg);
+  }
+  92% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(110vw, -6px, 0) rotate(1deg);
+    opacity: 0;
+  }
+}
+
+@keyframes festival-sway {
+  0%, 100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes festival-twinkle {
+  0%, 100% {
+    opacity: 0.5;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+@keyframes festival-firework {
+  0% {
+    transform: scale(0.25);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+.festival-particle-fall {
+  position: absolute;
+  top: -8%;
+  left: var(--fx-left, 50%);
+  font-size: var(--fx-size, 18px);
+  color: var(--fx-color, #ffffff);
+  will-change: transform, opacity;
+  animation: festival-fall var(--fx-duration, 11s) linear var(--fx-delay, 0s) infinite;
+  text-shadow: 0 2px 8px rgba(11, 34, 66, 0.25);
+}
+
+.festival-particle-rise {
+  position: absolute;
+  top: 0;
+  left: var(--fx-left, 50%);
+  font-size: var(--fx-size, 20px);
+  color: var(--fx-color, #facc15);
+  will-change: transform, opacity;
+  animation: festival-float-up var(--fx-duration, 13s) linear var(--fx-delay, 0s) infinite;
+  text-shadow: 0 2px 10px rgba(11, 34, 66, 0.22);
+}
+
+.festival-santa-sleigh {
+  position: absolute;
+  top: 72px;
+  left: 0;
+  will-change: transform, opacity;
+  animation: festival-santa-fly 22s linear infinite;
+}
+
+.festival-sway-ornament {
+  transform-origin: top center;
+  animation: festival-sway 4.2s ease-in-out infinite;
+}
+
+.festival-twinkle-bulb {
+  animation: festival-twinkle 2.4s ease-in-out infinite;
+}
+
+.festival-firework-burst {
+  animation: festival-firework 3.8s ease-out infinite;
+}
+
+@keyframes festival-icon-bob {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.04);
+  }
+}
+
+@keyframes festival-icon-wiggle {
+  0%, 100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+
+@keyframes festival-icon-spin-slow {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes festival-icon-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.13);
+  }
+  70% {
+    transform: scale(0.96);
+  }
+}
+
+.festival-icon-bob {
+  animation: festival-icon-bob 3s ease-in-out infinite;
+}
+
+.festival-icon-wiggle {
+  transform-origin: center bottom;
+  animation: festival-icon-wiggle 2.8s ease-in-out infinite;
+}
+
+.festival-icon-spin-slow {
+  transform-origin: center center;
+  animation: festival-icon-spin-slow 16s linear infinite;
+}
+
+.festival-icon-pulse {
+  transform-origin: center center;
+  animation: festival-icon-pulse 2.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -255,5 +979,21 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .festival-particle-fall,
+  .festival-particle-rise,
+  .festival-santa-sleigh,
+  .festival-firework-burst,
+  .festival-icon-bob,
+  .festival-icon-wiggle,
+  .festival-icon-spin-slow,
+  .festival-icon-pulse {
+    animation: none !important;
+  }
+  .festival-particle-fall,
+  .festival-particle-rise,
+  .festival-santa-sleigh,
+  .festival-firework-burst {
+    display: none !important;
   }
 }

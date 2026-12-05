@@ -4,8 +4,7 @@ import {
   AlertCircle,
   BookOpen,
   Bot,
-  Building2,
-  CalendarClock,
+  CalendarCheck2,
   Check,
   CheckCircle2,
   Clock,
@@ -16,6 +15,7 @@ import {
   Lock,
   QrCode,
   RefreshCw,
+  Rotate3d,
   ShieldCheck,
   Sparkles,
   Wallet,
@@ -41,15 +41,10 @@ import {
   calculateOrderBundleBreakdown,
   COIN_MISSIONS,
   CoinMissionId,
-  DAILY_REFILL_AMOUNT,
-  DAILY_REFILL_TRIGGER_BELOW,
   EXCLUSIVE_3D_AVATAR_OFFERS,
-  formatCountdownDurationVi,
   formatVnd,
   getComboAllPassesCoinPrice,
   getMissionPeriodKey,
-  getNextDailyResetMs,
-  getNextWeeklyResetMs,
   getSubjectPassRemainingLabel,
   isAvatarUnlocked,
   isSubjectPassActive,
@@ -59,13 +54,23 @@ import {
   resolveCoinTopUpPackages,
   resolvePracticePassTiers,
   SUBJECT_PASS_CATALOG,
-  WEEKLY_BONUS_AMOUNT,
 } from '../utils/monetization';
+import {
+  MASCOT_CATALOG,
+  MASCOT_CATALOG_MAP,
+  MascotId,
+  WeeklyCheckInState,
+  getWeeklyCheckInStatus,
+  isMascotOwned,
+} from '../utils/weeklyLoginAndMascots';
 import { isPaymentConfigReady } from '../services/accountService';
 import { StudentAvatar } from './StudentAvatar';
 import { BotMascot3D } from './BotMascot3D';
+import { WeeklyCheckInBoard } from './WeeklyCheckInBoard';
+import { SteamMascot3DCanvas } from './SteamMascot3DCanvas';
+import { MascotArtworkBadge } from './MascotArtworkBadge';
 
-export type StoreTabId = 'topup' | 'courses' | 'rewards' | 'avatars';
+export type StoreTabId = 'topup' | 'courses' | 'rewards' | 'avatars' | 'mascots';
 
 interface ArenaStoreModalProps {
   isOpen: boolean;
@@ -90,6 +95,16 @@ interface ArenaStoreModalProps {
   claimedMissions?: string[];
   dailyExamDoneToday?: boolean;
   weeklyHighAccuracyDone?: boolean;
+  weeklyCheckIn?: WeeklyCheckInState | null;
+  ownedMascots?: MascotId[];
+  equippedMascot?: MascotId;
+  onClaimWeeklyCheckIn?: () => Promise<{
+    ok: boolean;
+    message: string;
+    unlockedMascotId?: MascotId | null;
+  }>;
+  onUnlockMascot?: (mascotId: MascotId) => Promise<{ ok: boolean; message: string }>;
+  onEquipMascot?: (mascotId: MascotId) => Promise<void> | void;
   onRedeemCode?: (code: string) => Promise<{ ok: boolean; message: string }>;
   onClaimMission?: (missionId: CoinMissionId) => Promise<{ ok: boolean; message: string }>;
   onOpenAdminPayments?: () => void;
@@ -147,6 +162,12 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   claimedMissions = [],
   dailyExamDoneToday = false,
   weeklyHighAccuracyDone = false,
+  weeklyCheckIn,
+  ownedMascots = ['owl', 'bot'],
+  equippedMascot = 'owl',
+  onClaimWeeklyCheckIn,
+  onUnlockMascot,
+  onEquipMascot,
   onRedeemCode,
   onClaimMission,
   onOpenAdminPayments,
@@ -163,6 +184,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   onRequestSignIn,
 }) => {
   const [activeTab, setActiveTab] = useState<StoreTabId>(initialTab);
+  const [previewMascotId, setPreviewMascotId] = useState<MascotId>(equippedMascot);
   const [selectedPlanBySubject, setSelectedPlanBySubject] = useState<
     Record<CourseSubject, PracticePassPlanId>
   >({
@@ -214,6 +236,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
+      setPreviewMascotId(equippedMascot);
       setFeedback(null);
       setQrSourceMode('sepay');
       setRevealedGiftAvatarId(null);
@@ -222,7 +245,7 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
         setAutoUnlockMode('coins_only');
       }
     }
-  }, [isOpen, initialTab, paymentConfig.autoUnlockEnabled]);
+  }, [isOpen, initialTab, equippedMascot, paymentConfig.autoUnlockEnabled]);
 
   useEffect(() => {
     setQrSourceMode('sepay');
@@ -278,12 +301,8 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
   if (!isOpen) return null;
 
   const nowDate = new Date(nowMs);
-  const dailyResetCountdown = formatCountdownDurationVi(
-    Math.max(0, getNextDailyResetMs(nowDate) - nowMs)
-  );
-  const weeklyResetCountdown = formatCountdownDurationVi(
-    Math.max(0, getNextWeeklyResetMs(nowDate) - nowMs)
-  );
+  const weeklyCheckInStatus = getWeeklyCheckInStatus(weeklyCheckIn, nowDate);
+  const isSuperadmin = role === 'superadmin';
   const effectivePermanentSubjects: CourseSubject[] = permanentSubjects
     ? Array.from(new Set<CourseSubject>([...permanentSubjects, ...unlockedSubjects]))
     : Array.from(
@@ -366,36 +385,45 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
           </div>
         </div>
 
-        {/* Compact Daily & Weekly Auto-Bonus Timer Strip */}
-        <div className="border-b border-sky-100 bg-gradient-to-r from-sky-50/80 via-white to-amber-50/80 px-5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
-          <div className="flex flex-wrap items-center gap-3">
+        {/* Weekly 7-Day Check-In Progress Strip (Replaces old auto coin reset) */}
+        <div className="border-b border-sky-100 bg-gradient-to-r from-sky-50/85 via-white to-amber-50/85 px-5 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-semibold text-[#0B2242]">
-              <RefreshCw className="h-3.5 w-3.5 text-[#0099D6]" aria-hidden="true" />
-              <span>Hồi Xu hằng ngày (+{DAILY_REFILL_AMOUNT} Xu khi &lt; {DAILY_REFILL_TRIGGER_BELOW} Xu):</span>
-              <span data-testid="daily-coin-countdown" className="font-mono font-extrabold text-[#0099D6] tabular-nums">
-                {dailyResetCountdown}
+              <CalendarCheck2 className="h-3.5 w-3.5 text-[#0099D6]" aria-hidden="true" />
+              <span>
+                Đăng nhập 7 ngày tuần này:{' '}
+                <strong className="font-mono font-extrabold text-[#0099D6] tabular-nums">
+                  {weeklyCheckInStatus.claimedCount}/7 ngày
+                </strong>
               </span>
             </span>
             <span className="hidden md:inline text-slate-300">|</span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#0B2242]">
-              <CalendarClock className="h-3.5 w-3.5 text-[#FF8800]" aria-hidden="true" />
-              <span>Thưởng tuần Thứ 2 (+{WEEKLY_BONUS_AMOUNT} Xu):</span>
-              <span data-testid="weekly-coin-countdown" className="font-mono font-extrabold text-amber-700 tabular-nums">
-                {weeklyResetCountdown}
-              </span>
+            <span className="inline-flex items-center gap-1 font-semibold text-amber-900">
+              <Crown className="h-3.5 w-3.5 text-[#FF8800]" aria-hidden="true" />
+              <span>Quà Ngày 7: Linh vật 3D Rồng Vàng Hoàng Kim + 120 Xu</span>
             </span>
           </div>
+          {!isGuest && weeklyCheckInStatus.canClaimToday && activeTab !== 'rewards' && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('rewards')}
+              className="rounded-lg bg-[#FF8800] px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-amber-400 cursor-pointer"
+            >
+              Điểm danh ngay →
+            </button>
+          )}
         </div>
 
-        {/* Organized 4-Group Navigation Tabs */}
+        {/* Organized 5-Group Navigation Tabs */}
         <div className="border-b border-slate-200 bg-white px-5 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: 'topup', label: 'Nạp Xu QR', icon: Wallet },
-                { id: 'courses', label: 'Khóa học & AI Pro', icon: BookOpen },
-                { id: 'rewards', label: 'Nhiệm vụ & Quà tặng', icon: Gift },
+                { id: 'rewards', label: 'Điểm danh 7 ngày & Quà', icon: CalendarCheck2 },
+                { id: 'mascots', label: 'Linh vật Mascot 3D', icon: Rotate3d },
                 { id: 'avatars', label: 'Avatar 3D', icon: Sparkles },
+                { id: 'courses', label: 'Khóa học & AI Pro', icon: BookOpen },
+                { id: 'topup', label: 'Nạp Xu QR', icon: Wallet },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -416,6 +444,9 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
                 >
                   <Icon className={`h-3.5 w-3.5 ${active ? 'text-amber-300' : ''}`} aria-hidden="true" />
                   {tab.label}
+                  {tab.id === 'rewards' && !isGuest && weeklyCheckInStatus.canClaimToday && (
+                    <span className="h-2 w-2 rounded-full bg-[#FF8800]" />
+                  )}
                 </button>
               );
             })}
@@ -1103,23 +1134,6 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
             <div className="space-y-6">
               {/* 1. Coin Top-Up Tiers & Real SePay QR Checkout (PRIORITY) */}
               <div className="space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-extrabold text-[#0B2242]">
-                      Cổng Thanh toán Trực tuyến VietQR · Xác nhận Tự động 24/7
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Hệ thống đối soát tức thì qua SePay Webhook. Ngay sau khi chuyển khoản đúng mã giao dịch, Xu và gói môn học sẽ được kích hoạt tự động.
-                    </p>
-                  </div>
-                  {bankReady && (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 shrink-0">
-                      <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      {paymentConfig.bankCode} · {paymentConfig.accountNumber}
-                    </span>
-                  )}
-                </div>
-
                 {/* Quick Switch Notice to Rewards & Gift Codes tab */}
                 {!isGuest && (
                   <div className="rounded-2xl border border-sky-200/80 bg-gradient-to-r from-sky-50/75 via-white to-amber-50/75 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
@@ -1664,17 +1678,263 @@ export const ArenaStoreModal: React.FC<ArenaStoreModalProps> = ({
             </div>
           )}
 
+          {activeTab === 'mascots' && (() => {
+            const previewMascot = MASCOT_CATALOG_MAP.get(previewMascotId) ?? MASCOT_CATALOG[0];
+            const previewOwned = isMascotOwned(previewMascot.id, ownedMascots, isSuperadmin);
+            const previewEquipped = equippedMascot === previewMascot.id;
+            const previewMissing = Math.max(0, previewMascot.priceCoins - coinBalance);
+
+            return (
+              <div className="space-y-5">
+                {/* Interactive Live 3D WebGL Preview Stage */}
+                <div className="rounded-3xl border border-sky-200 bg-gradient-to-br from-[#0B2242] via-[#103460] to-[#0077B6] p-5 text-white shadow-md flex flex-col md:flex-row items-center gap-5">
+                  <div className="h-[156px] w-[156px] rounded-2xl bg-slate-950/45 border border-sky-300/35 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
+                    <SteamMascot3DCanvas
+                      modelType={previewMascot.id}
+                      mood="happy"
+                      size={156}
+                      interactive={true}
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0 space-y-2 text-center md:text-left">
+                    <div className="flex flex-wrap items-center justify-center md:justify-start gap-2">
+                      <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-300">
+                        {previewMascot.rarityLabel}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-sky-200">
+                        <Rotate3d className="h-3.5 w-3.5" aria-hidden="true" />
+                        Kéo để xoay 360° · Thay thế Linh vật góc phải
+                      </span>
+                    </div>
+                    <h3 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                      {previewMascot.name}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-sky-100/90 leading-relaxed max-w-xl">
+                      {previewMascot.tagline}
+                    </p>
+                    <div className="pt-1 flex flex-wrap items-center justify-center md:justify-start gap-2.5">
+                      {previewOwned ? (
+                        <button
+                          type="button"
+                          disabled={previewEquipped || !onEquipMascot}
+                          onClick={() => void onEquipMascot?.(previewMascot.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors ${
+                            previewEquipped
+                              ? 'bg-emerald-500/25 border border-emerald-300/50 text-emerald-200 cursor-default'
+                              : 'bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          {previewEquipped
+                            ? 'Đang trang bị ở góc phải màn hình'
+                            : 'Trang bị thay Mascot mặc định'}
+                        </button>
+                      ) : isGuest ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onRequestSignIn();
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                        >
+                          <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                          Đăng nhập để mua Mascot 3D
+                        </button>
+                      ) : previewMissing > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('rewards')}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
+                          >
+                            <CalendarCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            {previewMascot.isDay7WeeklyReward
+                              ? 'Điểm danh 7 ngày nhận miễn phí'
+                              : `Thiếu ${previewMissing} Xu · Điểm danh kiếm Xu`}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('topup')}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 border border-white/25 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25 cursor-pointer"
+                          >
+                            Nạp Xu QR
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyId === `mascot_${previewMascot.id}` || !onUnlockMascot}
+                          onClick={() =>
+                            void handleAction(`mascot_${previewMascot.id}`, async () => {
+                              if (!onUnlockMascot) {
+                                return { ok: false, message: 'Chưa kết nối cửa hàng Mascot.' };
+                              }
+                              return onUnlockMascot(previewMascot.id);
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-60 cursor-pointer"
+                        >
+                          <Coins className="h-4 w-4" aria-hidden="true" />
+                          {busyId === `mascot_${previewMascot.id}`
+                            ? 'Đang mở khóa...'
+                            : `Mua ngay · ${previewMascot.priceCoins.toLocaleString('vi-VN')} Xu`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 8 Mascots Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {MASCOT_CATALOG.map((item) => {
+                    const owned = isMascotOwned(item.id, ownedMascots, isSuperadmin);
+                    const equipped = equippedMascot === item.id;
+                    const selected = previewMascotId === item.id;
+                    const missing = Math.max(0, item.priceCoins - coinBalance);
+
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => setPreviewMascotId(item.id)}
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setPreviewMascotId(item.id);
+                          }
+                        }}
+                        className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-3 transition-all cursor-pointer ${
+                          selected
+                            ? 'border-[#0099D6] bg-sky-50/55 ring-2 ring-sky-400/35 shadow-sm'
+                            : equipped
+                              ? 'border-emerald-300 bg-emerald-50/40'
+                              : 'border-slate-200 bg-white hover:border-sky-300'
+                        }`}
+                      >
+                        <div className="space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <MascotArtworkBadge mascotId={item.id} className="h-14 w-14" />
+                            <span className={`rounded-lg px-2 py-0.5 text-[10px] font-extrabold ${item.badgeClass}`}>
+                              {item.isDefaultFree
+                                ? 'Mặc định'
+                                : item.isDay7WeeklyReward
+                                  ? 'Quà Ngày 7'
+                                  : `${item.priceCoins} Xu`}
+                            </span>
+                          </div>
+                          <div>
+                            <h4 className="text-xs sm:text-sm font-extrabold text-[#0B2242] leading-snug">
+                              {item.name}
+                            </h4>
+                            <p className="mt-0.5 text-[11px] text-slate-600 line-clamp-2 leading-relaxed">
+                              {item.tagline}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="pt-1"
+                        >
+                          {owned ? (
+                            <button
+                              type="button"
+                              disabled={equipped || !onEquipMascot}
+                              onClick={() => {
+                                setPreviewMascotId(item.id);
+                                void onEquipMascot?.(item.id);
+                              }}
+                              className={`w-full rounded-xl py-2 text-xs font-extrabold transition-colors ${
+                                equipped
+                                  ? 'bg-emerald-600 text-white cursor-default'
+                                  : 'bg-[#0B2242] text-amber-300 hover:bg-[#164E8C] cursor-pointer'
+                              }`}
+                            >
+                              {equipped ? '✓ Đang trang bị' : 'Trang bị góc phải'}
+                            </button>
+                          ) : isGuest ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onRequestSignIn();
+                              }}
+                              className="w-full rounded-xl border border-slate-300 bg-slate-100 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200 cursor-pointer"
+                            >
+                              Đăng nhập để mua
+                            </button>
+                          ) : missing > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveTab(item.isDay7WeeklyReward ? 'rewards' : 'topup')
+                              }
+                              className="w-full rounded-xl border border-amber-300 bg-amber-50 py-2 text-xs font-extrabold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                            >
+                              {item.isDay7WeeklyReward
+                                ? 'Nhận ở Ngày 7'
+                                : `Thiếu ${missing} Xu`}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busyId === `mascot_${item.id}` || !onUnlockMascot}
+                              onClick={() => {
+                                setPreviewMascotId(item.id);
+                                void handleAction(`mascot_${item.id}`, async () => {
+                                  if (!onUnlockMascot) {
+                                    return { ok: false, message: 'Chưa kết nối cửa hàng Mascot.' };
+                                  }
+                                  return onUnlockMascot(item.id);
+                                });
+                              }}
+                              className="w-full inline-flex items-center justify-center gap-1 rounded-xl steam-cta-orange py-2 text-xs font-extrabold text-slate-950 disabled:opacity-60 cursor-pointer"
+                            >
+                              <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                              {busyId === `mascot_${item.id}`
+                                ? 'Đang mua...'
+                                : `Mua · ${item.priceCoins} Xu`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
+
           {activeTab === 'rewards' && (
             <div className="space-y-5">
+              {/* 7-Day Weekly Login Reward Board */}
+              {onClaimWeeklyCheckIn && (
+                <WeeklyCheckInBoard
+                  weeklyCheckIn={weeklyCheckIn}
+                  ownedMascots={ownedMascots}
+                  equippedMascot={equippedMascot}
+                  isGuest={isGuest}
+                  onClaimToday={onClaimWeeklyCheckIn}
+                  onEquipMascot={onEquipMascot}
+                  onOpenMascotStore={() => setActiveTab('mascots')}
+                  onRequestSignIn={() => {
+                    onClose();
+                    onRequestSignIn();
+                  }}
+                />
+              )}
+
               {isGuest ? (
                 <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-center space-y-3">
                   <Gift className="h-8 w-8 text-[#FF8800] mx-auto" aria-hidden="true" />
                   <div className="space-y-1">
                     <h3 className="text-sm font-extrabold text-[#0B2242]">
-                      Đăng nhập để Điểm danh, Nhập Mã quà &amp; Nhận Xu Thưởng
+                      Đăng nhập để Điểm danh 7 ngày, Nhập Mã quà &amp; Nhận Xu Thưởng
                     </h3>
                     <p className="text-xs text-slate-600">
-                      Học sinh đăng nhập bằng Mã học sinh do Giáo viên cấp để nhận thưởng Xu hàng ngày và tham gia nhiệm vụ luyện tập.
+                      Học sinh đăng nhập bằng Mã học sinh do Giáo viên cấp để nhận thưởng Xu hàng ngày và mở khóa Linh vật Mascot 3D.
                     </p>
                   </div>
                   <button

@@ -47,10 +47,19 @@ import {
   generateSmartRecommendations,
 } from '../utils/scoring';
 import { AchievementSummary } from '../utils/achievements';
+import { CoinMissionId } from '../utils/monetization';
 import { AchievementDashboardWidget } from './AchievementShowcase';
+import { DailyCoinGoalCard } from './DailyCoinGoalCard';
 import { StudentAvatar } from './StudentAvatar';
 import { StudentProgressChart } from './StudentProgressChart';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { WeeklyCheckInBoard } from './WeeklyCheckInBoard';
+import { DashboardHonorSpotlight } from './StudentHonorWallView';
+import { FestivalGreetingBanner } from './FestivalOverlay';
+import { FestivalAnimatedIcon } from './FestivalAnimatedIcons';
+import { MascotId, WeeklyCheckInState } from '../utils/weeklyLoginAndMascots';
+import { HonorRollRecord } from '../utils/honorRoll';
+import { FestivalThemeDefinition } from '../utils/festivalThemes';
 
 interface DashboardViewProps {
   exams: ExamPaper[];
@@ -75,8 +84,24 @@ interface DashboardViewProps {
   onOpenReminders: () => void;
   onOpenProfile: () => void;
   onOpenLeaderboard: () => void;
+  onOpenHonorWall?: () => void;
   onOpenAchievements: () => void;
-  onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
+  onOpenStore?: (tab?: 'topup' | 'courses' | 'rewards' | 'avatars' | 'mascots') => void;
+  claimedMissions?: string[];
+  onClaimMission?: (missionId: CoinMissionId) => Promise<{ ok: boolean; message: string }>;
+  weeklyCheckIn?: WeeklyCheckInState | null;
+  ownedMascots?: MascotId[];
+  equippedMascot?: MascotId;
+  onClaimWeeklyCheckIn?: () => Promise<{
+    ok: boolean;
+    message: string;
+    unlockedMascotId?: MascotId | null;
+  }>;
+  onEquipMascot?: (mascotId: MascotId) => void;
+  honorRollRecords?: HonorRollRecord[];
+  activeFestivalTheme?: FestivalThemeDefinition;
+  isGuest?: boolean;
+  onRequestSignIn?: () => void;
   achievementSummary: AchievementSummary;
 }
 
@@ -115,11 +140,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenReminders,
   onOpenProfile,
   onOpenLeaderboard,
+  onOpenHonorWall,
   onOpenAchievements,
   onOpenStore,
+  claimedMissions = [],
+  onClaimMission,
+  weeklyCheckIn,
+  ownedMascots = ['owl', 'bot'],
+  equippedMascot = 'owl',
+  onClaimWeeklyCheckIn,
+  onEquipMascot,
+  honorRollRecords = [],
+  activeFestivalTheme,
+  isGuest = false,
+  onRequestSignIn,
   achievementSummary,
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
+  const [festivalBannerDismissed, setFestivalBannerDismissed] = useState(false);
 
   const subjectMeta = SUBJECT_INFO[selectedSubject];
   const subjectExams = useMemo(
@@ -193,6 +231,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-10">
+      {/* Vietnamese Festival Greeting Banner */}
+      {activeFestivalTheme && (
+        <FestivalGreetingBanner
+          theme={activeFestivalTheme}
+          dismissed={festivalBannerDismissed}
+          onDismiss={() => setFestivalBannerDismissed(true)}
+          onOpenMascotStore={onOpenStore ? () => onOpenStore('mascots') : undefined}
+        />
+      )}
+
       {/* Study Reminder Due Alert */}
       {isReminderDue && (
         <section
@@ -303,10 +351,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <section aria-label="Tổng quan khóa học HKICO" className="space-y-5">
         {/* Commercial Xu Storefront Banner */}
         {onOpenStore && (
-          <div className="surface-card-premium rounded-2xl p-4 sm:p-5 text-white border border-blue-900/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="surface-card-premium rounded-2xl p-4 sm:p-5 text-white border flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
-              <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
+              <div className="relative h-11 w-11 rounded-2xl bg-gradient-to-br from-amber-300 via-amber-400 to-orange-500 text-slate-950 flex items-center justify-center shadow-md shrink-0">
                 <Coins className="h-6 w-6" aria-hidden="true" />
+                {activeFestivalTheme && activeFestivalTheme.id !== 'default' && (
+                  <span className="absolute -top-2.5 -right-2.5">
+                    <FestivalAnimatedIcon
+                      eventId={activeFestivalTheme.id}
+                      variant="secondary"
+                      size="xs"
+                    />
+                  </span>
+                )}
               </div>
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
@@ -493,7 +550,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
 
                 <div className="space-y-2">
-                  <h1 className="text-2xl sm:text-[1.95rem] font-extrabold tracking-tight text-slate-900 text-balance leading-tight">
+                  <h1 className="text-2xl sm:text-[1.95rem] font-extrabold tracking-tight fest-heading-ink text-balance leading-tight">
                     Luyện thi Olympic Tin học Quốc tế — {subjectMeta.title}
                   </h1>
                   <p className="text-sm sm:text-[15px] text-slate-600 leading-relaxed">
@@ -527,11 +584,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   }
                   data-mascot-title="Tài liệu ôn thi chính thức"
                   data-mascot-guide="Mở tài liệu PDF ôn luyện chuẩn HKICO được bảo vệ bản quyền bởi STTL Guardian."
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-sky-50/70 hover:border-[#0099D6] transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
                 >
-                  <FileText className="h-4 w-4 text-[#0099D6]" aria-hidden="true" />
+                  <FileText className="h-4 w-4 fest-accent-strong" aria-hidden="true" />
                   {subjectMeta.pdfLabel}
-                  <Lock className="h-3 w-3 text-[#FF8800]" aria-hidden="true" />
+                  <Lock className="h-3 w-3 fest-accent-warm" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -542,6 +599,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               data-mascot-guide={`Lộ trình ${subjectMeta.label} (${subjectMeta.gradeRange}): ${APP_VISUALS.subjectsShowcase[selectedSubject].specialty}.`}
               className={`lg:col-span-5 relative min-h-[240px] lg:min-h-[280px] flex items-center justify-center p-6 pb-16 border-t lg:border-t-0 lg:border-l border-slate-200/80 overflow-hidden ${APP_VISUALS.courses[selectedSubject].logoBgClass}`}
             >
+              {activeFestivalTheme && activeFestivalTheme.id !== 'default' && (
+                <div
+                  aria-hidden="true"
+                  className="absolute top-3 right-3 z-20 flex items-center gap-1 rounded-2xl bg-white/85 backdrop-blur-xs border border-white px-2 py-1 shadow-sm"
+                >
+                  <FestivalAnimatedIcon eventId={activeFestivalTheme.id} variant="primary" size="sm" />
+                  <FestivalAnimatedIcon eventId={activeFestivalTheme.id} variant="secondary" size="xs" />
+                </div>
+              )}
               <div className="relative z-10 flex flex-col items-center gap-3 text-center">
                 <div className="h-28 w-36 rounded-3xl bg-white/95 backdrop-blur-xs p-4 shadow-[0_18px_36px_-10px_rgba(11,34,66,0.45)] border-2 border-white/90 flex items-center justify-center animate-sttl-float">
                   <img
@@ -655,6 +721,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* Daily Coin Earning Goal & Progress Visualizer */}
+      <DailyCoinGoalCard
+        attempts={attempts}
+        claimedMissions={claimedMissions}
+        weeklyCheckIn={weeklyCheckIn}
+        coinBalance={profile.coinBalance ?? 0}
+        studentId={profile.studentCode || profile.name}
+        onClaimWeeklyCheckIn={onClaimWeeklyCheckIn}
+        onClaimMission={onClaimMission}
+        onOpenStore={onOpenStore}
+        onStartQuickPractice={() => onStartExam(featuredMockId, 'practice')}
+      />
+
+      {/* 7-Day Weekly Login Reward Board (Replaces old auto coin reset) */}
+      {onClaimWeeklyCheckIn && (
+        <WeeklyCheckInBoard
+          weeklyCheckIn={weeklyCheckIn}
+          ownedMascots={ownedMascots}
+          equippedMascot={equippedMascot}
+          isGuest={isGuest}
+          compact
+          onClaimToday={onClaimWeeklyCheckIn}
+          onEquipMascot={onEquipMascot}
+          onOpenMascotStore={onOpenStore ? () => onOpenStore('mascots') : undefined}
+          onRequestSignIn={onRequestSignIn}
+        />
+      )}
+
+      {/* Student Hall of Fame Spotlight */}
+      {onOpenHonorWall && honorRollRecords.length > 0 && (
+        <DashboardHonorSpotlight
+          records={honorRollRecords}
+          onOpenHonorWall={onOpenHonorWall}
+        />
+      )}
 
       {/* Student Progress Over Time (Total Exams Taken vs Average Scores) */}
       <StudentProgressChart

@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  EMPTY_VIOLATION_STATE,
   evaluateCommonStudyDocAccess,
   evaluateTeacherResourceAccess,
   formatDocRemainingTimeVi,
+  getActiveDocLockoutRemainingMs,
+  isPreemptiveCaptureModifier,
   isScreenshotOrCaptureShortcut,
+  recordStudyDocViolation,
   sanitizeDocPasses,
+  STUDY_DOC_GUARD_POLICY,
   STUDY_DOC_PASS_PLANS,
   unlockDocPassWithCoins,
 } from './studyDocAccess';
@@ -211,3 +216,73 @@ test('isScreenshotOrCaptureShortcut detects screenshot, print, save, copy, and D
   assert.equal(isScreenshotOrCaptureShortcut({ key: 'F12' }), true);
   assert.equal(isScreenshotOrCaptureShortcut({ key: 'ArrowRight' }), false);
 });
+
+test('isPreemptiveCaptureModifier catches Win/Cmd/Ctrl+Shift modifiers before OS screenshot fires', () => {
+  assert.equal(isPreemptiveCaptureModifier({ key: 'Meta' }), true);
+  assert.equal(isPreemptiveCaptureModifier({ key: 'Shift', metaKey: true, shiftKey: true }), true);
+  assert.equal(isPreemptiveCaptureModifier({ key: 'Shift', ctrlKey: true, shiftKey: true }), true);
+  assert.equal(isPreemptiveCaptureModifier({ key: 'a' }), false);
+});
+
+test('recordStudyDocViolation triggers immediate escalating temporary lockouts and debounces duplicate events', () => {
+  const t0 = 1_700_000_000_000;
+
+  // Strike 1 -> immediate 1-minute temporary lock
+  const s1 = recordStudyDocViolation({
+    prevState: EMPTY_VIOLATION_STATE,
+    reason: 'blur',
+    nowMs: t0,
+  });
+  assert.equal(s1.debounced, false);
+  assert.equal(s1.shouldLockout, true);
+  assert.equal(s1.nextState.count, 1);
+  assert.equal(s1.lockDurationMs, STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[0]);
+  assert.equal(
+    getActiveDocLockoutRemainingMs(s1.nextState, t0),
+    STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[0]
+  );
+
+  // Duplicate event during active lock / debounce should not double-count
+  const dup = recordStudyDocViolation({
+    prevState: s1.nextState,
+    reason: 'keydown',
+    nowMs: t0 + 300,
+  });
+  assert.equal(dup.debounced, true);
+  assert.equal(dup.nextState.count, 1);
+
+  // Strike 2 after Strike 1 lock expires -> immediate 5-minute temporary lock
+  const t2 = t0 + STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[0] + 5_000;
+  const s2 = recordStudyDocViolation({
+    prevState: dup.nextState,
+    reason: 'copy',
+    nowMs: t2,
+  });
+  assert.equal(s2.debounced, false);
+  assert.equal(s2.shouldLockout, true);
+  assert.equal(s2.nextState.count, 2);
+  assert.equal(s2.lockDurationMs, STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[1]);
+
+  // Strike 3 after Strike 2 lock expires -> immediate 15-minute temporary lock
+  const t3 = t2 + STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[1] + 5_000;
+  const s3 = recordStudyDocViolation({
+    prevState: s2.nextState,
+    reason: 'PrintScreen',
+    nowMs: t3,
+  });
+  assert.equal(s3.debounced, false);
+  assert.equal(s3.shouldLockout, true);
+  assert.equal(s3.nextState.count, STUDY_DOC_GUARD_POLICY.MAX_VIOLATIONS);
+  assert.equal(
+    getActiveDocLockoutRemainingMs(s3.nextState, t3),
+    STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[2]
+  );
+  assert.equal(
+    getActiveDocLockoutRemainingMs(
+      s3.nextState,
+      t3 + STUDY_DOC_GUARD_POLICY.LOCKOUT_DURATIONS_BY_STRIKE_MS[2] + 1000
+    ),
+    0
+  );
+});
+
