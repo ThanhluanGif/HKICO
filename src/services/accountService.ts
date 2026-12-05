@@ -21,6 +21,7 @@ import { DEFAULT_REMINDER_SETTINGS } from '../data/seedData';
 import {
   auth,
   db,
+  formatFriendlyFirestoreError,
   handleFirestoreError,
   isPermissionDeniedError,
   OperationType,
@@ -3124,6 +3125,10 @@ export function subscribeMyClassDetails(
   };
 }
 
+function resolveEffectiveAuthUid(fallbackActorUid: string): string {
+  return auth.currentUser?.uid || fallbackActorUid;
+}
+
 export async function adminSaveClassGroup(
   actorUid: string,
   draft: ClassGroupDraftInput,
@@ -3136,6 +3141,7 @@ export async function adminSaveClassGroup(
     knownTeachers?: TeacherAccount[];
   }
 ): Promise<{ ok: true; classId: string; classCode: string; status: ClassApprovalStatus } | { ok: false; errorVi: string }> {
+  const effectiveAuthUid = resolveEffectiveAuthUid(actorUid);
   const validation = validateClassGroupInput(draft);
   if (!validation.valid || !validation.sanitized) {
     return { ok: false, errorVi: validation.errorVi ?? 'Dữ liệu lớp học không hợp lệ.' };
@@ -3230,7 +3236,7 @@ export async function adminSaveClassGroup(
             chatEnabled: clean.chatEnabled,
             ...(clean.teacherUid ? { teacherUid: clean.teacherUid } : {}),
             status: 'active',
-            approvedByUid: actorUid,
+            approvedByUid: effectiveAuthUid,
             approvedAt: serverTimestamp(),
             rejectionReason: '',
             updatedAt: serverTimestamp(),
@@ -3276,7 +3282,7 @@ export async function adminSaveClassGroup(
         status: targetStatus,
         ...(targetStatus === 'active'
           ? {
-              approvedByUid: actorUid,
+              approvedByUid: effectiveAuthUid,
               approvedAt: serverTimestamp(),
               rejectionReason: '',
             }
@@ -3332,11 +3338,14 @@ export async function adminSaveClassGroup(
 
   let teacherEmailToSave = clean.teacherEmail;
   let teacherDiagnostic = '';
-  if (options?.isTeacherActor && auth.currentUser?.email) {
-    const authEmail = normalizeEmail(auth.currentUser.email);
-    if (authEmail) {
-      teacherEmailToSave = authEmail;
-      try {
+  if (options?.isTeacherActor) {
+    const authEmail = auth.currentUser?.email
+      ? normalizeEmail(auth.currentUser.email)
+      : '';
+    try {
+      let targetTid = clean.teacherId || '';
+      if (authEmail) {
+        teacherEmailToSave = authEmail;
         const emailHash = await computeEmailSha256Hex(authEmail);
         const inviteSnap = await getDoc(doc(db, 'teacher_invites', emailHash));
         if (!inviteSnap.exists()) {
@@ -3353,47 +3362,58 @@ export async function adminSaveClassGroup(
             errorVi: `Lời mời giáo viên (${authEmail}) đang bị tạm khóa hoặc thiếu teacherId trên Firestore.`,
           };
         }
-        resolvedTeacherId = inviteTid;
-
-        const accSnap = await getDoc(doc(db, 'teacher_accounts', inviteTid));
-        if (!accSnap.exists()) {
-          return {
-            ok: false,
-            errorVi: `Không tìm thấy hồ sơ teacher_accounts/${inviteTid} trên Firestore.`,
-          };
-        }
-        const serverTeacher = mapTeacherAccount(
-          accSnap.id,
-          accSnap.data() as Record<string, unknown>
-        );
-        if (serverTeacher.status !== 'active') {
-          return {
-            ok: false,
-            errorVi: `Tài khoản giáo viên (${inviteTid}) hiện ở trạng thái "${serverTeacher.status}" trên Firestore.`,
-          };
-        }
-        if (!serverTeacher.canCreateClasses) {
-          return {
-            ok: false,
-            errorVi: `Hồ sơ teacher_accounts/${inviteTid} trên Firestore chưa bật quyền Tạo lớp học (canCreateClasses=false).`,
-          };
-        }
-        if (!serverTeacher.allowedSubjects.includes(clean.subject)) {
-          return {
-            ok: false,
-            errorVi: `Giáo viên (${inviteTid}) chưa được cấp quyền môn "${clean.subject}" trên Firestore (hiện có: ${serverTeacher.allowedSubjects.join(', ')}).`,
-          };
-        }
-        if (options.teacherAutoApprove && !serverTeacher.canAutoApproveClasses) {
-          return {
-            ok: false,
-            errorVi: `Hồ sơ teacher_accounts/${inviteTid} trên Firestore hiện chưa có cờ Mở lớp trực tiếp (canAutoApproveClasses=false). Vui lòng bấm Cập nhật lại quyền ở tài khoản Superadmin.`,
-          };
-        }
-        teacherDiagnostic = `tid=${inviteTid}, email=${authEmail}, subject=${clean.subject}, canAutoApprove=${String(serverTeacher.canAutoApproveClasses)}, allowed=[${serverTeacher.allowedSubjects.join(',')}]`;
-      } catch (diagErr) {
-        console.warn('Pre-create teacher capability check failed:', diagErr);
+        targetTid = inviteTid;
       }
+
+      if (!targetTid) {
+        return {
+          ok: false,
+          errorVi: 'Không xác định được mã hồ sơ Giáo viên để kiểm tra quyền tạo lớp.',
+        };
+      }
+      resolvedTeacherId = targetTid;
+
+      const accSnap = await getDoc(doc(db, 'teacher_accounts', targetTid));
+      if (!accSnap.exists()) {
+        return {
+          ok: false,
+          errorVi: `Không tìm thấy hồ sơ teacher_accounts/${targetTid} trên Firestore.`,
+        };
+      }
+      const serverTeacher = mapTeacherAccount(
+        accSnap.id,
+        accSnap.data() as Record<string, unknown>
+      );
+      if (!teacherEmailToSave && serverTeacher.email) {
+        teacherEmailToSave = normalizeEmail(serverTeacher.email);
+      }
+      if (serverTeacher.status !== 'active') {
+        return {
+          ok: false,
+          errorVi: `Tài khoản giáo viên (${targetTid}) hiện ở trạng thái "${serverTeacher.status}" trên Firestore.`,
+        };
+      }
+      if (!serverTeacher.canCreateClasses) {
+        return {
+          ok: false,
+          errorVi: `Hồ sơ teacher_accounts/${targetTid} trên Firestore chưa bật quyền Tạo lớp học (canCreateClasses=false).`,
+        };
+      }
+      if (!serverTeacher.allowedSubjects.includes(clean.subject)) {
+        return {
+          ok: false,
+          errorVi: `Giáo viên (${targetTid}) chưa được cấp quyền môn "${clean.subject}" trên Firestore (hiện có: ${serverTeacher.allowedSubjects.join(', ')}).`,
+        };
+      }
+      if (options.teacherAutoApprove && !serverTeacher.canAutoApproveClasses) {
+        return {
+          ok: false,
+          errorVi: `Hồ sơ teacher_accounts/${targetTid} trên Firestore hiện chưa có cờ Mở lớp trực tiếp (canAutoApproveClasses=false). Vui lòng bấm Cập nhật lại quyền ở tài khoản Superadmin.`,
+        };
+      }
+      teacherDiagnostic = `tid=${targetTid}, email=${authEmail || '(code)'}, authUid=${effectiveAuthUid}, subject=${clean.subject}, canAutoApprove=${String(serverTeacher.canAutoApproveClasses)}, allowed=[${serverTeacher.allowedSubjects.join(',')}]`;
+    } catch (diagErr) {
+      console.warn('Pre-create teacher capability check failed:', diagErr);
     }
   }
 
@@ -3417,10 +3437,10 @@ export async function adminSaveClassGroup(
       description: clean.description,
       status: createStatus,
       chatEnabled: clean.chatEnabled,
-      approvedByUid: createStatus === 'active' ? actorUid : '',
+      approvedByUid: createStatus === 'active' ? effectiveAuthUid : '',
       approvedAt: createStatus === 'active' ? serverTimestamp() : null,
       rejectionReason: '',
-      createdByUid: actorUid,
+      createdByUid: effectiveAuthUid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3511,19 +3531,20 @@ export async function superadminSetClassStatus(
 ): Promise<void> {
   const safeClassId = normalizeClassCode(classId);
   if (!safeClassId) return;
+  const effectiveSuperadminUid = resolveEffectiveAuthUid(superadminUid);
   const path = `classes/${safeClassId}`;
   try {
     await updateDoc(doc(db, 'classes', safeClassId), {
       status,
       ...(status === 'active'
         ? {
-            approvedByUid: superadminUid,
+            approvedByUid: effectiveSuperadminUid,
             approvedAt: serverTimestamp(),
             rejectionReason: '',
           }
         : status === 'rejected'
         ? {
-            approvedByUid: superadminUid,
+            approvedByUid: effectiveSuperadminUid,
             approvedAt: serverTimestamp(),
             rejectionReason:
               rejectionReason.trim().slice(0, 300) ||
@@ -3584,11 +3605,12 @@ export async function adminDeleteClassGroup(
           if (acc.classId === safeClassId) accById.set(d.id, acc);
         }
       }
-      if (options.actorUid) {
+      const creatorUidToQuery = resolveEffectiveAuthUid(options.actorUid ?? '');
+      if (creatorUidToQuery) {
         const byCreatorSnap = await getDocs(
           query(
             collection(db, 'student_accounts'),
-            where('createdByUid', '==', options.actorUid)
+            where('createdByUid', '==', creatorUidToQuery)
           )
         );
         for (const d of byCreatorSnap.docs) {
@@ -3923,18 +3945,49 @@ async function resolveAuthoritativeTeacherForStudentManage(
   const rawEmail = auth.currentUser?.email;
   const authEmail = rawEmail ? normalizeEmail(rawEmail) : '';
   if (!authEmail) {
-    if (fallbackTeacherId) {
+    if (!fallbackTeacherId) {
+      return {
+        ok: false,
+        errorVi:
+          'Không xác định được hồ sơ Giáo viên đang đăng nhập. Vui lòng tải lại trang rồi thử lại.',
+      };
+    }
+    try {
+      const accSnap = await getDoc(doc(db, 'teacher_accounts', fallbackTeacherId));
+      if (!accSnap.exists()) {
+        return {
+          ok: false,
+          errorVi: `Không tìm thấy hồ sơ teacher_accounts/${fallbackTeacherId} trên Firestore.`,
+        };
+      }
+      const serverTeacher = mapTeacherAccount(
+        accSnap.id,
+        accSnap.data() as Record<string, unknown>
+      );
+      if (serverTeacher.status !== 'active') {
+        return {
+          ok: false,
+          errorVi: `Tài khoản giáo viên (${fallbackTeacherId}) hiện ở trạng thái "${serverTeacher.status}" trên Firestore.`,
+        };
+      }
+      if (!serverTeacher.canManageStudents) {
+        return {
+          ok: false,
+          errorVi: `Hồ sơ teacher_accounts/${fallbackTeacherId} trên Firestore chưa bật quyền Cấp tài khoản & Quản lý học sinh (canManageStudents=false).`,
+        };
+      }
       return {
         ok: true,
         teacherId: fallbackTeacherId,
-        authEmail: '',
-        diagnostic: `tid=${fallbackTeacherId}, email=(none)`,
+        authEmail: serverTeacher.email ? normalizeEmail(serverTeacher.email) : '',
+        diagnostic: `tid=${fallbackTeacherId}, mode=code, authUid=${auth.currentUser?.uid ?? ''}, canManageStudents=true`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        errorVi: formatFriendlyFirestoreError(err, 'xác minh quyền Giáo viên'),
       };
     }
-    return {
-      ok: false,
-      errorVi: 'Tài khoản Giáo viên chưa đồng bộ email xác thực. Vui lòng tải lại trang rồi thử lại.',
-    };
   }
 
   try {
@@ -4010,6 +4063,7 @@ export async function adminProvisionStudentAccount(
   | { ok: true; accountId: string; studentCode: string; password: string }
   | { ok: false; errorVi: string }
 > {
+  const effectiveAuthUid = resolveEffectiveAuthUid(actorUid);
   const passwordInput =
     draft.password && draft.password.trim().length > 0
       ? draft.password
@@ -4086,7 +4140,8 @@ export async function adminProvisionStudentAccount(
           (targetClass.teacherId && targetClass.teacherId === authoritativeTeacherId) ||
           (teacherAuthEmail &&
             normalizeEmail(targetClass.teacherEmail) === teacherAuthEmail) ||
-          targetClass.createdByUid === actorUid;
+          targetClass.createdByUid === actorUid ||
+          targetClass.createdByUid === effectiveAuthUid;
         if (!ownsClass) {
           return {
             ok: false,
@@ -4155,7 +4210,7 @@ export async function adminProvisionStudentAccount(
     credentialVersion: 1,
     hasPassword: true,
     claimedUid: null,
-    createdByUid: actorUid,
+    createdByUid: effectiveAuthUid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -4173,7 +4228,7 @@ export async function adminProvisionStudentAccount(
     accountId,
     verifierHash,
     credentialVersion: 1,
-    updatedByUid: actorUid,
+    updatedByUid: effectiveAuthUid,
     updatedAt: serverTimestamp(),
   };
   const memberPayload =
@@ -4304,6 +4359,7 @@ export async function adminBatchProvisionStudentAccounts(
     notes: string;
   }> = [];
   const skipped: Array<{ studentCode: string; fullName: string; reasonVi: string }> = [];
+  const effectiveAuthUid = resolveEffectiveAuthUid(actorUid);
 
   let authoritativeTeacherId = options?.teacherId ?? '';
   let teacherAuthEmail = '';
@@ -4329,7 +4385,7 @@ export async function adminBatchProvisionStudentAccounts(
         teacherAuthEmail
           ? getDocs(query(collection(db, 'classes'), where('teacherEmail', '==', teacherAuthEmail)))
           : Promise.resolve(null),
-        getDocs(query(collection(db, 'classes'), where('createdByUid', '==', actorUid))),
+        getDocs(query(collection(db, 'classes'), where('createdByUid', '==', effectiveAuthUid))),
       ]);
       for (const snap of snaps) {
         if (!snap) continue;
@@ -4435,7 +4491,7 @@ export async function adminBatchProvisionStudentAccounts(
         credentialVersion: 1,
         hasPassword: true,
         claimedUid: null,
-        createdByUid: actorUid,
+        createdByUid: effectiveAuthUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -4453,7 +4509,7 @@ export async function adminBatchProvisionStudentAccounts(
         accountId,
         verifierHash,
         credentialVersion: 1,
-        updatedByUid: actorUid,
+        updatedByUid: effectiveAuthUid,
         updatedAt: serverTimestamp(),
       };
       const memberData =
@@ -4567,7 +4623,7 @@ export async function adminSetOrResetStudentPassword(
       accountId: account.id,
       verifierHash,
       credentialVersion: nextVersion,
-      updatedByUid: adminUid,
+      updatedByUid: resolveEffectiveAuthUid(adminUid),
       updatedAt: serverTimestamp(),
     });
     batch.update(doc(db, 'account_codes', account.studentCode), {

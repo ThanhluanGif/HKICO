@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  getPathForAppView,
+  normalizePathname,
+  resolveAuthorizedViewFromPath,
+} from './appRoutes';
+
+test('normalizePathname strips trailing slashes and query parameters', () => {
+  assert.equal(normalizePathname('/'), '/');
+  assert.equal(normalizePathname('/admin/'), '/admin');
+  assert.equal(normalizePathname('/Practice/?foo=1#bar'), '/practice');
+});
+
+test('resolveAuthorizedViewFromPath blocks non-admin on /admin and /teacher', () => {
+  const studentAdmin = resolveAuthorizedViewFromPath('/admin', false);
+  assert.equal(studentAdmin.tab, 'dashboard');
+  assert.equal(studentAdmin.blockedAdminAccess, true);
+  assert.equal(studentAdmin.canonicalPath, '/');
+
+  const studentTeacher = resolveAuthorizedViewFromPath('/teacher/', false);
+  assert.equal(studentTeacher.tab, 'dashboard');
+  assert.equal(studentTeacher.blockedAdminAccess, true);
+  assert.equal(studentTeacher.canonicalPath, '/');
+});
+
+test('resolveAuthorizedViewFromPath allows admin/teacher and maps student routes', () => {
+  const staffAdmin = resolveAuthorizedViewFromPath('/admin', true);
+  assert.equal(staffAdmin.tab, 'admin');
+  assert.equal(staffAdmin.blockedAdminAccess, false);
+
+  const practice = resolveAuthorizedViewFromPath('/practice', false);
+  assert.equal(practice.tab, 'knowledge');
+  assert.equal(practice.blockedAdminAccess, false);
+
+  const progress = resolveAuthorizedViewFromPath('/progress', false);
+  assert.equal(progress.tab, 'leaderboard');
+  assert.equal(progress.blockedAdminAccess, false);
+});
+
+test('getPathForAppView returns canonical path by view and role', () => {
+  assert.equal(getPathForAppView('dashboard', 'student'), '/');
+  assert.equal(getPathForAppView('knowledge', 'student'), '/practice');
+  assert.equal(getPathForAppView('leaderboard', 'student'), '/progress');
+  assert.equal(getPathForAppView('admin', 'teacher'), '/teacher');
+  assert.equal(getPathForAppView('admin', 'superadmin'), '/admin');
+});

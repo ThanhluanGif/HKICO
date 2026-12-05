@@ -267,6 +267,11 @@ import {
   SUPERADMIN_ACTOR_ID,
 } from './utils/accountValidation';
 import { evaluateStudentAchievements } from './utils/achievements';
+import {
+  getPathForAppView,
+  normalizePathname,
+  resolveAuthorizedViewFromPath,
+} from './utils/appRoutes';
 import { buildQuestionContextPayload } from './utils/chatGuardrails';
 import {
   analyzeTopicPerformance,
@@ -536,7 +541,16 @@ export default function App() {
   );
   const [legalModalDoc, setLegalModalDoc] = useState<LegalDocumentId | null>(null);
 
-  const [view, setView] = useState<AppView>('dashboard');
+  const requestedAdminPathRef = useRef<boolean>(
+    typeof window !== 'undefined' &&
+      (normalizePathname(window.location.pathname) === '/admin' ||
+        normalizePathname(window.location.pathname) === '/teacher')
+  );
+  const [view, setView] = useState<AppView>(() =>
+    typeof window !== 'undefined'
+      ? resolveAuthorizedViewFromPath(window.location.pathname, false).tab
+      : 'dashboard'
+  );
   const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>('curriculum');
   const [generatedQuestionsCache, setGeneratedQuestionsCache] = useState<Question[]>(() =>
     loadPersistedGeneratedQuestions()
@@ -1029,6 +1043,76 @@ export default function App() {
   const isSuperadmin = authPhase === 'ready' && isSuperadminRole(accountDoc?.role);
   const isTeacher = authPhase === 'ready' && accountDoc?.role === 'teacher';
   const isAdmin = isSuperadmin || isTeacher;
+
+  // Protected URL route sync & role guard (/admin, /teacher, /practice, /progress, ...)
+  const isGuestSession = authPhase === 'signed_out' && guestMode;
+  useEffect(() => {
+    if (typeof window === 'undefined' || authPhase === 'loading') return;
+
+    if (requestedAdminPathRef.current) {
+      requestedAdminPathRef.current = false;
+      if (isAdmin) {
+        setView('admin');
+        const targetPath = getPathForAppView('admin', accountDoc?.role);
+        if (normalizePathname(window.location.pathname) !== targetPath) {
+          window.history.replaceState(null, '', targetPath);
+        }
+        return;
+      }
+      window.history.replaceState(null, '', '/');
+      setView('dashboard');
+      pushNotification({
+        kind: 'warning',
+        title: 'Không có quyền truy cập',
+        message:
+          'Trang Giáo viên / Quản trị chỉ dành cho tài khoản Giáo viên hoặc Superadmin. Hệ thống đã đưa bạn về Trang chủ.',
+      });
+      return;
+    }
+
+    if (view === 'admin' && !isAdmin) {
+      window.history.replaceState(null, '', '/');
+      setView('dashboard');
+      pushNotification({
+        kind: 'warning',
+        title: 'Không có quyền truy cập',
+        message:
+          'Bạn không có quyền truy cập khu vực Giáo viên / Quản trị. Hệ thống đã chuyển về Trang chủ.',
+      });
+      return;
+    }
+
+    if (authPhase === 'ready' || isGuestSession) {
+      const targetPath = getPathForAppView(view, accountDoc?.role);
+      if (normalizePathname(window.location.pathname) !== targetPath) {
+        window.history.replaceState(null, '', targetPath);
+      }
+    }
+  }, [authPhase, isAdmin, isGuestSession, view, accountDoc?.role, pushNotification]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const resolved = resolveAuthorizedViewFromPath(
+        window.location.pathname,
+        isAdmin
+      );
+      if (resolved.blockedAdminAccess) {
+        window.history.replaceState(null, '', '/');
+        setView('dashboard');
+        pushNotification({
+          kind: 'warning',
+          title: 'Không có quyền truy cập',
+          message:
+            'Bạn không có quyền truy cập khu vực Giáo viên / Quản trị. Hệ thống đã chuyển về Trang chủ.',
+        });
+        return;
+      }
+      setView(resolved.tab);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isAdmin, pushNotification]);
 
   // Realtime Firestore `onSnapshot` watcher on PaymentOrder status transitions:
   // immediately refreshes wallet balance from server and notifies the user as soon as
@@ -2971,6 +3055,19 @@ export default function App() {
       ) {
         return;
       }
+      if (tab === 'admin' && !isAdmin) {
+        pushNotification({
+          kind: 'warning',
+          title: 'Không có quyền truy cập',
+          message:
+            'Khu vực Giáo viên và Quản trị chỉ dành cho tài khoản Giáo viên hoặc Superadmin.',
+        });
+        setView('dashboard');
+        if (typeof window !== 'undefined') {
+          window.history.replaceState(null, '', '/');
+        }
+        return;
+      }
       if (isGuest && (tab === 'messages' || tab === 'reminders' || tab === 'profile' || tab === 'admin')) {
         handleRequestSignInFromGuest(
           'Tính năng Tin nhắn, Nhắc nhở và Hồ sơ cá nhân yêu cầu đăng nhập tài khoản Học sinh hoặc Giáo viên.'
@@ -2978,9 +3075,15 @@ export default function App() {
         return;
       }
       setView(tab);
+      if (typeof window !== 'undefined') {
+        const nextPath = getPathForAppView(tab, accountDoc?.role);
+        if (normalizePathname(window.location.pathname) !== nextPath) {
+          window.history.pushState(null, '', nextPath);
+        }
+      }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [view, activeSession?.mode, isGuest, handleRequestSignInFromGuest]
+    [view, activeSession?.mode, isAdmin, isGuest, accountDoc?.role, handleRequestSignInFromGuest, pushNotification]
   );
 
   const handleOpenAchievements = useCallback(() => {

@@ -201,7 +201,7 @@ export async function saveKnowledgeResource(params: {
         authorId: params.authorRole === 'superadmin' ? 'SUPERADMIN' : params.authorId,
         authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
         authorRole: params.authorRole,
-        createdByUid: params.createdByUid,
+        createdByUid: auth.currentUser?.uid || params.createdByUid,
         ...auditFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -366,7 +366,7 @@ export async function saveLearningRoadmap(params: {
         authorId: params.authorRole === 'superadmin' ? 'SUPERADMIN' : params.authorId,
         authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
         authorRole: params.authorRole,
-        createdByUid: params.createdByUid,
+        createdByUid: auth.currentUser?.uid || params.createdByUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
