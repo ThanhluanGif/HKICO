@@ -10,6 +10,7 @@ import {
   Crown,
   Flame,
   GraduationCap,
+  KeyRound,
   Layers,
   Lock,
   Mail,
@@ -63,6 +64,7 @@ import {
   isAvatarUnlocked,
   isSubjectPassActive,
 } from '../utils/monetization';
+import { changeStudentOwnPassword } from '../services/accountService';
 
 interface ProfileViewProps {
   profile: StudentProfile;
@@ -131,6 +133,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [showAllAvatars, setShowAllAvatars] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [oldPwInput, setOldPwInput] = useState('');
+  const [newPwInput, setNewPwInput] = useState('');
+  const [confirmPwInput, setConfirmPwInput] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwNotice, setPwNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
   const currentSchoolYearLabel = formatSchoolYearLabel();
 
   useEffect(() => {
@@ -1259,6 +1268,125 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </form>
       </section>
 
+      {isStudent && accountDoc?.accountId && accountDoc?.studentCode && (
+        <section
+          aria-labelledby="student-change-password-heading"
+          className="surface-card rounded-2xl p-6 space-y-4"
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800 shrink-0">
+              <KeyRound className="h-4.5 w-4.5" aria-hidden="true" />
+            </span>
+            <div>
+              <h2
+                id="student-change-password-heading"
+                className="text-base font-extrabold text-slate-900"
+              >
+                Đổi mật khẩu đăng nhập ({accountDoc.studentCode})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Học sinh có thể tự đổi mật khẩu riêng (4–64 ký tự) sau khi xác nhận mật khẩu hiện tại.
+              </p>
+            </div>
+          </div>
+
+          {pwNotice && (
+            <div
+              role={pwNotice.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                pwNotice.type === 'error'
+                  ? 'border-red-200 bg-red-50 text-red-800'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              {pwNotice.text}
+            </div>
+          )}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setPwNotice(null);
+              if (newPwInput !== confirmPwInput) {
+                setPwNotice({
+                  type: 'error',
+                  text: 'Mật khẩu mới và Xác nhận mật khẩu chưa khớp nhau.',
+                });
+                return;
+              }
+              setPwBusy(true);
+              const res = await changeStudentOwnPassword({
+                accountId: accountDoc.accountId,
+                studentCode: accountDoc.studentCode,
+                oldPassword: oldPwInput,
+                newPassword: newPwInput,
+              });
+              setPwBusy(false);
+              if (!res.ok) {
+                setPwNotice({ type: 'error', text: res.errorVi });
+                return;
+              }
+              setOldPwInput('');
+              setNewPwInput('');
+              setConfirmPwInput('');
+              setPwNotice({
+                type: 'success',
+                text: `Đổi mật khẩu thành công! Từ lần đăng nhập sau, hãy dùng mã ${accountDoc.studentCode} kèm mật khẩu mới của bạn.`,
+              });
+            }}
+            className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
+          >
+            <label className="space-y-1 text-xs block">
+              <span className="font-semibold text-slate-700">Mật khẩu hiện tại</span>
+              <input
+                type="password"
+                value={oldPwInput}
+                onChange={(e) => setOldPwInput(e.target.value)}
+                required
+                minLength={4}
+                placeholder="Nhập mật khẩu cũ..."
+                className="w-full h-10 rounded-xl border border-slate-300/90 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1 text-xs block">
+              <span className="font-semibold text-slate-700">Mật khẩu mới</span>
+              <input
+                type="password"
+                value={newPwInput}
+                onChange={(e) => setNewPwInput(e.target.value)}
+                required
+                minLength={4}
+                maxLength={64}
+                placeholder="Tối thiểu 4 ký tự..."
+                className="w-full h-10 rounded-xl border border-slate-300/90 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2 sm:items-end">
+              <label className="space-y-1 text-xs block flex-1">
+                <span className="font-semibold text-slate-700">Nhập lại mật khẩu mới</span>
+                <input
+                  type="password"
+                  value={confirmPwInput}
+                  onChange={(e) => setConfirmPwInput(e.target.value)}
+                  required
+                  minLength={4}
+                  maxLength={64}
+                  placeholder="Nhập lại..."
+                  className="w-full h-10 rounded-xl border border-slate-300/90 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="h-10 rounded-xl bg-amber-500 px-4 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                {pwBusy ? 'Đang đổi...' : 'Đổi mật khẩu'}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+
       {/* Course Access & Roadmap: Scratch, Blockly, Python */}
       <section aria-labelledby="course-roadmap-heading" className="space-y-4">
         <div>
@@ -1274,7 +1402,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <p className="text-sm text-slate-600 mt-0.5">
             {isStudent && allowedSubjects.length === 1
               ? 'Tài khoản học sinh chỉ mở đúng khóa học đã được giáo viên gán. Các khóa khác sẽ được mở khi đăng ký lớp tương ứng.'
-              : 'Theo dõi ngân hàng đề chuẩn Scratch (Lớp 2–4), Blockly (Lớp 5–7) và Python (Lớp 8–12).'}
+              : 'Theo dõi ngân hàng đề chuẩn Scratch (Lớp 1–4), Blockly (Lớp 5–7) và Python (Lớp 8–12).'}
           </p>
         </div>
 

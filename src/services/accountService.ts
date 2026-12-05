@@ -1,4 +1,4 @@
-import { signInAnonymously, signOut, User } from 'firebase/auth';
+import { signInAnonymously, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -22,6 +22,7 @@ import {
   auth,
   db,
   formatFriendlyFirestoreError,
+  googleProvider,
   handleFirestoreError,
   isPermissionDeniedError,
   OperationType,
@@ -78,6 +79,7 @@ import {
   SupportChatTurn,
   SupportMessage,
   TeacherAccount,
+  TeacherRegistrationRequest,
   TrafficAnalyticsReport,
   TrafficVisitorRole,
   UserAccountDoc,
@@ -117,6 +119,7 @@ import {
   getSchoolYearStartYear,
   getSubjectByGrade,
   isBootstrappedAdminEmail,
+  isSuperadminRole,
   matchTeacherByEmail,
   normalizeAvatarId,
   normalizeClassCode,
@@ -7824,6 +7827,407 @@ export async function fetchSupportMessagesForScopeCached(
     { ttlMs: 60_000, forceRefresh }
   );
 }
+
+// --- Student Self-Change Password (BUG-06) ---
+
+export async function changeStudentOwnPassword(params: {
+  accountId: string;
+  studentCode: string;
+  oldPassword: string;
+  newPassword: string;
+}): Promise<{ ok: true; newPassword: string } | { ok: false; errorVi: string }> {
+  const user = auth.currentUser;
+  if (!user) {
+    return {
+      ok: false,
+      errorVi: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại rồi thử lại.',
+    };
+  }
+  const cleanCode = normalizeStudentCode(params.studentCode);
+  const safeAccountId = sanitizeId(params.accountId);
+  if (!BLUEPRINT_LIMITS.studentCodePattern.test(cleanCode) || !safeAccountId) {
+    return { ok: false, errorVi: 'Mã học sinh hoặc mã hồ sơ không hợp lệ.' };
+  }
+
+  const oldCheck = validateStudentPassword(params.oldPassword);
+  if (!oldCheck.valid) {
+    return { ok: false, errorVi: 'Vui lòng nhập mật khẩu hiện tại (tối thiểu 4 ký tự).' };
+  }
+  const newCheck = validateStudentPassword(params.newPassword);
+  if (!newCheck.valid) {
+    return {
+      ok: false,
+      errorVi: newCheck.errorVi ?? 'Mật khẩu mới phải từ 4 đến 64 ký tự.',
+    };
+  }
+  if (oldCheck.password === newCheck.password) {
+    return {
+      ok: false,
+      errorVi: 'Mật khẩu mới nên khác mật khẩu hiện tại để bảo mật hơn.',
+    };
+  }
+
+  const sessionRef = doc(db, 'student_sessions', user.uid);
+  let sessionData: Record<string, unknown> | null = null;
+  try {
+    const sessSnap = await getDocFresh(sessionRef);
+    if (!sessSnap.exists()) {
+      return {
+        ok: false,
+        errorVi:
+          'Chức năng tự đổi mật khẩu chỉ áp dụng khi bạn đăng nhập trực tiếp bằng Mã học sinh.',
+      };
+    }
+    sessionData = sessSnap.data() as Record<string, unknown>;
+  } catch (err) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(err, 'kiểm tra phiên học sinh'),
+    };
+  }
+
+  if (
+    String(sessionData.accountId ?? '') !== safeAccountId ||
+    String(sessionData.sessionRole ?? 'student') !== 'student'
+  ) {
+    return {
+      ok: false,
+      errorVi: 'Tài khoản hiện tại không phải phiên Học sinh hợp lệ.',
+    };
+  }
+
+  const oldProofKey = await computeStudentProofKey(cleanCode, oldCheck.password);
+  if (oldProofKey !== String(sessionData.proofKey ?? '')) {
+    return {
+      ok: false,
+      errorVi: 'Mật khẩu hiện tại chưa chính xác. Vui lòng kiểm tra lại.',
+    };
+  }
+
+  let accSnap;
+  try {
+    accSnap = await getDocFresh(doc(db, 'student_accounts', safeAccountId));
+  } catch (err) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(err, 'tải hồ sơ tài khoản học sinh'),
+    };
+  }
+  if (!accSnap.exists()) {
+    return { ok: false, errorVi: 'Không tìm thấy hồ sơ tài khoản học sinh.' };
+  }
+
+  const accData = accSnap.data() as Record<string, unknown>;
+  const currentVersion =
+    typeof accData.credentialVersion === 'number' ? accData.credentialVersion : 1;
+  const nextVersion = currentVersion + 1;
+  const nextProofKey = await computeStudentProofKey(cleanCode, newCheck.password);
+  const nextVerifierHash = await computeVerifierHashBase64(nextProofKey);
+
+  try {
+    // Update sequentially in strict rule order so activeStudentContext() remains valid until student_accounts advances
+    await updateDoc(doc(db, 'student_credentials', cleanCode), {
+      verifierHash: nextVerifierHash,
+      credentialVersion: nextVersion,
+      updatedByUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'account_codes', cleanCode), {
+      credentialVersion: nextVersion,
+      updatedAt: serverTimestamp(),
+    });
+    await updateDoc(doc(db, 'student_accounts', safeAccountId), {
+      credentialVersion: nextVersion,
+      hasPassword: true,
+      updatedAt: serverTimestamp(),
+    });
+
+    // Rotate student_sessions to match nextVersion & nextProofKey without signing student out
+    await deleteDoc(sessionRef).catch(() => {});
+    await setDoc(sessionRef, {
+      authUid: user.uid,
+      studentCode: cleanCode,
+      accountId: safeAccountId,
+      sessionRole: 'student',
+      proofKey: nextProofKey,
+      credentialVersion: nextVersion,
+      status: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    invalidateClassroomAndUserCaches();
+    return { ok: true, newPassword: newCheck.password };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'đổi mật khẩu học sinh'),
+    };
+  }
+}
+
+// --- Superadmin User Role Update (BUG-06) ---
+
+export async function superadminUpdateUserRole(
+  targetUser: UserAccountDoc,
+  nextRole: 'student' | 'teacher' | 'parent'
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (
+    isBootstrappedAdminEmail(targetUser.email) ||
+    isSuperadminRole(targetUser.role)
+  ) {
+    return {
+      ok: false,
+      errorVi: 'Không thể hạ quyền tài khoản Superadmin hệ thống.',
+    };
+  }
+  try {
+    await updateDoc(doc(db, 'users', targetUser.uid), {
+      role: nextRole,
+      updatedAt: serverTimestamp(),
+    });
+    invalidateClassroomAndUserCaches();
+    invalidateFirestoreCachePrefix('teachers:');
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'cập nhật vai trò người dùng'),
+    };
+  }
+}
+
+// --- Teacher Self-Registration Approval Queue (`teacher_requests`) ---
+
+function mapTeacherRegistrationRequest(
+  id: string,
+  data: Record<string, unknown>
+): TeacherRegistrationRequest {
+  const allowedSubjectsRaw = Array.isArray(data.allowedSubjects)
+    ? data.allowedSubjects
+    : [];
+  const allowedSubjects = allowedSubjectsRaw.filter(
+    (s): s is CourseSubject =>
+      s === 'scratch' || s === 'blockly' || s === 'python'
+  );
+  return {
+    id,
+    email: String(data.email ?? ''),
+    fullName: String(data.fullName ?? ''),
+    school: String(data.school ?? ''),
+    phone: typeof data.phone === 'string' && data.phone ? data.phone : undefined,
+    notes: typeof data.notes === 'string' && data.notes ? data.notes : undefined,
+    allowedSubjects:
+      allowedSubjects.length > 0 ? allowedSubjects : ['scratch', 'blockly', 'python'],
+    status:
+      data.status === 'approved'
+        ? 'approved'
+        : data.status === 'rejected'
+        ? 'rejected'
+        : 'pending',
+    requestedByUid: String(data.requestedByUid ?? ''),
+    reviewedByUid:
+      typeof data.reviewedByUid === 'string' && data.reviewedByUid
+        ? data.reviewedByUid
+        : undefined,
+    rejectionReason:
+      typeof data.rejectionReason === 'string' && data.rejectionReason
+        ? data.rejectionReason
+        : undefined,
+    createdAt: timestampToIso(data.createdAt),
+    updatedAt: timestampToIso(data.updatedAt),
+  };
+}
+
+export async function submitTeacherRegistrationRequest(params: {
+  fullName: string;
+  school: string;
+  phone?: string;
+  notes?: string;
+  allowedSubjects: CourseSubject[];
+}): Promise<
+  | { ok: true; request: TeacherRegistrationRequest }
+  | { ok: false; errorVi: string }
+> {
+  const cleanName = params.fullName.trim().slice(0, 120);
+  const cleanSchool = params.school.trim().slice(0, 160);
+  if (!cleanName) {
+    return { ok: false, errorVi: 'Vui lòng nhập Họ và tên Giáo viên.' };
+  }
+  if (!cleanSchool) {
+    return { ok: false, errorVi: 'Vui lòng nhập Trường hoặc Trung tâm giảng dạy.' };
+  }
+  const cleanSubjects: CourseSubject[] =
+    params.allowedSubjects.length > 0
+      ? params.allowedSubjects
+      : ['scratch', 'blockly', 'python'];
+
+  let currentUser = auth.currentUser;
+  if (!currentUser || currentUser.isAnonymous || !currentUser.email) {
+    try {
+      const res = await signInWithPopup(auth, googleProvider);
+      currentUser = res.user;
+    } catch (error) {
+      return {
+        ok: false,
+        errorVi:
+          error instanceof Error
+            ? `Cần xác thực tài khoản Google để gửi đăng ký Giáo viên: ${error.message}`
+            : 'Vui lòng đăng nhập Google để xác thực email đăng ký Giáo viên.',
+      };
+    }
+  }
+
+  const email = normalizeEmail(currentUser.email ?? '');
+  if (!email) {
+    return {
+      ok: false,
+      errorVi: 'Tài khoản Google chưa cung cấp địa chỉ email hợp lệ.',
+    };
+  }
+
+  const reqId = `treq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const cleanPhone = params.phone ? normalizePhone(params.phone).slice(0, 20) : null;
+  const cleanNotes = params.notes?.trim() ? params.notes.trim().slice(0, 300) : null;
+
+  try {
+    await setDoc(doc(db, 'teacher_requests', reqId), {
+      id: reqId,
+      email,
+      fullName: cleanName,
+      school: cleanSchool,
+      phone: cleanPhone,
+      notes: cleanNotes,
+      allowedSubjects: cleanSubjects.slice(0, 3),
+      status: 'pending',
+      requestedByUid: currentUser.uid,
+      reviewedByUid: null,
+      rejectionReason: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    invalidateFirestoreCachePrefix('teacher_requests:');
+    return {
+      ok: true,
+      request: {
+        id: reqId,
+        email,
+        fullName: cleanName,
+        school: cleanSchool,
+        phone: cleanPhone ?? undefined,
+        notes: cleanNotes ?? undefined,
+        allowedSubjects: cleanSubjects.slice(0, 3),
+        status: 'pending',
+        requestedByUid: currentUser.uid,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(
+        error,
+        'gửi yêu cầu đăng ký tài khoản Giáo viên'
+      ),
+    };
+  }
+}
+
+export async function fetchAllTeacherRequestsCached(
+  forceRefresh = false
+): Promise<TeacherRegistrationRequest[]> {
+  return getCachedOrFetch(
+    'teacher_requests:all',
+    async () => {
+      const snap = await getDocs(
+        query(collection(db, 'teacher_requests'), limit(100))
+      );
+      return snap.docs
+        .map((d) =>
+          mapTeacherRegistrationRequest(d.id, d.data() as Record<string, unknown>)
+        )
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    },
+    { ttlMs: 60_000, forceRefresh }
+  );
+}
+
+export async function superadminApproveTeacherRequest(
+  superadminUid: string,
+  req: TeacherRegistrationRequest,
+  options: {
+    teacherCode: string;
+    initialPassword?: string;
+    canAutoApproveClasses?: boolean;
+  }
+): Promise<
+  | { ok: true; teacherCode: string; initialPassword: string }
+  | { ok: false; errorVi: string }
+> {
+  const provisionRes = await superadminProvisionTeacherAccount(superadminUid, {
+    teacherCode: options.teacherCode,
+    email: req.email,
+    fullName: req.fullName,
+    phone: req.phone ?? '',
+    school: req.school,
+    allowedSubjects: req.allowedSubjects,
+    canCreateClasses: true,
+    canAutoApproveClasses: Boolean(options.canAutoApproveClasses),
+    canManageStudents: true,
+    password: options.initialPassword,
+    notes: req.notes ?? 'Duyệt từ yêu cầu tự đăng ký Giáo viên',
+  });
+  if (!provisionRes.ok) {
+    return provisionRes;
+  }
+
+  try {
+    await updateDoc(doc(db, 'teacher_requests', req.id), {
+      status: 'approved',
+      reviewedByUid: resolveEffectiveAuthUid(superadminUid),
+      rejectionReason: null,
+      updatedAt: serverTimestamp(),
+    });
+    invalidateFirestoreCachePrefix('teacher_requests:');
+    invalidateFirestoreCachePrefix('teachers:');
+    return {
+      ok: true,
+      teacherCode: provisionRes.teacherCode,
+      initialPassword: provisionRes.initialPassword,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'cập nhật trạng thái phê duyệt'),
+    };
+  }
+}
+
+export async function superadminRejectTeacherRequest(
+  superadminUid: string,
+  requestId: string,
+  rejectionReason: string
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  try {
+    await updateDoc(doc(db, 'teacher_requests', requestId), {
+      status: 'rejected',
+      reviewedByUid: resolveEffectiveAuthUid(superadminUid),
+      rejectionReason:
+        rejectionReason.trim().slice(0, 300) ||
+        'Hồ sơ đăng ký Giáo viên chưa đáp ứng điều kiện.',
+      updatedAt: serverTimestamp(),
+    });
+    invalidateFirestoreCachePrefix('teacher_requests:');
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'từ chối yêu cầu Giáo viên'),
+    };
+  }
+}
+
 
 
 

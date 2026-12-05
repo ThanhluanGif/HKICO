@@ -1,5 +1,6 @@
 import {
   ActiveExamSession,
+  AgeGroupId,
   CourseSubject,
   ExamAttempt,
   ReminderSettings,
@@ -12,6 +13,7 @@ export const BOOTSTRAPPED_ADMIN_EMAIL = 'nluan5517@gmail.com';
 export const SUPERADMIN_ACTOR_ID = 'SUPERADMIN';
 
 export const GRADE_OPTIONS = [
+  'Lớp 1',
   'Lớp 2',
   'Lớp 3',
   'Lớp 4',
@@ -120,9 +122,20 @@ export function getSubjectByGrade(grade: string): CourseSubject {
   const normalized = normalizeGrade(grade);
   const match = normalized.match(/\d+/);
   const num = match ? Number(match[0]) : 6;
-  if (num >= 2 && num <= 4) return 'scratch';
+  if (num >= 1 && num <= 4) return 'scratch';
   if (num >= 8 && num <= 12) return 'python';
   return 'blockly';
+}
+
+export function getAgeGroupByGrade(
+  grade: string | number | null | undefined
+): AgeGroupId {
+  const normalized = normalizeGrade(grade);
+  const match = normalized.match(/\d+/);
+  const num = match ? Number(match[0]) : 6;
+  if (num >= 1 && num <= 5) return 'elementary_1_5';
+  if (num >= 10 && num <= 12) return 'high_10_12';
+  return 'middle_6_9';
 }
 
 export function isSuperadminRole(role: UserRole | 'admin' | null | undefined): boolean {
@@ -372,10 +385,10 @@ export async function computeVerifierHashBase64(proofKeyHex: string): Promise<st
 export function normalizeGrade(raw: string | number | null | undefined): string {
   const str = String(raw ?? '').trim();
   if (!str) return 'Lớp 6';
-  // Match two-digit grades 10-12 before single-digit grades 2-9
+  // Match two-digit grades 10-12 before single-digit grades 1-9
   const twoDigit = str.match(/\b(10|11|12)\b/) || str.match(/(10|11|12)/);
   if (twoDigit) return `Lớp ${twoDigit[1]}`;
-  const singleDigit = str.match(/\b([2-9])\b/) || str.match(/([2-9])/);
+  const singleDigit = str.match(/\b([1-9])\b/) || str.match(/([1-9])/);
   if (singleDigit) return `Lớp ${singleDigit[1]}`;
   return str.slice(0, BLUEPRINT_LIMITS.gradeMaxLength);
 }
@@ -414,7 +427,7 @@ export function resolveCurrentGrade(
   if (!match) return normalized;
 
   const baseNum = Number(match[0]);
-  if (!Number.isFinite(baseNum) || baseNum < 2 || baseNum > 12) {
+  if (!Number.isFinite(baseNum) || baseNum < 1 || baseNum > 12) {
     return normalized;
   }
 

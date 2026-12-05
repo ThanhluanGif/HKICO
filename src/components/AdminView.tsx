@@ -8,6 +8,7 @@ import {
   Calendar,
   CheckCheck,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Coins,
   Copy,
@@ -45,6 +46,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AssignedExamRecord,
   AvatarId,
   BusinessLegalProfile,
   ChatConversation,
@@ -144,12 +146,14 @@ import {
 } from './SuperadminAnalyticsAndRatings';
 import { SuperadminExecutiveCharts } from './SuperadminExecutiveCharts';
 import { SuperadminLegalPanel } from './SuperadminLegalPanel';
+import { TeacherExamAssignmentPanel } from './TeacherExamAssignmentPanel';
 import { DEFAULT_BUSINESS_LEGAL_PROFILE } from '../utils/legalCompliance';
 
 type ConsoleSection =
   | 'overview'
   | 'teachers'
   | 'classes'
+  | 'assignments'
   | 'students'
   | 'tracking'
   | 'payments'
@@ -176,6 +180,7 @@ interface AdminViewProps {
   users: UserAccountDoc[];
   classes: ClassGroup[];
   exams: ExamPaper[];
+  assignedExams?: AssignedExamRecord[];
   supportMessages: SupportMessage[];
   conversations?: ChatConversation[];
   paymentConfig?: PaymentConfig;
@@ -207,6 +212,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   users,
   classes,
   exams,
+  assignedExams = [],
   supportMessages,
   conversations = [],
   paymentConfig = DEFAULT_PAYMENT_CONFIG,
@@ -1705,6 +1711,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 icon: BookOpen,
               },
               { id: 'students', label: `Học sinh (${accounts.length})`, icon: Users },
+              { id: 'assignments', label: `Giao đề (${assignedExams.length})`, icon: ClipboardCheck },
               { id: 'tracking', label: 'Theo dõi bài làm', icon: BarChart3 },
             ],
           },
@@ -1813,6 +1820,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
             [
               { id: 'overview' as const, label: 'Tổng quan', icon: LayoutDashboard },
               { id: 'classes' as const, label: `Lớp học (${classes.length})`, icon: BookOpen },
+              { id: 'assignments' as const, label: `Giao đề (${assignedExams.length})`, icon: ClipboardCheck },
               { id: 'students' as const, label: `Học sinh (${accounts.length})`, icon: Users },
               { id: 'tracking' as const, label: 'Theo dõi bài làm', icon: BarChart3 },
             ] as const
@@ -2199,6 +2207,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           superadminUid={adminUid}
           teachers={teachers}
           classes={classes}
+          users={users}
           onRefreshData={onRefreshData}
           onMessageTeacher={
             onOpenMessaging
@@ -2211,6 +2220,24 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   })
               : undefined
           }
+        />
+      )}
+
+      {/* ASSIGNMENTS TAB (Teacher & Superadmin assigned_exams CRUD) */}
+      {activeSection === 'assignments' && (
+        <TeacherExamAssignmentPanel
+          role={isSuperadmin ? 'superadmin' : 'teacher'}
+          adminUid={adminUid}
+          teacherId={teacherId}
+          teacherName={
+            teacherProfile?.fullName ||
+            (isSuperadmin ? 'Superadmin HKICO' : 'Giáo viên HKICO')
+          }
+          allowedSubjects={allowedTeacherSubjects}
+          classes={classes}
+          exams={exams}
+          assignedExams={assignedExams}
+          onRefreshData={onRefreshData}
         />
       )}
 

@@ -23,7 +23,7 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
   scratch: {
     id: 'scratch',
     label: 'Scratch',
-    shortTitle: 'Scratch · Lớp 2–4',
+    shortTitle: 'Scratch · Lớp 1–4',
     title: 'HKICO Scratch',
     gradeRange: 'Lớp 2 – 4',
     subtitle: 'Tư duy khối lệnh trực quan, tọa độ sân khấu, nhân vật & clone',
@@ -1083,6 +1083,44 @@ export interface BusinessLegalProfile {
   moitNoticeNumber: string;
   updatedAt: string;
 }
+
+export type AgeGroupId = 'elementary_1_5' | 'middle_6_9' | 'high_10_12';
+
+export interface AssignedExamRecord {
+  id: string;
+  title: string;
+  subject: CourseSubject;
+  teacherId: string;
+  teacherName: string;
+  classId: string;
+  classCode: string;
+  examMode: 'official_exam' | 'custom_questions';
+  questionIds: string[];
+  examId?: number | null;
+  dueDate?: string | null;
+  instructions?: string | null;
+  status: 'active' | 'archived';
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeacherRegistrationRequest {
+  id: string;
+  email: string;
+  fullName: string;
+  school: string;
+  phone?: string;
+  notes?: string;
+  allowedSubjects: CourseSubject[];
+  status: 'pending' | 'approved' | 'rejected';
+  requestedByUid: string;
+  reviewedByUid?: string;
+  rejectionReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 
 
 

@@ -5,6 +5,7 @@ rules_version = '2';
 //
 // Collection: admins/{uid} - Disabled (single hardcoded superadmin email).
 // Collection: teacher_invites/{emailHash} - SHA-256(email) -> teacherId, status, allowedSubjects, claimedUid.
+// Collection: teacher_requests/{requestId} - Teacher self-registration requests pending Superadmin approval.
 // Collection: teacher_accounts/{teacherId} - Teacher profiles, permissions, optional credentialVersion/hasPassword.
 // Collection: teacher_credentials/{code} - Verifier hashes for GV-XXXX teacher code login (Superadmin only).
 // Collection: teacher_sessions/{authUid} - Proof-verified active teacher code login sessions.
@@ -19,6 +20,7 @@ rules_version = '2';
 // Collection: conversations/{conversationId} (+ /messages/{messageId}) - Scoped messaging hub.
 // Collection: knowledge_resources/{resourceId} - Curriculum & classroom materials.
 // Collection: learning_roadmaps/{roadmapId} - Personalized study roadmaps.
+// Collection: assigned_exams/{assignmentId} - Teacher-assigned exams & custom question sets for classes.
 // Collection: app_settings/{settingId} - payment_config for VietQR rendering.
 // Collection: payment_orders/{orderId} - Top-up & pass purchase orders.
 //
@@ -306,6 +308,14 @@ service cloud.firestore {
 
     function activeStudentAccountId() {
       return activeStudentContext().id;
+    }
+
+    function isActiveStudent() {
+      return activeStudentAccountId() != '';
+    }
+
+    function currentStudentId() {
+      return activeStudentAccountId();
     }
 
     function hasValidCodeSessionForAccount(accountId) {
@@ -1810,6 +1820,60 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidAssignedExam(data, assignmentId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'teacherId', 'teacherName', 'classId',
+          'classCode', 'examMode', 'questionIds', 'status', 'createdByUid',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'subject', 'teacherId', 'teacherName', 'classId',
+          'classCode', 'examMode', 'questionIds', 'examId', 'dueDate',
+          'instructions', 'status', 'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == assignmentId && isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subject in ['scratch', 'blockly', 'python'] &&
+        isValidId(data.teacherId) &&
+        data.teacherName is string && data.teacherName.size() >= 1 && data.teacherName.size() <= 120 &&
+        isValidClassCode(data.classId) &&
+        isValidClassCode(data.classCode) &&
+        data.examMode in ['official_exam', 'custom_questions'] &&
+        data.questionIds is list && data.questionIds.size() <= 40 &&
+        (!('examId' in data) || data.examId == null || (data.examId is number && data.examId >= 1 && data.examId <= 999)) &&
+        (!('dueDate' in data) || data.dueDate == null || (data.dueDate is string && data.dueDate.size() <= 32)) &&
+        (!('instructions' in data) || data.instructions == null || (data.instructions is string && data.instructions.size() <= 500)) &&
+        data.status in ['active', 'archived'] &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeacherRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'email', 'fullName', 'school', 'allowedSubjects', 'status',
+          'requestedByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'email', 'fullName', 'school', 'phone', 'notes',
+          'allowedSubjects', 'status', 'requestedByUid', 'reviewedByUid',
+          'rejectionReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == requestId && isValidId(data.id) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.school is string && data.school.size() >= 1 && data.school.size() <= 160 &&
+        (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 20)) &&
+        (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 300)) &&
+        (!('reviewedByUid' in data) || data.reviewedByUid == null || isValidId(data.reviewedByUid)) &&
+        (!('rejectionReason' in data) || data.rejectionReason == null || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        data.allowedSubjects is list && data.allowedSubjects.size() >= 1 && data.allowedSubjects.size() <= 3 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isValidId(data.requestedByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isPaymentOrderOwner(orderData) {
       return hasValidCodeSessionForAccount(orderData.userId) ||
         (isActiveTeacher() && ((isVerifiedUser() && orderData.userId == request.auth.uid) || hasValidTeacherSessionForAccount(orderData.userId))) ||
@@ -1993,6 +2057,34 @@ service cloud.firestore {
           )
         );
       allow delete: if emailHash.matches('^[a-f0-9]{64}$') && isSuperadmin();
+    }
+
+    match /teacher_requests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isSuperadmin() ||
+        (isVerifiedUser() && (resource == null || existing().requestedByUid == request.auth.uid))
+      );
+
+      allow list: if isSuperadmin() ||
+        (isVerifiedUser() && resource.data.requestedByUid == request.auth.uid);
+
+      allow create: if isValidId(requestId) &&
+        isVerifiedUser() &&
+        isValidTeacherRequest(incoming(), requestId) &&
+        incoming().requestedByUid == request.auth.uid &&
+        incoming().email == request.auth.token.email.trim().lower() &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(requestId) &&
+        isSuperadmin() &&
+        isValidTeacherRequest(incoming(), requestId) &&
+        incoming().id == existing().id &&
+        incoming().requestedByUid == existing().requestedByUid &&
+        incoming().createdAt == existing().createdAt;
+
+      allow delete: if isValidId(requestId) && isSuperadmin();
     }
 
     match /teacher_accounts/{teacherId} {
@@ -2225,7 +2317,16 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isSuperadmin() ||
-          canTeacherUpdateStudentAccount()
+          canTeacherUpdateStudentAccount() ||
+          (
+            isActiveStudent() &&
+            currentStudentId() == accountId &&
+            hasValidCodeSessionForAccount(accountId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['credentialVersion', 'hasPassword', 'updatedAt']) &&
+            incoming().credentialVersion == existing().credentialVersion + 1 &&
+            incoming().hasPassword == true &&
+            incoming().updatedAt == request.time
+          )
         );
 
       allow delete: if isValidId(accountId) && (
@@ -2264,6 +2365,16 @@ service cloud.firestore {
             (!('role' in existing()) || existing().role == 'student') &&
             (!('role' in incoming()) || incoming().role == 'student') &&
             canTeacherManageExistingStudentId(existing().accountId)
+          ) ||
+          (
+            isActiveStudent() &&
+            existing().accountId == currentStudentId() &&
+            hasValidCodeSessionForAccount(existing().accountId) &&
+            (!('role' in existing()) || existing().role == 'student') &&
+            (!('role' in incoming()) || incoming().role == 'student') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['credentialVersion', 'updatedAt']) &&
+            incoming().credentialVersion == existing().credentialVersion + 1 &&
+            incoming().updatedAt == request.time
           )
         );
 
@@ -2293,8 +2404,20 @@ service cloud.firestore {
         incoming().code == existing().code &&
         incoming().accountId == existing().accountId &&
         incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        canWriteLinkedStudentCodeDocAfter(incoming().accountId, code);
+        incoming().updatedAt == request.time && (
+          canWriteLinkedStudentCodeDocAfter(incoming().accountId, code) ||
+          (
+            isActiveStudent() &&
+            existing().accountId == currentStudentId() &&
+            hasValidCodeSessionForAccount(existing().accountId) &&
+            isValidStudentCredential(incoming(), code) &&
+            incoming().code == existing().code &&
+            incoming().accountId == existing().accountId &&
+            incoming().credentialVersion == existing().credentialVersion + 1 &&
+            incoming().updatedByUid == request.auth.uid &&
+            incoming().updatedAt == request.time
+          )
+        );
 
       allow delete: if isValidCode(code) && (
         isSuperadmin() ||
@@ -2785,6 +2908,54 @@ service cloud.firestore {
       allow delete: if isValidId(roadmapId) && (
         isSuperadmin() ||
         (isActiveTeacher() && existing().authorId == currentTeacherId())
+      );
+    }
+
+    match /assigned_exams/{assignmentId} {
+      allow get: if isValidId(assignmentId) &&
+        resource != null && (
+          isSuperadmin() ||
+          (isActiveTeacher() && (existing().teacherId == currentTeacherId() || existing().createdByUid == request.auth.uid)) ||
+          (existing().status == 'active' && (isMemberOfClass(existing().classId) || isParentMemberOfClass(existing().classId)))
+        );
+
+      allow list: if isSuperadmin() ||
+        (isActiveTeacher() && (resource.data.teacherId == currentTeacherId() || resource.data.createdByUid == request.auth.uid)) ||
+        (resource.data.status == 'active' && (isMemberOfClass(resource.data.classId) || isParentMemberOfClass(resource.data.classId)));
+
+      allow create: if isValidId(assignmentId) &&
+        isValidAssignedExam(incoming(), assignmentId) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            incoming().teacherId == currentTeacherId() &&
+            incoming().subject in teacherAllowedSubjects() &&
+            isClassTeacherById(incoming().classId, currentTeacherId())
+          )
+        );
+
+      allow update: if isValidId(assignmentId) &&
+        isValidAssignedExam(incoming(), assignmentId) &&
+        incoming().id == existing().id &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperadmin() ||
+          (
+            isActiveTeacher() &&
+            existing().teacherId == currentTeacherId() &&
+            incoming().subject in teacherAllowedSubjects() &&
+            isClassTeacherById(incoming().classId, currentTeacherId())
+          )
+        );
+
+      allow delete: if isValidId(assignmentId) && (
+        isSuperadmin() ||
+        (isActiveTeacher() && existing().teacherId == currentTeacherId())
       );
     }
 

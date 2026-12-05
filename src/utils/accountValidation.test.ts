@@ -14,6 +14,7 @@ import {
   generateTeacherCode,
   generateUniqueStudentCode,
   generateUniqueTeacherCode,
+  getAgeGroupByGrade,
   getAllowedSubjectsForAccount,
   getSchoolYearStartYear,
   getSubjectByGrade,
@@ -96,7 +97,9 @@ test('computeStudentProofKey and computeVerifierHashBase64 produce deterministic
   }
 });
 
-test('normalizeGrade normalizes Vietnamese grade variants across Lớp 2–12', () => {
+test('normalizeGrade normalizes Vietnamese grade variants across Lớp 1–12', () => {
+  assert.equal(normalizeGrade('1'), 'Lớp 1');
+  assert.equal(normalizeGrade('Lớp 1'), 'Lớp 1');
   assert.equal(normalizeGrade('2'), 'Lớp 2');
   assert.equal(normalizeGrade('5'), 'Lớp 5');
   assert.equal(normalizeGrade('lop 6'), 'Lớp 6');
@@ -105,9 +108,16 @@ test('normalizeGrade normalizes Vietnamese grade variants across Lớp 2–12', 
   assert.equal(normalizeGrade('11'), 'Lớp 11');
   assert.equal(normalizeGrade('Lớp 12'), 'Lớp 12');
   assert.equal(normalizeGrade(''), 'Lớp 6');
+  assert.equal(getSubjectByGrade('Lớp 1'), 'scratch');
   assert.equal(getSubjectByGrade('Lớp 3'), 'scratch');
   assert.equal(getSubjectByGrade('Lớp 6'), 'blockly');
   assert.equal(getSubjectByGrade('Lớp 10'), 'python');
+  assert.equal(getAgeGroupByGrade('Lớp 1'), 'elementary_1_5');
+  assert.equal(getAgeGroupByGrade('Lớp 5'), 'elementary_1_5');
+  assert.equal(getAgeGroupByGrade('Lớp 6'), 'middle_6_9');
+  assert.equal(getAgeGroupByGrade('Lớp 9'), 'middle_6_9');
+  assert.equal(getAgeGroupByGrade('Lớp 10'), 'high_10_12');
+  assert.equal(getAgeGroupByGrade('Lớp 12'), 'high_10_12');
 });
 
 test('normalizeClassCode and validateClassGroupInput enforce blueprint limits', () => {

@@ -21,12 +21,18 @@ import {
   SUBJECT_INFO,
   SUBJECT_ORDER,
   TeacherAccount,
+  TeacherRegistrationRequest,
+  UserAccountDoc,
 } from '../types/exam';
 import {
+  fetchAllTeacherRequestsCached,
+  superadminApproveTeacherRequest,
   superadminDeleteTeacherAccount,
   superadminProvisionTeacherAccount,
+  superadminRejectTeacherRequest,
   superadminSetOrResetTeacherPassword,
   superadminUpdateTeacherAccount,
+  superadminUpdateUserRole,
 } from '../services/accountService';
 import {
   generateStudentPassword,
@@ -38,6 +44,7 @@ interface TeacherManagementPanelProps {
   superadminUid: string;
   teachers: TeacherAccount[];
   classes: ClassGroup[];
+  users?: UserAccountDoc[];
   onMessageTeacher?: (teacher: TeacherAccount) => void;
   onRefreshData?: () => void;
 }
@@ -46,6 +53,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
   superadminUid,
   teachers,
   classes,
+  users = [],
   onMessageTeacher,
   onRefreshData,
 }) => {
@@ -102,6 +110,44 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [confirmDeleteTeacher, setConfirmDeleteTeacher] =
     useState<TeacherAccount | null>(null);
+  const [teacherRequests, setTeacherRequests] = useState<TeacherRegistrationRequest[]>([]);
+  const [requestNotice, setRequestNotice] = useState<string | null>(null);
+  const [reqBusyId, setReqBusyId] = useState<string | null>(null);
+  const [roleSearch, setRoleSearch] = useState('');
+  const [roleNotice, setRoleNotice] = useState<string | null>(null);
+  const [roleBusyUid, setRoleBusyUid] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchAllTeacherRequestsCached(false)
+      .then((list) => {
+        if (active) setTeacherRequests(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const pendingTeacherRequests = useMemo(
+    () => teacherRequests.filter((r) => r.status === 'pending'),
+    [teacherRequests]
+  );
+
+  const filteredRoleUsers = useMemo(() => {
+    const q = roleSearch.trim().toLowerCase();
+    return users
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          u.displayName.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          u.studentCode.toLowerCase().includes(q) ||
+          u.uid.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 20);
+  }, [users, roleSearch]);
 
   const classCountByTeacherId = useMemo(() => {
     const map = new Map<string, number>();
@@ -260,6 +306,96 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Pending Teacher Registration Queue */}
+      {(pendingTeacherRequests.length > 0 || requestNotice) && (
+        <section className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-amber-950 flex items-center gap-2">
+              <GraduationCap className="h-4.5 w-4.5 text-amber-700" aria-hidden="true" />
+              Yêu cầu tự đăng ký Giáo viên chờ duyệt ({pendingTeacherRequests.length})
+            </h2>
+          </div>
+          {requestNotice && (
+            <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+              {requestNotice}
+            </p>
+          )}
+          <div className="space-y-2">
+            {pendingTeacherRequests.map((req) => (
+              <div
+                key={req.id}
+                className="rounded-xl border border-amber-200/90 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5 text-xs">
+                  <p className="font-bold text-slate-900">
+                    {req.fullName}{' '}
+                    <span className="font-normal text-slate-500">({req.email})</span>
+                  </p>
+                  <p className="text-slate-600">
+                    Đơn vị: {req.school} · Môn:{' '}
+                    {req.allowedSubjects.map((s) => SUBJECT_INFO[s].label).join(', ')}
+                    {req.phone ? ` · SĐT: ${req.phone}` : ''}
+                  </p>
+                  {req.notes && <p className="text-slate-500 italic">Ghi chú: {req.notes}</p>}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={reqBusyId === req.id}
+                    onClick={async () => {
+                      setReqBusyId(req.id);
+                      setRequestNotice(null);
+                      const nextCode = generateUniqueTeacherCode(usedCodes);
+                      const res = await superadminApproveTeacherRequest(superadminUid, req, {
+                        teacherCode: nextCode,
+                        canAutoApproveClasses: true,
+                      });
+                      setReqBusyId(null);
+                      if (!res.ok) {
+                        setRequestNotice(res.errorVi);
+                        return;
+                      }
+                      setTeacherRequests((prev) =>
+                        prev.map((x) => (x.id === req.id ? { ...x, status: 'approved' } : x))
+                      );
+                      setRequestNotice(
+                        `Đã duyệt & cấp tài khoản cho ${req.fullName}: ${res.teacherCode} / Mật khẩu: ${res.initialPassword}`
+                      );
+                      onRefreshData?.();
+                    }}
+                    className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    Duyệt &amp; Cấp mã
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reqBusyId === req.id}
+                    onClick={async () => {
+                      setReqBusyId(req.id);
+                      const res = await superadminRejectTeacherRequest(
+                        superadminUid,
+                        req.id,
+                        'Hồ sơ chưa phù hợp tại thời điểm hiện tại.'
+                      );
+                      setReqBusyId(null);
+                      if (res.ok) {
+                        setTeacherRequests((prev) =>
+                          prev.map((x) => (x.id === req.id ? { ...x, status: 'rejected' } : x))
+                        );
+                        setRequestNotice(`Đã từ chối yêu cầu của ${req.fullName}.`);
+                      }
+                    }}
+                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    Từ chối
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Provision New Teacher Form */}
       <form
         onSubmit={handleCreateTeacher}
@@ -969,6 +1105,120 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Superadmin Role Management for `users` Profiles */}
+      {users.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-blue-700" aria-hidden="true" />
+                Đổi vai trò Người dùng trên hệ thống ({users.length})
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Superadmin chuyển đổi vai trò giữa Học sinh, Phụ huynh và Giáo viên (tài khoản Superadmin được bảo vệ).
+              </p>
+            </div>
+            <div className="relative sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={roleSearch}
+                onChange={(e) => setRoleSearch(e.target.value)}
+                placeholder="Tìm tên, email, mã..."
+                className="w-full h-9 rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs"
+              />
+            </div>
+          </div>
+
+          {roleNotice && (
+            <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900">
+              {roleNotice}
+            </p>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 text-slate-500">
+                <tr>
+                  <th className="py-2 pr-3 font-semibold">Người dùng</th>
+                  <th className="py-2 pr-3 font-semibold">Email / Mã</th>
+                  <th className="py-2 pr-3 font-semibold">Vai trò hiện tại</th>
+                  <th className="py-2 font-semibold text-right">Đổi vai trò</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredRoleUsers.map((u) => {
+                  const isSuper = u.role === 'superadmin';
+                  return (
+                    <tr key={u.uid}>
+                      <td className="py-2.5 pr-3 font-semibold text-slate-900">
+                        {u.displayName || 'Người dùng'}
+                      </td>
+                      <td className="py-2.5 pr-3 text-slate-600">
+                        {u.email || u.studentCode || u.uid}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                          {u.role === 'superadmin'
+                            ? 'Superadmin'
+                            : u.role === 'teacher'
+                            ? 'Giáo viên'
+                            : u.role === 'parent'
+                            ? 'Phụ huynh'
+                            : 'Học sinh'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 text-right">
+                        {isSuper ? (
+                          <span className="text-[11px] font-semibold text-amber-700">
+                            Được bảo vệ
+                          </span>
+                        ) : (
+                          <select
+                            aria-label={`Đổi vai trò cho ${u.displayName}`}
+                            disabled={roleBusyUid === u.uid}
+                            value={u.role}
+                            onChange={async (e) => {
+                              const nextRole = e.target.value as 'student' | 'teacher' | 'parent';
+                              setRoleBusyUid(u.uid);
+                              setRoleNotice(null);
+                              const res = await superadminUpdateUserRole(u, nextRole);
+                              setRoleBusyUid(null);
+                              if (!res.ok) {
+                                setRoleNotice(res.errorVi);
+                                return;
+                              }
+                              setRoleNotice(
+                                `Đã đổi vai trò tài khoản "${u.displayName}" sang ${
+                                  nextRole === 'teacher'
+                                    ? 'Giáo viên'
+                                    : nextRole === 'parent'
+                                    ? 'Phụ huynh'
+                                    : 'Học sinh'
+                                }.`
+                              );
+                              onRefreshData?.();
+                            }}
+                            className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-800 cursor-pointer"
+                          >
+                            <option value="student">Học sinh</option>
+                            <option value="parent">Phụ huynh</option>
+                            <option value="teacher">Giáo viên</option>
+                          </select>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </div>
   );

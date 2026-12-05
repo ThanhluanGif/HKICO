@@ -35,7 +35,7 @@ const SUBJECT_3D_STYLE: Record<
   }
 > = {
   scratch: {
-    badgeLabel: 'STEAM Sáng tạo · Lớp 2–4',
+    badgeLabel: 'STEAM Sáng tạo · Lớp 1–4',
     border: 'border-orange-300/90 hover:border-[#FF8800]',
     pillClass: 'bg-gradient-to-r from-[#FF8800] to-amber-500 text-slate-950',
     glow: 'hover:shadow-[0_16px_34px_-12px_rgba(255,136,0,0.42)]',
@@ -44,7 +44,7 @@ const SUBJECT_3D_STYLE: Record<
     chipClass: 'border-orange-200 bg-orange-50/90 text-orange-900',
     PropIcon: Puzzle,
     guide:
-      'Lộ trình Scratch chuẩn HKICO dành cho Lớp 2–4: làm chủ Sân khấu, Clone, Bút vẽ Pen và 12 đề thực chiến!',
+      'Lộ trình Scratch chuẩn HKICO dành cho Lớp 1–4: làm chủ Sân khấu, Clone, Bút vẽ Pen và 12 đề thực chiến!',
   },
   blockly: {
     badgeLabel: 'STEAM Tư duy Logic · Lớp 5–7',

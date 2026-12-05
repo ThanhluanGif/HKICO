@@ -21,7 +21,8 @@ import { BOOTSTRAPPED_ADMIN_EMAIL } from '../utils/accountValidation';
 import { APP_VISUALS } from '../utils/visualAssets';
 import { GUEST_QUOTAS } from '../utils/monetization';
 import { ALL_EXAMS, ALL_QUESTIONS_MAP } from '../data/exams';
-import { BusinessLegalProfile, LegalDocumentId } from '../types/exam';
+import { BusinessLegalProfile, CourseSubject, LegalDocumentId, SUBJECT_INFO, SUBJECT_ORDER } from '../types/exam';
+import { submitTeacherRegistrationRequest } from '../services/accountService';
 import { DEFAULT_BUSINESS_LEGAL_PROFILE } from '../utils/legalCompliance';
 import { SiteLegalFooter } from './SiteLegalFooter';
 import {
@@ -133,6 +134,17 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [providerDisabled, setProviderDisabled] = useState(false);
   const [loggingInByCode, setLoggingInByCode] = useState(false);
   const [loggingInByGoogle, setLoggingInByGoogle] = useState(false);
+
+  const [showTeacherRequestForm, setShowTeacherRequestForm] = useState(false);
+  const [reqFullName, setReqFullName] = useState('');
+  const [reqSchool, setReqSchool] = useState('');
+  const [reqPhone, setReqPhone] = useState('');
+  const [reqNotes, setReqNotes] = useState('');
+  const [reqSubjects, setReqSubjects] = useState<CourseSubject[]>(['scratch', 'blockly', 'python']);
+  const [reqBusy, setReqBusy] = useState(false);
+  const [reqNotice, setReqNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
   const activeRoleMeta = ROLE_TABS.find((t) => t.id === roleTab) ?? ROLE_TABS[0];
 
@@ -566,6 +578,132 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         </span>
                       </button>
                     </form>
+
+                    {/* Compact Teacher Self-Registration Queue CTA */}
+                    {roleTab === 'teacher' && (
+                      <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowTeacherRequestForm((v) => !v);
+                            setReqNotice(null);
+                          }}
+                          className="w-full text-center text-xs font-bold text-[#0099D6] hover:text-[#0B2242] transition-colors cursor-pointer"
+                        >
+                          {showTeacherRequestForm
+                            ? 'Thu gọn biểu mẫu đăng ký Giáo viên'
+                            : 'Giáo viên mới? Gửi đăng ký chờ Superadmin duyệt →'}
+                        </button>
+
+                        {showTeacherRequestForm && (
+                          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 space-y-2.5 text-xs">
+                            <p className="font-bold text-[#0B2242]">
+                              Đăng ký tài khoản Giáo viên (Google + Chờ duyệt)
+                            </p>
+                            {reqNotice && (
+                              <p
+                                role={reqNotice.type === 'error' ? 'alert' : 'status'}
+                                className={`rounded-lg border px-2.5 py-2 font-semibold ${
+                                  reqNotice.type === 'error'
+                                    ? 'border-red-200 bg-red-50 text-red-700'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                }`}
+                              >
+                                {reqNotice.text}
+                              </p>
+                            )}
+                            <input
+                              type="text"
+                              value={reqFullName}
+                              onChange={(e) => setReqFullName(e.target.value)}
+                              placeholder="Họ và tên Giáo viên *"
+                              className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                            />
+                            <input
+                              type="text"
+                              value={reqSchool}
+                              onChange={(e) => setReqSchool(e.target.value)}
+                              placeholder="Trường / Trung tâm giảng dạy *"
+                              className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                            />
+                            <input
+                              type="tel"
+                              value={reqPhone}
+                              onChange={(e) => setReqPhone(e.target.value)}
+                              placeholder="Số điện thoại liên hệ (tuỳ chọn)"
+                              className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              {SUBJECT_ORDER.map((subj) => {
+                                const checked = reqSubjects.includes(subj);
+                                return (
+                                  <button
+                                    key={subj}
+                                    type="button"
+                                    onClick={() =>
+                                      setReqSubjects((prev) =>
+                                        prev.includes(subj)
+                                          ? prev.length > 1
+                                            ? prev.filter((x) => x !== subj)
+                                            : prev
+                                          : [...prev, subj]
+                                      )
+                                    }
+                                    className={`rounded-lg border px-2 py-1 text-[11px] font-bold cursor-pointer ${
+                                      checked
+                                        ? 'border-blue-600 bg-blue-600 text-white'
+                                        : 'border-slate-300 bg-white text-slate-700'
+                                    }`}
+                                  >
+                                    {SUBJECT_INFO[subj].label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <input
+                              type="text"
+                              value={reqNotes}
+                              onChange={(e) => setReqNotes(e.target.value)}
+                              placeholder="Ghi chú thêm cho Superadmin..."
+                              className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900"
+                            />
+                            <button
+                              type="button"
+                              disabled={reqBusy}
+                              onClick={async () => {
+                                setReqNotice(null);
+                                setReqBusy(true);
+                                const res = await submitTeacherRegistrationRequest({
+                                  fullName: reqFullName,
+                                  school: reqSchool,
+                                  phone: reqPhone,
+                                  notes: reqNotes,
+                                  allowedSubjects: reqSubjects,
+                                });
+                                setReqBusy(false);
+                                if (!res.ok) {
+                                  setReqNotice({ type: 'error', text: res.errorVi });
+                                  return;
+                                }
+                                setReqFullName('');
+                                setReqSchool('');
+                                setReqPhone('');
+                                setReqNotes('');
+                                setReqNotice({
+                                  type: 'success',
+                                  text: `Đã gửi đăng ký cho ${res.request.email}! Khi Superadmin duyệt, Thầy/Cô đăng nhập bằng Google hoặc Mã GV được cấp.`,
+                                });
+                              }}
+                              className="w-full h-9 rounded-lg bg-[#0B2242] text-white font-bold hover:bg-blue-900 disabled:opacity-50 cursor-pointer"
+                            >
+                              {reqBusy
+                                ? 'Đang xác thực Google & Gửi...'
+                                : 'Xác thực Google & Gửi đăng ký'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Compact Guest Trial Option */}
                     {onEnterGuestMode && !pendingParentLink && roleTab === 'student' && (

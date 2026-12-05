@@ -57,7 +57,7 @@ const IDLE_TIPS_BY_ROLE: Record<'guest' | UserRole, Array<{ title: string; messa
     {
       title: 'Hệ thống 3 Môn học HKICO',
       message:
-        'Đầy đủ 3 lộ trình Scratch (Lớp 2–4), Blockly (Lớp 5–7) và Python (Lớp 8–12). Hãy trỏ vào từng thẻ môn học để xem nội dung chi tiết nhé!',
+        'Đầy đủ 3 lộ trình Scratch (Lớp 1–4), Blockly (Lớp 5–7) và Python (Lớp 8–12). Hãy trỏ vào từng thẻ môn học để xem nội dung chi tiết nhé!',
     },
   ],
   student: [

@@ -27,7 +27,7 @@ export const APP_VISUALS = {
   subjectsShowcase: {
     scratch: {
       subjectTitle: 'Môn Scratch',
-      trackLabel: 'Khối Sáng tạo · Lớp 2–4',
+      trackLabel: 'Khối Sáng tạo · Lớp 1–4',
       specialty: 'Sân khấu, Pen, Clone & Khối lệnh sự kiện trực quan',
       modules: ['Sân khấu & Tọa độ', 'Clone & Sự kiện', 'Bút vẽ Pen 2D'],
     },

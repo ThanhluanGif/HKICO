@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveExamSession,
+  AssignedExamRecord,
   ClassGroup,
   ClassMember,
   CourseSubject,
@@ -108,6 +109,8 @@ interface DashboardViewProps {
   isGuest?: boolean;
   onRequestSignIn?: () => void;
   achievementSummary: AchievementSummary;
+  assignedExams?: AssignedExamRecord[];
+  onLaunchAssignedExam?: (item: AssignedExamRecord) => void;
 }
 
 const FEATURED_MOCK_ID: Record<CourseSubject, number> = {
@@ -160,6 +163,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isGuest = false,
   onRequestSignIn,
   achievementSummary,
+  assignedExams = [],
+  onLaunchAssignedExam,
 }) => {
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'todo' | 'done'>('all');
@@ -401,6 +406,70 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
               Tiếp tục làm bài
             </button>
+          </div>
+        </section>
+      )}
+
+      {/* Teacher-Assigned Class Homework / Exams (`assigned_exams`) */}
+      {!isGuest && assignedExams.length > 0 && onLaunchAssignedExam && (
+        <section
+          aria-label="Bài tập và Đề Thầy Cô giao"
+          className="surface-card rounded-2xl border-2 border-indigo-200 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/70 p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600 text-white shrink-0">
+                <GraduationCap className="h-4.5 w-4.5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                  Bài tập &amp; Đề Thầy Cô giao cho lớp ({assignedExams.filter((a) => a.status === 'active').length})
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Làm đúng các bài thầy cô giao để theo sát lộ trình ôn thi của lớp mình.
+                </p>
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {assignedExams
+              .filter((a) => a.status === 'active')
+              .slice(0, 6)
+              .map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-indigo-200/80 bg-white p-3.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-bold text-indigo-800">
+                        {item.classCode}
+                      </span>
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 font-semibold text-slate-700">
+                        {item.questionIds.length} câu
+                      </span>
+                      {item.dueDate && (
+                        <span className="font-semibold text-amber-700">
+                          Hạn: {item.dueDate}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm font-bold text-slate-900 truncate">{item.title}</p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      Giao bởi: {item.teacherName}
+                      {item.instructions ? ` · ${item.instructions}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onLaunchAssignedExam(item)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-indigo-700 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                    Làm bài
+                  </button>
+                </div>
+              ))}
           </div>
         </section>
       )}

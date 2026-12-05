@@ -223,6 +223,7 @@ import {
   fetchKnowledgeResourcesForUser,
   fetchLearningRoadmapsForUser,
 } from './services/knowledgeResourceService';
+import { fetchAssignedExamsForUser } from './services/assignedExamService';
 import {
   isConversationUnread,
   subscribeActorConversations,
@@ -231,6 +232,7 @@ import {
   ActiveExamSession,
   AiLearningRoadmap,
   AppNotificationItem,
+  AssignedExamRecord,
   AvatarId,
   ChatConversation,
   ClassGroup,
@@ -517,6 +519,7 @@ export default function App() {
     TeacherKnowledgeResource[]
   >([]);
   const [learningRoadmaps, setLearningRoadmaps] = useState<AiLearningRoadmap[]>([]);
+  const [assignedExams, setAssignedExams] = useState<AssignedExamRecord[]>([]);
   const [roadmapLaunchTarget, setRoadmapLaunchTarget] =
     useState<RoadmapLaunchTarget | null>(null);
 
@@ -964,7 +967,7 @@ export default function App() {
           ? 'parent'
           : 'student';
 
-        const [krList, rmList] = await Promise.all([
+        const [krList, rmList, assignedList] = await Promise.all([
           fetchKnowledgeResourcesForUser({
             role: scopedRole,
             teacherId: tid,
@@ -979,10 +982,18 @@ export default function App() {
             studentAccountId: isParent ? linkedStudentAccountId : accountEntityId,
             forceRefresh,
           }).catch(softRead<AiLearningRoadmap[]>('learning_roadmaps')),
+          fetchAssignedExamsForUser({
+            role: scopedRole,
+            teacherId: tid,
+            authUid: auth.currentUser?.uid || accountUid,
+            studentClassId: accountClassId,
+            forceRefresh,
+          }).catch(softRead<AssignedExamRecord[]>('assigned_exams')),
         ]);
         if (isActive()) {
           if (krList !== null) setKnowledgeResources(krList);
           if (rmList !== null) setLearningRoadmaps(rmList);
+          if (assignedList !== null) setAssignedExams(assignedList);
         }
       } catch (err) {
         reportSoftFirestoreReadError(err, 'hydrateScopedData');
@@ -4304,6 +4315,7 @@ export default function App() {
             users={adminUserProfiles}
             classes={adminClasses}
             exams={allowedExams}
+            assignedExams={assignedExams}
             supportMessages={adminSupportMessages}
             conversations={conversations}
             paymentConfig={effectivePaymentConfig}
@@ -4383,6 +4395,14 @@ export default function App() {
             isGuest={isGuest}
             onRequestSignIn={() => handleRequestSignInFromGuest()}
             achievementSummary={achievementSummary}
+            assignedExams={assignedExams}
+            onLaunchAssignedExam={(item) => {
+              if (item.examMode === 'official_exam' && typeof item.examId === 'number') {
+                handleStartExam(item.examId, 'practice');
+              } else {
+                handleStartDrillByIds(item.questionIds, item.title);
+              }
+            }}
           />
         )}
         </div>
@@ -4398,7 +4418,7 @@ export default function App() {
           contextLine={
             allowedSubjects.length === 1
               ? `Khóa ${SUBJECT_INFO[effectiveSubject].label} (${SUBJECT_INFO[effectiveSubject].gradeRange})`
-              : 'Scratch (Lớp 2–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'
+              : 'Scratch (Lớp 1–4) · Blockly (Lớp 5–7) · Python (Lớp 8–12)'
           }
         />
       )}
