@@ -194,6 +194,7 @@ interface AdminViewProps {
     studentAccountId?: string;
     subject?: CourseSubject;
   }) => void;
+  onRefreshData?: () => void;
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -219,6 +220,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onOpenLegalDoc,
   onOpenMessaging,
   onOpenRoadmapStudio,
+  onRefreshData,
 }) => {
   const isSuperadmin = role === 'superadmin';
   const isTeacher = role === 'teacher';
@@ -718,6 +720,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           status: 'active',
         });
         setClsSuccess(`Đã mở lớp ${cls.classCode} (${cls.className}) sang trạng thái Hoạt động.`);
+        onRefreshData?.();
         return;
       }
       if (!teacherCanAutoApproveClasses) return;
@@ -757,6 +760,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setClsSuccess(
         `Đã mở lớp ${cls.classCode} (${cls.className}) hoạt động ngay! Bạn có thể cấp tài khoản học sinh cho lớp này.`
       );
+      onRefreshData?.();
     } catch (error) {
       setAssignNotice(formatFriendlyFirestoreError(error, `mở lớp ${cls.classCode}`));
     } finally {
@@ -798,6 +802,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         }
       }
       setClsSuccess(`Đã chuyển lớp ${cls.classCode} sang Lưu trữ.`);
+      onRefreshData?.();
     } catch (error) {
       setAssignNotice(formatFriendlyFirestoreError(error, `lưu trữ lớp ${cls.classCode}`));
     } finally {
@@ -904,6 +909,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           : `Đã tạo & mở lớp ${res.classCode} (${SUBJECT_INFO[clsSubject].label}) hoạt động ngay.`
       );
       handleResetClassForm();
+      onRefreshData?.();
     } catch (error) {
       setClsError(
         formatFriendlyFirestoreError(
@@ -932,6 +938,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setAssignNotice(
         `Đã thêm ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} (${selectedClass.className}).`
       );
+      onRefreshData?.();
     } catch (error) {
       setAssignNotice(formatFriendlyFirestoreError(error, 'xếp học sinh vào lớp'));
     } finally {
@@ -977,6 +984,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           ? `Đã xếp ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode}. Mã chưa tồn tại: ${notFound.join(', ')}.`
           : `Đã xếp ${res.assignedCount} học sinh vào lớp ${selectedClass.classCode} thành công.`
       );
+      onRefreshData?.();
     } catch (error) {
       setAssignNotice(formatFriendlyFirestoreError(error, 'xếp học sinh theo mã'));
     } finally {
@@ -1201,6 +1209,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       nextUsed.add(res.studentCode);
       setStudentCode(generateUniqueStudentCode(nextUsed));
       setInitialPassword(DEFAULT_STUDENT_PASSWORD);
+      onRefreshData?.();
     } catch (error) {
       setFormError(
         formatFriendlyFirestoreError(error, 'cấp tài khoản học sinh')
@@ -1306,6 +1315,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         skippedCount: res.skipped.length,
       });
       setExcelRows([]);
+      onRefreshData?.();
       if (res.skipped.length > 0) {
         setExcelError(
           res.skipped
@@ -1413,6 +1423,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
         return;
       }
       setEditingAccount(null);
+      onRefreshData?.();
     } catch (error) {
       setEditError(
         formatFriendlyFirestoreError(error, 'cập nhật thông tin học sinh')
@@ -1443,6 +1454,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
       );
       if (!res.ok) {
         setStudentListError(res.errorVi);
+      } else {
+        onRefreshData?.();
       }
     } catch (error) {
       setStudentListError(
@@ -2045,7 +2058,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
           )}
 
           {isSuperadmin && (
-            <ClassApprovalPanel superadminUid={adminUid} classes={classes} />
+          <ClassApprovalPanel
+            superadminUid={adminUid}
+            classes={classes}
+            onRefreshData={onRefreshData}
+          />
           )}
 
           {isSuperadmin && pendingPermissionRequests.length > 0 && (
@@ -2182,6 +2199,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
           superadminUid={adminUid}
           teachers={teachers}
           classes={classes}
+          onRefreshData={onRefreshData}
           onMessageTeacher={
             onOpenMessaging
               ? (t) =>
@@ -2234,7 +2252,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
       {activeSection === 'classes' && (
       <div className="space-y-6">
       {isSuperadmin && (
-        <ClassApprovalPanel superadminUid={adminUid} classes={classes} />
+        <ClassApprovalPanel
+          superadminUid={adminUid}
+          classes={classes}
+          onRefreshData={onRefreshData}
+        />
       )}
       <section
         aria-labelledby="classroom-mgmt-heading"
@@ -2853,6 +2875,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                       claimedUid: acc?.claimedUid ?? null,
                                       classId: selectedClass.id,
                                     });
+                                    onRefreshData?.();
                                   } catch (error) {
                                     setAssignNotice(
                                       formatFriendlyFirestoreError(error, 'xóa học sinh khỏi lớp')
@@ -6329,6 +6352,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   setConfirmDeleteAccount(null);
                   try {
                     await adminDeleteStudentAccount(target);
+                    onRefreshData?.();
                   } catch (error) {
                     setStudentListError(
                       formatFriendlyFirestoreError(error, `xóa tài khoản ${target.studentCode}`)
@@ -6380,6 +6404,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       actorUid: adminUid,
                     });
                     setClsSuccess(`Đã xóa lớp ${target.classCode}.`);
+                    onRefreshData?.();
                   } catch (error) {
                     setClsError(formatFriendlyFirestoreError(error, `xóa lớp ${target.classCode}`));
                   }

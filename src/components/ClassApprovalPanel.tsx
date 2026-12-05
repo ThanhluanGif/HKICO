@@ -18,11 +18,13 @@ import {
 interface ClassApprovalPanelProps {
   superadminUid: string;
   classes: ClassGroup[];
+  onRefreshData?: () => void;
 }
 
 export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
   superadminUid,
   classes,
+  onRefreshData,
 }) => {
   const [locallyProcessedIds, setLocallyProcessedIds] = useState<string[]>([]);
   const [approveConfirmTarget, setApproveConfirmTarget] = useState<ClassGroup | null>(null);
@@ -57,6 +59,7 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
     setActionError(null);
     try {
       await superadminApproveClassGroup(superadminUid, cls.id);
+      onRefreshData?.();
       setLocallyProcessedIds((prev) => (prev.includes(cls.id) ? prev : [...prev, cls.id]));
       setApproveConfirmTarget(null);
       setSuccessNotice(
@@ -79,6 +82,7 @@ export const ClassApprovalPanel: React.FC<ClassApprovalPanelProps> = ({
     setActionError(null);
     try {
       await superadminRejectClassGroup(superadminUid, target.id, rejectReason);
+      onRefreshData?.();
       setLocallyProcessedIds((prev) =>
         prev.includes(target.id) ? prev : [...prev, target.id]
       );

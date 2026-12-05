@@ -12,13 +12,17 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getCachedOrFetch } from '../utils/firestoreCache';
+import {
+  getCachedOrFetch,
+  invalidateFirestoreCachePrefix,
+} from '../utils/firestoreCache';
 import {
   auth,
   db,
   formatFriendlyFirestoreError,
   OperationType,
   reportFirestoreListenerError,
+  reportSoftFirestoreReadError,
 } from '../firebase';
 import {
   AiLearningRoadmap,
@@ -207,6 +211,7 @@ export async function saveKnowledgeResource(params: {
         updatedAt: serverTimestamp(),
       });
     }
+    invalidateFirestoreCachePrefix('kr:');
     return { ok: true, id: resourceId };
   } catch (error) {
     return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
@@ -282,6 +287,7 @@ export async function deleteKnowledgeResource(
 ): Promise<{ ok: true } | { ok: false; errorVi: string }> {
   try {
     await deleteDoc(doc(db, 'knowledge_resources', resourceId));
+    invalidateFirestoreCachePrefix('kr:');
     return { ok: true };
   } catch (error) {
     return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
@@ -371,6 +377,7 @@ export async function saveLearningRoadmap(params: {
         updatedAt: serverTimestamp(),
       });
     }
+    invalidateFirestoreCachePrefix('roadmaps:');
     return { ok: true, id: roadmapId };
   } catch (error) {
     return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
@@ -382,6 +389,7 @@ export async function deleteLearningRoadmap(
 ): Promise<{ ok: true } | { ok: false; errorVi: string }> {
   try {
     await deleteDoc(doc(db, 'learning_roadmaps', roadmapId));
+    invalidateFirestoreCachePrefix('roadmaps:');
     return { ok: true };
   } catch (error) {
     return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
@@ -615,17 +623,26 @@ export async function fetchKnowledgeResourcesForUser(params: {
       }
 
       const merged = new Map<string, TeacherKnowledgeResource>();
+      let firstError: unknown = null;
+      let successCount = 0;
       await Promise.all(
         queries.map((q) =>
           getDocs(q)
             .then((snap) => {
+              successCount += 1;
               snap.docs.forEach((d) =>
                 merged.set(d.id, mapKnowledgeResourceDoc(d.id, d.data() as Record<string, unknown>))
               );
             })
-            .catch(() => {})
+            .catch((err) => {
+              if (!firstError) firstError = err;
+            })
         )
       );
+      if (queries.length > 0 && successCount === 0 && firstError) {
+        reportSoftFirestoreReadError(firstError, 'knowledge_resources');
+        throw firstError;
+      }
       return Array.from(merged.values()).sort((a, b) =>
         b.updatedAt.localeCompare(a.updatedAt)
       );
@@ -680,17 +697,26 @@ export async function fetchLearningRoadmapsForUser(params: {
       }
 
       const merged = new Map<string, AiLearningRoadmap>();
+      let firstError: unknown = null;
+      let successCount = 0;
       await Promise.all(
         queries.map((q) =>
           getDocs(q)
             .then((snap) => {
+              successCount += 1;
               snap.docs.forEach((d) =>
                 merged.set(d.id, mapLearningRoadmapDoc(d.id, d.data() as Record<string, unknown>))
               );
             })
-            .catch(() => {})
+            .catch((err) => {
+              if (!firstError) firstError = err;
+            })
         )
       );
+      if (queries.length > 0 && successCount === 0 && firstError) {
+        reportSoftFirestoreReadError(firstError, 'learning_roadmaps');
+        throw firstError;
+      }
       return Array.from(merged.values()).sort((a, b) =>
         b.updatedAt.localeCompare(a.updatedAt)
       );

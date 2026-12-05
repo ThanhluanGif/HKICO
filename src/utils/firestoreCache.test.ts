@@ -67,3 +67,16 @@ test('invalidateFirestoreCache and prefix clear matching keys cleanly', async ()
   });
   assert.equal(fetchedLeaderboard, true);
 });
+
+test('getCachedOrFetch returns stale cached value when fetcher fails (quota/offline fallback)', async () => {
+  clearAllFirestoreCache();
+  setFirestoreCacheValue('classes:stale', ['C_OLD'], -10);
+  const res = await getCachedOrFetch(
+    'classes:stale',
+    async () => {
+      throw new Error('Quota exceeded');
+    },
+    { ttlMs: 1000 }
+  );
+  assert.deepEqual(res, ['C_OLD']);
+});

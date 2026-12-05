@@ -66,6 +66,7 @@ export interface FirestoreHealthAlert {
 }
 
 const healthListeners = new Set<(alert: FirestoreHealthAlert) => void>();
+const lastAlertSentAtMs = new Map<FirestoreHealthAlert['code'], number>();
 
 export function subscribeFirestoreHealthAlert(
   listener: (alert: FirestoreHealthAlert) => void
@@ -77,12 +78,41 @@ export function subscribeFirestoreHealthAlert(
 }
 
 function emitFirestoreHealthAlert(alert: FirestoreHealthAlert): void {
+  const prevMs = lastAlertSentAtMs.get(alert.code) ?? 0;
+  if (Date.now() - prevMs < 25_000) return;
+  lastAlertSentAtMs.set(alert.code, Date.now());
   for (const fn of healthListeners) {
     try {
       fn(alert);
     } catch {
       // Ignore subscriber errors
     }
+  }
+}
+
+export function reportSoftFirestoreReadError(
+  error: unknown,
+  path: string | null
+): void {
+  if (isQuotaExceededError(error)) {
+    emitFirestoreHealthAlert({
+      code: 'quota_exceeded',
+      messageVi:
+        'Cơ sở dữ liệu Cloud đang tạm chạm hạn mức trong ngày. Hệ thống đang hiển thị dữ liệu đã lưu sẵn trên máy để bạn tiếp tục học bình thường.',
+      path,
+      timestamp: Date.now(),
+    });
+    return;
+  }
+  const msg = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  if (msg.includes('offline') || msg.includes('network') || msg.includes('unavailable')) {
+    emitFirestoreHealthAlert({
+      code: 'offline',
+      messageVi:
+        'Kết nối tới máy chủ dữ liệu đang chập chờn. Hệ thống tạm giữ dữ liệu đã tải gần nhất.',
+      path,
+      timestamp: Date.now(),
+    });
   }
 }
 

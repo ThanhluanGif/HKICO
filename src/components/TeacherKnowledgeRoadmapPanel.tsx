@@ -121,6 +121,7 @@ interface TeacherKnowledgeRoadmapPanelProps {
   ) => Promise<{ ok: boolean; message: string }>;
   onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
   onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
+  onRefreshData?: () => void;
   viewerIdentity?: {
     displayName?: string;
     studentCode?: string;
@@ -192,6 +193,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   onUnlockDocPassWithCoins,
   onOpenStore,
   onNotify,
+  onRefreshData,
   viewerIdentity,
 }) => {
   const isSuperadmin = role === 'superadmin';
@@ -675,6 +677,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
       message: successText,
     });
     resetResourceForm();
+    onRefreshData?.();
   };
 
   const handleDeleteResource = async (item: TeacherKnowledgeResource) => {
@@ -685,6 +688,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
     }
     if (editingResourceId === item.id) resetResourceForm();
     setStatusNotice({ type: 'success', text: `Đã xóa tài liệu "${item.title}".` });
+    onRefreshData?.();
   };
 
   // =========================================================================
@@ -991,6 +995,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
       type: 'success',
       text: 'Đã lưu và giao lộ trình thành công! Học sinh sẽ thấy ngay lộ trình này kèm nút luyện đề từng tuần.',
     });
+    onRefreshData?.();
   };
 
   const handleDeleteRoadmap = async (roadmap: AiLearningRoadmap) => {
@@ -1000,6 +1005,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
       return;
     }
     setStatusNotice({ type: 'success', text: `Đã xóa lộ trình "${roadmap.title}".` });
+    onRefreshData?.();
   };
 
   const handleLaunchRoadmapWeekDrill = (

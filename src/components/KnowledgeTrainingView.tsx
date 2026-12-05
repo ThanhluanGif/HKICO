@@ -12,6 +12,7 @@ import {
   Maximize2,
   Play,
   RefreshCw,
+  Search,
   ShieldCheck,
   Shuffle,
   Sliders,
@@ -110,6 +111,7 @@ interface KnowledgeTrainingViewProps {
   ) => Promise<{ ok: boolean; message: string }>;
   onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
   onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
+  onRefreshData?: () => void;
   viewerIdentity?: {
     displayName?: string;
     studentCode?: string;
@@ -158,6 +160,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onUnlockDocPassWithCoins,
   onOpenStore,
   onNotify,
+  onRefreshData,
   viewerIdentity,
 }) => {
   const subjectMeta = SUBJECT_INFO[selectedSubject];
@@ -179,11 +182,22 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   );
   const [zoomedFigure, setZoomedFigure] = useState<CurriculumFigureNote | null>(null);
   const [guestLessonNotice, setGuestLessonNotice] = useState<string | null>(null);
+  const [curriculumSearch, setCurriculumSearch] = useState('');
 
   useEffect(() => {
     setActiveChapterId(bundle.chapters[0]?.id ?? 'ch1');
     setGuestLessonNotice(null);
+    setCurriculumSearch('');
   }, [selectedSubject, bundle.chapters]);
+
+  const filteredCurriculumChapters = useMemo(() => {
+    const q = curriculumSearch.trim().toLowerCase();
+    if (!q) return bundle.chapters;
+    return bundle.chapters.filter((chap) => {
+      const hay = `${chap.title} ${chap.summary ?? ''} ${chap.pageRange ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [bundle.chapters, curriculumSearch]);
 
   useEffect(() => {
     if (!zoomedFigure) return;
@@ -700,8 +714,28 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </div>
               )}
 
+              <div className="relative pb-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={curriculumSearch}
+                  onChange={(e) => setCurriculumSearch(e.target.value)}
+                  placeholder="Tìm chương học, chủ đề..."
+                  aria-label="Tìm chương học trong giáo trình"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+
               <div className="space-y-1.5">
-                {bundle.chapters.map((chap) => {
+                {filteredCurriculumChapters.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                    Không tìm thấy chương nào khớp &ldquo;{curriculumSearch}&rdquo;.
+                  </p>
+                ) : (
+                filteredCurriculumChapters.map((chap) => {
                   const isActive = chap.id === activeChapter.id;
                   const count = (bundle.chapterQuestionsMap[chap.id] ?? []).length;
                   const key = `${selectedSubject}_${chap.id}`;
@@ -742,7 +776,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                       </p>
                     </button>
                   );
-                })}
+                }))}
               </div>
             </div>
 
@@ -1766,6 +1800,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           onUnlockDocPassWithCoins={onUnlockDocPassWithCoins}
           onOpenStore={onOpenStore}
           onNotify={onNotify}
+          onRefreshData={onRefreshData}
           viewerIdentity={viewerIdentity}
         />
       )}

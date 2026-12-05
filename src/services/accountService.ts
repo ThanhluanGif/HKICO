@@ -26,6 +26,7 @@ import {
   isPermissionDeniedError,
   OperationType,
   reportFirestoreListenerError,
+  reportSoftFirestoreReadError,
 } from '../firebase';
 import { extractSseEventsFromBuffer } from '../utils/sepayReconcile';
 import {
@@ -2062,7 +2063,7 @@ export async function saveCompletedAttemptToCloud(
     classId?: string;
     weekKey?: string;
   }
-): Promise<void> {
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
   const attemptFields = buildFirestoreAttemptFields(profileId, attempt);
   const attemptRef = doc(db, 'users', profileId, 'attempts', attemptFields.id);
   const path = `users/${profileId}/attempts/${attemptFields.id}`;
@@ -2133,8 +2134,16 @@ export async function saveCompletedAttemptToCloud(
     invalidateFirestoreCachePrefix('leaderboard:');
     invalidateFirestoreCachePrefix(`attempts:${profileId}`);
     invalidateFirestoreCachePrefix(`parent_bundle:${profileId}`);
+    return { ok: true };
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    reportSoftFirestoreReadError(error, path);
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(
+        error,
+        'lưu bài làm lên Cloud (kết quả vẫn đã được giữ trên máy)'
+      ),
+    };
   }
 }
 
@@ -2181,6 +2190,9 @@ export async function deleteUserAttemptFromCloud(
     batch.delete(doc(db, 'users', profileId, 'attempts', safeId));
     batch.delete(doc(db, 'leaderboard', safeId));
     await batch.commit();
+    invalidateFirestoreCachePrefix('leaderboard:');
+    invalidateFirestoreCachePrefix(`attempts:${profileId}`);
+    invalidateFirestoreCachePrefix(`parent_bundle:${profileId}`);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -2779,6 +2791,7 @@ export async function superadminUpdateTeacherAccount(
     }
 
     await batch.commit();
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -2931,6 +2944,8 @@ export async function superadminDeleteTeacherAccount(
       }
     }
     await batch.commit();
+    invalidateFirestoreCachePrefix('teachers:');
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3129,6 +3144,14 @@ function resolveEffectiveAuthUid(fallbackActorUid: string): string {
   return auth.currentUser?.uid || fallbackActorUid;
 }
 
+function invalidateClassroomAndUserCaches(): void {
+  invalidateFirestoreCachePrefix('classes:');
+  invalidateFirestoreCachePrefix('myclass:');
+  invalidateFirestoreCachePrefix('students:');
+  invalidateFirestoreCachePrefix('profiles:');
+  invalidateFirestoreCachePrefix('parent_bundle:');
+}
+
 export async function adminSaveClassGroup(
   actorUid: string,
   draft: ClassGroupDraftInput,
@@ -3254,6 +3277,7 @@ export async function adminSaveClassGroup(
             updatedAt: serverTimestamp(),
           });
         }
+        invalidateClassroomAndUserCaches();
         return {
           ok: true,
           classId: clean.classId,
@@ -3325,6 +3349,7 @@ export async function adminSaveClassGroup(
       }
 
       await batch.commit();
+      invalidateClassroomAndUserCaches();
       return {
         ok: true,
         classId: clean.classId,
@@ -3444,6 +3469,7 @@ export async function adminSaveClassGroup(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    invalidateClassroomAndUserCaches();
     return {
       ok: true,
       classId: clean.classId,
@@ -3490,11 +3516,12 @@ export async function superadminApproveClassGroup(
   try {
     await updateDoc(doc(db, 'classes', safeClassId), {
       status: 'active',
-      approvedByUid: superadminUid,
+      approvedByUid: resolveEffectiveAuthUid(superadminUid),
       approvedAt: serverTimestamp(),
       rejectionReason: '',
       updatedAt: serverTimestamp(),
     });
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -3511,13 +3538,14 @@ export async function superadminRejectClassGroup(
   try {
     await updateDoc(doc(db, 'classes', safeClassId), {
       status: 'rejected',
-      approvedByUid: superadminUid,
+      approvedByUid: resolveEffectiveAuthUid(superadminUid),
       approvedAt: serverTimestamp(),
       rejectionReason:
         rawReason.trim().slice(0, 300) ||
         'Lớp học chưa đạt yêu cầu phê duyệt. Vui lòng chỉnh sửa lại thông tin.',
       updatedAt: serverTimestamp(),
     });
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -3553,6 +3581,7 @@ export async function superadminSetClassStatus(
         : {}),
       updatedAt: serverTimestamp(),
     });
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -3570,6 +3599,7 @@ export async function teacherSetClassChatEnabled(
       chatEnabled: enabled,
       updatedAt: serverTimestamp(),
     });
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -3660,6 +3690,7 @@ export async function adminDeleteClassGroup(
     }
     batch.delete(doc(db, 'classes', safeClassId));
     await batch.commit();
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -3757,6 +3788,7 @@ export async function adminAssignStudentsToClass(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 
+  invalidateClassroomAndUserCaches();
   return { assignedCount };
 }
 
@@ -3796,6 +3828,7 @@ export async function adminRemoveStudentFromClass(
       });
     }
     await batch.commit();
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -4306,6 +4339,7 @@ export async function adminProvisionStudentAccount(
     handleFirestoreError(error, OperationType.WRITE, activeStep);
   }
 
+  invalidateClassroomAndUserCaches();
   return {
     ok: true,
     accountId,
@@ -4599,6 +4633,7 @@ export async function adminBatchProvisionStudentAccounts(
     }
   }
 
+  invalidateClassroomAndUserCaches();
   return { created, skipped };
 }
 
@@ -4789,6 +4824,7 @@ export async function adminUpdateStudentAccount(
     }
 
     await batch.commit();
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -4824,6 +4860,7 @@ export async function adminDeleteStudentAccount(
     }
 
     await batch.commit();
+    invalidateClassroomAndUserCaches();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -7596,6 +7633,36 @@ export async function fetchAllClassesCached(
   );
 }
 
+async function runMergedQueriesSafely<T>(
+  queries: Array<ReturnType<typeof query>>,
+  mapper: (id: string, data: Record<string, unknown>) => T,
+  collectionPath: string
+): Promise<T[]> {
+  if (queries.length === 0) return [];
+  const merged = new Map<string, T>();
+  let successCount = 0;
+  let firstError: unknown = null;
+  await Promise.all(
+    queries.map((q) =>
+      getDocs(q)
+        .then((snap) => {
+          successCount += 1;
+          snap.docs.forEach((d) =>
+            merged.set(d.id, mapper(d.id, d.data() as Record<string, unknown>))
+          );
+        })
+        .catch((err) => {
+          if (!firstError) firstError = err;
+        })
+    )
+  );
+  if (successCount === 0 && firstError) {
+    reportSoftFirestoreReadError(firstError, collectionPath);
+    throw firstError;
+  }
+  return Array.from(merged.values());
+}
+
 export async function fetchTeacherClassesCached(
   teacherId: string,
   teacherEmail: string,
@@ -7608,55 +7675,28 @@ export async function fetchTeacherClassesCached(
   return getCachedOrFetch(
     `classes:teacher:${safeId || safeUid}:${cleanEmail}`,
     async () => {
-      const merged = new Map<string, ClassGroup>();
-      const tasks: Promise<void>[] = [];
+      const queries: Array<ReturnType<typeof query>> = [];
       if (safeId) {
-        tasks.push(
-          getDocs(
-            query(collection(db, 'classes'), where('teacherId', '==', safeId), limit(100))
-          )
-            .then((snap) => {
-              snap.docs.forEach((d) =>
-                merged.set(d.id, mapClassGroup(d.id, d.data() as Record<string, unknown>))
-              );
-            })
-            .catch(() => {})
+        queries.push(
+          query(collection(db, 'classes'), where('teacherId', '==', safeId), limit(100))
         );
       }
       if (cleanEmail) {
-        tasks.push(
-          getDocs(
-            query(
-              collection(db, 'classes'),
-              where('teacherEmail', '==', cleanEmail),
-              limit(100)
-            )
+        queries.push(
+          query(
+            collection(db, 'classes'),
+            where('teacherEmail', '==', cleanEmail),
+            limit(100)
           )
-            .then((snap) => {
-              snap.docs.forEach((d) =>
-                merged.set(d.id, mapClassGroup(d.id, d.data() as Record<string, unknown>))
-              );
-            })
-            .catch(() => {})
         );
       }
       if (safeUid) {
-        tasks.push(
-          getDocs(
-            query(collection(db, 'classes'), where('teacherUid', '==', safeUid), limit(100))
-          )
-            .then((snap) => {
-              snap.docs.forEach((d) =>
-                merged.set(d.id, mapClassGroup(d.id, d.data() as Record<string, unknown>))
-              );
-            })
-            .catch(() => {})
+        queries.push(
+          query(collection(db, 'classes'), where('teacherUid', '==', safeUid), limit(100))
         );
       }
-      await Promise.all(tasks);
-      return Array.from(merged.values()).sort((a, b) =>
-        a.classCode.localeCompare(b.classCode, 'vi')
-      );
+      const items = await runMergedQueriesSafely(queries, mapClassGroup, 'classes');
+      return items.sort((a, b) => a.classCode.localeCompare(b.classCode, 'vi'));
     },
     { ttlMs: 120_000, forceRefresh }
   );
@@ -7687,52 +7727,31 @@ export async function fetchTeacherStudentAccountsCached(
   return getCachedOrFetch(
     `students:teacher:${safeId || safeUid}`,
     async () => {
-      const merged = new Map<string, ProvisionedStudentAccount>();
-      const tasks: Promise<void>[] = [];
+      const queries: Array<ReturnType<typeof query>> = [];
       if (safeId) {
-        tasks.push(
-          getDocs(
-            query(
-              collection(db, 'student_accounts'),
-              where('teacherId', '==', safeId),
-              limit(200)
-            )
+        queries.push(
+          query(
+            collection(db, 'student_accounts'),
+            where('teacherId', '==', safeId),
+            limit(200)
           )
-            .then((snap) => {
-              snap.docs.forEach((d) =>
-                merged.set(
-                  d.id,
-                  mapStudentAccount(d.id, d.data() as Record<string, unknown>)
-                )
-              );
-            })
-            .catch(() => {})
         );
       }
       if (safeUid) {
-        tasks.push(
-          getDocs(
-            query(
-              collection(db, 'student_accounts'),
-              where('teacherId', '==', safeUid),
-              limit(200)
-            )
+        queries.push(
+          query(
+            collection(db, 'student_accounts'),
+            where('teacherId', '==', safeUid),
+            limit(200)
           )
-            .then((snap) => {
-              snap.docs.forEach((d) =>
-                merged.set(
-                  d.id,
-                  mapStudentAccount(d.id, d.data() as Record<string, unknown>)
-                )
-              );
-            })
-            .catch(() => {})
         );
       }
-      await Promise.all(tasks);
-      return Array.from(merged.values()).sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
+      const items = await runMergedQueriesSafely(
+        queries,
+        mapStudentAccount,
+        'student_accounts'
       );
+      return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     },
     { ttlMs: 120_000, forceRefresh }
   );

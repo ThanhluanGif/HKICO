@@ -39,6 +39,7 @@ interface TeacherManagementPanelProps {
   teachers: TeacherAccount[];
   classes: ClassGroup[];
   onMessageTeacher?: (teacher: TeacherAccount) => void;
+  onRefreshData?: () => void;
 }
 
 export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
@@ -46,6 +47,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
   teachers,
   classes,
   onMessageTeacher,
+  onRefreshData,
 }) => {
   const usedCodes = useMemo(
     () => new Set(teachers.map((t) => normalizeStudentCode(t.teacherCode))),
@@ -171,6 +173,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
       nextSet.add(res.teacherCode);
       teacherCodeTouchedRef.current = false;
       setTeacherCode(generateUniqueTeacherCode(nextSet));
+      onRefreshData?.();
     } catch (err) {
       setFormError(
         err instanceof Error ? err.message : 'Không thể cấp tài khoản giáo viên.'
@@ -215,6 +218,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
         return;
       }
       setEditingTeacher(null);
+      onRefreshData?.();
     } catch (err) {
       setEditError(
         err instanceof Error ? err.message : 'Không thể cập nhật phân quyền giáo viên.'
@@ -242,6 +246,8 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
       });
       if (!res.ok) {
         setListError(res.errorVi);
+      } else {
+        onRefreshData?.();
       }
     } catch (err) {
       setListError(
@@ -945,6 +951,7 @@ export const TeacherManagementPanel: React.FC<TeacherManagementPanelProps> = ({
                   setConfirmDeleteTeacher(null);
                   try {
                     await superadminDeleteTeacherAccount(target);
+                    onRefreshData?.();
                   } catch (err) {
                     setListError(
                       err instanceof Error

@@ -68,8 +68,14 @@ import {
   auth,
   db,
   googleProvider,
+  reportSoftFirestoreReadError,
   subscribeFirestoreHealthAlert,
 } from './firebase';
+import {
+  loadLocalAttemptBackups,
+  mergeCloudAndBackupAttempts,
+  saveLocalAttemptBackup,
+} from './utils/attemptBackup';
 import {
   cancelStudentPaymentOrder,
   checkOrderWebhookStatus,
@@ -793,111 +799,136 @@ export default function App() {
     [accountRole, linkedStudentAccountId, accountClassId]
   );
 
-  // Quota-friendly Firestore hydration + selective realtime listeners (Nhiệm vụ 1)
-  useEffect(() => {
-    if (authPhase !== 'ready' || !accountUid || !accountRole) return;
-    let active = true;
+  const hydrateScopedData = useCallback(
+    async (forceRefresh = false, isActive: () => boolean = () => true) => {
+      if (authPhase !== 'ready' || !accountUid || !accountRole) return;
+      const isSup = isSuperadminRole(accountRole);
+      const tid = accountTeacherId || accountEntityId;
+      const isParent = accountRole === 'parent';
 
-    const isSup = isSuperadminRole(accountRole);
-    const tid = accountTeacherId || accountEntityId;
-    const isParent = accountRole === 'parent';
+      const softRead =
+        <T,>(path: string) =>
+        (err: unknown): T | null => {
+          reportSoftFirestoreReadError(err, path);
+          return null;
+        };
 
-    // Realtime listeners ONLY where live updates matter during a session
-    const unsubSession =
-      accountRole === 'student'
-        ? subscribeActiveSession(accountUid, setCloudActiveSession)
-        : () => {};
-    const unsubPaymentConfig = subscribePaymentConfig(setPaymentConfig);
-    const unsubMyPaymentOrders = subscribeMyPaymentOrders(
-      accountUid,
-      setMyPaymentOrders
-    );
-    const unsubAdminPaymentOrders = isSup
-      ? subscribeAllPaymentOrders(setAdminPaymentOrders)
-      : undefined;
-
-    // One-shot cached hydration (cuts ~18 permanent onSnapshot listeners down to cached getDocs!)
-    const hydrateData = async () => {
       try {
         if (isParent && linkedStudentAccountId) {
           setLoadingParentChild(true);
-          const bundle = await fetchParentChildBundle(
-            linkedStudentAccountId,
-            accountClassId,
-            false
-          );
-          if (active) {
-            setParentChildProfile(bundle.childProfile);
-            setParentChildAttempts(bundle.childAttempts);
-            setParentChildClass(bundle.childClass);
-            setCloudAttempts(bundle.childAttempts);
-            setMyClass(bundle.childClass);
-            setLoadingParentChild(false);
+          try {
+            const bundle = await fetchParentChildBundle(
+              linkedStudentAccountId,
+              accountClassId,
+              forceRefresh
+            );
+            if (isActive()) {
+              setParentChildProfile(bundle.childProfile);
+              setParentChildAttempts(bundle.childAttempts);
+              setParentChildClass(bundle.childClass);
+              setCloudAttempts(bundle.childAttempts);
+              setMyClass(bundle.childClass);
+            }
+          } catch (err) {
+            reportSoftFirestoreReadError(err, `users/${linkedStudentAccountId}/attempts`);
+          } finally {
+            if (isActive()) setLoadingParentChild(false);
           }
         } else {
           setParentChildProfile(null);
           setParentChildAttempts([]);
           setParentChildClass(null);
+          const localBackups = loadLocalAttemptBackups(accountUid);
+          if (localBackups.length > 0 && isActive()) {
+            setCloudAttempts((prev) => mergeCloudAndBackupAttempts(prev, localBackups));
+          }
           const [attemptsData, classBundle] = await Promise.all([
-            fetchUserAttemptsCached(accountUid, 60, false).catch(() => []),
+            fetchUserAttemptsCached(accountUid, 60, forceRefresh).catch(
+              softRead<ExamAttempt[]>(`users/${accountUid}/attempts`)
+            ),
             accountClassId
-              ? fetchMyClassDetailsCached(accountClassId, false).catch(() => ({
-                  cls: null,
-                  members: [],
-                }))
+              ? fetchMyClassDetailsCached(accountClassId, forceRefresh).catch(
+                  softRead<{ cls: ClassGroup | null; members: ClassMember[] }>(
+                    `classes/${accountClassId}`
+                  )
+                )
               : Promise.resolve({ cls: null, members: [] }),
           ]);
-          if (active) {
-            setCloudAttempts(attemptsData);
-            setMyClass(classBundle.cls);
-            setMyClassmates(classBundle.members);
+          if (isActive()) {
+            if (attemptsData !== null) {
+              setCloudAttempts(mergeCloudAndBackupAttempts(attemptsData, localBackups));
+            }
+            if (classBundle !== null) {
+              setMyClass(classBundle.cls);
+              setMyClassmates(classBundle.members);
+            }
           }
         }
 
         const [lbData, supportData] = await Promise.all([
-          fetchLeaderboardFromCloud(accountUid, 60, false).catch(() => []),
+          fetchLeaderboardFromCloud(accountUid, 60, forceRefresh).catch(
+            softRead<LeaderboardEntry[]>('leaderboard')
+          ),
           fetchSupportMessagesForScopeCached(
             accountRole as UserRole,
             accountUid,
-            false
-          ).catch(() => []),
+            forceRefresh
+          ).catch(softRead<SupportMessage[]>('support_messages')),
         ]);
-        if (active) {
-          setCloudLeaderboard(lbData);
-          if (isSup) {
-            setAdminSupportMessages(supportData);
-            setStudentSupportMessages([]);
-          } else {
-            setStudentSupportMessages(supportData);
+        if (isActive()) {
+          if (lbData !== null) setCloudLeaderboard(lbData);
+          if (supportData !== null) {
+            if (isSup) {
+              setAdminSupportMessages(supportData);
+              setStudentSupportMessages([]);
+            } else {
+              setStudentSupportMessages(supportData);
+            }
           }
         }
 
         if (isSup) {
           const [accs, usersList, clsList, teachersList] = await Promise.all([
-            fetchAllStudentAccountsCached(false).catch(() => []),
-            fetchAllUserProfilesCached(false).catch(() => []),
-            fetchAllClassesCached(false).catch(() => []),
-            fetchAllTeacherAccounts(false).catch(() => []),
+            fetchAllStudentAccountsCached(forceRefresh).catch(
+              softRead<ProvisionedStudentAccount[]>('student_accounts')
+            ),
+            fetchAllUserProfilesCached(forceRefresh).catch(
+              softRead<UserAccountDoc[]>('users')
+            ),
+            fetchAllClassesCached(forceRefresh).catch(
+              softRead<ClassGroup[]>('classes')
+            ),
+            fetchAllTeacherAccounts(forceRefresh).catch(
+              softRead<TeacherAccount[]>('teacher_accounts')
+            ),
           ]);
-          if (active) {
-            setAdminStudentAccounts(accs);
-            setAdminUserProfiles(usersList);
-            setAdminClasses(clsList);
-            setAdminTeachers(teachersList);
+          if (isActive()) {
+            if (accs !== null) setAdminStudentAccounts(accs);
+            if (usersList !== null) setAdminUserProfiles(usersList);
+            if (clsList !== null) setAdminClasses(clsList);
+            if (teachersList !== null) setAdminTeachers(teachersList);
           }
         } else if (accountRole === 'teacher') {
           const [clsList, accs, usersList, myTeacherAcc] = await Promise.all([
-            fetchTeacherClassesCached(tid, accountEmail, accountUid, false).catch(
-              () => []
+            fetchTeacherClassesCached(tid, accountEmail, accountUid, forceRefresh).catch(
+              softRead<ClassGroup[]>('classes')
             ),
-            fetchTeacherStudentAccountsCached(tid, accountUid, false).catch(() => []),
-            fetchTeacherUserProfilesCached(tid, false).catch(() => []),
-            tid ? fetchMyTeacherAccount(tid, false).catch(() => undefined) : Promise.resolve(undefined),
+            fetchTeacherStudentAccountsCached(tid, accountUid, forceRefresh).catch(
+              softRead<ProvisionedStudentAccount[]>('student_accounts')
+            ),
+            fetchTeacherUserProfilesCached(tid, forceRefresh).catch(
+              softRead<UserAccountDoc[]>('users')
+            ),
+            tid
+              ? fetchMyTeacherAccount(tid, forceRefresh).catch(
+                  softRead<TeacherAccount | undefined>(`teacher_accounts/${tid}`)
+                )
+              : Promise.resolve(undefined),
           ]);
-          if (active) {
-            setAdminClasses(clsList);
-            setAdminStudentAccounts(accs);
-            setAdminUserProfiles(usersList);
+          if (isActive()) {
+            if (clsList !== null) setAdminClasses(clsList);
+            if (accs !== null) setAdminStudentAccounts(accs);
+            if (usersList !== null) setAdminUserProfiles(usersList);
             if (myTeacherAcc && myTeacherAcc.status === 'suspended') {
               setAuthPhase('suspended');
               setAccountDoc(null);
@@ -939,24 +970,59 @@ export default function App() {
             teacherId: tid,
             studentClassId: accountClassId,
             studentAccountId: isParent ? linkedStudentAccountId : accountEntityId,
-          }).catch(() => []),
+            forceRefresh,
+          }).catch(softRead<TeacherKnowledgeResource[]>('knowledge_resources')),
           fetchLearningRoadmapsForUser({
             role: scopedRole,
             teacherId: tid,
             studentClassId: accountClassId,
             studentAccountId: isParent ? linkedStudentAccountId : accountEntityId,
-          }).catch(() => []),
+            forceRefresh,
+          }).catch(softRead<AiLearningRoadmap[]>('learning_roadmaps')),
         ]);
-        if (active) {
-          setKnowledgeResources(krList);
-          setLearningRoadmaps(rmList);
+        if (isActive()) {
+          if (krList !== null) setKnowledgeResources(krList);
+          if (rmList !== null) setLearningRoadmaps(rmList);
         }
       } catch (err) {
+        reportSoftFirestoreReadError(err, 'hydrateScopedData');
         console.warn('Cached data hydration warning:', err);
       }
-    };
+    },
+    [
+      authPhase,
+      accountUid,
+      accountRole,
+      accountClassId,
+      accountTeacherId,
+      accountEntityId,
+      accountEmail,
+      linkedStudentAccountId,
+    ]
+  );
 
-    void hydrateData();
+  // Quota-friendly Firestore hydration + selective realtime listeners (Nhiệm vụ 1)
+  useEffect(() => {
+    if (authPhase !== 'ready' || !accountUid || !accountRole) return;
+    let active = true;
+
+    const isSup = isSuperadminRole(accountRole);
+
+    // Realtime listeners ONLY where live updates matter during a session
+    const unsubSession =
+      accountRole === 'student'
+        ? subscribeActiveSession(accountUid, setCloudActiveSession)
+        : () => {};
+    const unsubPaymentConfig = subscribePaymentConfig(setPaymentConfig);
+    const unsubMyPaymentOrders = subscribeMyPaymentOrders(
+      accountUid,
+      setMyPaymentOrders
+    );
+    const unsubAdminPaymentOrders = isSup
+      ? subscribeAllPaymentOrders(setAdminPaymentOrders)
+      : undefined;
+
+    void hydrateScopedData(false, () => active);
 
     return () => {
       active = false;
@@ -969,11 +1035,7 @@ export default function App() {
     authPhase,
     accountUid,
     accountRole,
-    accountClassId,
-    accountTeacherId,
-    accountEntityId,
-    accountEmail,
-    linkedStudentAccountId,
+    hydrateScopedData,
   ]);
 
   // Website traffic telemetry (hourly, monthly & yearly analytics for Superadmin)
@@ -3442,7 +3504,8 @@ export default function App() {
           newAttempt,
         });
 
-        setCloudAttempts((prev) => [newAttempt, ...prev]);
+        saveLocalAttemptBackup(accountDoc.uid, newAttempt);
+        setCloudAttempts((prev) => mergeCloudAndBackupAttempts(prev, [newAttempt]));
         setCloudActiveSession(null);
         void saveCompletedAttemptToCloud(
           accountDoc.uid,
@@ -3456,7 +3519,15 @@ export default function App() {
             classId: accountDoc.classId,
             weekKey: reconciled.weeklyXpWeekKey,
           }
-        );
+        ).then((saveRes) => {
+          if (!saveRes.ok) {
+            pushNotification({
+              kind: 'warning',
+              title: 'Đã lưu tạm bài thi trên thiết bị',
+              message: saveRes.errorVi,
+            });
+          }
+        });
 
         const answeredCount = answers.filter((a) => !a.isSkipped).length;
         const earnedCoins = calculateExamCoinReward({
@@ -3493,6 +3564,8 @@ export default function App() {
           badgeIds: reconciled.badgeIds,
           weeklyXp: reconciled.weeklyXp,
           weeklyXpWeekKey: reconciled.weeklyXpWeekKey,
+        }).catch((err) => {
+          console.warn('Gamification sync skipped:', err instanceof Error ? err.message : err);
         });
 
         if (earnedCoins > 0) {
@@ -4060,6 +4133,7 @@ export default function App() {
             onUnlockDocPassWithCoins={handleUnlockDocPassWithCoins}
             onOpenStore={(tab = 'topup') => handleOpenStore(tab)}
             onNotify={pushNotification}
+            onRefreshData={() => void hydrateScopedData(true)}
             viewerIdentity={{
               displayName: profile.name,
               studentCode: profile.studentCode || (isGuest ? 'KHACH-HOC-THU' : 'HKICO'),
@@ -4243,6 +4317,7 @@ export default function App() {
             onOpenLegalDoc={(docId) => setLegalModalDoc(docId)}
             onOpenMessaging={handleOpenMessaging}
             onOpenRoadmapStudio={handleOpenRoadmapStudio}
+            onRefreshData={() => void hydrateScopedData(true)}
           />
         )}
 

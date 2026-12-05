@@ -24,9 +24,9 @@ export async function getCachedOrFetch<T>(
 ): Promise<T> {
   const ttlMs = options?.ttlMs ?? DEFAULT_FIRESTORE_CACHE_TTL_MS;
   const now = Date.now();
+  const cached = memoryCache.get(key) as CacheEntry<T> | undefined;
 
   if (!options?.forceRefresh) {
-    const cached = memoryCache.get(key) as CacheEntry<T> | undefined;
     if (cached && now - cached.fetchedAtMs < cached.ttlMs) {
       return cached.value;
     }
@@ -44,6 +44,12 @@ export async function getCachedOrFetch<T>(
         ttlMs,
       });
       return result;
+    })
+    .catch((err) => {
+      if (cached !== undefined) {
+        return cached.value;
+      }
+      throw err;
     })
     .finally(() => {
       inflightRequests.delete(key);
