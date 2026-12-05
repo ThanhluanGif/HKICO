@@ -4395,6 +4395,7 @@ export default function App() {
             isGuest={isGuest}
             onRequestSignIn={() => handleRequestSignInFromGuest()}
             achievementSummary={achievementSummary}
+            viewerRole={accountDoc?.role ?? 'student'}
             assignedExams={assignedExams}
             onLaunchAssignedExam={(item) => {
               if (item.examMode === 'official_exam' && typeof item.examId === 'number') {

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveExamSession,
+  AgeGroupId,
   AssignedExamRecord,
   ClassGroup,
   ClassMember,
@@ -40,9 +41,14 @@ import {
   StudentProfile,
   SUBJECT_INFO,
   SUBJECT_ORDER,
+  UserRole,
   getTopicLabelForSubject,
 } from '../types/exam';
-import { resolveCurrentGrade } from '../utils/accountValidation';
+import { getAgeGroupByGrade, resolveCurrentGrade } from '../utils/accountValidation';
+import {
+  ElementaryDashboardHeroAndCards,
+  HighSchoolDenseExamPanel,
+} from './DashboardAgeModeSections';
 import {
   analyzeTopicPerformance,
   calculateStudyStreak,
@@ -109,6 +115,7 @@ interface DashboardViewProps {
   isGuest?: boolean;
   onRequestSignIn?: () => void;
   achievementSummary: AchievementSummary;
+  viewerRole?: UserRole;
   assignedExams?: AssignedExamRecord[];
   onLaunchAssignedExam?: (item: AssignedExamRecord) => void;
 }
@@ -163,6 +170,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   isGuest = false,
   onRequestSignIn,
   achievementSummary,
+  viewerRole = 'student',
   assignedExams = [],
   onLaunchAssignedExam,
 }) => {
@@ -178,6 +186,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     national_final: number;
   }>({ preliminary: 6, national_final: 6 });
   const [festivalBannerDismissed, setFestivalBannerDismissed] = useState(false);
+  const [ageModeOverride, setAgeModeOverride] = useState<AgeGroupId | null>(null);
+  const [showElementaryExtra, setShowElementaryExtra] = useState(false);
+
+  const currentResolvedGrade = resolveCurrentGrade(profile.grade, profile.gradeBaseYear);
+  const autoAgeGroup = getAgeGroupByGrade(currentResolvedGrade);
+  const canSwitchAgeMode =
+    isGuest || viewerRole === 'teacher' || viewerRole === 'superadmin';
+  const activeAgeGroup: AgeGroupId = canSwitchAgeMode
+    ? ageModeOverride ?? autoAgeGroup
+    : autoAgeGroup;
+  const ageGroupLabels: Record<AgeGroupId, string> = {
+    elementary_1_5: 'Tiểu học (Lớp 1–5)',
+    middle_6_9: 'THCS (Lớp 6–9)',
+    high_10_12: 'THPT (Lớp 10–12)',
+  };
 
   const subjectMeta = SUBJECT_INFO[selectedSubject];
   const subjectExams = useMemo(
@@ -293,7 +316,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     6;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-10">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+      {/* Adaptive Age-Group Indicator / Preview Switcher (Stage D) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200/80 bg-white/90 px-4 py-2.5 text-xs shadow-2xs">
+        <div className="flex items-center gap-2 text-slate-700">
+          <span className="inline-flex h-2 w-2 rounded-full bg-[#0099D6]" aria-hidden="true" />
+          <span>
+            Giao diện tối ưu theo độ tuổi:{' '}
+            <strong className="text-[#0B2242]">{ageGroupLabels[activeAgeGroup]}</strong>
+            {!canSwitchAgeMode && ` (${currentResolvedGrade})`}
+          </span>
+        </div>
+        {canSwitchAgeMode && (
+          <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Xem thử giao diện theo 3 nhóm tuổi">
+            {(['elementary_1_5', 'middle_6_9', 'high_10_12'] as AgeGroupId[]).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={activeAgeGroup === mode}
+                onClick={() => setAgeModeOverride(mode)}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                  activeAgeGroup === mode
+                    ? 'bg-[#0B2242] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-sky-50 hover:text-[#0B2242]'
+                }`}
+              >
+                {ageGroupLabels[mode]}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Vietnamese Festival Greeting Banner */}
       {activeFestivalTheme && (
         <FestivalGreetingBanner
@@ -474,6 +528,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       )}
 
+      {/* Age-Group Adaptive Primary Surface: Elementary (Lớp 1–5) */}
+      {activeAgeGroup === 'elementary_1_5' && (
+        <ElementaryDashboardHeroAndCards
+          profile={profile}
+          selectedSubject={selectedSubject}
+          allowedSubjects={allowedSubjects}
+          onSelectSubject={onSelectSubject}
+          subjectExams={subjectExams}
+          subjectAttempts={subjectAttempts}
+          activeSession={activeSession}
+          continueExamTarget={continueExamTarget}
+          streak={streak}
+          doneToday={doneToday}
+          achievementSummary={achievementSummary}
+          showMoreSections={showElementaryExtra}
+          onToggleMoreSections={() => setShowElementaryExtra((v) => !v)}
+          onResumeSession={onResumeSession}
+          onStartExam={onStartExam}
+          onOpenKnowledge={onOpenKnowledge}
+          onOpenAchievements={onOpenAchievements}
+          onOpenStore={onOpenStore}
+        />
+      )}
+
+      {/* Age-Group Adaptive Primary Surface: High School (Lớp 10–12) */}
+      {activeAgeGroup === 'high_10_12' && (
+        <HighSchoolDenseExamPanel
+          selectedSubject={selectedSubject}
+          allowedSubjects={allowedSubjects}
+          onSelectSubject={onSelectSubject}
+          subjectExams={subjectExams}
+          subjectAttempts={subjectAttempts}
+          activeSession={activeSession}
+          continueExamTarget={continueExamTarget}
+          subjectRecommendations={subjectRecommendations}
+          onResumeSession={onResumeSession}
+          onStartExam={onStartExam}
+          onStartWeakDrill={onStartWeakDrill}
+          onOpenKnowledge={onOpenKnowledge}
+        />
+      )}
+
+      {(activeAgeGroup !== 'elementary_1_5' || showElementaryExtra) && (
+      <>
       {/* Primary Hero + Subject Switcher + Unified 4-KPI Bar */}
       <section aria-label="Tổng quan khóa học HKICO" className="space-y-5">
         {/* Commercial Xu Storefront Banner */}
@@ -1278,7 +1376,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Compact Grouped Practice & Exam Library (Accordion + Search + Filters + Pagination) */}
+      {/* Compact Grouped Practice & Exam Library (THCS 6–9 or expanded Elementary view) */}
+      {(activeAgeGroup === 'middle_6_9' || (activeAgeGroup === 'elementary_1_5' && showElementaryExtra)) && (
       <section aria-labelledby="exam-list-heading" className="space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -1529,6 +1628,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
       </section>
+      )}
+      </>
+      )}
     </div>
   );
 };
