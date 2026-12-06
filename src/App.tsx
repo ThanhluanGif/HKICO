@@ -71,6 +71,10 @@ import {
   calculateHkicoScore,
   getSubjectByExamId,
 } from './utils/scoring';
+import {
+  evaluateCommonStudyDocAccess,
+  StudyDocAccessDecision,
+} from './utils/studyDocAccess';
 import { AdminView } from './components/AdminView';
 import { AuthGateView } from './components/AuthGateView';
 import { DashboardView } from './components/DashboardView';
@@ -87,6 +91,7 @@ import {
   QuestionExplainContext,
 } from './components/QuestionAiExplainModal';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
+import { StudyDocViewerModal } from './components/StudyDocViewerModal';
 import { AppTab, TopNav } from './components/TopNav';
 
 const LOCAL_SESSION_PREFIX = 'hkico_active_session_v2_';
@@ -135,6 +140,14 @@ export function App() {
   const [aiExplainContext, setAiExplainContext] = useState<QuestionExplainContext | null>(
     null
   );
+
+  // Protected Study Document PDF Viewer Modal
+  const [studyDocModal, setStudyDocModal] = useState<{
+    url: string;
+    title: string;
+    page?: number;
+    subject: CourseSubject;
+  } | null>(null);
 
   // Firestore health alert
   const [healthAlert, setHealthAlert] = useState<FirestoreHealthAlert | null>(null);
@@ -296,6 +309,49 @@ export function App() {
       }
     },
     []
+  );
+
+  const handleOpenStudyDoc = useCallback(
+    (url: string, title: string, page?: number, subject?: CourseSubject) => {
+      setStudyDocModal({
+        url,
+        title,
+        page,
+        subject: subject ?? selectedSubject,
+      });
+    },
+    [selectedSubject]
+  );
+
+  const getCommonDocAccess = useCallback(
+    (subject: CourseSubject): StudyDocAccessDecision => {
+      if (!currentUser) {
+        return evaluateCommonStudyDocAccess({
+          role: 'student',
+          isGuest: true,
+          subject,
+        });
+      }
+      if (currentUser.role === 'parent' && allowedSubjects.includes(subject)) {
+        return {
+          allowed: true,
+          reason: 'course_purchased',
+          expiresAt: null,
+          remainingMs: null,
+          isTimedAccess: false,
+          labelVi: 'Tài liệu theo môn học của con',
+        };
+      }
+      const userClass = classesList.find((c) => c.id === currentUser.classId);
+      return evaluateCommonStudyDocAccess({
+        role: currentUser.role,
+        isGuest: false,
+        subject,
+        unlockedSubjects: allowedSubjects,
+        classSubject: userClass?.subject,
+      });
+    },
+    [allowedSubjects, classesList, currentUser]
   );
 
   // Auth & Role Data Loading
@@ -860,6 +916,8 @@ export function App() {
             learningRoadmaps={learningRoadmaps}
             onSelectSubject={setSelectedSubject}
             onStartCustomExam={handleStartCustomExam}
+            onOpenStudyDoc={handleOpenStudyDoc}
+            getCommonDocAccess={getCommonDocAccess}
             onRefreshData={() => void loadRoleData(currentUser, true)}
             viewerIdentity={{
               displayName: currentUser.displayName,
@@ -971,6 +1029,27 @@ export function App() {
         isAdmin={isStaff}
         completedQuestionIds={completedQuestionIds}
         completedAnswersMap={completedAnswersMap}
+      />
+
+      <StudyDocViewerModal
+        isOpen={Boolean(studyDocModal)}
+        pdfUrl={studyDocModal?.url ?? ''}
+        title={studyDocModal?.title ?? 'Tài liệu ôn thi HKICO Arena'}
+        subject={studyDocModal?.subject ?? selectedSubject}
+        page={studyDocModal?.page}
+        role={currentUser.role}
+        isGuest={false}
+        coinBalance={0}
+        access={getCommonDocAccess(studyDocModal?.subject ?? selectedSubject)}
+        viewerIdentity={{
+          displayName: currentUser.displayName,
+          studentCode: currentUser.accountCode || currentUser.studentCode,
+          email: currentUser.contactEmail || currentUser.email,
+        }}
+        onSecurityIncident={({ reason }) => {
+          console.warn('[HKICO StudyDoc Security Notice]', reason);
+        }}
+        onClose={() => setStudyDocModal(null)}
       />
     </div>
   );
