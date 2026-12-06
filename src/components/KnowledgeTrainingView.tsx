@@ -3,6 +3,8 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   Flame,
@@ -67,6 +69,7 @@ import {
 
 export type KnowledgeSubTab =
   | 'curriculum'
+  | 'library'
   | 'mixer'
   | 'generator'
   | 'resources_roadmap';
@@ -170,12 +173,22 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   const [zoomedFigure, setZoomedFigure] = useState<CurriculumFigureNote | null>(null);
   const [guestLessonNotice, setGuestLessonNotice] = useState<string | null>(null);
   const [curriculumSearch, setCurriculumSearch] = useState('');
+  const [showHeaderIntro, setShowHeaderIntro] = useState(false);
+  const [showChapterNotes, setShowChapterNotes] = useState(false);
+  const [expandedFigureCaptions, setExpandedFigureCaptions] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setActiveChapterId(bundle.chapters[0]?.id ?? 'ch1');
     setGuestLessonNotice(null);
     setCurriculumSearch('');
+    setShowChapterNotes(false);
+    setExpandedFigureCaptions({});
   }, [selectedSubject, bundle.chapters]);
+
+  useEffect(() => {
+    setShowChapterNotes(false);
+    setExpandedFigureCaptions({});
+  }, [activeChapterId]);
 
   const filteredCurriculumChapters = useMemo(() => {
     const q = curriculumSearch.trim().toLowerCase();
@@ -502,24 +515,34 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      {/* Studio Header + Subject Switcher + 4-Tab Segmented Switcher */}
-      <section className="surface-card rounded-2xl p-6 sm:p-7 space-y-6">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div className="space-y-2 max-w-3xl">
+      {/* Studio Header + Subject Switcher + 5-Tab Segmented Switcher */}
+      <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-blue-700">
               <Flame className="h-4 w-4" aria-hidden="true" />
-              <span>Trung tâm Ôn luyện Hardcore · {subjectMeta.title}</span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <span className="text-slate-500">
-                100% hiển thị hình ảnh khối lệnh & mã nguồn chuẩn đề thi thật
-              </span>
+              <span>{subjectMeta.title}</span>
+              <button
+                type="button"
+                onClick={() => setShowHeaderIntro((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                {showHeaderIntro ? (
+                  <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                ) : (
+                  <ChevronRight className="h-3 w-3" aria-hidden="true" />
+                )}
+                Giới thiệu
+              </button>
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
-              Ôn luyện Kiến thức, Trộn đề & Lộ trình AI HKICO
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
+              Ôn luyện Kiến thức &amp; Đề thi HKICO {subjectMeta.label}
             </h1>
-            <p className="text-sm text-slate-600 leading-relaxed">
-              {bundle.subtitle}
-            </p>
+            {showHeaderIntro && (
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed pt-1">
+                {bundle.subtitle}
+              </p>
+            )}
           </div>
 
           {/* Multi-Subject Switcher (if user has access to > 1 subject) */}
@@ -546,46 +569,60 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           )}
         </div>
 
-        {/* Clean 4-Tab Segmented Switcher */}
+        {/* Clean 5-Tab Segmented Switcher */}
         <div
           role="tablist"
           aria-label="Chế độ ôn luyện kiến thức"
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-xl bg-slate-100/90 p-1.5 border border-slate-200/80"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 rounded-xl bg-slate-100/90 p-1.5 border border-slate-200/80"
         >
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'curriculum'}
             onClick={() => setSubTab('curriculum')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'curriculum'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
             }`}
           >
             <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Giáo trình {subjectMeta.label} ({bundle.chapters.length})
+            Giáo trình ({bundle.chapters.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'library'}
+            onClick={() => setSubTab('library')}
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              subTab === 'library'
+                ? 'bg-[#0B2545] text-white shadow-xs'
+                : 'text-slate-700 hover:bg-white hover:text-slate-950'
+            }`}
+          >
+            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Tài liệu ({bundle.studyPdfs.length})
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'mixer'}
             onClick={() => setSubTab('mixer')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'mixer'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
             }`}
           >
             <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Trộn đề chuẩn HKICO
+            Trộn đề HKICO
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={subTab === 'generator'}
             onClick={() => setSubTab('generator')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'generator'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
@@ -599,14 +636,14 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             role="tab"
             aria-selected={subTab === 'resources_roadmap'}
             onClick={() => setSubTab('resources_roadmap')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               subTab === 'resources_roadmap'
                 ? 'bg-[#0B2545] text-white shadow-xs'
                 : 'text-slate-700 hover:bg-white hover:text-slate-950'
             }`}
           >
             <BookMarked className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {isStaff ? 'Kho tài liệu & Lộ trình AI' : 'Lộ trình AI & Tài liệu'}
+            {isStaff ? 'Lộ trình & Kho GV' : 'Lộ trình AI'}
             {roadmapBadgeCount > 0 && (
               <span
                 className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
@@ -620,32 +657,41 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             )}
           </button>
         </div>
+      </section>
 
-        {/* Study PDF Library Cards (protected in-app viewer to prevent leakage) */}
-        {subTab === 'curriculum' && bundle.studyPdfs.length > 0 && (
-          <div className="rounded-xl border border-blue-200/80 bg-blue-50/45 p-3.5 sm:p-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
-                Thư viện Tài liệu Bảo vệ {subjectMeta.label} ({bundle.studyPdfs.length} tài liệu)
-              </span>
-              <span className="text-[11px] font-medium text-slate-500">
-                Xem trực tiếp trong ứng dụng có đóng dấu tài khoản (khóa tải về)
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+      {/* =====================================================================
+          DEDICATED TAB: PROTECTED STUDY PDF LIBRARY
+      ===================================================================== */}
+      {subTab === 'library' && (
+        <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
+              Thư viện Tài liệu Bảo vệ {subjectMeta.label} ({bundle.studyPdfs.length} tài liệu)
+            </h2>
+            <span className="text-xs text-slate-500">
+              Ấn vào tài liệu để mở đọc trực tiếp
+            </span>
+          </div>
+
+          {bundle.studyPdfs.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
+              Chưa có tài liệu bảo vệ cho môn {subjectMeta.label}.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {bundle.studyPdfs.map((pdf) => (
                 <button
                   key={pdf.url}
                   type="button"
                   onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label, undefined, selectedSubject)}
-                  className="inline-flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/60 transition-colors cursor-pointer text-left"
+                  className="inline-flex items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/50 transition-colors cursor-pointer text-left shadow-2xs"
                 >
-                  <span className="inline-flex items-center gap-1.5 min-w-0">
-                    <FileText className="h-3.5 w-3.5 text-blue-700 shrink-0" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <FileText className="h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
                     <span className="truncate">{pdf.label}</span>
                   </span>
-                  <span className="inline-flex items-center gap-1 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 shrink-0">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
                         pdf.badge === 'Mới thêm'
@@ -655,14 +701,14 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     >
                       {pdf.badge}
                     </span>
-                    <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
+                    <Lock className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
                   </span>
                 </button>
               ))}
             </div>
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      )}
 
       {/* =====================================================================
           TAB 1: UNIFIED MULTI-SUBJECT CURRICULUM (REAL PDF SCREENSHOTS)
@@ -752,15 +798,10 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               </div>
             </div>
 
-            <div className="surface-card rounded-2xl p-4 space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-slate-900">
-                  Tổng ôn {subjectMeta.label} chuẩn 20 câu
-                </h3>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Trích ngẫu nhiên 20 câu theo đúng khung 6 Dễ · 8 Trung bình · 6 Khó kèm ảnh đề thật chuẩn HKICO.
-                </p>
-              </div>
+            <div className="surface-card rounded-2xl p-4 space-y-2.5">
+              <h3 className="text-sm font-bold text-slate-900">
+                Tổng ôn {subjectMeta.label} (20 câu)
+              </h3>
               <button
                 type="button"
                 onClick={handleLaunchFullCurriculumBank}
@@ -774,24 +815,19 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
 
           {/* Right: Active Chapter Interactive Stage (8 cols) */}
           <div className="lg:col-span-8 space-y-6">
-            <article className="surface-card rounded-2xl p-6 sm:p-7 space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 pb-5">
-                <div className="space-y-1.5">
+            <article className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-medium">
                     <span className="font-mono font-bold text-blue-700">
                       CHƯƠNG 0{activeChapter.number}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{activeChapter.pageRange}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{activeChapter.englishTitle}</span>
                   </div>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-tight">
+                  <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-tight">
                     {activeChapter.title}
                   </h2>
-                  <p className="text-sm text-slate-600 leading-relaxed">
-                    {activeChapter.summary}
-                  </p>
                 </div>
 
                 <button
@@ -833,76 +869,122 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </button>
               </div>
 
-              {/* Core Takeaways */}
-              <div className="rounded-xl border border-slate-200/90 bg-slate-50/75 p-4.5 space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Trọng tâm kiến thức & bẫy đề HKICO ({subjectMeta.label})
-                </h3>
-                <ul className="space-y-2 text-sm text-slate-700">
-                  {activeChapter.keyTakeaways.map((item, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5 leading-relaxed">
-                      <span className="mt-1 inline-flex h-5 w-5 items-center justify-center rounded-md bg-blue-100 font-mono text-[11px] font-bold text-blue-800 shrink-0">
-                        {idx + 1}
-                      </span>
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+              {/* Collapsible Summary & Core Takeaways (Click to reveal) */}
+              <div className="rounded-xl border border-slate-200/90 bg-slate-50/75 overflow-hidden">
+                <button
+                  type="button"
+                  aria-expanded={showChapterNotes}
+                  onClick={() => setShowChapterNotes((prev) => !prev)}
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-100/70 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700">
+                    {showChapterNotes ? (
+                      <ChevronDown className="h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
+                    )}
+                    Tóm tắt &amp; Trọng tâm kiến thức ({activeChapter.keyTakeaways.length} ý)
+                  </span>
+                  <span className="text-[11px] font-semibold text-blue-700 shrink-0">
+                    {showChapterNotes ? 'Thu gọn' : 'Ấn để xem'}
+                  </span>
+                </button>
+
+                {showChapterNotes && (
+                  <div className="border-t border-slate-200/80 px-4 py-3.5 space-y-3">
+                    {activeChapter.summary && (
+                      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                        {activeChapter.summary}
+                      </p>
+                    )}
+                    <ul className="space-y-2 text-sm text-slate-700">
+                      {activeChapter.keyTakeaways.map((item, idx) => (
+                        <li key={idx} className="flex items-start gap-2.5 leading-relaxed">
+                          <span className="mt-1 inline-flex h-5 w-5 items-center justify-center rounded-md bg-blue-100 font-mono text-[11px] font-bold text-blue-800 shrink-0">
+                            {idx + 1}
+                          </span>
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
 
               {/* Cropped Authentic Figures from PDF */}
-              <div className="space-y-3.5">
+              <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-bold text-slate-900">
-                    Hình minh họa trích trực tiếp từ đề & giáo án thật ({activeChapter.figures.length} hình)
+                    Hình minh họa ({activeChapter.figures.length} hình)
                   </h3>
-                  <span className="text-xs text-slate-500">Bấm vào từng hình để phóng to</span>
+                  <span className="text-xs text-slate-500">Ấn vào hình để phóng to</span>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {activeChapter.figures.map((fig) => (
-                    <div
-                      key={fig.id}
-                      className="rounded-xl border border-slate-200/90 bg-white overflow-hidden flex flex-col justify-between"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setZoomedFigure(fig)}
-                        className="group relative w-full bg-slate-50/70 p-4 flex items-center justify-center min-h-[155px] border-b border-slate-100 cursor-zoom-in"
+                  {activeChapter.figures.map((fig) => {
+                    const isCaptionOpen = Boolean(expandedFigureCaptions[fig.id]);
+                    return (
+                      <div
+                        key={fig.id}
+                        className="rounded-xl border border-slate-200/90 bg-white overflow-hidden flex flex-col justify-between"
                       >
-                        <ResilientImage
-                          src={fig.imageUrl}
-                          alt={fig.title}
-                          loading="eager"
-                          decoding="async"
-                          referrerPolicy="no-referrer"
-                          className="max-h-40 w-auto max-w-full object-contain rounded"
-                          fallback={
-                            <div className="flex flex-col items-center justify-center gap-1.5 text-center text-slate-500 px-3 py-4">
-                              <ImageIcon className="h-6 w-6 text-blue-600" aria-hidden="true" />
-                              <span className="text-xs font-semibold text-slate-700">{fig.title}</span>
-                              <span className="text-[11px] text-slate-500">Trang {fig.pdfPage} · Không tải được ảnh</span>
-                            </div>
-                          }
-                        />
-                        <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-2 py-1 text-[11px] font-semibold text-slate-600 group-hover:border-blue-300 group-hover:text-blue-700">
-                          <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                          Phóng to
-                        </span>
-                      </button>
-                      <div className="p-3.5 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug">
-                            {fig.title}
-                          </h4>
-                          <span className="font-mono text-[11px] text-slate-500 shrink-0 tabular-nums">
-                            Tr. {fig.pdfPage}
+                        <button
+                          type="button"
+                          onClick={() => setZoomedFigure(fig)}
+                          className="group relative w-full bg-slate-50/70 p-4 flex items-center justify-center min-h-[155px] border-b border-slate-100 cursor-zoom-in"
+                        >
+                          <ResilientImage
+                            src={fig.imageUrl}
+                            alt={fig.title}
+                            loading="eager"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            className="max-h-40 w-auto max-w-full object-contain rounded"
+                            fallback={
+                              <div className="flex flex-col items-center justify-center gap-1.5 text-center text-slate-500 px-3 py-4">
+                                <ImageIcon className="h-6 w-6 text-blue-600" aria-hidden="true" />
+                                <span className="text-xs font-semibold text-slate-700">{fig.title}</span>
+                                <span className="text-[11px] text-slate-500">Trang {fig.pdfPage} · Không tải được ảnh</span>
+                              </div>
+                            }
+                          />
+                          <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white/95 px-2 py-1 text-[11px] font-semibold text-slate-600 group-hover:border-blue-300 group-hover:text-blue-700">
+                            <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                            Phóng to
                           </span>
+                        </button>
+                        <div className="p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs sm:text-sm font-bold text-slate-900 leading-snug truncate">
+                              {fig.title}
+                            </h4>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                Tr. {fig.pdfPage}
+                              </span>
+                              {fig.caption && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedFigureCaptions((prev) => ({
+                                      ...prev,
+                                      [fig.id]: !prev[fig.id],
+                                    }))
+                                  }
+                                  className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                >
+                                  {isCaptionOpen ? 'Ẩn chú thích' : 'Chú thích'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {isCaptionOpen && fig.caption && (
+                            <p className="text-xs text-slate-600 leading-relaxed">{fig.caption}</p>
+                          )}
                         </div>
-                        <p className="text-xs text-slate-600 leading-relaxed">{fig.caption}</p>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </article>
