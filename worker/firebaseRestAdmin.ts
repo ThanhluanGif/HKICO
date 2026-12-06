@@ -1282,6 +1282,34 @@ export async function createUnifiedAccount(
         errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trong Firebase Auth.`,
       };
     }
+  } else {
+    if (actor.role === 'superadmin') {
+      const dupUsers = await fsQueryEqual(
+        authCtx,
+        'users',
+        [{ field: 'accountCode', value: accountCode }],
+        1
+      ).catch(() => []);
+      if (dupUsers.length > 0) {
+        return {
+          ok: false,
+          status: 409,
+          errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trên hệ thống.`,
+        };
+      }
+    } else {
+      const existingLookup = await fsGetDoc(
+        authCtx,
+        `account_login_lookup/${accountCode}`
+      ).catch(() => ({ exists: false, id: '', data: {} as Record<string, unknown> }));
+      if (existingLookup.exists) {
+        return {
+          ok: false,
+          status: 409,
+          errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trên hệ thống.`,
+        };
+      }
+    }
   }
 
   let classId = String(raw.classId ?? '').trim();
@@ -1390,10 +1418,12 @@ export async function createUnifiedAccount(
 
   let createdUid = '';
   let createdUserIdToken = '';
+  let effectiveAuthEmail = authEmail;
+  let effectiveAuthVersion = 1;
   try {
     if (authCtx.isServiceAccount) {
       createdUid = await authCreateUser(authCtx, {
-        email: authEmail,
+        email: effectiveAuthEmail,
         password,
         displayName: fullName,
       });
@@ -1407,21 +1437,51 @@ export async function createUnifiedAccount(
         },
       });
     } else {
-      const signed = await webAuthSignUp(
-        authCtx.webApiKey,
-        authEmail,
-        password,
-        fullName
-      );
-      createdUid = signed.uid;
-      createdUserIdToken = signed.idToken;
+      const baseLocal = accountCode.toLowerCase();
+      const candidates = [
+        { email: `${baseLocal}@hkico.local`, version: 1 },
+        { email: `${baseLocal}.v2@hkico.local`, version: 2 },
+        { email: `${baseLocal}.v3@hkico.local`, version: 3 },
+        { email: `${baseLocal}.v4@hkico.local`, version: 4 },
+        { email: `${baseLocal}.v5@hkico.local`, version: 5 },
+        {
+          email: `${baseLocal}.${Date.now().toString(36)}@hkico.local`,
+          version: Math.floor(Date.now() / 1000),
+        },
+      ];
+      let lastSignUpErr: unknown = null;
+      for (const candidate of candidates) {
+        try {
+          const signed = await webAuthSignUp(
+            authCtx.webApiKey,
+            candidate.email,
+            password,
+            fullName
+          );
+          createdUid = signed.uid;
+          createdUserIdToken = signed.idToken;
+          effectiveAuthEmail = candidate.email;
+          effectiveAuthVersion = candidate.version;
+          lastSignUpErr = null;
+          break;
+        } catch (err) {
+          lastSignUpErr = err;
+          const errMsg = err instanceof Error ? err.message : String(err);
+          if (!errMsg.includes('EMAIL_EXISTS')) {
+            throw err;
+          }
+        }
+      }
+      if (!createdUid && lastSignUpErr) {
+        throw lastSignUpErr;
+      }
     }
 
     const ops: FsWriteOp[] = [
       {
         type: 'set',
         docPath: `account_login_lookup/${accountCode}`,
-        data: { authEmail, suspended: false, role: targetRole },
+        data: { authEmail: effectiveAuthEmail, suspended: false, role: targetRole },
       },
       {
         type: 'set',
@@ -1431,8 +1491,9 @@ export async function createUnifiedAccount(
           role: targetRole,
           accountCode,
           studentCode: accountCode,
-          authEmail,
-          email: authEmail,
+          authEmail: effectiveAuthEmail,
+          email: effectiveAuthEmail,
+          authVersion: effectiveAuthVersion,
           contactEmail,
           fullName,
           phone,
@@ -1764,8 +1825,9 @@ export async function resetUnifiedAccountPassword(
   let nextAuthEmail = '';
   let lastErrorMsg = '';
 
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const candidateEmail = `${accountCode.toLowerCase()}.v${nextVersion + attempt}@hkico.local`;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const candidateVersion = attempt < 6 ? nextVersion + attempt : Math.floor(Date.now() / 1000) + attempt;
+    const candidateEmail = `${accountCode.toLowerCase()}.v${candidateVersion}@hkico.local`;
     try {
       const signed = await webAuthSignUp(
         authCtx.webApiKey,
@@ -1776,7 +1838,7 @@ export async function resetUnifiedAccountPassword(
       newAuthUid = signed.uid;
       newAuthIdToken = signed.idToken;
       nextAuthEmail = candidateEmail;
-      nextVersion = nextVersion + attempt;
+      nextVersion = candidateVersion;
       break;
     } catch (err) {
       lastErrorMsg = err instanceof Error ? err.message : String(err);
@@ -1880,9 +1942,24 @@ export async function deleteUnifiedAccount(
   }
 
   const classId = String(targetDoc.data.classId ?? '');
+  const accountCode = normalizeStudentCode(
+    String(
+      targetDoc.data.accountCode ??
+        targetDoc.data.teacherCode ??
+        targetDoc.data.studentCode ??
+        ''
+    )
+  );
+  const activeAuthUid = String(targetDoc.data.activeAuthUid ?? '').trim();
   const ops: FsWriteOp[] = [{ type: 'delete', docPath: `users/${targetUid}` }];
   if (classId && targetRole === 'student') {
     ops.push({ type: 'delete', docPath: `classes/${classId}/members/${targetUid}` });
+  }
+  if (accountCode) {
+    ops.push({ type: 'delete', docPath: `account_login_lookup/${accountCode}` });
+  }
+  if (activeAuthUid && actor.role === 'superadmin') {
+    ops.push({ type: 'delete', docPath: `auth_links/${activeAuthUid}` });
   }
   await fsCommit(authCtx, ops);
   if (authCtx.isServiceAccount) {
