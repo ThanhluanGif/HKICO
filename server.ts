@@ -665,6 +665,23 @@ async function startServer() {
     });
   });
 
+  app.get('/api/auth/me', async (req, res) => {
+    const authRes = await resolveActorFromAuthHeader(req.headers.authorization);
+    if (!authRes.ok) {
+      res.status(authRes.status).json({
+        ok: false,
+        reason: authRes.reason ?? 'unauthorized',
+        errorVi: authRes.errorVi,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      uid: authRes.actor.uid,
+      profile: authRes.profile,
+    });
+  });
+
   app.post('/api/accounts/create', async (req, res) => {
     const authRes = await resolveActorFromAuthHeader(req.headers.authorization);
     if (!authRes.ok) {

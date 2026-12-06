@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { AlertTriangle, X } from 'lucide-react';
 import {
@@ -35,7 +35,7 @@ import {
   fetchStudentAttempts,
   fetchUsersForActor,
   loadActiveExamSessionFromCloud,
-  loadCurrentUserAccountDoc,
+  loadCurrentUserAccountResult,
   saveActiveExamSessionToCloud,
   saveStudentAttempt,
   signInWithAccountCodeAndPassword,
@@ -295,10 +295,32 @@ export function App() {
     []
   );
 
-  // Firebase Auth listener
+  // Auth & Role Data Loading
+  const isSigningInRef = useRef(false);
+
+  const activateAuthenticatedProfile = useCallback(
+    async (profile: UserAccountDoc) => {
+      setCurrentUser(profile);
+      setAuthError(null);
+      setSelectedSubject(profile.preferredSubject ?? profile.allowedSubjects?.[0] ?? 'blockly');
+
+      const canAdmin = profile.role === 'superadmin' || profile.role === 'teacher';
+      const resolved = resolveAuthorizedViewFromPath(window.location.pathname, canAdmin);
+      const initialTab: AppTab =
+        window.location.pathname === '/' && canAdmin ? 'admin' : resolved.tab;
+      setActiveTab(initialTab);
+      syncRoute(initialTab, profile.role);
+
+      await loadRoleData(profile, false);
+      setAuthLoading(false);
+    },
+    [loadRoleData, syncRoute]
+  );
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
+        if (isSigningInRef.current) return;
         setCurrentUser(null);
         setUsersList([]);
         setClassesList([]);
@@ -311,34 +333,28 @@ export function App() {
         return;
       }
 
-      const profile = await loadCurrentUserAccountDoc(fbUser.uid);
-      if (!profile) {
+      if (isSigningInRef.current) {
+        return;
+      }
+
+      const result = await loadCurrentUserAccountResult(fbUser.uid, fbUser);
+      if (result.status !== 'ok') {
         await signOutCurrentUser().catch(() => {});
         setCurrentUser(null);
-        setAuthError('Tài khoản không hợp lệ hoặc đã bị tạm khóa.');
+        setAuthError(
+          result.status === 'rejected'
+            ? result.errorVi
+            : 'Không thể kết nối máy chủ để tải hồ sơ tài khoản. Vui lòng thử lại.'
+        );
         setAuthLoading(false);
         return;
       }
 
-      setCurrentUser(profile);
-      setAuthError(null);
-      setSelectedSubject(profile.preferredSubject ?? profile.allowedSubjects?.[0] ?? 'blockly');
-
-      const canAdmin = profile.role === 'superadmin' || profile.role === 'teacher';
-      const resolved = resolveAuthorizedViewFromPath(window.location.pathname, canAdmin);
-      const initialTab: AppTab =
-        window.location.pathname === '/' && canAdmin
-          ? 'admin'
-          : resolved.tab;
-      setActiveTab(initialTab);
-      syncRoute(initialTab, profile.role);
-
-      await loadRoleData(profile, false);
-      setAuthLoading(false);
+      await activateAuthenticatedProfile(result.userDoc);
     });
 
     return () => unsub();
-  }, [loadRoleData, syncRoute]);
+  }, [activateAuthenticatedProfile]);
 
   // ONLY realtime listener: assigned exams for student's / parent child's class
   useEffect(() => {
@@ -365,13 +381,20 @@ export function App() {
   }, [currentUser, isInExam]);
 
   const handleAccountSignIn = async (code: string, password: string) => {
+    isSigningInRef.current = true;
     setAuthBusy(true);
     setAuthError(null);
     setAuthNotice(null);
-    const res = await signInWithAccountCodeAndPassword(code, password);
-    setAuthBusy(false);
-    if (!res.ok) {
-      setAuthError(res.errorVi);
+    try {
+      const res = await signInWithAccountCodeAndPassword(code, password);
+      if (!res.ok) {
+        setAuthError(res.errorVi);
+        return;
+      }
+      await activateAuthenticatedProfile(res.userDoc);
+    } finally {
+      isSigningInRef.current = false;
+      setAuthBusy(false);
     }
   };
 

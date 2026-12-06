@@ -1076,12 +1076,27 @@ export async function resolveActorFromAuthHeader(
   env: WorkerRuntimeEnv,
   authHeader: string | null
 ): Promise<
-  | { ok: true; actor: ActorIdentity; authCtx: AuthExecutionContext }
-  | { ok: false; status: number; errorVi: string }
+  | {
+      ok: true;
+      actor: ActorIdentity;
+      authCtx: AuthExecutionContext;
+      profile: Record<string, unknown>;
+    }
+  | {
+      ok: false;
+      status: number;
+      reason?: 'missing' | 'suspended' | 'unauthorized' | 'unavailable';
+      errorVi: string;
+    }
 > {
   const decoded = await verifyFirebaseIdToken(env, authHeader);
   if (!decoded || decoded.isAnonymous) {
-    return { ok: false, status: 401, errorVi: 'Phiên đăng nhập không hợp lệ.' };
+    return {
+      ok: false,
+      status: 401,
+      reason: 'unauthorized',
+      errorVi: 'Phiên đăng nhập không hợp lệ.',
+    };
   }
 
   const bearerToken = authHeader!.slice('Bearer '.length).trim();
@@ -1135,11 +1150,21 @@ export async function resolveActorFromAuthHeader(
     }
     const userDoc = await fsGetDoc(authCtx, `users/${canonicalUid}`);
     if (!userDoc.exists) {
-      return { ok: false, status: 403, errorVi: 'Tài khoản chưa có hồ sơ trên hệ thống.' };
+      return {
+        ok: false,
+        status: 403,
+        reason: 'missing',
+        errorVi: 'Tài khoản chưa có hồ sơ trên hệ thống.',
+      };
     }
     const data = userDoc.data;
     if (data.status === 'suspended') {
-      return { ok: false, status: 403, errorVi: 'Tài khoản đang bị tạm khóa.' };
+      return {
+        ok: false,
+        status: 403,
+        reason: 'suspended',
+        errorVi: 'Tài khoản đang bị tạm khóa.',
+      };
     }
     const role = (
       data.role === 'superadmin' ||
@@ -1161,11 +1186,13 @@ export async function resolveActorFromAuthHeader(
         email: String(data.authEmail ?? decoded.email ?? ''),
       },
       authCtx,
+      profile: data,
     };
   } catch (error) {
     return {
       ok: false,
       status: 500,
+      reason: 'unavailable',
       errorVi: error instanceof Error ? error.message : 'Lỗi xác thực tài khoản.',
     };
   }

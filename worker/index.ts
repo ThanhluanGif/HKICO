@@ -537,6 +537,28 @@ async function handleApiRequest(
     return jsonResponse(res, res.ok ? 200 : 503);
   }
 
+  if (method === 'GET' && path === '/api/auth/me') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: authRes.reason ?? 'unauthorized',
+          errorVi: authRes.errorVi,
+        },
+        authRes.status
+      );
+    }
+    return jsonResponse({
+      ok: true,
+      uid: authRes.actor.uid,
+      profile: authRes.profile,
+    });
+  }
+
   if (method === 'POST' && path === '/api/accounts/create') {
     const authRes = await resolveActorFromAuthHeader(
       runtimeEnv,

@@ -4,11 +4,14 @@ import {
   signInWithEmailAndPassword,
   signOut,
   updatePassword,
+  type User as FirebaseAuthUser,
 } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
   doc,
+  type DocumentData,
+  type DocumentReference,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -238,17 +241,140 @@ function mapClassGroupDoc(id: string, data: Record<string, unknown>): ClassGroup
 
 // --- 1. Authentication (Unified Account Code + Password) ---
 
-async function resolveCanonicalProfileUid(authUid: string): Promise<string> {
+export type LoadAccountResult =
+  | { status: 'ok'; userDoc: UserAccountDoc }
+  | { status: 'rejected'; reason: 'missing' | 'suspended'; errorVi: string }
+  | { status: 'error'; error: unknown };
+
+async function getDocPreferServerWithFallback(
+  ref: DocumentReference<DocumentData>
+) {
   try {
-    const linkSnap = await getDocFromServer(doc(db, 'auth_links', authUid));
+    return await getDocFromServer(ref);
+  } catch {
+    return await getDoc(ref);
+  }
+}
+
+async function resolveCanonicalProfileUid(
+  authUid: string
+): Promise<{ ok: true; profileUid: string } | { ok: false; error: unknown }> {
+  try {
+    const linkSnap = await getDocPreferServerWithFallback(
+      doc(db, 'auth_links', authUid)
+    );
     if (linkSnap.exists()) {
       const profileUid = String(linkSnap.data()?.profileUid ?? '').trim();
-      if (profileUid) return profileUid;
+      if (profileUid) return { ok: true, profileUid };
     }
-  } catch {
-    // No auth_links doc or fallback to authUid
+    return { ok: true, profileUid: authUid };
+  } catch (error) {
+    return { ok: false, error };
   }
-  return authUid;
+}
+
+async function fetchOwnProfileFromBackend(
+  fbUser: FirebaseAuthUser | null | undefined
+): Promise<
+  | { status: 'ok'; userDoc: UserAccountDoc }
+  | { status: 'rejected'; reason: 'missing' | 'suspended'; errorVi: string }
+  | { status: 'unavailable' }
+> {
+  if (!fbUser) return { status: 'unavailable' };
+  try {
+    const token = await fbUser.getIdToken();
+    if (!token) return { status: 'unavailable' };
+    const resp = await fetch('/api/auth/me', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const contentType = resp.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return { status: 'unavailable' };
+    }
+    const data = (await resp.json()) as {
+      ok?: boolean;
+      uid?: string;
+      profile?: Record<string, unknown>;
+      reason?: string;
+      errorVi?: string;
+    };
+    if (resp.ok && data.ok && data.profile) {
+      return {
+        status: 'ok',
+        userDoc: mapUserDoc(data.uid || fbUser.uid, data.profile),
+      };
+    }
+    if (resp.status === 403 && data.reason === 'suspended') {
+      return {
+        status: 'rejected',
+        reason: 'suspended',
+        errorVi: data.errorVi || 'Tài khoản này đang bị tạm khóa.',
+      };
+    }
+    if (resp.status === 403 && data.reason === 'missing') {
+      return {
+        status: 'rejected',
+        reason: 'missing',
+        errorVi:
+          data.errorVi ||
+          'Tài khoản chưa có hồ sơ người dùng. Vui lòng liên hệ Admin tạo lại.',
+      };
+    }
+    return { status: 'unavailable' };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+async function readUserDocFromFirestoreSdk(
+  authUid: string
+): Promise<LoadAccountResult> {
+  try {
+    const resolved = await resolveCanonicalProfileUid(authUid);
+    if (!resolved.ok) {
+      return { status: 'error', error: resolved.error };
+    }
+    const snap = await getDocPreferServerWithFallback(
+      doc(db, 'users', resolved.profileUid)
+    );
+    if (!snap.exists()) {
+      return {
+        status: 'rejected',
+        reason: 'missing',
+        errorVi:
+          'Tài khoản chưa có hồ sơ người dùng. Vui lòng liên hệ Admin tạo lại.',
+      };
+    }
+    const mapped = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
+    if (mapped.status === 'suspended') {
+      return {
+        status: 'rejected',
+        reason: 'suspended',
+        errorVi: 'Tài khoản này đang bị tạm khóa.',
+      };
+    }
+    return { status: 'ok', userDoc: mapped };
+  } catch (error) {
+    return { status: 'error', error };
+  }
+}
+
+export async function loadCurrentUserAccountResult(
+  authUid: string,
+  fbUser?: FirebaseAuthUser | null
+): Promise<LoadAccountResult> {
+  const targetUser =
+    fbUser ?? (auth.currentUser?.uid === authUid ? auth.currentUser : null);
+  const backendRes = await fetchOwnProfileFromBackend(targetUser);
+  if (backendRes.status === 'ok' || backendRes.status === 'rejected') {
+    return backendRes;
+  }
+  const sdkRes = await readUserDocFromFirestoreSdk(authUid);
+  if (sdkRes.status === 'error') {
+    reportSoftFirestoreReadError(sdkRes.error, `users/${authUid}`);
+  }
+  return sdkRes;
 }
 
 export async function signInWithAccountCodeAndPassword(
@@ -299,21 +425,18 @@ export async function signInWithAccountCodeAndPassword(
 
   try {
     const cred = await signInWithEmailAndPassword(auth, authEmail, password);
-    const profileUid = await resolveCanonicalProfileUid(cred.user.uid);
-    const snap = await getDocFromServer(doc(db, 'users', profileUid));
-    if (!snap.exists()) {
-      await signOut(auth).catch(() => {});
-      return {
-        ok: false,
-        errorVi: 'Tài khoản chưa có hồ sơ người dùng. Vui lòng liên hệ Admin tạo lại.',
-      };
+    const result = await loadCurrentUserAccountResult(cred.user.uid, cred.user);
+    if (result.status === 'ok') {
+      return { ok: true, userDoc: result.userDoc };
     }
-    const userDoc = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
-    if (userDoc.status === 'suspended') {
-      await signOut(auth).catch(() => {});
-      return { ok: false, errorVi: 'Tài khoản này đang bị tạm khóa.' };
+    await signOut(auth).catch(() => {});
+    if (result.status === 'rejected') {
+      return { ok: false, errorVi: result.errorVi };
     }
-    return { ok: true, userDoc };
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(result.error, 'tải hồ sơ tài khoản'),
+    };
   } catch (error) {
     const code = String((error as { code?: string })?.code ?? '');
     if (
@@ -352,17 +475,8 @@ export async function signOutCurrentUser(): Promise<void> {
 export async function loadCurrentUserAccountDoc(
   authUid: string
 ): Promise<UserAccountDoc | null> {
-  try {
-    const profileUid = await resolveCanonicalProfileUid(authUid);
-    const snap = await getDocFromServer(doc(db, 'users', profileUid));
-    if (!snap.exists()) return null;
-    const mapped = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
-    if (mapped.status === 'suspended') return null;
-    return mapped;
-  } catch (error) {
-    reportSoftFirestoreReadError(error, `users/${authUid}`);
-    return null;
-  }
+  const result = await loadCurrentUserAccountResult(authUid);
+  return result.status === 'ok' ? result.userDoc : null;
 }
 
 export async function updateOwnUserProfile(
@@ -722,7 +836,7 @@ export async function fetchLinkedStudentForParent(
 ): Promise<UserAccountDoc | null> {
   if (!linkedStudentUid) return null;
   try {
-    const snap = await getDocFromServer(doc(db, 'users', linkedStudentUid));
+    const snap = await getDocPreferServerWithFallback(doc(db, 'users', linkedStudentUid));
     if (!snap.exists()) return null;
     return mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
   } catch (error) {

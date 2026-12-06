@@ -177,14 +177,20 @@ export interface ActorIdentity {
 export async function resolveActorFromAuthHeader(
   authHeader: string | undefined
 ): Promise<
-  | { ok: true; actor: ActorIdentity }
-  | { ok: false; status: number; errorVi: string }
+  | { ok: true; actor: ActorIdentity; profile: Record<string, unknown> }
+  | {
+      ok: false;
+      status: number;
+      reason?: 'missing' | 'suspended' | 'unauthorized' | 'unavailable';
+      errorVi: string;
+    }
 > {
   const adminState = ensureFirebaseAdmin();
   if (!adminState.ready || !adminState.auth || !adminState.db) {
     return {
       ok: false,
       status: 503,
+      reason: 'unavailable',
       errorVi:
         adminState.errorVi ||
         'Backend chưa cấu hình Firebase Admin SDK (Service Account JSON).',
@@ -192,17 +198,33 @@ export async function resolveActorFromAuthHeader(
   }
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { ok: false, status: 401, errorVi: 'Phiên đăng nhập không hợp lệ.' };
+    return {
+      ok: false,
+      status: 401,
+      reason: 'unauthorized',
+      errorVi: 'Phiên đăng nhập không hợp lệ.',
+    };
   }
   const token = authHeader.slice('Bearer '.length).trim();
 
   try {
     const decoded = await adminState.auth.verifyIdToken(token);
-    const userSnap = await adminState.db.collection('users').doc(decoded.uid).get();
+    let canonicalUid = decoded.uid;
+    const linkSnap = await adminState.db
+      .collection('auth_links')
+      .doc(decoded.uid)
+      .get()
+      .catch(() => null);
+    if (linkSnap?.exists) {
+      const linkedUid = String(linkSnap.data()?.profileUid ?? '').trim();
+      if (linkedUid) canonicalUid = linkedUid;
+    }
+    const userSnap = await adminState.db.collection('users').doc(canonicalUid).get();
     if (!userSnap.exists) {
       return {
         ok: false,
         status: 403,
+        reason: 'missing',
         errorVi: 'Tài khoản chưa có hồ sơ trên hệ thống.',
       };
     }
@@ -211,6 +233,7 @@ export async function resolveActorFromAuthHeader(
       return {
         ok: false,
         status: 403,
+        reason: 'suspended',
         errorVi: 'Tài khoản đang bị tạm khóa.',
       };
     }
@@ -228,16 +251,18 @@ export async function resolveActorFromAuthHeader(
     return {
       ok: true,
       actor: {
-        uid: decoded.uid,
+        uid: canonicalUid,
         role,
         accountCode,
         email: String(data.authEmail ?? decoded.email ?? ''),
       },
+      profile: data,
     };
   } catch {
     return {
       ok: false,
       status: 401,
+      reason: 'unauthorized',
       errorVi: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
     };
   }
