@@ -63,16 +63,10 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc1-q13": {
     "figures": [
-      "/assets/exam-figures/scratch/img_106.png",
-      "/assets/exam-figures/scratch/img_110.png",
-      "/assets/exam-figures/scratch/img_112.png",
-      "/assets/exam-figures/scratch/img_115.png"
+      "/assets/exam-figures/scratch/img_106.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_109.png",
-      "B": "/assets/exam-figures/scratch/img_111.png",
-      "C": "/assets/exam-figures/scratch/img_113.png",
-      "D": "/assets/exam-figures/scratch/img_114.png"
+      "C": "/assets/exam-figures/scratch/img_113.png"
     }
   },
   "sc1-q14": {
@@ -100,24 +94,24 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc1-q20": {
     "figures": [
-      "/assets/exam-figures/scratch/img_123.png",
-      "/assets/exam-figures/scratch/img_128.png",
-      "/assets/exam-figures/scratch/img_130.png"
+      "/assets/exam-figures/scratch/img_123.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_127.png",
-      "C": "/assets/exam-figures/scratch/img_129.png"
+      "B": "/assets/exam-figures/scratch/img_128.png",
+      "C": "/assets/exam-figures/scratch/img_129.png",
+      "D": "/assets/exam-figures/scratch/img_130.png"
     }
   },
   "sc2-q1": {
     "figures": [
-      "/assets/exam-figures/scratch/img_133.png",
-      "/assets/exam-figures/scratch/img_135.png",
-      "/assets/exam-figures/scratch/img_137.png"
+      "/assets/exam-figures/scratch/img_133.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_134.png",
+      "B": "/assets/exam-figures/scratch/img_135.png",
       "C": "/assets/exam-figures/scratch/img_136.png",
+      "D": "/assets/exam-figures/scratch/img_137.png",
       "E": "/assets/exam-figures/scratch/img_138.png"
     }
   },
@@ -170,10 +164,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "sc2-q10": {
     "figures": [
       "/assets/exam-figures/scratch/img_158.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/scratch/img_161.png"
-    }
+    ]
   },
   "sc2-q12": {
     "figures": [
@@ -196,13 +187,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ]
   },
   "sc2-q17": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_168.png",
-      "/assets/exam-figures/scratch/img_161.png"
-    ],
+    "figures": [],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_167.png",
-      "C": "/assets/exam-figures/scratch/img_169.png"
+      "B": "/assets/exam-figures/scratch/img_168.png",
+      "C": "/assets/exam-figures/scratch/img_169.png",
+      "D": "/assets/exam-figures/scratch/img_161.png"
     }
   },
   "sc2-q18": {
@@ -211,9 +201,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
       "A": "/assets/exam-figures/scratch/img_172.png",
       "B": "/assets/exam-figures/scratch/img_173.png",
       "C": "/assets/exam-figures/scratch/img_174.png",
-      "D": "/assets/exam-figures/scratch/img_175.png",
-      "E": "/assets/exam-figures/scratch/img_176.png"
+      "D": "/assets/exam-figures/scratch/img_175.png"
     }
+  },
+  "sc2-q19": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_176.png"
+    ]
   },
   "sc2-q20": {
     "figures": [
@@ -244,10 +238,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "sc3-q4": {
     "figures": [
       "/assets/exam-figures/scratch/img_189.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/scratch/img_190.png"
-    }
+    ]
+  },
+  "sc3-q5": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_190.png"
+    ]
   },
   "sc3-q6": {
     "figures": [],
@@ -260,13 +256,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc3-q7": {
     "figures": [
-      "/assets/exam-figures/scratch/img_197.png",
-      "/assets/exam-figures/scratch/img_199.png",
-      "/assets/exam-figures/scratch/img_203.png"
+      "/assets/exam-figures/scratch/img_197.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_198.png",
-      "C": "/assets/exam-figures/scratch/img_202.png"
+      "B": "/assets/exam-figures/scratch/img_199.png",
+      "C": "/assets/exam-figures/scratch/img_202.png",
+      "D": "/assets/exam-figures/scratch/img_203.png"
     }
   },
   "sc3-q8": {
@@ -290,13 +286,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ]
   },
   "sc3-q12": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_208.png",
-      "/assets/exam-figures/scratch/img_210.png"
-    ],
+    "figures": [],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_207.png",
-      "C": "/assets/exam-figures/scratch/img_209.png"
+      "B": "/assets/exam-figures/scratch/img_208.png",
+      "C": "/assets/exam-figures/scratch/img_209.png",
+      "D": "/assets/exam-figures/scratch/img_210.png"
     }
   },
   "sc3-q13": {
@@ -351,20 +346,18 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc4-q4": {
     "figures": [
-      "/assets/exam-figures/scratch/img_231.png",
-      "/assets/exam-figures/scratch/img_233.png",
-      "/assets/exam-figures/scratch/img_235.png"
+      "/assets/exam-figures/scratch/img_231.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_232.png",
+      "B": "/assets/exam-figures/scratch/img_233.png",
       "C": "/assets/exam-figures/scratch/img_234.png",
       "D": "/assets/exam-figures/scratch/img_235.png"
     }
   },
   "sc4-q5": {
     "figures": [
-      "/assets/exam-figures/scratch/img_236.png",
-      "/assets/exam-figures/scratch/img_241.png"
+      "/assets/exam-figures/scratch/img_236.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_239.png",
@@ -388,20 +381,19 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc4-q8": {
     "figures": [
-      "/assets/exam-figures/scratch/img_248.png",
-      "/assets/exam-figures/scratch/img_250.png",
-      "/assets/exam-figures/scratch/img_254.png"
+      "/assets/exam-figures/scratch/img_248.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_249.png",
+      "B": "/assets/exam-figures/scratch/img_250.png",
       "C": "/assets/exam-figures/scratch/img_253.png",
+      "D": "/assets/exam-figures/scratch/img_254.png",
       "E": "/assets/exam-figures/scratch/img_255.png"
     }
   },
   "sc4-q9": {
     "figures": [
-      "/assets/exam-figures/scratch/img_256.png",
-      "/assets/exam-figures/scratch/img_260.png"
+      "/assets/exam-figures/scratch/img_256.png"
     ],
     "optionImages": {
       "B": "/assets/exam-figures/scratch/img_259.png"
@@ -409,23 +401,22 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc4-q10": {
     "figures": [
-      "/assets/exam-figures/scratch/img_261.png",
-      "/assets/exam-figures/scratch/img_262.png",
-      "/assets/exam-figures/scratch/img_265.png"
+      "/assets/exam-figures/scratch/img_261.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_263.png",
-      "C": "/assets/exam-figures/scratch/img_264.png"
+      "A": "/assets/exam-figures/scratch/img_262.png",
+      "B": "/assets/exam-figures/scratch/img_263.png",
+      "C": "/assets/exam-figures/scratch/img_264.png",
+      "D": "/assets/exam-figures/scratch/img_265.png"
     }
   },
   "sc4-q11": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_268.png",
-      "/assets/exam-figures/scratch/img_271.png"
-    ],
+    "figures": [],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_269.png",
-      "C": "/assets/exam-figures/scratch/img_270.png"
+      "A": "/assets/exam-figures/scratch/img_268.png",
+      "B": "/assets/exam-figures/scratch/img_269.png",
+      "C": "/assets/exam-figures/scratch/img_270.png",
+      "D": "/assets/exam-figures/scratch/img_271.png"
     }
   },
   "sc4-q12": {
@@ -435,13 +426,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc4-q13": {
     "figures": [
-      "/assets/exam-figures/scratch/img_274.png",
-      "/assets/exam-figures/scratch/img_276.png",
-      "/assets/exam-figures/scratch/img_280.png"
+      "/assets/exam-figures/scratch/img_274.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_275.png",
-      "C": "/assets/exam-figures/scratch/img_279.png"
+      "B": "/assets/exam-figures/scratch/img_276.png",
+      "C": "/assets/exam-figures/scratch/img_279.png",
+      "D": "/assets/exam-figures/scratch/img_280.png"
     }
   },
   "sc4-q14": {
@@ -463,8 +454,8 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_289.png",
-      "C": "/assets/exam-figures/scratch/img_290.png",
-      "D": "/assets/exam-figures/scratch/img_291.png"
+      "D": "/assets/exam-figures/scratch/img_290.png",
+      "E": "/assets/exam-figures/scratch/img_291.png"
     }
   },
   "sc4-q17": {
@@ -486,11 +477,11 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "sc4-q19": {
     "figures": [
       "/assets/exam-figures/scratch/img_293.png",
-      "/assets/exam-figures/scratch/img_297.png",
-      "/assets/exam-figures/scratch/img_298.png"
+      "/assets/exam-figures/scratch/img_297.png"
     ],
     "optionImages": {
-      "C": "/assets/exam-figures/scratch/img_299.png"
+      "A": "/assets/exam-figures/scratch/img_298.png",
+      "D": "/assets/exam-figures/scratch/img_299.png"
     }
   },
   "sc4-q20": {
@@ -503,11 +494,10 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
       "/assets/exam-figures/scratch/img_302.png"
     ]
   },
-  "sc5-q7": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/scratch/img_306.png"
-    }
+  "sc5-q8": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_306.png"
+    ]
   },
   "sc5-q9": {
     "figures": [
@@ -572,25 +562,25 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "sc6-q5": {
     "figures": [
       "/assets/exam-figures/scratch/img_329.jpg",
-      "/assets/exam-figures/scratch/img_330.png",
-      "/assets/exam-figures/scratch/img_332.png",
-      "/assets/exam-figures/scratch/img_334.png"
+      "/assets/exam-figures/scratch/img_330.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_331.png",
-      "C": "/assets/exam-figures/scratch/img_333.png"
+      "B": "/assets/exam-figures/scratch/img_332.png",
+      "C": "/assets/exam-figures/scratch/img_333.png",
+      "D": "/assets/exam-figures/scratch/img_334.png"
     }
   },
   "sc6-q6": {
     "figures": [
       "/assets/exam-figures/scratch/img_329.jpg",
-      "/assets/exam-figures/scratch/img_330.png",
-      "/assets/exam-figures/scratch/img_338.png",
-      "/assets/exam-figures/scratch/img_340.png"
+      "/assets/exam-figures/scratch/img_330.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_337.png",
-      "C": "/assets/exam-figures/scratch/img_339.png"
+      "B": "/assets/exam-figures/scratch/img_338.png",
+      "C": "/assets/exam-figures/scratch/img_339.png",
+      "D": "/assets/exam-figures/scratch/img_340.png"
     }
   },
   "sc6-q7": {
@@ -605,22 +595,21 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc6-q9": {
     "figures": [
-      "/assets/exam-figures/scratch/img_345.png",
-      "/assets/exam-figures/scratch/img_349.jpg",
-      "/assets/exam-figures/scratch/img_350.png"
+      "/assets/exam-figures/scratch/img_345.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_348.jpg"
+      "A": "/assets/exam-figures/scratch/img_348.jpg",
+      "B": "/assets/exam-figures/scratch/img_349.jpg",
+      "C": "/assets/exam-figures/scratch/img_350.png"
     }
   },
   "sc6-q10": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_352.png",
-      "/assets/exam-figures/scratch/img_354.png"
-    ],
+    "figures": [],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_351.png",
-      "C": "/assets/exam-figures/scratch/img_353.png"
+      "B": "/assets/exam-figures/scratch/img_352.png",
+      "C": "/assets/exam-figures/scratch/img_353.png",
+      "D": "/assets/exam-figures/scratch/img_354.png"
     }
   },
   "sc6-q11": {
@@ -635,8 +624,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc6-q13": {
     "figures": [
-      "/assets/exam-figures/scratch/img_361.png",
-      "/assets/exam-figures/scratch/img_365.png"
+      "/assets/exam-figures/scratch/img_361.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_362.png",
@@ -647,10 +635,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "sc6-q14": {
     "figures": [
       "/assets/exam-figures/scratch/img_366.png"
-    ],
-    "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_369.png"
-    }
+    ]
   },
   "sc6-q15": {
     "figures": [
@@ -674,11 +659,10 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ]
   },
   "sc6-q18": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_380.png"
-    ],
+    "figures": [],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_379.png",
+      "B": "/assets/exam-figures/scratch/img_380.png",
       "C": "/assets/exam-figures/scratch/img_381.png"
     }
   },
@@ -699,16 +683,20 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc7-q2": {
     "figures": [
-      "/assets/exam-figures/scratch/img_388.png",
-      "/assets/exam-figures/scratch/img_389.png",
-      "/assets/exam-figures/scratch/img_391.png",
-      "/assets/exam-figures/scratch/img_396.png",
-      "/assets/exam-figures/scratch/img_395.png"
+      "/assets/exam-figures/scratch/img_388.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_390.png",
-      "B": "/assets/exam-figures/scratch/img_391.png",
-      "E": "/assets/exam-figures/scratch/img_394.png"
+      "A": "/assets/exam-figures/scratch/img_389.png",
+      "B": "/assets/exam-figures/scratch/img_390.png"
+    }
+  },
+  "sc7-q3": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_394.png"
+    ],
+    "optionImages": {
+      "A": "/assets/exam-figures/scratch/img_396.png",
+      "C": "/assets/exam-figures/scratch/img_395.png"
     }
   },
   "sc7-q4": {
@@ -723,111 +711,144 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc7-q6": {
     "figures": [
-      "/assets/exam-figures/scratch/img_400.png",
-      "/assets/exam-figures/scratch/img_404.png",
-      "/assets/exam-figures/scratch/img_406.png",
-      "/assets/exam-figures/scratch/img_410.png",
-      "/assets/exam-figures/scratch/img_411.png",
-      "/assets/exam-figures/scratch/img_412.png",
-      "/assets/exam-figures/scratch/img_413.png",
-      "/assets/exam-figures/scratch/img_414.png",
-      "/assets/exam-figures/scratch/img_415.png",
-      "/assets/exam-figures/scratch/img_418.png",
-      "/assets/exam-figures/scratch/img_419.png",
-      "/assets/exam-figures/scratch/img_420.png",
-      "/assets/exam-figures/scratch/img_421.png",
-      "/assets/exam-figures/scratch/img_422.png",
-      "/assets/exam-figures/scratch/img_425.png",
-      "/assets/exam-figures/scratch/img_427.png",
-      "/assets/exam-figures/scratch/img_426.png",
-      "/assets/exam-figures/scratch/img_428.png",
-      "/assets/exam-figures/scratch/img_429.png",
-      "/assets/exam-figures/scratch/img_432.png",
-      "/assets/exam-figures/scratch/img_433.png",
-      "/assets/exam-figures/scratch/img_436.png",
-      "/assets/exam-figures/scratch/img_437.png",
-      "/assets/exam-figures/scratch/img_438.png",
-      "/assets/exam-figures/scratch/img_439.png",
-      "/assets/exam-figures/scratch/img_440.png",
-      "/assets/exam-figures/scratch/img_442.png"
+      "/assets/exam-figures/scratch/img_400.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_403.png",
+      "B": "/assets/exam-figures/scratch/img_404.png",
       "C": "/assets/exam-figures/scratch/img_405.png",
-      "E": "/assets/exam-figures/scratch/img_407.png",
+      "D": "/assets/exam-figures/scratch/img_406.png",
+      "E": "/assets/exam-figures/scratch/img_407.png"
+    }
+  },
+  "sc7-q7": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_410.png"
+    ]
+  },
+  "sc7-q8": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_411.png"
+    ],
+    "optionImages": {
+      "A": "/assets/exam-figures/scratch/img_412.png",
+      "B": "/assets/exam-figures/scratch/img_413.png",
+      "C": "/assets/exam-figures/scratch/img_414.png",
+      "D": "/assets/exam-figures/scratch/img_415.png"
+    }
+  },
+  "sc7-q9": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_418.png"
+    ],
+    "optionImages": {
+      "A": "/assets/exam-figures/scratch/img_419.png",
+      "B": "/assets/exam-figures/scratch/img_420.png",
+      "C": "/assets/exam-figures/scratch/img_421.png",
+      "D": "/assets/exam-figures/scratch/img_422.png"
+    }
+  },
+  "sc7-q10": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_425.png"
+    ]
+  },
+  "sc7-q11": {
+    "figures": [],
+    "optionImages": {
+      "A": "/assets/exam-figures/scratch/img_426.png",
+      "B": "/assets/exam-figures/scratch/img_427.png",
+      "C": "/assets/exam-figures/scratch/img_428.png",
+      "D": "/assets/exam-figures/scratch/img_429.png"
+    }
+  },
+  "sc7-q13": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_432.png"
+    ]
+  },
+  "sc7-q14": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_433.png"
+    ]
+  },
+  "sc7-q15": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_436.png"
+    ],
+    "optionImages": {
+      "A": "/assets/exam-figures/scratch/img_437.png",
+      "C": "/assets/exam-figures/scratch/img_440.png",
       "D": "/assets/exam-figures/scratch/img_441.png"
     }
   },
+  "sc7-q16": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_442.png"
+    ]
+  },
   "sc7-q17": {
     "figures": [
-      "/assets/exam-figures/scratch/img_445.png",
-      "/assets/exam-figures/scratch/img_446.png",
-      "/assets/exam-figures/scratch/img_447.png",
-      "/assets/exam-figures/scratch/img_448.png",
-      "/assets/exam-figures/scratch/img_449.png",
-      "/assets/exam-figures/scratch/img_450.png",
-      "/assets/exam-figures/scratch/img_453.png",
-      "/assets/exam-figures/scratch/img_454.png",
-      "/assets/exam-figures/scratch/img_455.png",
-      "/assets/exam-figures/scratch/img_458.png"
-    ]
+      "/assets/exam-figures/scratch/img_445.png"
+    ],
+    "optionImages": {
+      "A": "/assets/exam-figures/scratch/img_446.png",
+      "B": "/assets/exam-figures/scratch/img_447.png",
+      "C": "/assets/exam-figures/scratch/img_448.png",
+      "D": "/assets/exam-figures/scratch/img_450.png"
+    }
   },
   "sc7-q18": {
     "figures": [
-      "/assets/exam-figures/scratch/img_445.png",
-      "/assets/exam-figures/scratch/img_446.png",
-      "/assets/exam-figures/scratch/img_447.png",
-      "/assets/exam-figures/scratch/img_448.png",
-      "/assets/exam-figures/scratch/img_449.png",
-      "/assets/exam-figures/scratch/img_450.png",
       "/assets/exam-figures/scratch/img_453.png",
-      "/assets/exam-figures/scratch/img_454.png",
-      "/assets/exam-figures/scratch/img_455.png",
+      "/assets/exam-figures/scratch/img_454.png"
+    ]
+  },
+  "sc7-q19": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_455.png"
+    ]
+  },
+  "sc7-q20": {
+    "figures": [
       "/assets/exam-figures/scratch/img_458.png"
     ]
   },
   "sc8-q2": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_461.png"
-    ],
+    "figures": [],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_462.png",
-      "B": "/assets/exam-figures/scratch/img_463.png",
-      "C": "/assets/exam-figures/scratch/img_464.png"
+      "A": "/assets/exam-figures/scratch/img_461.png",
+      "B": "/assets/exam-figures/scratch/img_462.png",
+      "C": "/assets/exam-figures/scratch/img_463.png",
+      "D": "/assets/exam-figures/scratch/img_464.png"
     }
   },
   "sc8-q3": {
     "figures": [
-      "/assets/exam-figures/scratch/img_465.png",
-      "/assets/exam-figures/scratch/img_466.png"
+      "/assets/exam-figures/scratch/img_465.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_467.png",
-      "B": "/assets/exam-figures/scratch/img_468.png",
-      "C": "/assets/exam-figures/scratch/img_469.png"
-    }
-  },
-  "sc8-q9": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/scratch/img_474.png"
+      "A": "/assets/exam-figures/scratch/img_466.png",
+      "B": "/assets/exam-figures/scratch/img_467.png",
+      "C": "/assets/exam-figures/scratch/img_468.png",
+      "D": "/assets/exam-figures/scratch/img_469.png"
     }
   },
   "sc8-q10": {
     "figures": [
-      "/assets/exam-figures/scratch/img_476.png",
-      "/assets/exam-figures/scratch/img_478.png"
+      "/assets/exam-figures/scratch/img_474.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_475.png",
-      "C": "/assets/exam-figures/scratch/img_477.png"
+      "B": "/assets/exam-figures/scratch/img_476.png",
+      "C": "/assets/exam-figures/scratch/img_477.png",
+      "D": "/assets/exam-figures/scratch/img_478.png"
     }
   },
-  "sc8-q11": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/scratch/img_479.png"
-    }
+  "sc8-q12": {
+    "figures": [
+      "/assets/exam-figures/scratch/img_479.png"
+    ]
   },
   "sc8-q13": {
     "figures": [
@@ -890,33 +911,25 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
       "D": "/assets/exam-figures/scratch/img_503.png"
     }
   },
-  "sc9-q4": {
+  "sc9-q5": {
     "figures": [
+      "/assets/exam-figures/scratch/img_504.png",
       "/assets/exam-figures/scratch/img_505.png"
     ],
     "optionImages": {
-      "E": "/assets/exam-figures/scratch/img_504.png"
-    }
-  },
-  "sc9-q5": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_507.png",
-      "/assets/exam-figures/scratch/img_510.png"
-    ],
-    "optionImages": {
       "A": "/assets/exam-figures/scratch/img_506.png",
-      "C": "/assets/exam-figures/scratch/img_511.png"
+      "B": "/assets/exam-figures/scratch/img_507.png",
+      "C": "/assets/exam-figures/scratch/img_510.png",
+      "D": "/assets/exam-figures/scratch/img_511.png"
     }
   },
   "sc9-q6": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_512.png",
-      "/assets/exam-figures/scratch/img_513.png",
-      "/assets/exam-figures/scratch/img_515.png"
-    ],
+    "figures": [],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_514.png",
-      "C": "/assets/exam-figures/scratch/img_516.png"
+      "A": "/assets/exam-figures/scratch/img_513.png",
+      "B": "/assets/exam-figures/scratch/img_514.png",
+      "C": "/assets/exam-figures/scratch/img_515.png",
+      "D": "/assets/exam-figures/scratch/img_516.png"
     }
   },
   "sc9-q7": {
@@ -929,67 +942,60 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "sc9-q8": {
     "figures": [
-      "/assets/exam-figures/scratch/img_521.png",
-      "/assets/exam-figures/scratch/img_525.png",
-      "/assets/exam-figures/scratch/img_527.png"
+      "/assets/exam-figures/scratch/img_521.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_524.png",
-      "C": "/assets/exam-figures/scratch/img_526.png"
+      "B": "/assets/exam-figures/scratch/img_525.png",
+      "C": "/assets/exam-figures/scratch/img_526.png",
+      "D": "/assets/exam-figures/scratch/img_527.png"
     }
   },
   "sc9-q9": {
     "figures": [
-      "/assets/exam-figures/scratch/img_528.png",
-      "/assets/exam-figures/scratch/img_530.png",
-      "/assets/exam-figures/scratch/img_532.png"
+      "/assets/exam-figures/scratch/img_528.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_529.png",
-      "C": "/assets/exam-figures/scratch/img_531.png"
+      "B": "/assets/exam-figures/scratch/img_530.png",
+      "C": "/assets/exam-figures/scratch/img_531.png",
+      "D": "/assets/exam-figures/scratch/img_532.png"
     }
   },
   "sc9-q10": {
-    "figures": [
-      "/assets/exam-figures/scratch/img_536.png",
-      "/assets/exam-figures/scratch/img_538.png"
-    ],
+    "figures": [],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_535.png",
-      "C": "/assets/exam-figures/scratch/img_537.png"
+      "B": "/assets/exam-figures/scratch/img_536.png",
+      "C": "/assets/exam-figures/scratch/img_537.png",
+      "D": "/assets/exam-figures/scratch/img_538.png"
     }
   },
   "sc9-q11": {
     "figures": [
-      "/assets/exam-figures/scratch/img_539.png",
-      "/assets/exam-figures/scratch/img_543.png"
+      "/assets/exam-figures/scratch/img_539.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/scratch/img_542.png",
+      "B": "/assets/exam-figures/scratch/img_543.png",
       "C": "/assets/exam-figures/scratch/img_544.png"
     }
   },
   "sc9-q12": {
     "figures": [
-      "/assets/exam-figures/scratch/img_545.png",
-      "/assets/exam-figures/scratch/img_548.png",
-      "/assets/exam-figures/scratch/img_551.png"
+      "/assets/exam-figures/scratch/img_545.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_549.png",
-      "C": "/assets/exam-figures/scratch/img_550.png"
+      "A": "/assets/exam-figures/scratch/img_548.png",
+      "B": "/assets/exam-figures/scratch/img_549.png",
+      "C": "/assets/exam-figures/scratch/img_550.png",
+      "D": "/assets/exam-figures/scratch/img_551.png"
     }
   },
   "sc9-q13": {
     "figures": [
-      "/assets/exam-figures/scratch/img_552.png",
-      "/assets/exam-figures/scratch/img_362.png"
-    ],
-    "optionImages": {
-      "A": "/assets/exam-figures/scratch/img_362.png",
-      "B": "/assets/exam-figures/scratch/img_363.png",
-      "C": "/assets/exam-figures/scratch/img_555.png"
-    }
+      "/assets/exam-figures/scratch/img_552.png"
+    ]
   },
   "sc9-q14": {
     "figures": [
@@ -1073,13 +1079,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "e1-q8": {
     "figures": [
       "/assets/exam-figures/blockly/img_88.png",
-      "/assets/exam-figures/blockly/img_89.png",
-      "/assets/exam-figures/blockly/img_93.png"
+      "/assets/exam-figures/blockly/img_89.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/blockly/img_94.png",
-      "B": "/assets/exam-figures/blockly/img_95.png",
-      "C": "/assets/exam-figures/blockly/img_96.png"
+      "A": "/assets/exam-figures/blockly/img_93.png",
+      "B": "/assets/exam-figures/blockly/img_94.png",
+      "C": "/assets/exam-figures/blockly/img_95.png",
+      "D": "/assets/exam-figures/blockly/img_96.png"
     }
   },
   "e1-q9": {
@@ -1119,10 +1125,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "e1-q15": {
     "figures": [
       "/assets/exam-figures/blockly/img_107.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_108.png"
-    }
+    ]
   },
   "e1-q16": {
     "figures": [
@@ -1177,13 +1180,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "e2-q6": {
     "figures": [
-      "/assets/exam-figures/blockly/img_127.png",
-      "/assets/exam-figures/blockly/img_128.png"
+      "/assets/exam-figures/blockly/img_127.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/blockly/img_129.png",
-      "B": "/assets/exam-figures/blockly/img_132.png",
-      "C": "/assets/exam-figures/blockly/img_133.png"
+      "A": "/assets/exam-figures/blockly/img_128.png",
+      "B": "/assets/exam-figures/blockly/img_129.png",
+      "C": "/assets/exam-figures/blockly/img_132.png",
+      "D": "/assets/exam-figures/blockly/img_133.png"
     }
   },
   "e2-q7": {
@@ -1195,13 +1198,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "e2-q8": {
     "figures": [
       "/assets/exam-figures/blockly/img_134.png",
-      "/assets/exam-figures/blockly/img_135.png",
-      "/assets/exam-figures/blockly/img_138.png"
+      "/assets/exam-figures/blockly/img_135.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/blockly/img_139.png",
-      "B": "/assets/exam-figures/blockly/img_140.png",
-      "C": "/assets/exam-figures/blockly/img_141.png"
+      "A": "/assets/exam-figures/blockly/img_138.png",
+      "B": "/assets/exam-figures/blockly/img_139.png",
+      "C": "/assets/exam-figures/blockly/img_140.png",
+      "D": "/assets/exam-figures/blockly/img_141.png"
     }
   },
   "e2-q9": {
@@ -1255,12 +1258,10 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ]
   },
   "e2-q19": {
-    "figures": [
-      "/assets/exam-figures/blockly/img_157.png",
-      "/assets/exam-figures/blockly/img_158.png"
-    ],
+    "figures": [],
     "optionImages": {
-      "A": "/assets/exam-figures/blockly/img_158.png"
+      "A": "/assets/exam-figures/blockly/img_157.png",
+      "B": "/assets/exam-figures/blockly/img_158.png"
     }
   },
   "e2-q20": {
@@ -1380,9 +1381,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ]
   },
   "e4-q4": {
-    "figures": [
-      "/assets/exam-figures/blockly/img_194.png"
-    ],
+    "figures": [],
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_194.png",
       "B": "/assets/exam-figures/blockly/img_195.png",
@@ -1495,13 +1494,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "e5-q5": {
     "figures": [
-      "/assets/exam-figures/blockly/img_234.png",
-      "/assets/exam-figures/blockly/img_236.png",
-      "/assets/exam-figures/blockly/img_238.png"
+      "/assets/exam-figures/blockly/img_234.png"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_235.png",
-      "C": "/assets/exam-figures/blockly/img_237.png"
+      "B": "/assets/exam-figures/blockly/img_236.png",
+      "C": "/assets/exam-figures/blockly/img_237.png",
+      "D": "/assets/exam-figures/blockly/img_238.png"
     }
   },
   "e5-q6": {
@@ -1530,11 +1529,11 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "e5-q14": {
     "figures": [
-      "/assets/exam-figures/blockly/img_252.jpg",
-      "/assets/exam-figures/blockly/img_254.jpg"
+      "/assets/exam-figures/blockly/img_252.jpg"
     ],
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_253.jpg",
+      "B": "/assets/exam-figures/blockly/img_254.jpg",
       "C": "/assets/exam-figures/blockly/img_255.jpg"
     }
   },
@@ -1550,22 +1549,24 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_264.png",
       "B": "/assets/exam-figures/blockly/img_265.png",
-      "C": "/assets/exam-figures/blockly/img_266.png",
-      "E": "/assets/exam-figures/blockly/img_267.png"
+      "C": "/assets/exam-figures/blockly/img_266.png"
     }
   },
   "e6-q7": {
-    "figures": [],
+    "figures": [
+      "/assets/exam-figures/blockly/img_267.png"
+    ],
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_268.png",
       "B": "/assets/exam-figures/blockly/img_269.png",
       "C": "/assets/exam-figures/blockly/img_270.png",
-      "D": "/assets/exam-figures/blockly/img_271.png",
-      "E": "/assets/exam-figures/blockly/img_267.png"
+      "D": "/assets/exam-figures/blockly/img_271.png"
     }
   },
   "e6-q8": {
-    "figures": [],
+    "figures": [
+      "/assets/exam-figures/blockly/img_267.png"
+    ],
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_268.png",
       "B": "/assets/exam-figures/blockly/img_269.png",
@@ -1595,41 +1596,38 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     "optionImages": {
       "A": "/assets/exam-figures/blockly/img_281.png",
       "B": "/assets/exam-figures/blockly/img_282.png",
-      "C": "/assets/exam-figures/blockly/img_283.png",
-      "E": "/assets/exam-figures/blockly/img_284.png"
+      "C": "/assets/exam-figures/blockly/img_283.png"
     }
   },
   "e6-q13": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_284.png"
-    }
+    "figures": [
+      "/assets/exam-figures/blockly/img_284.png"
+    ]
   },
   "e6-q14": {
     "figures": [
       "/assets/exam-figures/blockly/img_288.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_284.png"
-    }
+    ]
   },
   "e6-q15": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_289.png"
-    }
+    "figures": [
+      "/assets/exam-figures/blockly/img_284.png"
+    ]
   },
   "e6-q16": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_289.png"
-    }
+    "figures": [
+      "/assets/exam-figures/blockly/img_289.png"
+    ]
   },
   "e6-q17": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_292.png"
-    }
+    "figures": [
+      "/assets/exam-figures/blockly/img_289.png"
+    ]
+  },
+  "e6-q18": {
+    "figures": [
+      "/assets/exam-figures/blockly/img_292.png"
+    ]
   },
   "e6-q19": {
     "figures": [
@@ -1676,22 +1674,16 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "e7-q8": {
     "figures": [
-      "/assets/exam-figures/blockly/img_303.png",
-      "/assets/exam-figures/blockly/img_304.png",
       "/assets/exam-figures/blockly/img_308.png"
     ]
   },
   "e7-q9": {
     "figures": [
-      "/assets/exam-figures/blockly/img_303.png",
-      "/assets/exam-figures/blockly/img_304.png",
       "/assets/exam-figures/blockly/img_309.png"
     ]
   },
   "e7-q10": {
     "figures": [
-      "/assets/exam-figures/blockly/img_303.png",
-      "/assets/exam-figures/blockly/img_304.png",
       "/assets/exam-figures/blockly/img_310.png"
     ]
   },
@@ -1718,10 +1710,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "e7-q15": {
     "figures": [
       "/assets/exam-figures/blockly/img_319.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_320.png"
-    }
+    ]
   },
   "e7-q16": {
     "figures": [
@@ -1806,20 +1795,17 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "e9-q6": {
     "figures": [
       "/assets/exam-figures/blockly/img_355.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/blockly/img_356.png"
-    }
+    ]
   },
   "e9-q7": {
     "figures": [
-      "/assets/exam-figures/blockly/img_357.png",
-      "/assets/exam-figures/blockly/img_358.png"
+      "/assets/exam-figures/blockly/img_357.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/blockly/img_359.png",
-      "B": "/assets/exam-figures/blockly/img_360.png",
-      "C": "/assets/exam-figures/blockly/img_361.png"
+      "A": "/assets/exam-figures/blockly/img_358.png",
+      "B": "/assets/exam-figures/blockly/img_359.png",
+      "C": "/assets/exam-figures/blockly/img_360.png",
+      "D": "/assets/exam-figures/blockly/img_361.png"
     }
   },
   "e9-q8": {
@@ -1879,13 +1865,13 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "e9-q18": {
     "figures": [
-      "/assets/exam-figures/blockly/img_378.png",
-      "/assets/exam-figures/blockly/img_381.png"
+      "/assets/exam-figures/blockly/img_378.png"
     ],
     "optionImages": {
-      "A": "/assets/exam-figures/blockly/img_382.png",
-      "B": "/assets/exam-figures/blockly/img_383.png",
-      "C": "/assets/exam-figures/blockly/img_384.png"
+      "A": "/assets/exam-figures/blockly/img_381.png",
+      "B": "/assets/exam-figures/blockly/img_382.png",
+      "C": "/assets/exam-figures/blockly/img_383.png",
+      "D": "/assets/exam-figures/blockly/img_384.png"
     }
   },
   "e9-q19": {
@@ -1931,10 +1917,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "py1-q6": {
     "figures": [
       "/assets/exam-figures/python/img_96.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_97.png"
-    }
+    ]
+  },
+  "py1-q7": {
+    "figures": [
+      "/assets/exam-figures/python/img_97.png"
+    ]
   },
   "py1-q9": {
     "figures": [
@@ -2178,8 +2166,7 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ],
     "optionImages": {
       "B": "/assets/exam-figures/python/img_197.png",
-      "C": "/assets/exam-figures/python/img_198.png",
-      "E": "/assets/exam-figures/python/img_199.png"
+      "C": "/assets/exam-figures/python/img_198.png"
     }
   },
   "py4-q5": {
@@ -2190,10 +2177,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "py4-q6": {
     "figures": [
       "/assets/exam-figures/python/img_201.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_202.png"
-    }
+    ]
+  },
+  "py4-q7": {
+    "figures": [
+      "/assets/exam-figures/python/img_202.png"
+    ]
   },
   "py4-q9": {
     "figures": [
@@ -2208,10 +2197,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "py4-q11": {
     "figures": [
       "/assets/exam-figures/python/img_205.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_206.png"
-    }
+    ]
+  },
+  "py4-q12": {
+    "figures": [
+      "/assets/exam-figures/python/img_206.png"
+    ]
   },
   "py4-q13": {
     "figures": [
@@ -2259,13 +2250,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
     ]
   },
   "py5-q6": {
-    "figures": [
-      "/assets/exam-figures/python/img_232.png",
-      "/assets/exam-figures/python/img_233.png",
-      "/assets/exam-figures/python/img_234.png"
-    ],
+    "figures": [],
     "optionImages": {
-      "A": "/assets/exam-figures/python/img_235.png"
+      "A": "/assets/exam-figures/python/img_232.png",
+      "B": "/assets/exam-figures/python/img_233.png",
+      "C": "/assets/exam-figures/python/img_234.png",
+      "D": "/assets/exam-figures/python/img_235.png"
     }
   },
   "py6-q3": {
@@ -2276,10 +2266,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "py6-q4": {
     "figures": [
       "/assets/exam-figures/python/img_247.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_248.png"
-    }
+    ]
+  },
+  "py6-q5": {
+    "figures": [
+      "/assets/exam-figures/python/img_248.png"
+    ]
   },
   "py6-q6": {
     "figures": [
@@ -2304,40 +2296,37 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "py6-q11": {
     "figures": [
       "/assets/exam-figures/python/img_257.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_258.png"
-    }
+    ]
   },
   "py6-q12": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_258.png"
-    }
+    "figures": [
+      "/assets/exam-figures/python/img_258.png"
+    ]
   },
   "py6-q13": {
-    "figures": [],
-    "optionImages": {
-      "A": "/assets/exam-figures/python/img_258.png"
-    }
+    "figures": [
+      "/assets/exam-figures/python/img_258.png"
+    ]
   },
   "py6-q14": {
-    "figures": [],
-    "optionImages": {
-      "A": "/assets/exam-figures/python/img_261.png"
-    }
+    "figures": [
+      "/assets/exam-figures/python/img_258.png"
+    ]
   },
   "py6-q15": {
-    "figures": [],
-    "optionImages": {
-      "A": "/assets/exam-figures/python/img_261.png"
-    }
+    "figures": [
+      "/assets/exam-figures/python/img_261.png"
+    ]
   },
   "py6-q16": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_264.png"
-    }
+    "figures": [
+      "/assets/exam-figures/python/img_261.png"
+    ]
+  },
+  "py6-q17": {
+    "figures": [
+      "/assets/exam-figures/python/img_264.png"
+    ]
   },
   "py6-q18": {
     "figures": [
@@ -2347,21 +2336,23 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
       "A": "/assets/exam-figures/python/img_267.png",
       "B": "/assets/exam-figures/python/img_268.png",
       "C": "/assets/exam-figures/python/img_269.png",
-      "D": "/assets/exam-figures/python/img_270.png",
-      "E": "/assets/exam-figures/python/img_271.png"
+      "D": "/assets/exam-figures/python/img_270.png"
     }
   },
   "py6-q19": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_271.png"
-    }
+    "figures": [
+      "/assets/exam-figures/python/img_271.png"
+    ]
   },
-  "py7-q2": {
-    "figures": [],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_276.png"
-    }
+  "py6-q20": {
+    "figures": [
+      "/assets/exam-figures/python/img_271.png"
+    ]
+  },
+  "py7-q3": {
+    "figures": [
+      "/assets/exam-figures/python/img_276.png"
+    ]
   },
   "py7-q4": {
     "figures": [
@@ -2375,30 +2366,59 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   },
   "py7-q6": {
     "figures": [
-      "/assets/exam-figures/python/img_281.png",
-      "/assets/exam-figures/python/img_285.png",
-      "/assets/exam-figures/python/img_286.png",
-      "/assets/exam-figures/python/img_289.png",
-      "/assets/exam-figures/python/img_290.png",
-      "/assets/exam-figures/python/img_291.png",
-      "/assets/exam-figures/python/img_294.png",
+      "/assets/exam-figures/python/img_281.png"
+    ]
+  },
+  "py7-q9": {
+    "figures": [
+      "/assets/exam-figures/python/img_284.png"
+    ]
+  },
+  "py7-q10": {
+    "figures": [
+      "/assets/exam-figures/python/img_285.png"
+    ]
+  },
+  "py7-q11": {
+    "figures": [
+      "/assets/exam-figures/python/img_286.png"
+    ]
+  },
+  "py7-q13": {
+    "figures": [
+      "/assets/exam-figures/python/img_289.png"
+    ]
+  },
+  "py7-q15": {
+    "figures": [
+      "/assets/exam-figures/python/img_290.png"
+    ]
+  },
+  "py7-q17": {
+    "figures": [
+      "/assets/exam-figures/python/img_291.png"
+    ]
+  },
+  "py7-q19": {
+    "figures": [
+      "/assets/exam-figures/python/img_294.png"
+    ]
+  },
+  "py7-q20": {
+    "figures": [
       "/assets/exam-figures/python/img_295.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_284.png",
-      "A": "/assets/exam-figures/python/img_106.png",
-      "B": "/assets/exam-figures/python/img_107.png",
-      "C": "/assets/exam-figures/python/img_108.png"
-    }
+    ]
   },
   "py9-q1": {
     "figures": [
-      "/assets/exam-figures/python/img_190.png",
+      "/assets/exam-figures/python/img_190.png"
+    ]
+  },
+  "py9-q2": {
+    "figures": [
+      "/assets/exam-figures/python/img_310.png",
       "/assets/exam-figures/python/img_311.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_310.png"
-    }
+    ]
   },
   "py9-q3": {
     "figures": [
@@ -2419,10 +2439,12 @@ export const EXAM_FIGURE_MANIFEST: Record<string, QuestionPdfFigures> = {
   "py9-q5": {
     "figures": [
       "/assets/exam-figures/python/img_320.png"
-    ],
-    "optionImages": {
-      "E": "/assets/exam-figures/python/img_321.png"
-    }
+    ]
+  },
+  "py9-q6": {
+    "figures": [
+      "/assets/exam-figures/python/img_321.png"
+    ]
   },
   "py9-q7": {
     "figures": [

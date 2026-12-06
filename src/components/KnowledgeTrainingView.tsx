@@ -3,6 +3,7 @@ import {
   BookMarked,
   BookOpen,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -62,7 +63,6 @@ import {
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
 import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
-import { ChapterJourneyStrip } from './ChapterJourneyStrip';
 import { ResilientImage } from './ResilientImage';
 import {
   RoadmapLaunchTarget,
@@ -175,7 +175,6 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   const [zoomedFigure, setZoomedFigure] = useState<CurriculumFigureNote | null>(null);
   const [guestLessonNotice, setGuestLessonNotice] = useState<string | null>(null);
   const [curriculumSearch, setCurriculumSearch] = useState('');
-  const [showHeaderIntro, setShowHeaderIntro] = useState(false);
   const [showChapterNotes, setShowChapterNotes] = useState(false);
   const [expandedFigureCaptions, setExpandedFigureCaptions] = useState<Record<string, boolean>>({});
 
@@ -224,6 +223,14 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
         attempts,
       }),
     [bundle.chapters, bundle.chapterQuestionsMap, attempts]
+  );
+  const chapterJourneyMap = useMemo(
+    () => new Map(chapterJourneyNodes.map((n) => [n.chapterId, n])),
+    [chapterJourneyNodes]
+  );
+  const masteredChapterCount = useMemo(
+    () => chapterJourneyNodes.filter((n) => n.status === 'mastered').length,
+    [chapterJourneyNodes]
   );
 
   const activeChapterQuestions = useMemo(
@@ -530,31 +537,14 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       {/* Studio Header + Subject Switcher + 5-Tab Segmented Switcher */}
       <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1.5 max-w-3xl">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-blue-700">
+          <div className="space-y-1 max-w-3xl">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
               <Flame className="h-4 w-4" aria-hidden="true" />
               <span>{subjectMeta.title}</span>
-              <button
-                type="button"
-                onClick={() => setShowHeaderIntro((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                {showHeaderIntro ? (
-                  <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                ) : (
-                  <ChevronRight className="h-3 w-3" aria-hidden="true" />
-                )}
-                Giới thiệu
-              </button>
             </div>
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
               Ôn luyện Kiến thức &amp; Đề thi HKICO {subjectMeta.label}
             </h1>
-            {showHeaderIntro && (
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed pt-1">
-                {bundle.subtitle}
-              </p>
-            )}
           </div>
 
           {/* Multi-Subject Switcher (if user has access to > 1 subject) */}
@@ -726,13 +716,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           TAB 1: UNIFIED MULTI-SUBJECT CURRICULUM (REAL PDF SCREENSHOTS)
       ===================================================================== */}
       {subTab === 'curriculum' && activeChapter && (
-        <div className="space-y-4">
-          <ChapterJourneyStrip
-            nodes={chapterJourneyNodes}
-            selectedChapterId={activeChapter.id}
-            onSelectChapter={(chId) => setActiveChapterId(chId)}
-          />
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Chapters Navigation (4 cols) */}
           <aside className="lg:col-span-4 space-y-3">
             <div className="surface-card rounded-2xl p-4 space-y-2">
@@ -740,8 +724,10 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 <h2 className="text-sm font-bold text-slate-900">
                   {bundle.chapters.length} Chuyên đề {subjectMeta.label}
                 </h2>
-                <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                  {totalCurriculumQuestions} câu ảnh thật
+                <span className="rounded-md bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700 tabular-nums">
+                  {masteredChapterCount > 0
+                    ? `Xong ${masteredChapterCount}/${bundle.chapters.length}`
+                    : `${totalCurriculumQuestions} ảnh đề`}
                 </span>
               </div>
 
@@ -778,6 +764,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 filteredCurriculumChapters.map((chap) => {
                   const isActive = chap.id === activeChapter.id;
                   const count = (bundle.chapterQuestionsMap[chap.id] ?? []).length;
+                  const jNode = chapterJourneyMap.get(chap.id);
                   const isLockedForGuest = false;
                   return (
                     <button
@@ -794,17 +781,24 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <span
-                          className={`font-mono font-bold tabular-nums ${
+                          className={`inline-flex items-center gap-1.5 font-mono font-bold tabular-nums ${
                             isActive ? 'text-blue-700' : 'text-slate-500'
                           }`}
                         >
+                          {jNode?.status === 'mastered' ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                          ) : jNode?.status === 'in_progress' ? (
+                            <span className="h-2 w-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+                          ) : null}
                           CHƯƠNG 0{chap.number} · {chap.pageRange}
                         </span>
                         <span className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
                           {isLockedForGuest && (
                             <Lock className="h-3 w-3 text-amber-600" aria-hidden="true" />
                           )}
-                          {count} câu
+                          {jNode && jNode.attemptedCount > 0
+                            ? `${jNode.attemptedCount}/${count} · ${jNode.accuracyPercent}%`
+                            : `${count} câu`}
                         </span>
                       </div>
                       <p className="mt-1 text-sm font-bold text-slate-900 leading-snug">
@@ -875,7 +869,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4.5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-blue-800 disabled:opacity-45 transition-colors cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                  Luyện {activeChapterQuestions.length} câu Chương {activeChapter.number} (Ảnh chuẩn PDF)
+                  Luyện {activeChapterQuestions.length} câu (Ảnh PDF)
                 </button>
                 <button
                   type="button"
@@ -883,7 +877,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2.5 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
                 >
                   <Zap className="h-4 w-4" aria-hidden="true" />
-                  Sinh 10 câu phản xạ Chương {activeChapter.number}
+                  Sinh 10 câu (Code → Ảnh)
                 </button>
               </div>
 
@@ -1006,7 +1000,6 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </div>
               </div>
             </article>
-          </div>
           </div>
         </div>
       )}

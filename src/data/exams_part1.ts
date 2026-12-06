@@ -501,7 +501,7 @@ export const EXAMS_PART_1: ExamPaper[] = [
         options: [
           { letter: 'A', text: 'Hey Are you having fun with Blocky? YES!' },
           { letter: 'B', text: 'Hey Are you having fun YES!' },
-          { letter: 'C', text: 'Hey Are you having fun with Blocky? YES!' },
+          { letter: 'C', text: 'Hey Are you having fun with Blocky? YES' },
           { letter: 'D', text: 'Hey Are you having fun with Blocky? 3 YES' },
           { letter: 'E', text: 'None of the above' },
         ],
@@ -509,7 +509,7 @@ export const EXAMS_PART_1: ExamPaper[] = [
         explanationVi:
           'Danh sách ban đầu có 3 phần tử (#1: "Hey ", #2: "Are you having fun ", #3: "with Blocky?"). Lệnh set # 4 as "YES!" thêm phần tử thứ 4 vào cuối danh sách. Khi nối lại theo câu 8 sẽ thành "Hey Are you having fun with Blocky? YES!".',
         commonMistakeVi:
-          'Lưu ý ở cuối "with Blocky?" trong câu gốc không có dấu cách, nhưng trong đề gốc A/C trùng chữ và đáp án chuẩn là A.',
+          'Lưu ý phân biệt giữa "YES!" có dấu chấm than ở A và bản thiếu dấu chấm than ở C.',
       },
       {
         id: 'e1-q10',

@@ -26,7 +26,7 @@ import {
 } from '../utils/scoring';
 import { getQuestionPdfFigures } from '../data/examFigureManifest';
 import { APP_VISUALS } from '../utils/visualAssets';
-import { BlockNodeView } from './BlockVisual';
+import { GeneratedOptionVisual } from './BlockVisual';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
 import { ResilientImage } from './ResilientImage';
 
@@ -490,37 +490,21 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                               decoding="async"
                               className="max-h-36 w-auto max-w-full rounded-lg border border-slate-200 bg-white p-1.5 object-contain"
                               fallback={
-                                <>
-                                  {selectedObj?.code && (
-                                    <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
-                                      <code>{selectedObj.code}</code>
-                                    </pre>
-                                  )}
-                                  {selectedObj?.blocks && (
-                                    <div className="flex flex-col items-start gap-1 overflow-x-auto">
-                                      {selectedObj.blocks.map((b, bIdx) => (
-                                        <BlockNodeView key={bIdx} node={b} />
-                                      ))}
-                                    </div>
-                                  )}
-                                </>
+                                <GeneratedOptionVisual
+                                  code={selectedObj?.code}
+                                  codeLanguage={selectedObj?.codeLanguage}
+                                  blocks={selectedObj?.blocks}
+                                  compact
+                                />
                               }
                             />
                           ) : (
-                            <>
-                              {selectedObj?.code && (
-                                <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
-                                  <code>{selectedObj.code}</code>
-                                </pre>
-                              )}
-                              {selectedObj?.blocks && (
-                                <div className="flex flex-col items-start gap-1 overflow-x-auto">
-                                  {selectedObj.blocks.map((b, bIdx) => (
-                                    <BlockNodeView key={bIdx} node={b} />
-                                  ))}
-                                </div>
-                              )}
-                            </>
+                            <GeneratedOptionVisual
+                              code={selectedObj?.code}
+                              codeLanguage={selectedObj?.codeLanguage}
+                              blocks={selectedObj?.blocks}
+                              compact
+                            />
                           )}
                         </div>
 
@@ -541,37 +525,21 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                               decoding="async"
                               className="max-h-36 w-auto max-w-full rounded-lg border border-emerald-200 bg-white p-1.5 object-contain"
                               fallback={
-                                <>
-                                  {correctObj?.code && (
-                                    <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
-                                      <code>{correctObj.code}</code>
-                                    </pre>
-                                  )}
-                                  {correctObj?.blocks && (
-                                    <div className="flex flex-col items-start gap-1 overflow-x-auto">
-                                      {correctObj.blocks.map((b, bIdx) => (
-                                        <BlockNodeView key={bIdx} node={b} />
-                                      ))}
-                                    </div>
-                                  )}
-                                </>
+                                <GeneratedOptionVisual
+                                  code={correctObj?.code}
+                                  codeLanguage={correctObj?.codeLanguage}
+                                  blocks={correctObj?.blocks}
+                                  compact
+                                />
                               }
                             />
                           ) : (
-                            <>
-                              {correctObj?.code && (
-                                <pre className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 overflow-x-auto">
-                                  <code>{correctObj.code}</code>
-                                </pre>
-                              )}
-                              {correctObj?.blocks && (
-                                <div className="flex flex-col items-start gap-1 overflow-x-auto">
-                                  {correctObj.blocks.map((b, bIdx) => (
-                                    <BlockNodeView key={bIdx} node={b} />
-                                  ))}
-                                </div>
-                              )}
-                            </>
+                            <GeneratedOptionVisual
+                              code={correctObj?.code}
+                              codeLanguage={correctObj?.codeLanguage}
+                              blocks={correctObj?.blocks}
+                              compact
+                            />
                           )}
                         </div>
                       </div>

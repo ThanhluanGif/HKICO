@@ -6,7 +6,12 @@ import {
   QuestionVisual,
   ScratchSceneType,
 } from '../types/exam';
-import { renderQuestionVisualToAuthenticImageUrl } from '../utils/authenticBlockImageRenderer';
+import {
+  renderBlockStacksToSvgDataUrl,
+  renderOptionBlocksToAuthenticImageUrl,
+  renderOptionCodeToAuthenticImageUrl,
+  renderQuestionVisualToAuthenticImageUrl,
+} from '../utils/authenticBlockImageRenderer';
 
 const BLOCK_BG: Record<BlockColor, { bg: string; border: string; inner: string }> = {
   variables: { bg: '#A55B80', border: '#874465', inner: '#BA7899' },
@@ -645,11 +650,27 @@ const ScratchSceneVisual: React.FC<{
   stacks?: BlockVisualNode[][];
 }> = ({ sceneType, stacks }) => {
   const stageNode = renderScratchStageSvg(sceneType);
+  const stackImgUrl = useMemo(() => {
+    if (!stacks || stacks.length === 0) return null;
+    return renderBlockStacksToSvgDataUrl(stacks, { theme: 'scratch' });
+  }, [stacks]);
+
   if (stacks && stacks.length > 0) {
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center rounded-lg border border-slate-200 bg-slate-50 p-4">
         <div className="flex justify-center">{stageNode}</div>
-        <BlockStackList stacks={stacks} />
+        {stackImgUrl ? (
+          <div className="flex justify-center">
+            <img
+              src={stackImgUrl}
+              alt="Kịch bản khối lệnh Scratch"
+              className="max-w-full h-auto rounded-lg border border-slate-200 bg-white p-1.5"
+              loading="lazy"
+            />
+          </div>
+        ) : (
+          <BlockStackList stacks={stacks} />
+        )}
       </div>
     );
   }
@@ -660,11 +681,67 @@ const ScratchSceneVisual: React.FC<{
   );
 };
 
+export const GeneratedOptionVisual: React.FC<{
+  code?: string;
+  codeLanguage?: 'python' | 'javascript' | 'xml';
+  blocks?: BlockVisualNode[];
+  compact?: boolean;
+}> = ({ code, codeLanguage, blocks, compact = false }) => {
+  const codeImageUrl = useMemo(
+    () => (code ? renderOptionCodeToAuthenticImageUrl(code, codeLanguage) : null),
+    [code, codeLanguage]
+  );
+  const blockImageUrl = useMemo(
+    () => (blocks && blocks.length > 0 ? renderOptionBlocksToAuthenticImageUrl(blocks) : null),
+    [blocks]
+  );
+
+  if (!codeImageUrl && !blockImageUrl) return null;
+
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      {codeImageUrl && (
+        <img
+          src={codeImageUrl}
+          alt={code || 'Đoạn mã lựa chọn'}
+          className={`${compact ? 'max-h-36' : 'max-h-48'} w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain`}
+          loading="lazy"
+        />
+      )}
+      {blockImageUrl && (
+        <img
+          src={blockImageUrl}
+          alt="Khối lệnh lựa chọn"
+          className={`${compact ? 'max-h-36' : 'max-h-48'} w-auto max-w-full rounded-lg border border-slate-200 bg-white p-1 object-contain`}
+          loading="lazy"
+        />
+      )}
+    </div>
+  );
+};
+
 export const QuestionVisualRenderer: React.FC<{ visual: QuestionVisual }> = ({ visual }) => {
   const authenticImageUrl = useMemo(
     () => renderQuestionVisualToAuthenticImageUrl(visual),
     [visual]
   );
+  const blocksAndCodeImages = useMemo(() => {
+    if (visual.kind !== 'blocks_and_code') return null;
+    const stacksUrl =
+      visual.stacks.length > 0
+        ? renderQuestionVisualToAuthenticImageUrl({
+            kind: 'blocks',
+            stacks: visual.stacks,
+            caption: visual.caption,
+          })
+        : null;
+    const codeUrl = renderQuestionVisualToAuthenticImageUrl({
+      kind: 'code',
+      language: visual.language,
+      code: visual.code,
+    });
+    return { stacksUrl, codeUrl };
+  }, [visual]);
 
   if (authenticImageUrl && (visual.kind === 'blocks' || visual.kind === 'code')) {
     return (
@@ -677,6 +754,33 @@ export const QuestionVisualRenderer: React.FC<{ visual: QuestionVisual }> = ({ v
             loading="lazy"
           />
         </div>
+      </div>
+    );
+  }
+
+  if (visual.kind === 'blocks_and_code' && blocksAndCodeImages) {
+    return (
+      <div className="my-3 flex flex-col items-start gap-3">
+        {blocksAndCodeImages.stacksUrl && (
+          <div className="inline-block max-w-full rounded-xl border border-slate-200 bg-white p-2 shadow-2xs overflow-x-auto">
+            <img
+              src={blocksAndCodeImages.stacksUrl}
+              alt={visual.caption ?? 'Khối lệnh minh họa'}
+              className="block max-w-full h-auto rounded-lg"
+              loading="lazy"
+            />
+          </div>
+        )}
+        {blocksAndCodeImages.codeUrl && (
+          <div className="inline-block max-w-full rounded-xl border border-slate-200 bg-white p-2 shadow-2xs overflow-x-auto">
+            <img
+              src={blocksAndCodeImages.codeUrl}
+              alt="Mã sinh ra tương ứng"
+              className="block max-w-full h-auto rounded-lg"
+              loading="lazy"
+            />
+          </div>
+        )}
       </div>
     );
   }

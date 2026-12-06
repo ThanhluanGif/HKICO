@@ -25,6 +25,7 @@ import {
   saveTeacherCustomQuestion,
 } from '../services/teacherQuestionService';
 import { extractPdfStudyContent } from '../utils/pdfDocumentImport';
+import { renderOptionCodeToAuthenticImageUrl } from '../utils/authenticBlockImageRenderer';
 
 interface TeacherQuestionBankPanelProps {
   actorUid: string;
@@ -397,10 +398,10 @@ export const TeacherQuestionBankPanel: React.FC<TeacherQuestionBankPanelProps> =
           </label>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs space-y-1 block">
+            <label className="text-xs space-y-1.5 block">
               <span className="font-semibold text-slate-700 inline-flex items-center gap-1">
                 <Code2 className="h-3.5 w-3.5 text-slate-500" />
-                Đoạn code Python / Blockly (tuỳ chọn)
+                Code tự tạo (tự động chuyển thành ảnh đề thi)
               </span>
               <textarea
                 rows={4}
@@ -409,6 +410,21 @@ export const TeacherQuestionBankPanel: React.FC<TeacherQuestionBankPanelProps> =
                 placeholder={'x = 2\nfor i in range(3):\n    x += i\nprint(x)'}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-[11px]"
               />
+              {codeSnippet.trim() && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                  <span className="block text-[10px] font-semibold text-slate-500 mb-1">
+                    Ảnh code hiển thị cho học sinh:
+                  </span>
+                  <img
+                    src={renderOptionCodeToAuthenticImageUrl(
+                      codeSnippet.trim(),
+                      subject === 'python' ? 'python' : 'javascript'
+                    )}
+                    alt="Xem trước code dạng ảnh"
+                    className="max-h-36 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                  />
+                </div>
+              )}
             </label>
 
             <div className="text-xs space-y-1">

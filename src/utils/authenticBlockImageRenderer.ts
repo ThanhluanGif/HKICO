@@ -752,7 +752,35 @@ export function renderCodeToExamSheetSvgDataUrl(
 }
 
 /**
- * Converts a QuestionVisual (blocks or code) directly into a crisp exam-sheet image data URL.
+ * Renders an option's code snippet as a clean exam-sheet SVG image data URL.
+ */
+export function renderOptionCodeToAuthenticImageUrl(
+  code: string,
+  language?: 'python' | 'javascript' | 'xml'
+): string {
+  const showLineNumbers = code.includes('\n');
+  return renderCodeToExamSheetSvgDataUrl(code, {
+    language: language ?? 'python',
+    caption: language === 'javascript' ? 'JavaScript' : language === 'xml' ? 'XML' : 'Python',
+    showLineNumbers,
+  });
+}
+
+/**
+ * Renders an option's Scratch / Blockly block stack as a crisp SVG image data URL.
+ */
+export function renderOptionBlocksToAuthenticImageUrl(
+  blocks: BlockVisualNode[]
+): string | null {
+  if (!blocks || blocks.length === 0) return null;
+  const isScratch = blocks.some((n) => n.color.startsWith('scratch_'));
+  return renderBlockStacksToSvgDataUrl([blocks], {
+    theme: isScratch ? 'scratch' : 'blockly',
+  });
+}
+
+/**
+ * Converts a QuestionVisual (blocks, code, or blocks_and_code) directly into crisp exam-sheet image data URLs.
  */
 export function renderQuestionVisualToAuthenticImageUrl(
   visual: QuestionVisual

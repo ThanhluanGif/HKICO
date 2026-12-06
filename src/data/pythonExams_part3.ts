@@ -403,7 +403,7 @@ export const PYTHON_EXAMS_PART_3: ExamPaper[] = [
         options: [
           { letter: 'A', text: 'True True False True' },
           { letter: 'B', text: 'False True True True' },
-          { letter: 'C', text: 'True True False True' },
+          { letter: 'C', text: 'True True True False' },
           { letter: 'D', text: 'False True False True' },
           { letter: 'E', text: 'None of the above' },
         ],

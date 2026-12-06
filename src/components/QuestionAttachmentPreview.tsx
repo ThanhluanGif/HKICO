@@ -23,7 +23,7 @@ import {
   canRevealQuestionAnswer,
   resolveAttachedQuestionRecord,
 } from '../utils/chatMedia';
-import { BlockNodeView } from './BlockVisual';
+import { GeneratedOptionVisual } from './BlockVisual';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
 import { ResilientImage } from './ResilientImage';
 
@@ -277,27 +277,22 @@ export const QuestionPreviewModal: React.FC<QuestionPreviewModalProps> = ({
                               decoding="async"
                               className="max-h-32 w-auto rounded-lg border border-slate-200 bg-white p-1 object-contain"
                               fallback={
-                                opt.blocks && opt.blocks.length > 0 ? (
-                                  <div className="flex flex-col gap-1 pt-0.5">
-                                    {opt.blocks.map((block, bi) => (
-                                      <BlockNodeView key={bi} node={block} />
-                                    ))}
-                                  </div>
-                                ) : null
+                                <GeneratedOptionVisual
+                                  code={opt.code}
+                                  codeLanguage={opt.codeLanguage}
+                                  blocks={opt.blocks}
+                                  compact
+                                />
                               }
                             />
                           )}
-                          {opt.code && (
-                            <pre className="rounded-lg bg-slate-900 text-slate-100 p-2 text-xs font-mono overflow-x-auto">
-                              <code>{opt.code}</code>
-                            </pre>
-                          )}
-                          {opt.blocks && opt.blocks.length > 0 && !optFigureUrl && (
-                            <div className="flex flex-col gap-1 pt-0.5">
-                              {opt.blocks.map((block, bi) => (
-                                <BlockNodeView key={bi} node={block} />
-                              ))}
-                            </div>
+                          {!optFigureUrl && (
+                            <GeneratedOptionVisual
+                              code={opt.code}
+                              codeLanguage={opt.codeLanguage}
+                              blocks={opt.blocks}
+                              compact
+                            />
                           )}
                         </div>
                       </div>

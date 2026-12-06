@@ -8,6 +8,8 @@ import { CourseSubject } from '../types/exam';
 import {
   renderBlockStacksToSvgDataUrl,
   renderCodeToExamSheetSvgDataUrl,
+  renderOptionBlocksToAuthenticImageUrl,
+  renderOptionCodeToAuthenticImageUrl,
 } from './authenticBlockImageRenderer';
 import { mixHkicoExam } from './examMixerAndGenerator';
 import { generateSubjectReflexExam } from './subjectReflexGenerators';
@@ -73,6 +75,15 @@ test('authenticBlockImageRenderer renders valid SVG data URLs for Blockly, Scrat
   const decodedPy = decodeURIComponent(pythonUrl.split(',')[1]);
   assert.ok(decodedPy.includes('for'));
   assert.ok(decodedPy.includes('print'));
+
+  const optCodeUrl = renderOptionCodeToAuthenticImageUrl('print(2 ** 3)', 'python');
+  assert.ok(optCodeUrl.startsWith('data:image/svg+xml;charset=utf-8,'));
+  assert.ok(decodeURIComponent(optCodeUrl.split(',')[1]).includes('print'));
+
+  const optBlocksUrl = renderOptionBlocksToAuthenticImageUrl([
+    { color: 'scratch_motion', parts: [{ type: 'label', text: 'move' }, { type: 'num', text: '10' }] },
+  ]);
+  assert.ok(optBlocksUrl?.startsWith('data:image/svg+xml;charset=utf-8,'));
 });
 
 test('generateSubjectReflexExam produces image-backed verified questions for Scratch, Blockly, and Python', () => {

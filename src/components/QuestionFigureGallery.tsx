@@ -44,6 +44,8 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
   }, [zoomedUrl]);
 
   const validPdfFigures = pdfFigures.filter((url) => !failedUrls[url]);
+  const isCustomTeacherWithCode =
+    questionId.startsWith('tq_') && Boolean(fallbackVisual) && validPdfFigures.length > 0;
 
   if (validPdfFigures.length === 0) {
     if (fallbackVisual) {
@@ -59,7 +61,7 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
     return null;
   }
 
-  const labelBase = sourceLabel || 'Hình chuẩn từ tài liệu HKICO';
+  const labelBase = sourceLabel || 'Hình đề thi';
 
   return (
     <div className="space-y-2.5">
@@ -68,12 +70,12 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
           <ImageIcon className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
           {viewMode === 'pdf'
             ? validPdfFigures.length > 1
-              ? `${labelBase} (${validPdfFigures.length} hình · bấm vào hình để phóng to)`
-              : `${labelBase} (bấm vào hình để phóng to)`
-            : 'Chế độ hiển thị mã / khối tương tác'}
+              ? `${labelBase} (${validPdfFigures.length} hình · bấm để phóng to)`
+              : `${labelBase} · Bấm ảnh để phóng to`
+            : 'Ảnh khối / mã minh họa'}
         </span>
 
-        {fallbackVisual && (
+        {fallbackVisual && !isCustomTeacherWithCode && (
           <button
             type="button"
             onClick={() => setViewMode((m) => (m === 'pdf' ? 'interactive' : 'pdf'))}
@@ -82,12 +84,12 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
             {viewMode === 'pdf' ? (
               <>
                 <Code2 className="h-3 w-3" aria-hidden="true" />
-                Xem dạng khối/mã
+                Ảnh dựng nét
               </>
             ) : (
               <>
                 <ImageIcon className="h-3 w-3" aria-hidden="true" />
-                Xem hình đề gốc
+                Ảnh gốc PDF
               </>
             )}
           </button>
@@ -141,6 +143,10 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {isCustomTeacherWithCode && fallbackVisual && (
+        <QuestionVisualRenderer visual={fallbackVisual} />
       )}
 
       {/* Fullscreen Lightbox Modal */}

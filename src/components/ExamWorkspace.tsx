@@ -28,7 +28,7 @@ import {
   getSubjectByExamId,
 } from '../utils/scoring';
 import { getQuestionPdfFigures } from '../data/examFigureManifest';
-import { BlockNodeView } from './BlockVisual';
+import { GeneratedOptionVisual } from './BlockVisual';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
 import { ResilientImage } from './ResilientImage';
 
@@ -701,37 +701,19 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                               decoding="async"
                               className="max-h-44 w-auto max-w-full object-contain rounded-lg border border-slate-200/90 bg-white p-2"
                               fallback={
-                                <>
-                                  {opt.code && (
-                                    <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
-                                      <code>{opt.code}</code>
-                                    </pre>
-                                  )}
-                                  {opt.blocks && (
-                                    <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
-                                      {opt.blocks.map((b, bIdx) => (
-                                        <BlockNodeView key={bIdx} node={b} />
-                                      ))}
-                                    </div>
-                                  )}
-                                </>
+                                <GeneratedOptionVisual
+                                  code={opt.code}
+                                  codeLanguage={opt.codeLanguage}
+                                  blocks={opt.blocks}
+                                />
                               }
                             />
                           ) : (
-                            <>
-                              {opt.code && (
-                                <pre className="w-full rounded-xl border border-slate-800 bg-slate-950 px-4 py-3 font-mono text-xs text-slate-100 overflow-x-auto leading-relaxed">
-                                  <code>{opt.code}</code>
-                                </pre>
-                              )}
-                              {opt.blocks && (
-                                <div className="flex flex-col items-start gap-1.5 overflow-x-auto">
-                                  {opt.blocks.map((b, bIdx) => (
-                                    <BlockNodeView key={bIdx} node={b} />
-                                  ))}
-                                </div>
-                              )}
-                            </>
+                            <GeneratedOptionVisual
+                              code={opt.code}
+                              codeLanguage={opt.codeLanguage}
+                              blocks={opt.blocks}
+                            />
                           )}
                         </div>
 

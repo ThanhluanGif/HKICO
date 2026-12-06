@@ -53,4 +53,46 @@ describe('examFigureManifest integrity', () => {
     assert.equal(py1q1.optionImages?.A, '/assets/exam-figures/python/img_88.png');
     assert.equal(py1q1.optionImages?.C, '/assets/exam-figures/python/img_89.png');
   });
+
+  it('never leaks an optionImage into question figures or assigns images to meta-text options', () => {
+    const questionMap = new Map(ALL_EXAMS.flatMap((e) => e.questions.map((q) => [q.id, q])));
+    const leaked: string[] = [];
+    const badMetaOpt: string[] = [];
+    const dupPlainOpts: string[] = [];
+
+    for (const [qId, entry] of Object.entries(EXAM_FIGURE_MANIFEST)) {
+      const figSet = new Set(entry.figures ?? []);
+      const q = questionMap.get(qId);
+      for (const [letter, url] of Object.entries(entry.optionImages ?? {})) {
+        if (!url) continue;
+        if (figSet.has(url)) {
+          leaked.push(`${qId}[${letter}]=${url}`);
+        }
+        const opt = q?.options.find((o) => o.letter === letter);
+        const text = (opt?.text ?? '').trim();
+        if (opt && /^(none|all)\s+of\s+the\s+above|^both\s+/i.test(text)) {
+          badMetaOpt.push(`${qId}[${letter}] ("${text}") -> ${url}`);
+        }
+      }
+    }
+
+    for (const q of questionMap.values()) {
+      const plain = q.options.filter(
+        (o) => !o.code && (!o.blocks || o.blocks.length === 0)
+      );
+      const seen = new Set<string>();
+      for (const o of plain) {
+        const key = o.text ?? '';
+        if (!key) continue;
+        if (seen.has(key)) {
+          dupPlainOpts.push(`${q.id}: "${key}"`);
+        }
+        seen.add(key);
+      }
+    }
+
+    assert.deepEqual(leaked, []);
+    assert.deepEqual(badMetaOpt, []);
+    assert.deepEqual(dupPlainOpts, []);
+  });
 });
