@@ -1,0 +1,1388 @@
+import { CourseSubject, SUBJECT_ORDER, UserRole } from '../src/types/exam';
+import {
+  BLUEPRINT_LIMITS,
+  DEFAULT_STUDENT_PASSWORD,
+  getSchoolYearStartYear,
+  getSubjectByGrade,
+  normalizeEmail,
+  normalizePhone,
+  normalizeStudentCode,
+  pickDefaultAvatarId,
+} from '../src/utils/accountValidation';
+
+export interface WorkerRuntimeEnv {
+  FIREBASE_PROJECT_ID: string;
+  FIREBASE_DATABASE_ID: string;
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  ADMIN_DEFAULT_PASSWORD?: string;
+  GEMINI_API_KEY?: string;
+}
+
+interface ServiceAccountJson {
+  project_id?: string;
+  client_email: string;
+  private_key: string;
+}
+
+export interface ActorIdentity {
+  uid: string;
+  role: UserRole;
+  accountCode: string;
+  email: string;
+}
+
+export interface CreateAccountPayload {
+  role: UserRole;
+  accountCode: string;
+  password?: string;
+  fullName: string;
+  contactEmail?: string;
+  phone?: string;
+  school?: string;
+  grade?: string;
+  classId?: string;
+  allowedSubjects?: CourseSubject[];
+  preferredSubject?: CourseSubject;
+  linkedStudentUid?: string;
+  linkedStudentCode?: string;
+  notes?: string;
+}
+
+export interface VerifiedIdToken {
+  uid: string;
+  email: string;
+  role?: string;
+  accountCode?: string;
+  isAnonymous: boolean;
+}
+
+// --- Base64URL & Web Crypto Helpers ---
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function encodeJsonBase64Url(obj: unknown): string {
+  return toBase64Url(new TextEncoder().encode(JSON.stringify(obj)));
+}
+
+function decodeBase64UrlBytes(b64u: string): Uint8Array<ArrayBuffer> {
+  const padded = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLen));
+  const buf = new ArrayBuffer(binary.length);
+  const out = new Uint8Array(buf);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const text = new TextDecoder().decode(decodeBase64UrlBytes(segment));
+  return JSON.parse(text) as T;
+}
+
+function pemToArrayBuffer(pem: string): ArrayBuffer {
+  const body = pem
+    .replace(/-----BEGIN [^-]+-----/g, '')
+    .replace(/-----END [^-]+-----/g, '')
+    .replace(/\s+/g, '');
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+// --- Service Account OAuth2 Token ---
+
+let cachedAccessToken: { token: string; clientEmail: string; expiresAtMs: number } | null = null;
+
+function parseServiceAccount(env: WorkerRuntimeEnv): {
+  ok: true;
+  sa: ServiceAccountJson;
+  projectId: string;
+  databaseId: string;
+} | { ok: false; errorVi: string } {
+  const raw = env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (!raw) {
+    return {
+      ok: false,
+      errorVi:
+        'Chưa cấu hình Secret FIREBASE_SERVICE_ACCOUNT_JSON trên Cloudflare Worker.',
+    };
+  }
+  try {
+    const parsed = JSON.parse(raw) as Partial<ServiceAccountJson>;
+    if (!parsed.client_email || !parsed.private_key) {
+      return {
+        ok: false,
+        errorVi: 'FIREBASE_SERVICE_ACCOUNT_JSON thiếu client_email hoặc private_key.',
+      };
+    }
+    return {
+      ok: true,
+      sa: parsed as ServiceAccountJson,
+      projectId: env.FIREBASE_PROJECT_ID || parsed.project_id || 'jittery-torch-jbcxw',
+      databaseId:
+        env.FIREBASE_DATABASE_ID ||
+        'ai-studio-hkicoblocklyaren-cdfdcff4-5f23-40b4-a853-9f72bcf05b57',
+    };
+  } catch {
+    return {
+      ok: false,
+      errorVi: 'FIREBASE_SERVICE_ACCOUNT_JSON không đúng định dạng JSON.',
+    };
+  }
+}
+
+async function getGoogleAccessToken(env: WorkerRuntimeEnv): Promise<{
+  token: string;
+  projectId: string;
+  databaseId: string;
+}> {
+  const parsed = parseServiceAccount(env);
+  if (!parsed.ok) {
+    throw new Error(parsed.errorVi);
+  }
+  const { sa, projectId, databaseId } = parsed;
+  const nowMs = Date.now();
+  if (
+    cachedAccessToken &&
+    cachedAccessToken.clientEmail === sa.client_email &&
+    cachedAccessToken.expiresAtMs > nowMs + 60_000
+  ) {
+    return { token: cachedAccessToken.token, projectId, databaseId };
+  }
+
+  const nowSec = Math.floor(nowMs / 1000);
+  const header = encodeJsonBase64Url({ alg: 'RS256', typ: 'JWT' });
+  const claim = encodeJsonBase64Url({
+    iss: sa.client_email,
+    scope:
+      'https://www.googleapis.com/auth/identitytoolkit https://www.googleapis.com/auth/datastore',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: nowSec,
+    exp: nowSec + 3600,
+  });
+  const signingInput = `${header}.${claim}`;
+  const key = await crypto.subtle.importKey(
+    'pkcs8',
+    pemToArrayBuffer(sa.private_key),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await crypto.subtle.sign(
+    'RSASSA-PKCS1-v1_5',
+    key,
+    new TextEncoder().encode(signingInput)
+  );
+  const jwt = `${signingInput}.${toBase64Url(new Uint8Array(sig))}`;
+
+  const resp = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }),
+  });
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Không thể lấy Google Access Token (${resp.status}): ${errText.slice(0, 200)}`);
+  }
+  const tokenData = (await resp.json()) as { access_token: string; expires_in?: number };
+  cachedAccessToken = {
+    token: tokenData.access_token,
+    clientEmail: sa.client_email,
+    expiresAtMs: nowMs + (tokenData.expires_in ?? 3600) * 1000,
+  };
+  return { token: tokenData.access_token, projectId, databaseId };
+}
+
+// --- Verify Firebase Client ID Token (JWK Web Crypto) ---
+
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+let cachedJwks: { keys: Array<JsonWebKey & { kid?: string }>; expiresAtMs: number } | null = null;
+
+async function getFirebaseJwks(): Promise<Array<JsonWebKey & { kid?: string }>> {
+  const now = Date.now();
+  if (cachedJwks && cachedJwks.expiresAtMs > now + 10_000) {
+    return cachedJwks.keys;
+  }
+  const resp = await fetch(FIREBASE_JWKS_URL);
+  if (!resp.ok) throw new Error(`JWK fetch failed (${resp.status})`);
+  const cc = resp.headers.get('cache-control') || '';
+  const m = /max-age=(\d+)/i.exec(cc);
+  const ttlMs = m ? Math.max(60, Number(m[1])) * 1000 : 3600_000;
+  const data = (await resp.json()) as { keys?: Array<JsonWebKey & { kid?: string }> };
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+  cachedJwks = { keys, expiresAtMs: now + ttlMs };
+  return keys;
+}
+
+export async function verifyFirebaseIdToken(
+  env: WorkerRuntimeEnv,
+  authHeader: string | null
+): Promise<VerifiedIdToken | null> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice('Bearer '.length).trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  try {
+    const header = decodeBase64UrlJson<{ alg?: string; kid?: string }>(parts[0]);
+    const payload = decodeBase64UrlJson<{
+      aud?: string;
+      iss?: string;
+      sub?: string;
+      exp?: number;
+      iat?: number;
+      email?: string;
+      role?: string;
+      accountCode?: string;
+      firebase?: { sign_in_provider?: string };
+    }>(parts[1]);
+
+    if (header.alg !== 'RS256' || !header.kid) return null;
+    const jwks = await getFirebaseJwks();
+    const jwk = jwks.find((k) => k.kid === header.kid);
+    if (!jwk) return null;
+
+    const cryptoKey = await crypto.subtle.importKey(
+      'jwk',
+      jwk,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigOk = await crypto.subtle.verify(
+      'RSASSA-PKCS1-v1_5',
+      cryptoKey,
+      decodeBase64UrlBytes(parts[2]),
+      new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+    );
+    if (!sigOk) return null;
+
+    const projectId = env.FIREBASE_PROJECT_ID || 'jittery-torch-jbcxw';
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.aud !== projectId) return null;
+    if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
+    if (!payload.sub || payload.sub.length > 128) return null;
+    if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) return null;
+    if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
+
+    return {
+      uid: payload.sub,
+      email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
+      role: typeof payload.role === 'string' ? payload.role : undefined,
+      accountCode:
+        typeof payload.accountCode === 'string' ? payload.accountCode : undefined,
+      isAnonymous: payload.firebase?.sign_in_provider === 'anonymous',
+    };
+  } catch {
+    return null;
+  }
+}
+
+// --- Firestore REST v1 Helpers ---
+
+type FsValue =
+  | { stringValue: string }
+  | { integerValue: string }
+  | { doubleValue: number }
+  | { booleanValue: boolean }
+  | { nullValue: null }
+  | { timestampValue: string }
+  | { arrayValue: { values?: FsValue[] } }
+  | { mapValue: { fields?: Record<string, FsValue> } };
+
+function toFsValue(val: unknown): FsValue {
+  if (val === null || val === undefined) return { nullValue: null };
+  if (typeof val === 'string') return { stringValue: val };
+  if (typeof val === 'boolean') return { booleanValue: val };
+  if (typeof val === 'number') {
+    if (Number.isInteger(val)) return { integerValue: String(val) };
+    return { doubleValue: val };
+  }
+  if (val instanceof Date) return { timestampValue: val.toISOString() };
+  if (Array.isArray(val)) {
+    return { arrayValue: { values: val.map((v) => toFsValue(v)) } };
+  }
+  if (typeof val === 'object') {
+    const fields: Record<string, FsValue> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (v !== undefined) fields[k] = toFsValue(v);
+    }
+    return { mapValue: { fields } };
+  }
+  return { stringValue: String(val) };
+}
+
+function toFsFields(obj: Record<string, unknown>): Record<string, FsValue> {
+  const fields: Record<string, FsValue> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) fields[k] = toFsValue(v);
+  }
+  return fields;
+}
+
+function fromFsValue(v: FsValue): unknown {
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return (v.arrayValue.values ?? []).map(fromFsValue);
+  if ('mapValue' in v) return fromFsFields(v.mapValue.fields ?? {});
+  return null;
+}
+
+function fromFsFields(fields: Record<string, FsValue>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    out[k] = fromFsValue(v);
+  }
+  return out;
+}
+
+function fsBaseUrl(projectId: string, databaseId: string): string {
+  return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents`;
+}
+
+function fsDocResourceName(projectId: string, databaseId: string, docPath: string): string {
+  return `projects/${projectId}/databases/${databaseId}/documents/${docPath}`;
+}
+
+async function fsGetDoc(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  docPath: string
+): Promise<{ exists: boolean; id: string; data: Record<string, unknown> }> {
+  const resp = await fetch(`${fsBaseUrl(authCtx.projectId, authCtx.databaseId)}/${docPath}`, {
+    headers: { Authorization: `Bearer ${authCtx.token}` },
+  });
+  if (resp.status === 404) {
+    return { exists: false, id: docPath.split('/').pop() ?? '', data: {} };
+  }
+  if (!resp.ok) {
+    throw new Error(`Firestore GET ${docPath} failed (${resp.status})`);
+  }
+  const docJson = (await resp.json()) as {
+    name?: string;
+    fields?: Record<string, FsValue>;
+  };
+  return {
+    exists: true,
+    id: docJson.name?.split('/').pop() ?? docPath.split('/').pop() ?? '',
+    data: fromFsFields(docJson.fields ?? {}),
+  };
+}
+
+async function fsQueryEqual(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  collectionId: string,
+  filters: Array<{ field: string; value: string }>,
+  limitCount = 1
+): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  const whereClause =
+    filters.length === 1
+      ? {
+          fieldFilter: {
+            field: { fieldPath: filters[0].field },
+            op: 'EQUAL',
+            value: { stringValue: filters[0].value },
+          },
+        }
+      : {
+          compositeFilter: {
+            op: 'AND',
+            filters: filters.map((f) => ({
+              fieldFilter: {
+                field: { fieldPath: f.field },
+                op: 'EQUAL',
+                value: { stringValue: f.value },
+              },
+            })),
+          },
+        };
+
+  const resp = await fetch(
+    `${fsBaseUrl(authCtx.projectId, authCtx.databaseId)}:runQuery`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authCtx.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId }],
+          where: whereClause,
+          limit: limitCount,
+        },
+      }),
+    }
+  );
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Firestore runQuery ${collectionId} failed (${resp.status}): ${errText}`);
+  }
+  const rows = (await resp.json()) as Array<{
+    document?: { name?: string; fields?: Record<string, FsValue> };
+  }>;
+  return rows
+    .filter((r) => Boolean(r.document))
+    .map((r) => ({
+      id: r.document!.name?.split('/').pop() ?? '',
+      data: fromFsFields(r.document!.fields ?? {}),
+    }));
+}
+
+type FsWriteOp =
+  | { type: 'set'; docPath: string; data: Record<string, unknown> }
+  | { type: 'update'; docPath: string; data: Record<string, unknown> }
+  | { type: 'delete'; docPath: string };
+
+async function fsCommit(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  ops: FsWriteOp[]
+): Promise<void> {
+  if (ops.length === 0) return;
+  const writes = ops.map((op) => {
+    const name = fsDocResourceName(authCtx.projectId, authCtx.databaseId, op.docPath);
+    if (op.type === 'delete') {
+      return { delete: name };
+    }
+    if (op.type === 'update') {
+      return {
+        update: {
+          name,
+          fields: toFsFields(op.data),
+        },
+        updateMask: {
+          fieldPaths: Object.keys(op.data),
+        },
+      };
+    }
+    return {
+      update: {
+        name,
+        fields: toFsFields(op.data),
+      },
+    };
+  });
+
+  const resp = await fetch(
+    `https://firestore.googleapis.com/v1/projects/${authCtx.projectId}/databases/${authCtx.databaseId}/documents:commit`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${authCtx.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ writes }),
+    }
+  );
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Firestore commit failed (${resp.status}): ${errText.slice(0, 250)}`);
+  }
+}
+
+// --- Firebase Identity Toolkit Admin REST Helpers ---
+
+function authBaseUrl(projectId: string): string {
+  return `https://identitytoolkit.googleapis.com/v1/projects/${projectId}`;
+}
+
+async function authLookupByEmail(
+  authCtx: { token: string; projectId: string },
+  email: string
+): Promise<{ localId: string; email: string } | null> {
+  const resp = await fetch(`${authBaseUrl(authCtx.projectId)}/accounts:lookup`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${authCtx.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ email: [email] }),
+  });
+  if (!resp.ok) return null;
+  const data = (await resp.json()) as {
+    users?: Array<{ localId?: string; email?: string }>;
+  };
+  const found = data.users?.[0];
+  if (!found?.localId) return null;
+  return { localId: found.localId, email: found.email ?? email };
+}
+
+async function authCreateUser(
+  authCtx: { token: string; projectId: string },
+  params: { email: string; password: string; displayName: string }
+): Promise<string> {
+  const resp = await fetch(`${authBaseUrl(authCtx.projectId)}/accounts`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${authCtx.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      email: params.email,
+      password: params.password,
+      displayName: params.displayName,
+      emailVerified: true,
+      disabled: false,
+    }),
+  });
+  const data = (await resp.json()) as {
+    localId?: string;
+    error?: { message?: string };
+  };
+  if (!resp.ok || !data.localId) {
+    throw new Error(data.error?.message || `Auth createUser failed (${resp.status})`);
+  }
+  return data.localId;
+}
+
+async function authUpdateUser(
+  authCtx: { token: string; projectId: string },
+  params: {
+    uid: string;
+    password?: string;
+    displayName?: string;
+    disabled?: boolean;
+    customClaims?: Record<string, unknown>;
+  }
+): Promise<void> {
+  const body: Record<string, unknown> = { localId: params.uid };
+  if (params.password !== undefined) body.password = params.password;
+  if (params.displayName !== undefined) body.displayName = params.displayName;
+  if (params.disabled !== undefined) body.disableUser = params.disabled;
+  if (params.customClaims !== undefined) {
+    body.customAttributes = JSON.stringify(params.customClaims);
+  }
+
+  const resp = await fetch(`${authBaseUrl(authCtx.projectId)}/accounts:update`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${authCtx.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    const data = (await resp.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(data.error?.message || `Auth updateUser failed (${resp.status})`);
+  }
+}
+
+async function authDeleteUser(
+  authCtx: { token: string; projectId: string },
+  uid: string
+): Promise<void> {
+  await fetch(`${authBaseUrl(authCtx.projectId)}/accounts:delete`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${authCtx.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ localId: uid }),
+  }).catch(() => {});
+}
+
+// --- Business Operations ---
+
+export function accountCodeToAuthEmail(rawCode: string): string {
+  const code = normalizeStudentCode(rawCode);
+  return code ? `${code.toLowerCase()}@hkico.local` : '';
+}
+
+export function isValidAccountCode(rawCode: string): boolean {
+  const code = normalizeStudentCode(rawCode);
+  return /^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code);
+}
+
+function sanitizeSubjects(raw: unknown, fallbackGrade?: string): CourseSubject[] {
+  if (Array.isArray(raw)) {
+    const valid = raw.filter(
+      (s): s is CourseSubject =>
+        typeof s === 'string' && (SUBJECT_ORDER as readonly string[]).includes(s)
+    );
+    if (valid.length > 0) return Array.from(new Set(valid));
+  }
+  if (fallbackGrade) return [getSubjectByGrade(fallbackGrade)];
+  return ['scratch', 'blockly', 'python'];
+}
+
+export async function getWorkerBackendStatus(env: WorkerRuntimeEnv) {
+  const parsed = parseServiceAccount(env);
+  if (!parsed.ok) {
+    return {
+      adminSdkReady: false,
+      errorVi: parsed.errorVi,
+      projectId: env.FIREBASE_PROJECT_ID || 'jittery-torch-jbcxw',
+      databaseId: env.FIREBASE_DATABASE_ID || '',
+      hasSuperadmin: false,
+    };
+  }
+  try {
+    const authCtx = await getGoogleAccessToken(env);
+    const admins = await fsQueryEqual(
+      authCtx,
+      'users',
+      [{ field: 'role', value: 'superadmin' }],
+      1
+    );
+    return {
+      adminSdkReady: true,
+      errorVi: null,
+      projectId: authCtx.projectId,
+      databaseId: authCtx.databaseId,
+      hasSuperadmin: admins.length > 0,
+    };
+  } catch (error) {
+    return {
+      adminSdkReady: false,
+      errorVi: error instanceof Error ? error.message : 'Lỗi kết nối Firebase Admin REST.',
+      projectId: parsed.projectId,
+      databaseId: parsed.databaseId,
+      hasSuperadmin: false,
+    };
+  }
+}
+
+export async function resolveLoginCodeStatus(
+  env: WorkerRuntimeEnv,
+  rawCode: string
+): Promise<
+  | {
+      ok: true;
+      accountCode: string;
+      authEmail: string;
+      exists: boolean;
+      suspended: boolean;
+    }
+  | { ok: false; errorVi: string }
+> {
+  const accountCode = normalizeStudentCode(rawCode);
+  if (!isValidAccountCode(accountCode)) {
+    return {
+      ok: false,
+      errorVi: 'Mã tài khoản không hợp lệ (ví dụ: HS-001, GV-001, PH-001, ADMIN).',
+    };
+  }
+  const authEmail = accountCodeToAuthEmail(accountCode);
+  const parsed = parseServiceAccount(env);
+  if (!parsed.ok) {
+    return { ok: true, accountCode, authEmail, exists: true, suspended: false };
+  }
+
+  try {
+    const authCtx = await getGoogleAccessToken(env);
+    const matches = await fsQueryEqual(
+      authCtx,
+      'users',
+      [{ field: 'accountCode', value: accountCode }],
+      1
+    );
+    if (matches.length === 0) {
+      return { ok: true, accountCode, authEmail, exists: false, suspended: false };
+    }
+    const data = matches[0].data;
+    return {
+      ok: true,
+      accountCode,
+      authEmail: String(data.authEmail ?? authEmail),
+      exists: true,
+      suspended: data.status === 'suspended',
+    };
+  } catch {
+    return { ok: true, accountCode, authEmail, exists: true, suspended: false };
+  }
+}
+
+export async function bootstrapDefaultAdminIfEmpty(env: WorkerRuntimeEnv): Promise<{
+  ok: boolean;
+  created?: boolean;
+  accountCode: string;
+  defaultPassword?: string;
+  errorVi?: string;
+}> {
+  const parsed = parseServiceAccount(env);
+  if (!parsed.ok) {
+    return { ok: false, accountCode: 'ADMIN', errorVi: parsed.errorVi };
+  }
+  try {
+    const authCtx = await getGoogleAccessToken(env);
+    const admins = await fsQueryEqual(
+      authCtx,
+      'users',
+      [{ field: 'role', value: 'superadmin' }],
+      1
+    );
+    if (admins.length > 0) {
+      return { ok: true, created: false, accountCode: 'ADMIN' };
+    }
+
+    const accountCode = 'ADMIN';
+    const authEmail = accountCodeToAuthEmail(accountCode);
+    const defaultPassword = env.ADMIN_DEFAULT_PASSWORD?.trim() || 'Teky@2026';
+
+    const existingAuth = await authLookupByEmail(authCtx, authEmail);
+    let uid = existingAuth?.localId ?? '';
+    if (uid) {
+      await authUpdateUser(authCtx, {
+        uid,
+        password: defaultPassword,
+        displayName: 'Quản trị viên Hệ thống',
+        disabled: false,
+        customClaims: { role: 'superadmin', accountCode },
+      });
+    } else {
+      uid = await authCreateUser(authCtx, {
+        email: authEmail,
+        password: defaultPassword,
+        displayName: 'Quản trị viên Hệ thống',
+      });
+      await authUpdateUser(authCtx, {
+        uid,
+        customClaims: { role: 'superadmin', accountCode },
+      });
+    }
+
+    const now = new Date();
+    await fsCommit(authCtx, [
+      {
+        type: 'set',
+        docPath: `users/${uid}`,
+        data: {
+          uid,
+          role: 'superadmin',
+          accountCode,
+          studentCode: accountCode,
+          authEmail,
+          email: authEmail,
+          contactEmail: 'nluan5517@gmail.com',
+          fullName: 'Quản trị viên Hệ thống',
+          phone: '',
+          school: 'HKICO Arena',
+          grade: '',
+          classId: '',
+          classCode: '',
+          teacherUid: '',
+          allowedSubjects: [...SUBJECT_ORDER],
+          preferredSubject: 'blockly',
+          avatarId: 'cat',
+          status: 'active',
+          createdByUid: 'system_bootstrap',
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ]);
+
+    return { ok: true, created: true, accountCode, defaultPassword };
+  } catch (error) {
+    return {
+      ok: false,
+      accountCode: 'ADMIN',
+      errorVi: error instanceof Error ? error.message : 'Lỗi khởi tạo ADMIN.',
+    };
+  }
+}
+
+export async function resolveActorFromAuthHeader(
+  env: WorkerRuntimeEnv,
+  authHeader: string | null
+): Promise<
+  | { ok: true; actor: ActorIdentity; authCtx: { token: string; projectId: string; databaseId: string } }
+  | { ok: false; status: number; errorVi: string }
+> {
+  const parsed = parseServiceAccount(env);
+  if (!parsed.ok) {
+    return { ok: false, status: 503, errorVi: parsed.errorVi };
+  }
+  const decoded = await verifyFirebaseIdToken(env, authHeader);
+  if (!decoded || decoded.isAnonymous) {
+    return { ok: false, status: 401, errorVi: 'Phiên đăng nhập không hợp lệ.' };
+  }
+
+  try {
+    const authCtx = await getGoogleAccessToken(env);
+    const userDoc = await fsGetDoc(authCtx, `users/${decoded.uid}`);
+    if (!userDoc.exists) {
+      return { ok: false, status: 403, errorVi: 'Tài khoản chưa có hồ sơ trên hệ thống.' };
+    }
+    const data = userDoc.data;
+    if (data.status === 'suspended') {
+      return { ok: false, status: 403, errorVi: 'Tài khoản đang bị tạm khóa.' };
+    }
+    const role = (
+      data.role === 'superadmin' ||
+      data.role === 'teacher' ||
+      data.role === 'parent' ||
+      data.role === 'student'
+        ? data.role
+        : 'student'
+    ) as UserRole;
+    const accountCode = normalizeStudentCode(
+      String(data.accountCode ?? data.studentCode ?? decoded.accountCode ?? '')
+    );
+    return {
+      ok: true,
+      actor: {
+        uid: decoded.uid,
+        role,
+        accountCode,
+        email: String(data.authEmail ?? decoded.email ?? ''),
+      },
+      authCtx,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 500,
+      errorVi: error instanceof Error ? error.message : 'Lỗi xác thực tài khoản.',
+    };
+  }
+}
+
+export async function createUnifiedAccount(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  actor: ActorIdentity,
+  raw: CreateAccountPayload
+): Promise<
+  | { ok: true; uid: string; accountCode: string; password: string; role: UserRole }
+  | { ok: false; status: number; errorVi: string }
+> {
+  const targetRole: UserRole =
+    raw.role === 'superadmin' ||
+    raw.role === 'teacher' ||
+    raw.role === 'parent' ||
+    raw.role === 'student'
+      ? raw.role
+      : 'student';
+
+  if (actor.role === 'student' || actor.role === 'parent') {
+    return { ok: false, status: 403, errorVi: 'Không có quyền tạo tài khoản.' };
+  }
+  if (actor.role === 'teacher' && targetRole !== 'student' && targetRole !== 'parent') {
+    return {
+      ok: false,
+      status: 403,
+      errorVi: 'Giáo viên chỉ được tạo tài khoản Học sinh hoặc Phụ huynh.',
+    };
+  }
+
+  const accountCode = normalizeStudentCode(raw.accountCode || '');
+  if (!isValidAccountCode(accountCode)) {
+    return {
+      ok: false,
+      status: 400,
+      errorVi: 'Mã tài khoản phải từ 3–32 ký tự chữ/số (ví dụ: HS-001, GV-001).',
+    };
+  }
+
+  const fullName = String(raw.fullName ?? '')
+    .trim()
+    .slice(0, BLUEPRINT_LIMITS.fullNameMaxLength);
+  if (fullName.length < 2) {
+    return { ok: false, status: 400, errorVi: 'Họ và tên cần tối thiểu 2 ký tự.' };
+  }
+
+  const password = String(raw.password ?? '').trim() || DEFAULT_STUDENT_PASSWORD;
+  if (password.length < 6 || password.length > 64) {
+    return { ok: false, status: 400, errorVi: 'Mật khẩu phải từ 6 đến 64 ký tự.' };
+  }
+
+  const authEmail = accountCodeToAuthEmail(accountCode);
+  const contactEmail = normalizeEmail(raw.contactEmail);
+  const phone = normalizePhone(raw.phone);
+  const school = String(raw.school ?? '')
+    .trim()
+    .slice(0, BLUEPRINT_LIMITS.schoolMaxLength);
+  const notes = String(raw.notes ?? '')
+    .trim()
+    .slice(0, BLUEPRINT_LIMITS.notesMaxLength);
+  const grade =
+    targetRole === 'student'
+      ? String(raw.grade ?? 'Lớp 5').trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength)
+      : '';
+
+  const dupUsers = await fsQueryEqual(
+    authCtx,
+    'users',
+    [{ field: 'accountCode', value: accountCode }],
+    1
+  );
+  if (dupUsers.length > 0) {
+    return {
+      ok: false,
+      status: 409,
+      errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trên hệ thống.`,
+    };
+  }
+  const existingAuth = await authLookupByEmail(authCtx, authEmail);
+  if (existingAuth) {
+    return {
+      ok: false,
+      status: 409,
+      errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trong Firebase Auth.`,
+    };
+  }
+
+  let classId = String(raw.classId ?? '').trim();
+  let classCode = '';
+  let teacherUid = actor.role === 'teacher' ? actor.uid : '';
+  let classSubject: CourseSubject | null = null;
+
+  if (classId) {
+    const clsDoc = await fsGetDoc(authCtx, `classes/${classId}`);
+    if (!clsDoc.exists) {
+      return { ok: false, status: 404, errorVi: 'Không tìm thấy lớp học được chọn.' };
+    }
+    const clsTeacherUid = String(
+      clsDoc.data.teacherUid ?? clsDoc.data.teacherId ?? clsDoc.data.createdByUid ?? ''
+    );
+    if (actor.role === 'teacher' && clsTeacherUid !== actor.uid) {
+      return { ok: false, status: 403, errorVi: 'Bạn không phụ trách lớp học này.' };
+    }
+    classCode = String(clsDoc.data.classCode ?? '');
+    teacherUid = clsTeacherUid || teacherUid;
+    if (
+      clsDoc.data.subject === 'scratch' ||
+      clsDoc.data.subject === 'blockly' ||
+      clsDoc.data.subject === 'python'
+    ) {
+      classSubject = clsDoc.data.subject;
+    }
+  } else if (targetRole !== 'student') {
+    classId = '';
+  }
+
+  let linkedStudentUid = String(raw.linkedStudentUid ?? '').trim();
+  let linkedStudentCode = normalizeStudentCode(raw.linkedStudentCode ?? '');
+  let parentGrade = '';
+  let parentAllowedSubjects: CourseSubject[] = ['scratch', 'blockly', 'python'];
+  let parentClassId = '';
+  let parentClassCode = '';
+  let parentTeacherUid = teacherUid;
+
+  if (targetRole === 'parent') {
+    let studentData: Record<string, unknown> | null = null;
+    if (linkedStudentUid) {
+      const sDoc = await fsGetDoc(authCtx, `users/${linkedStudentUid}`);
+      if (sDoc.exists) studentData = sDoc.data;
+    } else if (linkedStudentCode) {
+      const found = await fsQueryEqual(
+        authCtx,
+        'users',
+        [
+          { field: 'accountCode', value: linkedStudentCode },
+          { field: 'role', value: 'student' },
+        ],
+        1
+      );
+      if (found.length > 0) {
+        linkedStudentUid = found[0].id;
+        studentData = found[0].data;
+      }
+    }
+    if (!studentData || studentData.role !== 'student') {
+      return {
+        ok: false,
+        status: 400,
+        errorVi: 'Cần chọn hoặc nhập đúng Mã học sinh để gắn Phụ huynh.',
+      };
+    }
+    const stTeacherUid = String(studentData.teacherUid ?? '');
+    if (
+      actor.role === 'teacher' &&
+      stTeacherUid !== actor.uid &&
+      studentData.createdByUid !== actor.uid
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        errorVi: 'Bạn chỉ có thể tạo tài khoản Phụ huynh cho học sinh thuộc lớp mình.',
+      };
+    }
+    linkedStudentCode = normalizeStudentCode(
+      String(studentData.accountCode ?? studentData.studentCode ?? '')
+    );
+    parentGrade = String(studentData.grade ?? '');
+    parentClassId = String(studentData.classId ?? '');
+    parentClassCode = String(studentData.classCode ?? '');
+    parentTeacherUid = stTeacherUid || parentTeacherUid;
+    if (Array.isArray(studentData.allowedSubjects)) {
+      parentAllowedSubjects = sanitizeSubjects(studentData.allowedSubjects);
+    }
+  }
+
+  const allowedSubjects =
+    targetRole === 'superadmin'
+      ? [...SUBJECT_ORDER]
+      : targetRole === 'parent'
+      ? parentAllowedSubjects
+      : classSubject
+      ? [classSubject]
+      : sanitizeSubjects(raw.allowedSubjects, grade);
+  const preferredSubject: CourseSubject =
+    raw.preferredSubject && allowedSubjects.includes(raw.preferredSubject)
+      ? raw.preferredSubject
+      : allowedSubjects[0] ?? 'blockly';
+  const avatarId = pickDefaultAvatarId(accountCode);
+  const gradeBaseYear = getSchoolYearStartYear();
+  const now = new Date();
+
+  let createdUid = '';
+  try {
+    createdUid = await authCreateUser(authCtx, {
+      email: authEmail,
+      password,
+      displayName: fullName,
+    });
+    await authUpdateUser(authCtx, {
+      uid: createdUid,
+      customClaims: {
+        role: targetRole,
+        accountCode,
+        classId: targetRole === 'parent' ? parentClassId : classId,
+        linkedStudentUid: targetRole === 'parent' ? linkedStudentUid : '',
+      },
+    });
+
+    const ops: FsWriteOp[] = [
+      {
+        type: 'set',
+        docPath: `users/${createdUid}`,
+        data: {
+          uid: createdUid,
+          role: targetRole,
+          accountCode,
+          studentCode: accountCode,
+          authEmail,
+          email: authEmail,
+          contactEmail,
+          fullName,
+          phone,
+          school,
+          grade: targetRole === 'parent' ? parentGrade : grade,
+          gradeBaseYear,
+          classId: targetRole === 'parent' ? parentClassId : classId,
+          classCode: targetRole === 'parent' ? parentClassCode : classCode,
+          teacherUid: targetRole === 'parent' ? parentTeacherUid : teacherUid,
+          allowedSubjects,
+          preferredSubject,
+          linkedStudentUid: targetRole === 'parent' ? linkedStudentUid : '',
+          linkedStudentCode: targetRole === 'parent' ? linkedStudentCode : '',
+          notes,
+          avatarId,
+          status: 'active',
+          createdByUid: actor.uid,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ];
+
+    if (targetRole === 'student' && classId) {
+      ops.push({
+        type: 'set',
+        docPath: `classes/${classId}/members/${createdUid}`,
+        data: {
+          uid: createdUid,
+          accountId: createdUid,
+          accountCode,
+          studentCode: accountCode,
+          fullName,
+          school,
+          grade,
+          gradeBaseYear,
+          avatarId,
+          classId,
+          classCode,
+          joinedAt: now,
+        },
+      });
+    }
+
+    await fsCommit(authCtx, ops);
+    return {
+      ok: true,
+      uid: createdUid,
+      accountCode,
+      password,
+      role: targetRole,
+    };
+  } catch (error) {
+    if (createdUid) {
+      await authDeleteUser(authCtx, createdUid);
+    }
+    return {
+      ok: false,
+      status: 500,
+      errorVi:
+        error instanceof Error
+          ? `Không thể tạo tài khoản "${accountCode}": ${error.message}`
+          : `Không thể tạo tài khoản "${accountCode}".`,
+    };
+  }
+}
+
+export async function updateUnifiedAccount(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  actor: ActorIdentity,
+  targetUid: string,
+  patch: {
+    fullName?: string;
+    contactEmail?: string;
+    phone?: string;
+    school?: string;
+    grade?: string;
+    classId?: string;
+    allowedSubjects?: CourseSubject[];
+    preferredSubject?: CourseSubject;
+    status?: 'active' | 'suspended';
+    notes?: string;
+  }
+): Promise<{ ok: true } | { ok: false; status: number; errorVi: string }> {
+  if (actor.role === 'student' || actor.role === 'parent') {
+    return { ok: false, status: 403, errorVi: 'Không đủ quyền cập nhật tài khoản.' };
+  }
+  const targetDoc = await fsGetDoc(authCtx, `users/${targetUid}`);
+  if (!targetDoc.exists) {
+    return { ok: false, status: 404, errorVi: 'Không tìm thấy tài khoản.' };
+  }
+  const existing = targetDoc.data;
+  const targetRole = String(existing.role ?? 'student') as UserRole;
+  const targetOwner = String(existing.teacherUid ?? existing.createdByUid ?? '');
+
+  if (
+    actor.role === 'teacher' &&
+    (targetRole === 'teacher' || targetRole === 'superadmin' || targetOwner !== actor.uid)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorVi: 'Giáo viên chỉ được cập nhật học sinh hoặc phụ huynh thuộc lớp mình.',
+    };
+  }
+
+  const now = new Date();
+  const updates: Record<string, unknown> = { updatedAt: now };
+  const nextFullName =
+    typeof patch.fullName === 'string' && patch.fullName.trim().length >= 2
+      ? patch.fullName.trim().slice(0, BLUEPRINT_LIMITS.fullNameMaxLength)
+      : String(existing.fullName ?? '');
+  if (typeof patch.fullName === 'string') updates.fullName = nextFullName;
+  if (typeof patch.contactEmail === 'string') {
+    updates.contactEmail = normalizeEmail(patch.contactEmail);
+  }
+  if (typeof patch.phone === 'string') updates.phone = normalizePhone(patch.phone);
+  if (typeof patch.school === 'string') {
+    updates.school = patch.school.trim().slice(0, BLUEPRINT_LIMITS.schoolMaxLength);
+  }
+  if (typeof patch.grade === 'string') {
+    updates.grade = patch.grade.trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength);
+  }
+  if (typeof patch.notes === 'string') {
+    updates.notes = patch.notes.trim().slice(0, BLUEPRINT_LIMITS.notesMaxLength);
+  }
+
+  const nextStatus =
+    patch.status === 'suspended' || patch.status === 'active'
+      ? patch.status
+      : ((existing.status as 'active' | 'suspended') ?? 'active');
+  if (patch.status) {
+    if (targetUid === actor.uid && nextStatus === 'suspended') {
+      return { ok: false, status: 400, errorVi: 'Không thể tự khóa tài khoản đang đăng nhập.' };
+    }
+    updates.status = nextStatus;
+  }
+
+  if (Array.isArray(patch.allowedSubjects) && targetRole !== 'superadmin') {
+    const cleanSubs = sanitizeSubjects(patch.allowedSubjects);
+    updates.allowedSubjects = cleanSubs;
+    if (!cleanSubs.includes((patch.preferredSubject ?? existing.preferredSubject) as CourseSubject)) {
+      updates.preferredSubject = cleanSubs[0];
+    }
+  }
+  if (patch.preferredSubject) updates.preferredSubject = patch.preferredSubject;
+
+  const prevClassId = String(existing.classId ?? '');
+  let nextClassId = prevClassId;
+  let nextClassCode = String(existing.classCode ?? '');
+
+  if (typeof patch.classId === 'string' && targetRole === 'student') {
+    nextClassId = patch.classId.trim();
+    if (nextClassId) {
+      const clsDoc = await fsGetDoc(authCtx, `classes/${nextClassId}`);
+      if (!clsDoc.exists) {
+        return { ok: false, status: 404, errorVi: 'Lớp học đích không tồn tại.' };
+      }
+      const clsTeacherUid = String(clsDoc.data.teacherUid ?? clsDoc.data.teacherId ?? '');
+      if (actor.role === 'teacher' && clsTeacherUid !== actor.uid) {
+        return { ok: false, status: 403, errorVi: 'Bạn không phụ trách lớp học đích.' };
+      }
+      nextClassCode = String(clsDoc.data.classCode ?? '');
+      if (clsTeacherUid) updates.teacherUid = clsTeacherUid;
+      if (
+        clsDoc.data.subject === 'scratch' ||
+        clsDoc.data.subject === 'blockly' ||
+        clsDoc.data.subject === 'python'
+      ) {
+        updates.allowedSubjects = [clsDoc.data.subject];
+        updates.preferredSubject = clsDoc.data.subject;
+      }
+    } else {
+      nextClassCode = '';
+    }
+    updates.classId = nextClassId;
+    updates.classCode = nextClassCode;
+  }
+
+  const ops: FsWriteOp[] = [{ type: 'update', docPath: `users/${targetUid}`, data: updates }];
+  if (targetRole === 'student' && prevClassId !== nextClassId) {
+    if (prevClassId) {
+      ops.push({ type: 'delete', docPath: `classes/${prevClassId}/members/${targetUid}` });
+    }
+    if (nextClassId) {
+      ops.push({
+        type: 'set',
+        docPath: `classes/${nextClassId}/members/${targetUid}`,
+        data: {
+          uid: targetUid,
+          accountId: targetUid,
+          accountCode: String(existing.accountCode ?? ''),
+          studentCode: String(existing.accountCode ?? ''),
+          fullName: nextFullName,
+          school: String(updates.school ?? existing.school ?? ''),
+          grade: String(updates.grade ?? existing.grade ?? ''),
+          gradeBaseYear: Number(existing.gradeBaseYear ?? getSchoolYearStartYear()),
+          avatarId: String(existing.avatarId ?? 'cat'),
+          classId: nextClassId,
+          classCode: nextClassCode,
+          joinedAt: now,
+        },
+      });
+    }
+  } else if (targetRole === 'student' && nextClassId) {
+    ops.push({
+      type: 'update',
+      docPath: `classes/${nextClassId}/members/${targetUid}`,
+      data: {
+        fullName: nextFullName,
+        school: String(updates.school ?? existing.school ?? ''),
+        grade: String(updates.grade ?? existing.grade ?? ''),
+      },
+    });
+  }
+
+  await fsCommit(authCtx, ops);
+  await authUpdateUser(authCtx, {
+    uid: targetUid,
+    displayName: nextFullName,
+    disabled: nextStatus === 'suspended',
+    ...(prevClassId !== nextClassId
+      ? {
+          customClaims: {
+            role: targetRole,
+            accountCode: String(existing.accountCode ?? ''),
+            classId: nextClassId,
+            linkedStudentUid: String(existing.linkedStudentUid ?? ''),
+          },
+        }
+      : {}),
+  });
+
+  return { ok: true };
+}
+
+export async function resetUnifiedAccountPassword(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  actor: ActorIdentity,
+  targetUid: string,
+  rawPassword: string
+): Promise<{ ok: true } | { ok: false; status: number; errorVi: string }> {
+  const password = String(rawPassword ?? '').trim();
+  if (password.length < 6 || password.length > 64) {
+    return { ok: false, status: 400, errorVi: 'Mật khẩu mới phải từ 6 đến 64 ký tự.' };
+  }
+
+  if (actor.uid !== targetUid) {
+    if (actor.role === 'student' || actor.role === 'parent') {
+      return { ok: false, status: 403, errorVi: 'Bạn chỉ có thể đổi mật khẩu của chính mình.' };
+    }
+    const targetDoc = await fsGetDoc(authCtx, `users/${targetUid}`);
+    if (!targetDoc.exists) {
+      return { ok: false, status: 404, errorVi: 'Không tìm thấy tài khoản.' };
+    }
+    const targetRole = String(targetDoc.data.role ?? 'student');
+    const ownerUid = String(targetDoc.data.teacherUid ?? targetDoc.data.createdByUid ?? '');
+    if (
+      actor.role === 'teacher' &&
+      (targetRole === 'teacher' || targetRole === 'superadmin' || ownerUid !== actor.uid)
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        errorVi: 'Giáo viên chỉ được đặt lại mật khẩu cho học sinh hoặc phụ huynh của lớp mình.',
+      };
+    }
+  }
+
+  await authUpdateUser(authCtx, { uid: targetUid, password });
+  await fsCommit(authCtx, [
+    { type: 'update', docPath: `users/${targetUid}`, data: { updatedAt: new Date() } },
+  ]);
+  return { ok: true };
+}
+
+export async function deleteUnifiedAccount(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  actor: ActorIdentity,
+  targetUid: string
+): Promise<{ ok: true } | { ok: false; status: number; errorVi: string }> {
+  if (targetUid === actor.uid) {
+    return { ok: false, status: 400, errorVi: 'Không thể tự xóa tài khoản đang đăng nhập.' };
+  }
+  if (actor.role === 'student' || actor.role === 'parent') {
+    return { ok: false, status: 403, errorVi: 'Không có quyền xóa tài khoản.' };
+  }
+
+  const targetDoc = await fsGetDoc(authCtx, `users/${targetUid}`);
+  if (!targetDoc.exists) {
+    return { ok: false, status: 404, errorVi: 'Tài khoản không tồn tại.' };
+  }
+  const targetRole = String(targetDoc.data.role ?? 'student');
+  const ownerUid = String(targetDoc.data.teacherUid ?? targetDoc.data.createdByUid ?? '');
+  if (
+    actor.role === 'teacher' &&
+    (targetRole === 'teacher' || targetRole === 'superadmin' || ownerUid !== actor.uid)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorVi: 'Giáo viên chỉ có thể xóa học sinh hoặc phụ huynh thuộc lớp mình.',
+    };
+  }
+
+  const classId = String(targetDoc.data.classId ?? '');
+  const ops: FsWriteOp[] = [{ type: 'delete', docPath: `users/${targetUid}` }];
+  if (classId && targetRole === 'student') {
+    ops.push({ type: 'delete', docPath: `classes/${classId}/members/${targetUid}` });
+  }
+  await fsCommit(authCtx, ops);
+  await authDeleteUser(authCtx, targetUid);
+  return { ok: true };
+}

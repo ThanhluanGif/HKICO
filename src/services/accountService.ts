@@ -562,7 +562,20 @@ export async function batchCreateStudentsClient(
       headers,
       body: JSON.stringify({ rows, defaultClassId }),
     });
-    const data = await resp.json();
+    const data = (await resp.json()) as {
+      ok: boolean;
+      successCount: number;
+      failedCount: number;
+      results: Array<{
+        accountCode: string;
+        fullName: string;
+        password?: string;
+        uid?: string;
+        ok: boolean;
+        errorVi?: string;
+      }>;
+      errorVi?: string;
+    };
     invalidateFirestoreCachePrefix('users:');
     invalidateFirestoreCachePrefix('classes:');
     return data;

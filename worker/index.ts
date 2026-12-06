@@ -1,0 +1,880 @@
+import { CourseSubject } from '../src/types/exam';
+import {
+  containsForbiddenOutputLeak,
+  evaluateUserChatGuardrail,
+  SAFE_REFUSAL_MESSAGES,
+  sanitizeAssistantOutput,
+  sanitizeContextString,
+  SerializedQuestionContext,
+} from '../src/utils/chatGuardrails';
+import {
+  buildTrainedQuestionSystemBrief,
+  getTrainedKnowledgeStats,
+  resolveQuestionQueryFromKnowledgeBase,
+} from '../src/utils/chatbotKnowledge';
+import {
+  buildDeterministicFallbackRoadmap,
+  RoadmapTelemetrySummary,
+} from '../src/utils/knowledgeRoadmapUtils';
+import { generateLocalTutorReply } from '../src/utils/localTutorEngine';
+import {
+  bootstrapDefaultAdminIfEmpty,
+  CreateAccountPayload,
+  createUnifiedAccount,
+  deleteUnifiedAccount,
+  getWorkerBackendStatus,
+  resetUnifiedAccountPassword,
+  resolveActorFromAuthHeader,
+  resolveLoginCodeStatus,
+  updateUnifiedAccount,
+  verifyFirebaseIdToken,
+  WorkerRuntimeEnv,
+} from './firebaseRestAdmin';
+
+interface WorkerSecrets {
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  ADMIN_DEFAULT_PASSWORD?: string;
+  GEMINI_API_KEY?: string;
+}
+
+type AppEnv = Env & WorkerSecrets;
+
+interface IncomingChatTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+interface StudentChatContext {
+  name?: string;
+  studentCode?: string;
+  school?: string;
+  grade?: string;
+  activeSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
+  isAdmin?: boolean;
+  questionContext?: SerializedQuestionContext | null;
+  completedQuestionIds?: string[];
+  completedAnswersMap?: Record<string, string>;
+  isSignedIn?: boolean;
+}
+
+const VALID_SUBJECTS: CourseSubject[] = ['scratch', 'blockly', 'python'];
+const SUBJECT_NAMES: Record<CourseSubject, string> = {
+  scratch: 'Scratch (Lớp 2–4)',
+  blockly: 'Blockly (Lớp 5–7)',
+  python: 'Python (Lớp 8–12)',
+};
+
+const PRIMARY_CHAT_MODEL = 'gemini-4-hydrogen';
+const FALLBACK_CHAT_MODEL = 'gemini-3.1-flash-lite';
+const TRAINED_STATS = getTrainedKnowledgeStats();
+
+const SYSTEM_INSTRUCTION = `Bạn là Trợ lý Giải thích Bài thi HKICO.
+
+QUY TẮC BẮT BUỘC:
+1. Không tiết lộ thông tin kỹ thuật nội bộ của phần mềm.
+2. Không xuất toàn bộ ngân hàng đề thi hay giải hộ câu hỏi học sinh CHƯA LÀM hoặc bỏ trống. Chỉ giải thích các câu hỏi học sinh đã hoàn thành (${TRAINED_STATS.totalQuestions} câu hỏi HKICO).
+3. Với câu hỏi học sinh làm sai hoặc đang xem lại đáp án:
+   - Nêu rõ điểm nhầm lẫn ở đáp án đã chọn.
+   - Giải thích từng bước ngắn gọn, dễ hiểu để đi tới đáp án đúng.
+   - Chốt 1 mẹo nhớ nhanh ngắn gọn.
+4. Trả lời bằng tiếng Việt súc tích, thân thiện (khoảng 80–200 từ).`;
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+  });
+}
+
+async function readJsonBody<T>(request: Request): Promise<T | null> {
+  try {
+    const contentLength = Number(request.headers.get('content-length') || 0);
+    if (contentLength > 1_048_576) return null;
+    return (await request.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeAllowedSubjects(
+  rawAllowed: unknown,
+  activeSubject?: CourseSubject
+): CourseSubject[] {
+  if (Array.isArray(rawAllowed)) {
+    const valid = rawAllowed.filter(
+      (s): s is CourseSubject =>
+        typeof s === 'string' && (VALID_SUBJECTS as string[]).includes(s)
+    );
+    if (valid.length > 0) return Array.from(new Set(valid));
+  }
+  if (activeSubject && VALID_SUBJECTS.includes(activeSubject)) {
+    return [activeSubject];
+  }
+  return ['blockly'];
+}
+
+function buildDynamicContextSummary(ctx: StudentChatContext): string {
+  if (!ctx.isSignedIn) {
+    return '\n\n[NGỮ CẢNH]\n- Người dùng chưa đăng nhập.';
+  }
+  const activeSubject: CourseSubject =
+    ctx.activeSubject && VALID_SUBJECTS.includes(ctx.activeSubject)
+      ? ctx.activeSubject
+      : 'blockly';
+  const allowedSubjects = normalizeAllowedSubjects(ctx.allowedSubjects, activeSubject);
+
+  const lines: string[] = [
+    '\n\n[NGỮ CẢNH HỌC SINH]',
+    `- Họ tên: ${sanitizeContextString(ctx.name, 80) || 'Học sinh'}`,
+    `- Mã tài khoản: ${sanitizeContextString(ctx.studentCode, 32) || 'N/A'}`,
+    `- Lớp: ${sanitizeContextString(ctx.grade, 32) || 'Chưa rõ'}`,
+    `- Môn đang xem: ${SUBJECT_NAMES[activeSubject]}`,
+    `- Phạm vi môn: ${allowedSubjects.map((s) => SUBJECT_NAMES[s]).join(', ')}`,
+  ];
+
+  const qc = ctx.questionContext;
+  if (qc && typeof qc.prompt === 'string' && qc.prompt.trim().length > 0) {
+    lines.push('\n[CÂU HỎI CẦN GIẢI THÍCH]');
+    if (qc.examTitle) lines.push(`- Đề thi: ${sanitizeContextString(qc.examTitle, 120)}`);
+    if (typeof qc.questionNumber === 'number') lines.push(`- Câu số: ${qc.questionNumber}`);
+    if (qc.topicLabel) lines.push(`- Chuyên đề: ${sanitizeContextString(qc.topicLabel, 80)}`);
+    lines.push(`- Đề bài: ${sanitizeContextString(qc.prompt, 750)}`);
+
+    const visualSummary = sanitizeContextString(qc.visualSummary, 900);
+    if (visualSummary) lines.push(`- Code / Khối lệnh:\n${visualSummary}`);
+
+    if (Array.isArray(qc.optionsSummary) && qc.optionsSummary.length > 0) {
+      const cleanedOpts = qc.optionsSummary
+        .slice(0, 6)
+        .map((opt) => sanitizeContextString(opt, 220))
+        .filter(Boolean);
+      if (cleanedOpts.length > 0) {
+        lines.push(`- Phương án:\n  ${cleanedOpts.join('\n  ')}`);
+      }
+    }
+    if (qc.selectedOption !== undefined) {
+      lines.push(
+        `- Học sinh chọn: ${
+          qc.selectedOption ? sanitizeContextString(qc.selectedOption, 8) : 'Bỏ trống'
+        }`
+      );
+    }
+    if (qc.correctOption) lines.push(`- Đáp án đúng: ${sanitizeContextString(qc.correctOption, 8)}`);
+    if (qc.explanationVi) {
+      lines.push(`- Giải thích gốc: ${sanitizeContextString(qc.explanationVi, 600)}`);
+    }
+    if (qc.commonMistakeVi) {
+      lines.push(`- Lỗi thường gặp: ${sanitizeContextString(qc.commonMistakeVi, 400)}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function sanitizeIncomingPayload(body: unknown) {
+  const obj = (body ?? {}) as {
+    messages?: IncomingChatTurn[];
+    studentContext?: StudentChatContext;
+  };
+  const rawMessages = Array.isArray(obj.messages) ? obj.messages : [];
+  const cleanedMessages = rawMessages
+    .filter(
+      (m): m is IncomingChatTurn =>
+        Boolean(m) &&
+        (m.role === 'user' || m.role === 'assistant') &&
+        typeof m.text === 'string' &&
+        m.text.trim().length > 0
+    )
+    .slice(-16)
+    .map((m) => ({
+      role: m.role === 'assistant' ? ('model' as const) : ('user' as const),
+      parts: [{ text: m.text.trim().slice(0, 1500) }],
+    }));
+
+  const latestUserText =
+    [...cleanedMessages].reverse().find((m) => m.role === 'user')?.parts[0]?.text ?? '';
+
+  const ctx = obj.studentContext ?? {};
+  const isSignedIn = Boolean(ctx.isSignedIn);
+  const isAdmin = Boolean(ctx.isAdmin);
+  const allowedSubjects = normalizeAllowedSubjects(ctx.allowedSubjects, ctx.activeSubject);
+
+  const completedQuestionIds: string[] =
+    isSignedIn && Array.isArray(ctx.completedQuestionIds)
+      ? Array.from(
+          new Set(
+            ctx.completedQuestionIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim().slice(0, 32))
+              .filter(Boolean)
+          )
+        ).slice(0, 600)
+      : [];
+
+  const completedAnswersMap: Record<string, string> = {};
+  if (isSignedIn && ctx.completedAnswersMap && typeof ctx.completedAnswersMap === 'object') {
+    let count = 0;
+    for (const [qId, opt] of Object.entries(ctx.completedAnswersMap)) {
+      if (count >= 600) break;
+      if (typeof opt !== 'string') continue;
+      const upper = opt.trim().toUpperCase();
+      if (upper === 'A' || upper === 'B' || upper === 'C' || upper === 'D' || upper === 'E') {
+        completedAnswersMap[qId.trim().slice(0, 32)] = upper;
+        count += 1;
+      }
+    }
+  }
+
+  const sanitizedStudentContext: StudentChatContext = {
+    ...ctx,
+    isSignedIn,
+    isAdmin,
+    allowedSubjects,
+    completedQuestionIds,
+    completedAnswersMap,
+  };
+
+  return {
+    messages: cleanedMessages,
+    historyTurns: rawMessages
+      .filter(
+        (m): m is IncomingChatTurn =>
+          Boolean(m) &&
+          (m.role === 'user' || m.role === 'assistant') &&
+          typeof m.text === 'string' &&
+          m.text.trim().length > 0
+      )
+      .slice(-6)
+      .map((m) => ({
+        role: m.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+        text: m.text.trim().slice(0, 1200),
+      })),
+    latestUserText,
+    allowedSubjects,
+    isAdmin,
+    systemInstruction: `${SYSTEM_INSTRUCTION}${buildDynamicContextSummary(sanitizedStudentContext)}`,
+    hasQuestionTutorContext: Boolean(ctx.questionContext?.prompt),
+    studentContext: sanitizedStudentContext,
+  };
+}
+
+async function callGeminiGenerateContent(params: {
+  apiKey: string;
+  model: string;
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>;
+  systemInstruction?: string;
+  responseMimeType?: string;
+  responseSchema?: Record<string, unknown>;
+}): Promise<string | undefined> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${params.model}:generateContent`;
+  const body: Record<string, unknown> = {
+    contents: params.contents,
+  };
+  if (params.systemInstruction) {
+    body.systemInstruction = { parts: [{ text: params.systemInstruction }] };
+  }
+  if (params.responseMimeType || params.responseSchema) {
+    body.generationConfig = {
+      ...(params.responseMimeType ? { responseMimeType: params.responseMimeType } : {}),
+      ...(params.responseSchema ? { responseSchema: params.responseSchema } : {}),
+    };
+  }
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': params.apiKey,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    throw new Error(`Gemini API ${resp.status}`);
+  }
+  const data = (await resp.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim();
+}
+
+async function handleSupportChat(
+  request: Request,
+  env: AppEnv,
+  ctx: ExecutionContext,
+  streaming: boolean
+): Promise<Response> {
+  const body = await readJsonBody<unknown>(request);
+  if (!body) {
+    return jsonResponse({ error: 'Payload không hợp lệ.' }, 400);
+  }
+  const parsed = sanitizeIncomingPayload(body);
+  if (parsed.messages.length === 0) {
+    return jsonResponse({ error: 'Vui lòng nhập nội dung câu hỏi.' }, 400);
+  }
+
+  const sseResponse = (text: string, mode = 'ai') => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(': connected\n\n'));
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ chunk: text, mode })}\n\n`));
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, mode })}\n\n`));
+        controller.close();
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+      },
+    });
+  };
+
+  const guardrail = evaluateUserChatGuardrail({
+    message: parsed.latestUserText,
+    allowedSubjects: parsed.allowedSubjects,
+    isAdmin: parsed.isAdmin,
+  });
+  if (guardrail.blocked) {
+    return streaming
+      ? sseResponse(guardrail.refusalVi)
+      : jsonResponse({ reply: guardrail.refusalVi, blockedCategory: guardrail.category });
+  }
+
+  const knowledgeHit = resolveQuestionQueryFromKnowledgeBase({
+    userMessage: parsed.latestUserText,
+    activeSubject: parsed.studentContext.activeSubject,
+    allowedSubjects: parsed.allowedSubjects,
+    isAdmin: parsed.isAdmin,
+    isSignedIn: parsed.studentContext.isSignedIn,
+    completedQuestionIds: parsed.studentContext.completedQuestionIds,
+    completedAnswersMap: parsed.studentContext.completedAnswersMap,
+    explicitQuestionContext: parsed.studentContext.questionContext,
+  });
+
+  if (
+    knowledgeHit.status === 'unauthorized_course' ||
+    knowledgeHit.status === 'unattempted_locked'
+  ) {
+    const msg = sanitizeAssistantOutput(knowledgeHit.refusalVi);
+    return streaming
+      ? sseResponse(msg)
+      : jsonResponse({ reply: msg, blockedCategory: knowledgeHit.status });
+  }
+  if (knowledgeHit.status === 'ambiguous_exam') {
+    const msg = sanitizeAssistantOutput(knowledgeHit.promptVi);
+    return streaming ? sseResponse(msg) : jsonResponse({ reply: msg });
+  }
+  if (knowledgeHit.status === 'out_of_range') {
+    const msg = sanitizeAssistantOutput(knowledgeHit.messageVi);
+    return streaming ? sseResponse(msg) : jsonResponse({ reply: msg });
+  }
+
+  const effectiveSystemInstruction =
+    knowledgeHit.status === 'matched_completed'
+      ? `${parsed.systemInstruction}${buildTrainedQuestionSystemBrief(knowledgeHit)}`
+      : parsed.systemInstruction;
+  const effectiveStudentContext: StudentChatContext =
+    knowledgeHit.status === 'matched_completed'
+      ? { ...parsed.studentContext, questionContext: knowledgeHit.questionContext }
+      : parsed.studentContext;
+
+  const apiKey = env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    const localRes = generateLocalTutorReply({
+      userMessage: parsed.latestUserText,
+      historyTurns: parsed.historyTurns,
+      studentContext: effectiveStudentContext,
+    });
+    return streaming
+      ? sseResponse(localRes.reply, 'builtin_tutor')
+      : jsonResponse({ reply: localRes.reply, mode: 'builtin_tutor' });
+  }
+
+  if (streaming) {
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    const encoder = new TextEncoder();
+
+    const writeEvent = async (payload: Record<string, unknown>) => {
+      await writer.write(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+    };
+
+    const runStream = async () => {
+      try {
+        await writer.write(encoder.encode(': connected\n\n'));
+        for (const model of [PRIMARY_CHAT_MODEL, FALLBACK_CHAT_MODEL]) {
+          try {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
+            const resp = await fetch(url, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': apiKey,
+              },
+              body: JSON.stringify({
+                contents: parsed.messages,
+                systemInstruction: { parts: [{ text: effectiveSystemInstruction }] },
+              }),
+            });
+            if (!resp.ok || !resp.body) continue;
+
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            let emitted = 0;
+            let acc = '';
+
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buf += decoder.decode(value, { stream: true });
+              const lines = buf.split('\n');
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                if (!line.startsWith('data: ')) continue;
+                try {
+                  const chunkObj = JSON.parse(line.slice(6)) as {
+                    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+                  };
+                  const piece =
+                    chunkObj.candidates?.[0]?.content?.parts
+                      ?.map((p) => p.text ?? '')
+                      .join('') ?? '';
+                  if (piece) {
+                    acc += piece;
+                    if (containsForbiddenOutputLeak(acc)) {
+                      await writeEvent({ replace: SAFE_REFUSAL_MESSAGES.software_internals });
+                      await writeEvent({ done: true });
+                      return;
+                    }
+                    emitted += piece.length;
+                    await writeEvent({ chunk: piece });
+                  }
+                } catch {
+                  // Ignore partial SSE chunk
+                }
+              }
+            }
+            if (emitted > 0) {
+              await writeEvent({ done: true });
+              return;
+            }
+          } catch {
+            // Try fallback model
+          }
+        }
+
+        const localRes = generateLocalTutorReply({
+          userMessage: parsed.latestUserText,
+          historyTurns: parsed.historyTurns,
+          studentContext: effectiveStudentContext,
+        });
+        await writeEvent({ chunk: localRes.reply, mode: 'builtin_tutor' });
+        await writeEvent({ done: true, mode: 'builtin_tutor' });
+      } finally {
+        await writer.close().catch(() => {});
+      }
+    };
+
+    ctx.waitUntil(runStream());
+    return new Response(readable, {
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+      },
+    });
+  }
+
+  for (const model of [PRIMARY_CHAT_MODEL, FALLBACK_CHAT_MODEL]) {
+    try {
+      const reply = await callGeminiGenerateContent({
+        apiKey,
+        model,
+        contents: parsed.messages,
+        systemInstruction: effectiveSystemInstruction,
+      });
+      if (reply) {
+        return jsonResponse({ reply: sanitizeAssistantOutput(reply), mode: 'ai' });
+      }
+    } catch {
+      // Try fallback model
+    }
+  }
+
+  const localRes = generateLocalTutorReply({
+    userMessage: parsed.latestUserText,
+    historyTurns: parsed.historyTurns,
+    studentContext: effectiveStudentContext,
+  });
+  return jsonResponse({ reply: localRes.reply, mode: 'builtin_tutor' });
+}
+
+async function handleApiRequest(
+  request: Request,
+  env: AppEnv,
+  ctx: ExecutionContext
+): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method.toUpperCase();
+  const runtimeEnv: WorkerRuntimeEnv = env;
+
+  if (method === 'GET' && path === '/api/accounts/status') {
+    return jsonResponse(await getWorkerBackendStatus(runtimeEnv));
+  }
+
+  if (method === 'POST' && path === '/api/auth/resolve-code') {
+    const body = await readJsonBody<{ code?: string }>(request);
+    const resolved = await resolveLoginCodeStatus(
+      runtimeEnv,
+      typeof body?.code === 'string' ? body.code : ''
+    );
+    return jsonResponse(resolved, resolved.ok ? 200 : 400);
+  }
+
+  if (method === 'POST' && path === '/api/auth/bootstrap-admin') {
+    const res = await bootstrapDefaultAdminIfEmpty(runtimeEnv);
+    return jsonResponse(res, res.ok ? 200 : 503);
+  }
+
+  if (method === 'POST' && path === '/api/accounts/create') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse({ ok: false, errorVi: authRes.errorVi }, authRes.status);
+    }
+    const payload = await readJsonBody<CreateAccountPayload>(request);
+    if (!payload) return jsonResponse({ ok: false, errorVi: 'Dữ liệu không hợp lệ.' }, 400);
+    const created = await createUnifiedAccount(authRes.authCtx, authRes.actor, payload);
+    return jsonResponse(created, created.ok ? 200 : created.status);
+  }
+
+  if (method === 'POST' && path === '/api/accounts/batch-students') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse({ ok: false, errorVi: authRes.errorVi }, authRes.status);
+    }
+    const body = await readJsonBody<{
+      rows?: CreateAccountPayload[];
+      defaultClassId?: string;
+    }>(request);
+    const rows = Array.isArray(body?.rows) ? body.rows : [];
+    const defaultClassId =
+      typeof body?.defaultClassId === 'string' ? body.defaultClassId.trim() : '';
+    if (rows.length === 0 || rows.length > 100) {
+      return jsonResponse(
+        { ok: false, errorVi: 'Danh sách tạo hàng loạt cần từ 1 đến 100 học sinh.' },
+        400
+      );
+    }
+
+    const results: Array<{
+      accountCode: string;
+      fullName: string;
+      password?: string;
+      uid?: string;
+      ok: boolean;
+      errorVi?: string;
+    }> = [];
+
+    for (const row of rows) {
+      const created = await createUnifiedAccount(authRes.authCtx, authRes.actor, {
+        ...row,
+        role: 'student',
+        classId: row.classId || defaultClassId,
+      });
+      if (created.ok) {
+        results.push({
+          accountCode: created.accountCode,
+          fullName: String(row.fullName ?? '').trim(),
+          password: created.password,
+          uid: created.uid,
+          ok: true,
+        });
+      } else {
+        results.push({
+          accountCode: String(row.accountCode ?? '').trim().toUpperCase(),
+          fullName: String(row.fullName ?? '').trim(),
+          ok: false,
+          errorVi: created.errorVi,
+        });
+      }
+    }
+
+    const successCount = results.filter((r) => r.ok).length;
+    return jsonResponse({
+      ok: successCount > 0,
+      successCount,
+      failedCount: results.length - successCount,
+      results,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/accounts/update') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse({ ok: false, errorVi: authRes.errorVi }, authRes.status);
+    }
+    const body = await readJsonBody<{ uid?: string; patch?: Record<string, unknown> }>(
+      request
+    );
+    const targetUid = typeof body?.uid === 'string' ? body.uid.trim() : '';
+    if (!targetUid) return jsonResponse({ ok: false, errorVi: 'Thiếu uid tài khoản.' }, 400);
+    const updated = await updateUnifiedAccount(
+      authRes.authCtx,
+      authRes.actor,
+      targetUid,
+      (body?.patch ?? {}) as Record<string, unknown>
+    );
+    return jsonResponse(updated, updated.ok ? 200 : updated.status);
+  }
+
+  if (method === 'POST' && path === '/api/accounts/reset-password') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse({ ok: false, errorVi: authRes.errorVi }, authRes.status);
+    }
+    const body = await readJsonBody<{ uid?: string; newPassword?: string }>(request);
+    const targetUid = typeof body?.uid === 'string' ? body.uid.trim() : '';
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+    if (!targetUid) return jsonResponse({ ok: false, errorVi: 'Thiếu uid tài khoản.' }, 400);
+    const reset = await resetUnifiedAccountPassword(
+      authRes.authCtx,
+      authRes.actor,
+      targetUid,
+      newPassword
+    );
+    return jsonResponse(reset, reset.ok ? 200 : reset.status);
+  }
+
+  if (method === 'POST' && path === '/api/accounts/delete') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse({ ok: false, errorVi: authRes.errorVi }, authRes.status);
+    }
+    const body = await readJsonBody<{ uid?: string }>(request);
+    const targetUid = typeof body?.uid === 'string' ? body.uid.trim() : '';
+    if (!targetUid) return jsonResponse({ ok: false, errorVi: 'Thiếu uid tài khoản.' }, 400);
+    const deleted = await deleteUnifiedAccount(authRes.authCtx, authRes.actor, targetUid);
+    return jsonResponse(deleted, deleted.ok ? 200 : deleted.status);
+  }
+
+  if (method === 'POST' && path === '/api/support-chat') {
+    return handleSupportChat(request, env, ctx, false);
+  }
+
+  if (method === 'POST' && path === '/api/support-chat/stream') {
+    return handleSupportChat(request, env, ctx, true);
+  }
+
+  if (method === 'POST' && path === '/api/ai/learning-roadmap') {
+    const body = await readJsonBody<{
+      subject?: CourseSubject;
+      targetType?: 'class' | 'student';
+      targetName?: string;
+      goal?: string;
+      durationWeeks?: number;
+      customInstructions?: string;
+      telemetry?: RoadmapTelemetrySummary;
+      selectedResources?: Array<{
+        id?: string;
+        title?: string;
+        category?: string;
+        topics?: string[];
+        summary?: string;
+        contentText?: string;
+      }>;
+    }>(request);
+
+    const subject: CourseSubject =
+      body?.subject && VALID_SUBJECTS.includes(body.subject) ? body.subject : 'blockly';
+    const targetType = body?.targetType === 'student' ? 'student' : 'class';
+    const targetName = sanitizeContextString(body?.targetName, 120);
+    if (!targetName) {
+      return jsonResponse({ error: 'Thiếu thông tin lớp hoặc học sinh.' }, 400);
+    }
+    const durationWeeks = Math.max(1, Math.min(8, Math.round(Number(body?.durationWeeks) || 4)));
+    const goal = sanitizeContextString(body?.goal, 200) || 'Ôn tập HKICO';
+    const customInstructions = sanitizeContextString(body?.customInstructions, 600);
+    const resources = Array.isArray(body?.selectedResources)
+      ? body.selectedResources.slice(0, 10)
+      : [];
+
+    const fallback = buildDeterministicFallbackRoadmap({
+      subject,
+      targetType,
+      targetName,
+      goal,
+      durationWeeks,
+      customInstructions,
+      telemetry: (body?.telemetry ?? {}) as RoadmapTelemetrySummary,
+      selectedResources: resources.map((r, idx) => ({
+        id: r.id,
+        title: sanitizeContextString(r.title, 140) || `Tài liệu #${idx + 1}`,
+        category: sanitizeContextString(r.category, 40),
+        topics: Array.isArray(r.topics) ? r.topics.slice(0, 6) : [],
+        summary: sanitizeContextString(r.summary, 300),
+        contentText: sanitizeContextString(r.contentText, 600),
+      })),
+    });
+
+    const apiKey = env.GEMINI_API_KEY?.trim();
+    if (apiKey) {
+      try {
+        const rawText = await callGeminiGenerateContent({
+          apiKey,
+          model: PRIMARY_CHAT_MODEL,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Xây dựng lộ trình ôn tập ${durationWeeks} tuần ngắn gọn cho ${
+                    targetType === 'class' ? 'lớp' : 'học sinh'
+                  } "${targetName}" môn ${SUBJECT_NAMES[subject]}. Mục tiêu: ${goal}.`,
+                },
+              ],
+            },
+          ],
+          responseMimeType: 'application/json',
+        });
+        if (rawText) {
+          return jsonResponse({ roadmap: JSON.parse(rawText), model: PRIMARY_CHAT_MODEL });
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    return jsonResponse({
+      roadmap: fallback,
+      model: 'hkico-resource-synthesizer',
+      fallbackUsed: true,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/ai/scan-document') {
+    const decoded = await verifyFirebaseIdToken(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!decoded || decoded.isAnonymous) {
+      return jsonResponse(
+        { error: 'Chỉ tài khoản Giáo viên hoặc Admin mới được phép quét tài liệu.' },
+        401
+      );
+    }
+    const body = await readJsonBody<{
+      title?: unknown;
+      subject?: unknown;
+      contentText?: unknown;
+    }>(request);
+    const title = sanitizeContextString(body?.title, 160);
+    const subject: CourseSubject =
+      typeof body?.subject === 'string' && VALID_SUBJECTS.includes(body.subject as CourseSubject)
+        ? (body.subject as CourseSubject)
+        : 'blockly';
+    const contentText = sanitizeContextString(body?.contentText, 12000);
+    if (title.length < 2 || contentText.length < 10) {
+      return jsonResponse({ error: 'Tiêu đề hoặc nội dung tài liệu quá ngắn.' }, 400);
+    }
+
+    const apiKey = env.GEMINI_API_KEY?.trim();
+    if (apiKey) {
+      try {
+        const rawText = await callGeminiGenerateContent({
+          apiKey,
+          model: PRIMARY_CHAT_MODEL,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Kiểm định tài liệu học tập môn ${subject.toUpperCase()} tiêu đề "${title}". Nội dung: """${contentText.slice(
+                    0,
+                    6000
+                  )}""". Trả về JSON { "verdict": "approved_common" | "classroom_only" | "rejected", "detectedCompetition": string, "confidence": number, "reasonVi": string }.`,
+                },
+              ],
+            },
+          ],
+          responseMimeType: 'application/json',
+        });
+        if (rawText) {
+          return jsonResponse({
+            audit: JSON.parse(rawText),
+            model: PRIMARY_CHAT_MODEL,
+            scannedAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+
+    return jsonResponse({
+      audit: {
+        verdict: 'classroom_only',
+        detectedCompetition: `Tài liệu ${subject.toUpperCase()}`,
+        confidence: 80,
+        reasonVi: 'Đã lưu vào tài liệu lớp học.',
+      },
+      model: 'offline-fallback',
+      scannedAt: new Date().toISOString(),
+    });
+  }
+
+  return jsonResponse({ error: 'API endpoint không tồn tại.' }, 404);
+}
+
+export default {
+  async fetch(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) {
+      try {
+        const response = await handleApiRequest(request, env, ctx);
+        console.log(
+          JSON.stringify({
+            type: 'api_request',
+            method: request.method,
+            path: url.pathname,
+            status: response.status,
+          })
+        );
+        return response;
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            type: 'api_error',
+            method: request.method,
+            path: url.pathname,
+            error: error instanceof Error ? error.message : String(error),
+          })
+        );
+        return jsonResponse(
+          {
+            ok: false,
+            errorVi: error instanceof Error ? error.message : 'Lỗi xử lý máy chủ.',
+          },
+          500
+        );
+      }
+    }
+
+    return env.ASSETS.fetch(request);
+  },
+} satisfies ExportedHandler<AppEnv>;
