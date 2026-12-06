@@ -83,6 +83,7 @@ import {
   parseSpreadsheetFile,
 } from '../utils/excelAccounts';
 import { formatDuration } from '../utils/scoring';
+import { RetentionAndClanPanel } from './RetentionAndClanPanel';
 import { TeacherExamAssignmentPanel } from './TeacherExamAssignmentPanel';
 
 type AdminTabId = 'classes' | 'students' | 'assignments' | 'teachers';
@@ -2160,6 +2161,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
               </>
             )}
           </div>
+
+          <RetentionAndClanPanel
+            classes={classes}
+            selectedClassId={scoreClassId}
+            allStudents={students}
+            attemptsMap={classScoresMap}
+            openReportsCount={openReportsCount}
+            anonymizeNames={featureSettings.anonymizeContestNames}
+          />
         </div>
       )}
 

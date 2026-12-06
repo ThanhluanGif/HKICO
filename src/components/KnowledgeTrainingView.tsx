@@ -60,7 +60,9 @@ import {
   ReflexSourceMode,
 } from '../utils/subjectReflexGenerators';
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
+import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
+import { ChapterJourneyStrip } from './ChapterJourneyStrip';
 import { ResilientImage } from './ResilientImage';
 import {
   RoadmapLaunchTarget,
@@ -212,6 +214,16 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     () =>
       bundle.chapters.find((c) => c.id === activeChapterId) ?? bundle.chapters[0],
     [bundle.chapters, activeChapterId]
+  );
+
+  const chapterJourneyNodes = useMemo(
+    () =>
+      buildChapterJourneyNodes({
+        chapters: bundle.chapters,
+        chapterQuestionsMap: bundle.chapterQuestionsMap,
+        attempts,
+      }),
+    [bundle.chapters, bundle.chapterQuestionsMap, attempts]
   );
 
   const activeChapterQuestions = useMemo(
@@ -714,7 +726,13 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           TAB 1: UNIFIED MULTI-SUBJECT CURRICULUM (REAL PDF SCREENSHOTS)
       ===================================================================== */}
       {subTab === 'curriculum' && activeChapter && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="space-y-4">
+          <ChapterJourneyStrip
+            nodes={chapterJourneyNodes}
+            selectedChapterId={activeChapter.id}
+            onSelectChapter={(chId) => setActiveChapterId(chId)}
+          />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Chapters Navigation (4 cols) */}
           <aside className="lg:col-span-4 space-y-3">
             <div className="surface-card rounded-2xl p-4 space-y-2">
@@ -988,6 +1006,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 </div>
               </div>
             </article>
+          </div>
           </div>
         </div>
       )}

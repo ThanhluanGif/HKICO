@@ -16,6 +16,7 @@ import {
   ClassGroup,
   ExamAttempt,
   ExamPaper,
+  StudentKudoDoc,
   SUBJECT_INFO,
   UserAccountDoc,
 } from '../types/exam';
@@ -25,15 +26,19 @@ import {
   buildCompactParentWeeklyText,
   buildStudentWeeklyProgressSummary,
 } from '../utils/weeklyProgressReport';
+import { ParentCompanionPanel } from './ParentCompanionPanel';
 import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 
 interface ParentDashboardViewProps {
+  parentUid?: string;
   parentName: string;
   linkedStudent: UserAccountDoc | null;
   studentClass: ClassGroup | null;
   attempts: ExamAttempt[];
   assignedExams: AssignedExamRecord[];
   exams: ExamPaper[];
+  kudos?: StudentKudoDoc[];
+  onKudoSent?: (created: StudentKudoDoc) => void;
   streakAndBadgesEnabled?: boolean;
   weeklyReportZaloEnabled?: boolean;
   onRefresh: () => void;
@@ -41,12 +46,15 @@ interface ParentDashboardViewProps {
 }
 
 export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
+  parentUid = '',
   parentName,
   linkedStudent,
   studentClass,
   attempts,
   assignedExams,
   exams,
+  kudos = [],
+  onKudoSent,
   streakAndBadgesEnabled = true,
   weeklyReportZaloEnabled = true,
   onRefresh,
@@ -274,6 +282,19 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
             })}
           </div>
         </section>
+      )}
+
+      {/* Parent Companion: Code-free Home Prompts + Kudos */}
+      {linkedStudent && parentUid && onKudoSent && (
+        <ParentCompanionPanel
+          linkedStudent={linkedStudent}
+          parentUid={parentUid}
+          parentName={parentName}
+          weakTopic={weakTopics[0]?.topic ?? null}
+          subject={studentClass?.subject ?? linkedStudent.preferredSubject ?? 'blockly'}
+          kudos={kudos}
+          onKudoSent={onKudoSent}
+        />
       )}
 
       {/* Weak Topics */}

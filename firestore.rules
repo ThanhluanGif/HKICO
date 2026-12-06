@@ -212,6 +212,30 @@ service cloud.firestore {
         (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
     }
 
+    function isValidStudentKudoCreate() {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'studentUid', 'senderUid', 'senderName',
+          'senderRole', 'emoji', 'message', 'createdAt'
+        ]) &&
+        d.senderUid == myUid() &&
+        d.studentUid is string &&
+        d.studentUid.size() > 0 &&
+        d.studentUid.size() <= 128 &&
+        d.message is string &&
+        d.message.size() >= 2 &&
+        d.message.size() <= 240 &&
+        d.emoji is string &&
+        d.emoji.size() >= 1 &&
+        d.emoji.size() <= 16 &&
+        d.senderName is string &&
+        d.senderName.size() >= 1 &&
+        d.senderName.size() <= 120 &&
+        d.senderRole in ['parent', 'teacher', 'superadmin'] &&
+        (!('id' in d) || (d.id is string && d.id.size() <= 160)) &&
+        (!('createdAt' in d) || isValidTimestampOrIsoString(d.createdAt));
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -478,6 +502,23 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidQuestionReportCreate();
       allow update: if isTeacherOrAdmin() && isValidQuestionReportUpdate();
       allow delete: if isSuperadmin();
+    }
+
+    // 10. Parent / Teacher Encouragement Kudos to Students
+    match /student_kudos/{kudoId} {
+      allow read: if isSignedIn() && (
+        resource.data.studentUid == myUid() ||
+        isParentOf(resource.data.studentUid) ||
+        isSuperadmin() ||
+        isTeacher()
+      );
+      allow create: if isSignedIn() &&
+        (isParentOf(request.resource.data.studentUid) || isTeacherOrAdmin()) &&
+        isValidStudentKudoCreate();
+      allow update: if false;
+      allow delete: if isSuperadmin() || (
+        isSignedIn() && resource.data.senderUid == myUid()
+      );
     }
 
     // Deny everything else by default

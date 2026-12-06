@@ -7,6 +7,7 @@ import {
   Clock,
   CloudUpload,
   GraduationCap,
+  Heart,
   Play,
   RefreshCw,
   Search,
@@ -27,6 +28,7 @@ import {
   ExamMode,
   ExamPaper,
   SmartRecommendation,
+  StudentKudoDoc,
   StudentProfile,
   SUBJECT_INFO,
   SUBJECT_ORDER,
@@ -67,6 +69,7 @@ interface DashboardViewProps {
   onStartSpacedReview?: () => void;
   streakAndBadgesEnabled?: boolean;
   anonymizeContestNames?: boolean;
+  kudos?: StudentKudoDoc[];
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -95,6 +98,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onStartSpacedReview,
   streakAndBadgesEnabled = true,
   anonymizeContestNames = false,
+  kudos = [],
 }) => {
   const streakSummary = useMemo(
     () => (streakAndBadgesEnabled ? evaluateStudentStreakAndBadges(attempts) : null),
@@ -364,6 +368,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Streak & 8 Virtual Badges (computed deterministically from graded attempts) */}
       {streakSummary && <StreakAndBadgesStrip summary={streakSummary} />}
+
+      {/* Recent Recognition Moments from Parents / Teachers */}
+      {kudos.length > 0 && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50/40 px-4 py-3 space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-bold text-rose-800">
+            <Heart className="h-3.5 w-3.5 text-rose-600" />
+            <span>Khoảnh khắc được ghi nhận</span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {kudos.slice(0, 2).map((k) => (
+              <div
+                key={k.id}
+                className="rounded-xl border border-rose-100 bg-white px-3 py-2 text-xs text-slate-700"
+              >
+                <span className="mr-1.5">{k.emoji}</span>
+                <span className="font-medium">{k.message}</span>
+                <span className="block mt-0.5 text-[10px] text-slate-400">
+                  Từ {k.senderName}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Teacher Assigned Exams & Live Contest Room */}
       {(activeAssignedExams.length > 0 || myClass) && (

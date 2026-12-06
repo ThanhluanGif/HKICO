@@ -1232,6 +1232,17 @@ export interface QuestionReportDoc {
   updatedAt: string;
 }
 
+export interface StudentKudoDoc {
+  id: string;
+  studentUid: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: UserRole;
+  emoji: string;
+  message: string;
+  createdAt: string;
+}
+
 export interface TeacherRegistrationRequest {
   id: string;
   email: string;

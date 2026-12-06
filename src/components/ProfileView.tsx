@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Eye,
@@ -7,15 +7,18 @@ import {
   Save,
   UserRound,
 } from 'lucide-react';
-import { AvatarId, StudentProfile, UserRole } from '../types/exam';
+import { AvatarId, ExamAttempt, StudentProfile, UserRole } from '../types/exam';
 import { changeOwnPassword } from '../services/accountService';
+import { evaluateMascotTier } from '../utils/studentJourney';
 import { AVATAR_CATALOG, StudentAvatar } from './StudentAvatar';
+import { SttlMascot } from './SttlMascot';
 
 interface ProfileViewProps {
   profile: StudentProfile;
   role: UserRole;
   accountCode: string;
   classNameLabel?: string;
+  attempts?: ExamAttempt[];
   onUpdateProfile: (patch: {
     name: string;
     phone: string;
@@ -37,8 +40,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   role,
   accountCode,
   classNameLabel,
+  attempts = [],
   onUpdateProfile,
 }) => {
+  const mascotTier = useMemo(
+    () => (role === 'student' ? evaluateMascotTier(attempts) : null),
+    [role, attempts]
+  );
+  const avgAccuracy = useMemo(() => {
+    if (attempts.length === 0) return 0;
+    return Math.round(
+      attempts.reduce((sum, a) => sum + a.score.accuracyPercent, 0) / attempts.length
+    );
+  }, [attempts]);
   const [name, setName] = useState(profile.name);
   const [phone, setPhone] = useState(profile.phone ?? '');
   const [school, setSchool] = useState(profile.school ?? '');
@@ -120,6 +134,48 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           Thông tin cá nhân và bảo mật mật khẩu
         </p>
       </div>
+
+      {mascotTier && (
+        <div className="rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50/70 via-white to-amber-50/70 p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <SttlMascot
+              variant={mascotTier.variant}
+              size="md"
+              showLabel
+              labelText={`Cấp ${mascotTier.tier}`}
+            />
+            <div>
+              <div className="text-xs font-bold uppercase tracking-wide text-indigo-700">
+                Hồ sơ năng lực &amp; Linh vật đồng hành
+              </div>
+              <div className="text-base font-extrabold text-slate-900">
+                {mascotTier.title}
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5">{mascotTier.nextHint}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-3 text-center text-xs">
+            <div className="rounded-xl border border-indigo-100 bg-white px-3 py-2">
+              <div className="font-mono text-base font-bold text-slate-900">
+                {mascotTier.totalGradedAttempts}
+              </div>
+              <div className="text-[11px] text-slate-500">Bài đã chấm</div>
+            </div>
+            <div className="rounded-xl border border-indigo-100 bg-white px-3 py-2">
+              <div className="font-mono text-base font-bold text-blue-700">
+                {avgAccuracy}%
+              </div>
+              <div className="text-[11px] text-slate-500">Chính xác TB</div>
+            </div>
+            <div className="rounded-xl border border-indigo-100 bg-white px-3 py-2">
+              <div className="font-mono text-base font-bold text-amber-600">
+                {mascotTier.earnedBadgeCount}/8
+              </div>
+              <div className="text-[11px] text-slate-500">Huy hiệu</div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-6 md:grid-cols-2">
         {/* Profile Card */}

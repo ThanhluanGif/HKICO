@@ -18,6 +18,7 @@ import {
   Question,
   QuestionReportDoc,
   SmartRecommendation,
+  StudentKudoDoc,
   StudentProfile,
   SUBJECT_ORDER,
   TeacherCustomQuestion,
@@ -62,6 +63,7 @@ import {
   submitQuestionReport,
 } from './services/questionReportService';
 import { fetchAppFeatureSettings } from './services/systemSettingsService';
+import { fetchStudentKudos } from './services/kudosService';
 import { DEFAULT_APP_FEATURE_SETTINGS } from './utils/appSettingsUtils';
 import { buildSpacedReviewSummary } from './utils/spacedReview';
 import {
@@ -152,6 +154,7 @@ export function App() {
     DEFAULT_APP_FEATURE_SETTINGS
   );
   const [questionReports, setQuestionReports] = useState<QuestionReportDoc[]>([]);
+  const [studentKudos, setStudentKudos] = useState<StudentKudoDoc[]>([]);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -237,7 +240,7 @@ export function App() {
             : null;
           setLinkedChild(child);
           const targetClassId = child?.classId || user.classId;
-          const [cls, childAttempts] = await Promise.all([
+          const [cls, childAttempts, childKudos] = await Promise.all([
             fetchClassesForActor({
               role: 'parent',
               actorUid: user.uid,
@@ -247,9 +250,13 @@ export function App() {
             child
               ? fetchStudentAttempts(child.uid, forceRefresh)
               : Promise.resolve([]),
+            child
+              ? fetchStudentKudos(child.uid, forceRefresh)
+              : Promise.resolve([]),
           ]);
           setClassesList(cls);
           setAttempts(childAttempts);
+          setStudentKudos(childKudos);
           setUsersList([]);
           setKnowledgeResources([]);
           setLearningRoadmaps([]);
@@ -313,7 +320,7 @@ export function App() {
         }
 
         // Student
-        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports] = await Promise.all([
+        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports, myKudos] = await Promise.all([
           fetchClassesForActor({
             role: 'student',
             actorUid: user.uid,
@@ -339,8 +346,10 @@ export function App() {
             actorUid: user.uid,
             forceRefresh,
           }),
+          fetchStudentKudos(user.uid, forceRefresh),
         ]);
         setClassesList(cls);
+        setStudentKudos(myKudos);
         const merged = mergeCloudAndBackupAttempts(
           cloudAttempts,
           loadLocalAttemptBackups(user.uid)
@@ -1197,6 +1206,7 @@ export function App() {
             classNameLabel={
               myClass ? `${myClass.classCode} — ${myClass.className}` : currentUser.classCode
             }
+            attempts={attempts}
             onUpdateProfile={async (patch) => {
               const res = await updateOwnUserProfile(currentUser.uid, {
                 displayName: patch.name,
@@ -1224,12 +1234,17 @@ export function App() {
           />
         ) : currentUser.role === 'parent' ? (
           <ParentDashboardView
+            parentUid={currentUser.uid}
             parentName={currentUser.displayName}
             linkedStudent={linkedChild}
             studentClass={myClass}
             attempts={attempts}
             assignedExams={assignedExams}
             exams={EXAMS}
+            kudos={studentKudos}
+            onKudoSent={(created) =>
+              setStudentKudos((prev) => [created, ...prev])
+            }
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             weeklyReportZaloEnabled={featureSettings.weeklyReportZaloEnabled}
             onRefresh={() => void loadRoleData(currentUser, true)}
@@ -1259,6 +1274,7 @@ export function App() {
             }
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             anonymizeContestNames={featureSettings.anonymizeContestNames}
+            kudos={studentKudos}
             onStartExam={handleStartExam}
             onStartAssignedExam={handleStartAssignedExam}
             onResumeSession={() => {
