@@ -30,9 +30,9 @@ export const GRADE_OPTIONS = [
 export const BLUEPRINT_LIMITS = {
   idPattern: /^[a-zA-Z0-9_-]+$/,
   idMaxLength: 128,
-  studentCodePattern: /^[A-Z0-9_-]{4,32}$/,
+  studentCodePattern: /^[A-Z0-9][A-Z0-9_-]{2,31}$/,
   classCodePattern: /^[A-Z0-9_-]{3,32}$/,
-  passwordMinLength: 4,
+  passwordMinLength: 6,
   passwordMaxLength: 64,
   emailMaxLength: 200,
   phoneMaxLength: 20,
@@ -95,6 +95,11 @@ export function normalizeStudentCode(raw: string): string {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 32);
+}
+
+export function accountCodeToAuthEmail(rawCode: string): string {
+  const normalized = normalizeStudentCode(rawCode);
+  return normalized ? `${normalized.toLowerCase()}@hkico.local` : '';
 }
 
 export function normalizeClassCode(raw: string | null | undefined): string {

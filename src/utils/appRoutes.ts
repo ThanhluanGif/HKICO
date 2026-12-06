@@ -14,11 +14,6 @@ const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/practice': { tab: 'knowledge', requiresAdmin: false },
   '/knowledge': { tab: 'knowledge', requiresAdmin: false },
   '/history': { tab: 'history', requiresAdmin: false },
-  '/progress': { tab: 'leaderboard', requiresAdmin: false },
-  '/leaderboard': { tab: 'leaderboard', requiresAdmin: false },
-  '/honor': { tab: 'honor', requiresAdmin: false },
-  '/messages': { tab: 'messages', requiresAdmin: false },
-  '/reminders': { tab: 'reminders', requiresAdmin: false },
   '/profile': { tab: 'profile', requiresAdmin: false },
   '/admin': { tab: 'admin', requiresAdmin: true },
   '/teacher': { tab: 'admin', requiresAdmin: true },
@@ -72,14 +67,6 @@ export function getPathForAppView(
     case 'history':
     case 'result':
       return '/history';
-    case 'leaderboard':
-      return '/progress';
-    case 'honor':
-      return '/honor';
-    case 'messages':
-      return '/messages';
-    case 'reminders':
-      return '/reminders';
     case 'profile':
       return '/profile';
     case 'admin':

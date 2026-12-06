@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Coins,
   Edit3,
   EyeOff,
   FileText,
@@ -113,13 +112,7 @@ interface TeacherKnowledgeRoadmapPanelProps {
   onSelectSubject: (subject: CourseSubject) => void;
   onStartCustomExam: (payload: CustomExamLaunchPayload) => void;
   isGuest?: boolean;
-  coinBalance?: number;
   getCommonDocAccess?: (subject: CourseSubject) => StudyDocAccessDecision;
-  onUnlockDocPassWithCoins?: (
-    subject: CourseSubject,
-    planId: StudyDocPassPlanId
-  ) => Promise<{ ok: boolean; message: string }>;
-  onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
   onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
   onRefreshData?: () => void;
   viewerIdentity?: {
@@ -188,10 +181,7 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
   onSelectSubject,
   onStartCustomExam,
   isGuest = false,
-  coinBalance = 0,
   getCommonDocAccess,
-  onUnlockDocPassWithCoins,
-  onOpenStore,
   onNotify,
   onRefreshData,
   viewerIdentity,
@@ -1400,75 +1390,14 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
                 </div>
 
                 {!modalAccess.allowed ? (
-                  <div className="p-5 sm:p-6 space-y-5 overflow-y-auto bg-slate-50/70">
+                  <div className="p-5 sm:p-6 space-y-4 overflow-y-auto bg-slate-50/70">
                     <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
                       <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
                       <div className="space-y-1 text-xs sm:text-sm text-amber-950">
-                        <p className="font-bold">Tài liệu chung {SUBJECT_INFO[protectedResourceModal.subject].label} cần mở khóa</p>
+                        <p className="font-bold">Tài liệu {SUBJECT_INFO[protectedResourceModal.subject].label} chưa được mở cho lớp</p>
                         <p>{modalAccess.labelVi}</p>
-                        <p className="font-mono text-xs font-bold">
-                          Số dư ví hiện tại: {coinBalance.toLocaleString('vi-VN')} Xu
-                        </p>
                       </div>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      {STUDY_DOC_PASS_PLANS.map((plan) => (
-                        <div
-                          key={plan.id}
-                          className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3"
-                        >
-                          <div className="space-y-1">
-                            <p className="font-mono text-xs font-extrabold text-blue-700">
-                              {plan.durationLabel.toUpperCase()}
-                            </p>
-                            <h4 className="text-sm font-bold text-slate-900">{plan.label}</h4>
-                            <p className="text-xs text-slate-600">{plan.description}</p>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={Boolean(unlockingDocPlan)}
-                            onClick={async () => {
-                              if (!onUnlockDocPassWithCoins) return;
-                              setUnlockingDocPlan(plan.id);
-                              try {
-                                const res = await onUnlockDocPassWithCoins(
-                                  protectedResourceModal.subject,
-                                  plan.id
-                                );
-                                onNotify?.({
-                                  kind: res.ok ? 'coin' : 'warning',
-                                  mascotVariant: res.ok ? 'buddy' : 'guardian',
-                                  title: res.ok
-                                    ? 'Đã mở khóa Tài liệu chung STTL'
-                                    : 'Chưa thể mở khóa tài liệu',
-                                  message: res.message,
-                                });
-                              } finally {
-                                setUnlockingDocPlan(null);
-                              }
-                            }}
-                            className="w-full inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0B2545] px-3 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-                          >
-                            <Coins className="h-3.5 w-3.5" />
-                            {unlockingDocPlan === plan.id ? 'Đang mở...' : `Mở (${plan.costCoins} Xu)`}
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                    {onOpenStore && (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setProtectedResourceModal(null);
-                            onOpenStore('topup');
-                          }}
-                          className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
-                        >
-                          Nạp thêm Xu QR / Mua khóa học
-                        </button>
-                      </div>
-                    )}
                   </div>
                 ) : (
                   <div className="relative flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 bg-white">
@@ -2775,77 +2704,16 @@ export const TeacherKnowledgeRoadmapPanel: React.FC<TeacherKnowledgeRoadmapPanel
               </div>
 
               {!modalAccess.allowed ? (
-                <div className="p-5 sm:p-6 space-y-5 overflow-y-auto bg-slate-50/70">
+                <div className="p-5 sm:p-6 space-y-4 overflow-y-auto bg-slate-50/70">
                   <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex items-start gap-3">
                     <ShieldAlert className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
                     <div className="space-y-1 text-xs sm:text-sm text-amber-950">
                       <p className="font-bold">
-                        Tài liệu chung {SUBJECT_INFO[protectedResourceModal.subject].label} cần mở bằng Xu theo thời gian
+                        Tài liệu {SUBJECT_INFO[protectedResourceModal.subject].label} chưa được mở cho lớp
                       </p>
                       <p>{modalAccess.labelVi}</p>
-                      <p className="font-mono text-xs font-bold">
-                        Số dư ví hiện tại: {coinBalance.toLocaleString('vi-VN')} Xu
-                      </p>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {STUDY_DOC_PASS_PLANS.map((plan) => (
-                      <div
-                        key={plan.id}
-                        className="rounded-2xl border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3"
-                      >
-                        <div className="space-y-1">
-                          <p className="font-mono text-xs font-extrabold text-blue-700">
-                            {plan.durationLabel.toUpperCase()}
-                          </p>
-                          <h4 className="text-sm font-bold text-slate-900">{plan.label}</h4>
-                          <p className="text-xs text-slate-600">{plan.description}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={Boolean(unlockingDocPlan)}
-                          onClick={async () => {
-                            if (!onUnlockDocPassWithCoins) return;
-                            setUnlockingDocPlan(plan.id);
-                            try {
-                              const res = await onUnlockDocPassWithCoins(
-                                protectedResourceModal.subject,
-                                plan.id
-                              );
-                              onNotify?.({
-                                kind: res.ok ? 'coin' : 'warning',
-                                mascotVariant: res.ok ? 'buddy' : 'guardian',
-                                title: res.ok
-                                  ? 'Đã mở khóa Tài liệu chung STTL'
-                                  : 'Chưa thể mở khóa tài liệu',
-                                message: res.message,
-                              });
-                            } finally {
-                              setUnlockingDocPlan(null);
-                            }
-                          }}
-                          className="w-full inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-[#0B2545] px-3 text-xs font-bold text-white hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
-                        >
-                          <Coins className="h-3.5 w-3.5" />
-                          {unlockingDocPlan === plan.id ? 'Đang mở...' : `Mở (${plan.costCoins} Xu)`}
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  {onOpenStore && (
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setProtectedResourceModal(null);
-                          onOpenStore('topup');
-                        }}
-                        className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-amber-300 cursor-pointer"
-                      >
-                        Nạp thêm Xu QR
-                      </button>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="relative flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 bg-white">

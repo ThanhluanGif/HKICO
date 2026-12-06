@@ -36,7 +36,7 @@ interface ResultAnalysisViewProps {
   onBackToDashboard: () => void;
   onRetryExam: () => void;
   onDrillMistakes: (questionIds: string[], label: string) => void;
-  onOpenLeaderboard: () => void;
+  onOpenLeaderboard?: () => void;
   onAskChatbotAboutQuestion?: (payload: {
     question: Question;
     selectedOption: OptionLetter | null;
@@ -128,7 +128,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               className="inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-2 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors cursor-pointer"
             >
               <Bot className="h-4 w-4" aria-hidden="true" />
-              Hỏi Chatbot tổng kết lỗi sai
+              Hỏi AI tổng kết lỗi sai
             </button>
           )}
           {wrongOrSkippedIds.length > 0 && (
@@ -156,13 +156,15 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
               Sinh đề phản xạ tương tự
             </button>
           )}
-          <button
-            type="button"
-            onClick={onOpenLeaderboard}
-            className="rounded-xl border border-slate-200/90 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
-          >
-            Bảng xếp hạng
-          </button>
+          {onOpenLeaderboard && (
+            <button
+              type="button"
+              onClick={onOpenLeaderboard}
+              className="rounded-xl border border-slate-200/90 bg-white px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              Bảng xếp hạng
+            </button>
+          )}
           <button
             type="button"
             onClick={onRetryExam}

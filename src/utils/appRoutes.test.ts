@@ -33,15 +33,16 @@ test('resolveAuthorizedViewFromPath allows admin/teacher and maps student routes
   assert.equal(practice.tab, 'knowledge');
   assert.equal(practice.blockedAdminAccess, false);
 
-  const progress = resolveAuthorizedViewFromPath('/progress', false);
-  assert.equal(progress.tab, 'leaderboard');
-  assert.equal(progress.blockedAdminAccess, false);
+  const unknown = resolveAuthorizedViewFromPath('/progress', false);
+  assert.equal(unknown.tab, 'dashboard');
+  assert.equal(unknown.blockedAdminAccess, false);
 });
 
 test('getPathForAppView returns canonical path by view and role', () => {
   assert.equal(getPathForAppView('dashboard', 'student'), '/');
   assert.equal(getPathForAppView('knowledge', 'student'), '/practice');
-  assert.equal(getPathForAppView('leaderboard', 'student'), '/progress');
+  assert.equal(getPathForAppView('history', 'student'), '/history');
+  assert.equal(getPathForAppView('profile', 'student'), '/profile');
   assert.equal(getPathForAppView('admin', 'teacher'), '/teacher');
   assert.equal(getPathForAppView('admin', 'superadmin'), '/admin');
 });

@@ -4,6 +4,7 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -15,6 +16,8 @@ import {
   auth,
   db,
   formatFriendlyFirestoreError,
+  OperationType,
+  reportFirestoreListenerError,
   reportSoftFirestoreReadError,
 } from '../firebase';
 import {
@@ -256,5 +259,40 @@ export async function fetchAssignedExamsForUser(params: {
       );
     },
     { ttlMs: 120_000, forceRefresh: params.forceRefresh }
+  );
+}
+
+/**
+ * Realtime listener ONLY for assigned exams in a student's (or parent's linked child's) class,
+ * so new assignments from teachers appear immediately while keeping Firestore read costs minimal.
+ */
+export function subscribeAssignedExamsForClass(
+  classId: string | undefined,
+  onUpdate: (exams: AssignedExamRecord[]) => void
+): () => void {
+  const safeClass = (classId ?? '').trim().toUpperCase();
+  if (!safeClass) {
+    onUpdate([]);
+    return () => {};
+  }
+
+  const q = query(
+    collection(db, 'assigned_exams'),
+    where('status', '==', 'active'),
+    where('classId', '==', safeClass),
+    limit(60)
+  );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => mapAssignedExamDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      onUpdate(list);
+    },
+    (error) => {
+      reportFirestoreListenerError(error, OperationType.LIST, 'assigned_exams');
+    }
   );
 }

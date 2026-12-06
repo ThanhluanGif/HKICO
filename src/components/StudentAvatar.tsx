@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Award, Cpu, Lock, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { AvatarId, UserRole } from '../types/exam';
 import { normalizeAvatarId } from '../utils/accountValidation';
-import { EXCLUSIVE_3D_AVATAR_MAP } from '../utils/monetization';
 
 export interface AvatarCatalogItem {
   id: AvatarId;
@@ -982,7 +981,7 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
   const item = AVATAR_CATALOG.find((a) => a.id === resolvedId) ?? AVATAR_CATALOG[0];
   const dims = SIZE_CLASSES[size];
   const hasPhotoAsset = item.modelUrl.startsWith('/assets/') || item.modelUrl.startsWith('https://');
-  const isInline3D = item.modelUrl.startsWith('inline://') || (EXCLUSIVE_3D_AVATAR_MAP.has(item.id) && !hasPhotoAsset);
+  const isInline3D = item.modelUrl.startsWith('inline://') || Boolean(item.isExclusive3D && !hasPhotoAsset);
   const isCustomPhoto3D = item.modelUrl.startsWith('/assets/');
 
   useEffect(() => {
@@ -990,7 +989,7 @@ export const StudentAvatar: React.FC<StudentAvatarProps> = ({
   }, [item.modelUrl]);
 
   const renderFallbackIcon = () => {
-    if (isCustomPhoto3D || EXCLUSIVE_3D_AVATAR_MAP.has(item.id)) {
+    if (isCustomPhoto3D || item.isExclusive3D) {
       return <Exclusive3DSvg id={item.id} sizePx={dims.px} />;
     }
     return <StandardPortraitSvg id={item.id} sizePx={dims.px} />;

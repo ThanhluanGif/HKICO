@@ -501,11 +501,21 @@ export interface StudentProfile {
   targetAward: string;
   avatarId?: AvatarId;
   email?: string;
+  contactEmail?: string;
+  accountCode?: string;
   studentCode?: string;
   classId?: string;
   classCode?: string;
+  teacherUid?: string;
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
+  role?: UserRole;
+  status?: AccountStatus;
+  linkedStudentUid?: string;
+  linkedStudentAccountId?: string;
+  linkedStudentCode?: string;
+  linkedStudentName?: string;
+  // Legacy optional fields kept optional so existing utils compile cleanly
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;
   docPasses?: SubjectPassMap;
@@ -514,12 +524,7 @@ export interface StudentProfile {
   aiProCredits?: number;
   lastDailyCoinResetKey?: string;
   lastWeeklyCoinResetKey?: string;
-  role?: UserRole;
   isGuest?: boolean;
-  status?: AccountStatus;
-  linkedStudentAccountId?: string;
-  linkedStudentCode?: string;
-  linkedStudentName?: string;
   xp?: number;
   level?: number;
   streakDays?: number;
@@ -534,6 +539,7 @@ export interface ProvisionedStudentAccount {
   id: string;
   studentCode: string;
   email: string;
+  contactEmail?: string;
   phone?: string;
   fullName: string;
   school: string;
@@ -544,7 +550,9 @@ export interface ProvisionedStudentAccount {
   classId?: string;
   classCode?: string;
   teacherId?: string;
+  teacherUid?: string;
   preferredSubject?: CourseSubject;
+  allowedSubjects?: CourseSubject[];
   avatarId?: AvatarId;
   status: AccountStatus;
   credentialVersion: number;
@@ -558,19 +566,32 @@ export interface ProvisionedStudentAccount {
 export interface UserAccountDoc {
   uid: string;
   email: string;
+  contactEmail?: string;
   phone?: string;
   displayName: string;
   school: string;
   grade: string;
   gradeBaseYear?: number;
   targetAward: string;
+  accountCode?: string;
   studentCode: string;
   accountId: string;
   teacherId?: string;
+  teacherUid?: string;
   classId?: string;
   classCode?: string;
   preferredSubject?: CourseSubject;
   allowedSubjects?: CourseSubject[];
+  avatarId?: AvatarId;
+  role: UserRole;
+  status: AccountStatus;
+  linkedStudentUid?: string;
+  linkedStudentAccountId?: string;
+  linkedStudentCode?: string;
+  linkedStudentName?: string;
+  notes?: string;
+  reminderSettings: ReminderSettings;
+  // Legacy optional fields kept optional for compatibility
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;
   docPasses?: SubjectPassMap;
@@ -582,12 +603,6 @@ export interface UserAccountDoc {
   canCreateClasses?: boolean;
   canAutoApproveClasses?: boolean;
   canManageStudents?: boolean;
-  avatarId?: AvatarId;
-  role: UserRole;
-  status: AccountStatus;
-  linkedStudentAccountId?: string;
-  linkedStudentCode?: string;
-  linkedStudentName?: string;
   xp?: number;
   level?: number;
   streakDays?: number;
@@ -596,7 +611,6 @@ export interface UserAccountDoc {
   badgeIds?: string[];
   weeklyXp?: number;
   weeklyXpWeekKey?: string;
-  reminderSettings: ReminderSettings;
 }
 
 export type DeviceSlotType = 'mobile_tablet' | 'desktop';

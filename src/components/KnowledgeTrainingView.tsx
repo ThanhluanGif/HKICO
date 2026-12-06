@@ -21,7 +21,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { GUEST_QUOTAS } from '../utils/monetization';
 import { CurriculumFigureNote } from '../data/blocklyCurriculum';
 import { SUBJECT_CURRICULUM_BUNDLES } from '../data/curriculumLibrary';
 import {
@@ -103,14 +102,7 @@ interface KnowledgeTrainingViewProps {
   openedCurriculumLessons?: string[];
   onOpenCurriculumLesson?: (lessonKey: string) => boolean;
   onOpenStudyDoc?: (url: string, title: string, page?: number, subject?: CourseSubject) => void;
-  onRequestSignIn?: () => void;
-  coinBalance?: number;
   getCommonDocAccess?: (subject: CourseSubject) => StudyDocAccessDecision;
-  onUnlockDocPassWithCoins?: (
-    subject: CourseSubject,
-    planId: StudyDocPassPlanId
-  ) => Promise<{ ok: boolean; message: string }>;
-  onOpenStore?: (tab?: 'topup' | 'courses' | 'avatars') => void;
   onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
   onRefreshData?: () => void;
   viewerIdentity?: {
@@ -151,15 +143,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onStartCustomExam,
   initialSubTab = 'curriculum',
   isGuest = false,
-  guestLessonsRemaining = GUEST_QUOTAS.MAX_CURRICULUM_LESSONS,
-  openedCurriculumLessons = [],
   onOpenCurriculumLesson,
   onOpenStudyDoc,
-  onRequestSignIn,
-  coinBalance = 0,
   getCommonDocAccess,
-  onUnlockDocPassWithCoins,
-  onOpenStore,
   onNotify,
   onRefreshData,
   viewerIdentity,
@@ -412,7 +398,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
     const ok = onOpenCurriculumLesson(key);
     if (!ok) {
       setGuestLessonNotice(
-        `Chế độ Khách chỉ xem thử tối đa ${GUEST_QUOTAS.MAX_CURRICULUM_LESSONS} chương giáo trình. Hãy đăng nhập hoặc kích hoạt Thẻ Luyện Tập bằng Xu để mở toàn bộ các chương!`
+        'Vui lòng đăng nhập tài khoản học sinh để mở toàn bộ các chương!'
       );
       return false;
     }
@@ -691,9 +677,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   {bundle.chapters.length} Chuyên đề {subjectMeta.label}
                 </h2>
                 <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                  {isGuest
-                    ? `Khách còn ${guestLessonsRemaining}/${GUEST_QUOTAS.MAX_CURRICULUM_LESSONS} chương`
-                    : `${totalCurriculumQuestions} câu ảnh thật`}
+                  {totalCurriculumQuestions} câu ảnh thật
                 </span>
               </div>
 
@@ -703,15 +687,6 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                   className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2"
                 >
                   <p className="font-semibold leading-relaxed">{guestLessonNotice}</p>
-                  {onRequestSignIn && (
-                    <button
-                      type="button"
-                      onClick={onRequestSignIn}
-                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-slate-800 cursor-pointer"
-                    >
-                      Đăng nhập ngay
-                    </button>
-                  )}
                 </div>
               )}
 
@@ -739,11 +714,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                 filteredCurriculumChapters.map((chap) => {
                   const isActive = chap.id === activeChapter.id;
                   const count = (bundle.chapterQuestionsMap[chap.id] ?? []).length;
-                  const key = `${selectedSubject}_${chap.id}`;
-                  const isLockedForGuest =
-                    isGuest &&
-                    !openedCurriculumLessons.includes(key) &&
-                    guestLessonsRemaining <= 0;
+                  const isLockedForGuest = false;
                   return (
                     <button
                       key={chap.id}
@@ -1815,10 +1786,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           onSelectSubject={onSelectSubject}
           onStartCustomExam={onStartCustomExam}
           isGuest={isGuest}
-          coinBalance={coinBalance}
           getCommonDocAccess={getCommonDocAccess}
-          onUnlockDocPassWithCoins={onUnlockDocPassWithCoins}
-          onOpenStore={onOpenStore}
           onNotify={onNotify}
           onRefreshData={onRefreshData}
           viewerIdentity={viewerIdentity}
