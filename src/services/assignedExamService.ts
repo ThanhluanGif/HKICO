@@ -85,6 +85,7 @@ function mapAssignedExamDoc(
     contestDurationMinutes:
       typeof data.contestDurationMinutes === 'number' ? data.contestDurationMinutes : null,
     antiTabSwitch: Boolean(data.antiTabSwitch),
+    isWeeklyQuest: Boolean(data.isWeeklyQuest),
     targetStudentUids: Array.isArray(data.targetStudentUids)
       ? data.targetStudentUids.filter((x): x is string => typeof x === 'string')
       : [],
@@ -117,6 +118,7 @@ export async function saveAssignedExam(params: {
   contestEndAt?: string | null;
   contestDurationMinutes?: number | null;
   antiTabSwitch?: boolean;
+  isWeeklyQuest?: boolean;
   targetStudentUids?: string[];
   customQuestions?: Question[];
   createdByUid: string;
@@ -199,6 +201,7 @@ export async function saveAssignedExam(params: {
         contestEndAt: cleanContestEnd,
         contestDurationMinutes: cleanContestDur,
         antiTabSwitch: Boolean(params.antiTabSwitch ?? cleanContest),
+        isWeeklyQuest: Boolean(params.isWeeklyQuest),
         targetStudentUids: cleanTargetUids,
         customQuestions: cleanCustomQuestions,
         updatedAt: serverTimestamp(),
@@ -224,6 +227,7 @@ export async function saveAssignedExam(params: {
         contestEndAt: cleanContestEnd,
         contestDurationMinutes: cleanContestDur,
         antiTabSwitch: Boolean(params.antiTabSwitch ?? cleanContest),
+        isWeeklyQuest: Boolean(params.isWeeklyQuest),
         targetStudentUids: cleanTargetUids,
         customQuestions: cleanCustomQuestions,
         createdByUid: effectiveAuthUid,

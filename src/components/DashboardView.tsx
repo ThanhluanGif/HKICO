@@ -32,11 +32,14 @@ import {
   SUBJECT_ORDER,
 } from '../types/exam';
 import { fetchContestLeaderboard } from '../services/assignedExamService';
+import { maskStudentDisplayName } from '../utils/appSettingsUtils';
 import { getContestPhase, sortContestLeaderboard } from '../utils/examSubmissionQueue';
 import {
   filterAttemptsBySubject,
   generateSmartRecommendations,
 } from '../utils/scoring';
+import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
+import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 
 interface DashboardViewProps {
   exams: ExamPaper[];
@@ -58,6 +61,12 @@ interface DashboardViewProps {
   studentUid?: string;
   pendingSyncCount?: number;
   onSyncPending?: () => Promise<void> | void;
+  spacedReviewDueCount?: number;
+  spacedReviewTotalPending?: number;
+  spacedReviewMasteredCount?: number;
+  onStartSpacedReview?: () => void;
+  streakAndBadgesEnabled?: boolean;
+  anonymizeContestNames?: boolean;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -80,7 +89,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   studentUid,
   pendingSyncCount = 0,
   onSyncPending,
+  spacedReviewDueCount = 0,
+  spacedReviewTotalPending = 0,
+  spacedReviewMasteredCount = 0,
+  onStartSpacedReview,
+  streakAndBadgesEnabled = true,
+  anonymizeContestNames = false,
 }) => {
+  const streakSummary = useMemo(
+    () => (streakAndBadgesEnabled ? evaluateStudentStreakAndBadges(attempts) : null),
+    [attempts, streakAndBadgesEnabled]
+  );
   const [searchTerm, setSearchTerm] = useState('');
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
   const [contestCodeInput, setContestCodeInput] = useState('');
@@ -316,6 +335,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       )}
+
+      {/* Spaced Review Due Today (1-3-7 days, max 10/day) */}
+      {spacedReviewDueCount > 0 && onStartSpacedReview && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-sm font-bold text-emerald-950">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span>Ôn câu sai đến hạn hôm nay: {spacedReviewDueCount} câu</span>
+              <span className="rounded-lg bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-700 border border-emerald-200">
+                Lịch 1–3–7 ngày · Tối đa 10 câu/ngày
+              </span>
+            </div>
+            <p className="text-xs text-emerald-800">
+              Đang theo dõi {spacedReviewTotalPending} câu chưa nắm vững · Đã làm chủ {spacedReviewMasteredCount} câu cũ.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onStartSpacedReview}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5" />
+            Ôn ngay {spacedReviewDueCount} câu
+          </button>
+        </div>
+      )}
+
+      {/* Streak & 8 Virtual Badges (computed deterministically from graded attempts) */}
+      {streakSummary && <StreakAndBadgesStrip summary={streakSummary} />}
 
       {/* Teacher Assigned Exams & Live Contest Room */}
       {(activeAssignedExams.length > 0 || myClass) && (
@@ -711,10 +759,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       >
                         <td className="py-2 px-2.5 font-bold text-slate-700">{idx + 1}</td>
                         <td className="py-2 px-2.5 text-slate-900">
-                          {row.studentName}
-                          <span className="ml-1.5 text-[11px] text-slate-400">
-                            {row.studentCode}
-                          </span>
+                          {row.studentUid === studentUid
+                            ? `${row.studentName} (Bạn)`
+                            : maskStudentDisplayName(
+                                row.studentName,
+                                row.studentCode,
+                                anonymizeContestNames
+                              )}
+                          {!anonymizeContestNames && (
+                            <span className="ml-1.5 text-[11px] text-slate-400">
+                              {row.studentCode}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 px-2.5 text-right font-bold text-indigo-700">
                           {row.finalScore}/{row.maxScore}

@@ -21,12 +21,15 @@ import {
 import {
   compressQuestionImageFile,
   deleteTeacherCustomQuestion,
+  reviewTeacherCustomQuestion,
   saveTeacherCustomQuestion,
 } from '../services/teacherQuestionService';
 import { extractPdfStudyContent } from '../utils/pdfDocumentImport';
 
 interface TeacherQuestionBankPanelProps {
   actorUid: string;
+  actorName?: string;
+  actorRole?: 'superadmin' | 'teacher';
   subject: CourseSubject;
   customQuestions: TeacherCustomQuestion[];
   selectedIds: string[];
@@ -38,6 +41,8 @@ const OPTION_LETTERS: OptionLetter[] = ['A', 'B', 'C', 'D'];
 
 export const TeacherQuestionBankPanel: React.FC<TeacherQuestionBankPanelProps> = ({
   actorUid,
+  actorName = 'Quản trị viên',
+  actorRole = 'teacher',
   subject,
   customQuestions,
   selectedIds,
@@ -182,6 +187,7 @@ export const TeacherQuestionBankPanel: React.FC<TeacherQuestionBankPanelProps> =
     const res = await saveTeacherCustomQuestion({
       id: editingId || undefined,
       actorUid,
+      actorRole,
       subject,
       topic,
       difficulty,
@@ -530,6 +536,34 @@ export const TeacherQuestionBankPanel: React.FC<TeacherQuestionBankPanelProps> =
                 </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {q.approvalStatus === 'pending' && (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                      Chờ duyệt
+                    </span>
+                  )}
+                  {q.approvalStatus === 'rejected' && (
+                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                      Từ chối
+                    </span>
+                  )}
+                  {actorRole === 'superadmin' && q.approvalStatus === 'pending' && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const r = await reviewTeacherCustomQuestion({
+                          question: q,
+                          approvalStatus: 'approved',
+                          actorUid,
+                          actorName,
+                          actorRole: 'superadmin',
+                        });
+                        if (r.ok) await onQuestionsChanged();
+                      }}
+                      className="rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      Duyệt
+                    </button>
+                  )}
                   {q.figureUrls?.[0] && (
                     <ImageIcon className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />
                   )}

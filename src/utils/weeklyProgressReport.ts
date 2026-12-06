@@ -1,7 +1,10 @@
 import {
   ClassGroup,
+  CourseSubject,
   ExamAttempt,
+  ExamPaper,
   getTopicLabelForSubject,
+  Question,
   TopicCategory,
   UserAccountDoc,
 } from '../types/exam';
@@ -255,4 +258,88 @@ export function detectAtRiskStudents(params: {
     const scoreB = b.weakTopicAccuracy ?? (b.isInactive ? -1 : 100);
     return scoreA - scoreB;
   });
+}
+
+export function buildCompactParentWeeklyText(
+  summary: StudentWeeklyProgressSummary
+): string {
+  const attendanceLine =
+    summary.loginCount > 0
+      ? `Chuyên cần: Con đã vào app ${summary.loginCount} lượt và hoàn thành ${summary.weeklyAttemptCount} bài trong 7 ngày qua.`
+      : `Chuyên cần: Tuần này con chưa ghi nhận bài làm mới (nhờ gia đình nhắc con vào app 10 phút/ngày).`;
+
+  const progressLine =
+    summary.totalAttemptCount > 0
+      ? `Tiến bộ: Độ chính xác gần đây đạt ${summary.weeklyAvgAccuracyPercent}% (${summary.weeklyAvgScorePercent}% điểm tối đa).`
+      : `Tiến bộ: Đang ở bước khởi động, sẵn sàng làm bộ câu cơ bản đầu tiên.`;
+
+  const focusTopic = summary.weakestTopics[0];
+  const focusLine = focusTopic
+    ? `Lỗ hổng cần củng cố: Chuyên đề ${focusTopic.label} (${focusTopic.accuracyPercent}% đúng) — nên làm thêm gói 10 câu ôn tuần này.`
+    : `Mục tiêu tuần tới: Duy trì nhịp ôn tập đều đặn và thử sức bài nâng cao nhẹ nhàng.`;
+
+  return [
+    `[HKICO Arena · ${summary.studentName}]`,
+    `1) ${attendanceLine}`,
+    `2) ${progressLine}`,
+    `3) ${focusLine}`,
+  ].join('\n');
+}
+
+export function selectWeeklyQuestQuestions(params: {
+  exams: ExamPaper[];
+  extraQuestions?: Question[];
+  subject: CourseSubject;
+  weakTopic?: TopicCategory | null;
+  targetCount?: number;
+  excludedQuestionIds?: Set<string>;
+}): Question[] {
+  const targetCount = Math.min(20, Math.max(1, params.targetCount ?? 10));
+  const excluded = params.excludedQuestionIds ?? new Set<string>();
+
+  const subjectExamQuestions = params.exams
+    .filter((e) => e.subject === params.subject)
+    .flatMap((e) => e.questions);
+  const poolMap = new Map<string, Question>();
+  for (const q of [...subjectExamQuestions, ...(params.extraQuestions ?? [])]) {
+    if (!excluded.has(q.id) && !poolMap.has(q.id)) {
+      poolMap.set(q.id, q);
+    }
+  }
+  const pool = Array.from(poolMap.values());
+
+  const diffRank = (d: Question['difficulty']): number =>
+    d === 'basic' ? 0 : d === 'intermediate' ? 1 : 2;
+
+  const sortByAccessibleDifficulty = (list: Question[]) =>
+    [...list].sort((a, b) => diffRank(a.difficulty) - diffRank(b.difficulty));
+
+  const picked: Question[] = [];
+  const pickedIds = new Set<string>();
+
+  const pushUnique = (q: Question) => {
+    if (picked.length >= targetCount || pickedIds.has(q.id)) return;
+    pickedIds.add(q.id);
+    picked.push(q);
+  };
+
+  // 1. Prioritize basic + intermediate questions matching weakest topic
+  if (params.weakTopic) {
+    const topicMatches = sortByAccessibleDifficulty(
+      pool.filter((q) => q.topic === params.weakTopic)
+    );
+    for (const q of topicMatches) {
+      if (q.difficulty !== 'advanced') pushUnique(q);
+    }
+    for (const q of topicMatches) {
+      pushUnique(q);
+    }
+  }
+
+  // 2. Fill remaining slots with balanced basic/intermediate starter questions
+  for (const q of sortByAccessibleDifficulty(pool)) {
+    pushUnique(q);
+  }
+
+  return picked;
 }

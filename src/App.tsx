@@ -5,6 +5,7 @@ import {
   ActiveExamSession,
   AiLearningRoadmap,
   AppDailyVisitStats,
+  AppFeatureSettings,
   AssignedExamRecord,
   AvatarId,
   ClassGroup,
@@ -15,6 +16,7 @@ import {
   ExamPaper,
   OptionLetter,
   Question,
+  QuestionReportDoc,
   SmartRecommendation,
   StudentProfile,
   SUBJECT_ORDER,
@@ -55,6 +57,13 @@ import {
   subscribeAssignedExamsForClass,
 } from './services/assignedExamService';
 import { fetchTeacherCustomQuestions } from './services/teacherQuestionService';
+import {
+  fetchQuestionReports,
+  submitQuestionReport,
+} from './services/questionReportService';
+import { fetchAppFeatureSettings } from './services/systemSettingsService';
+import { DEFAULT_APP_FEATURE_SETTINGS } from './utils/appSettingsUtils';
+import { buildSpacedReviewSummary } from './utils/spacedReview';
 import {
   fetchKnowledgeResourcesForUser,
   fetchLearningRoadmapsForUser,
@@ -139,6 +148,10 @@ export function App() {
     []
   );
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [featureSettings, setFeatureSettings] = useState<AppFeatureSettings>(
+    DEFAULT_APP_FEATURE_SETTINGS
+  );
+  const [questionReports, setQuestionReports] = useState<QuestionReportDoc[]>([]);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -217,6 +230,7 @@ export function App() {
     async (user: UserAccountDoc, forceRefresh = false) => {
       setRefreshing(true);
       try {
+        void fetchAppFeatureSettings(forceRefresh).then(setFeatureSettings);
         if (user.role === 'parent') {
           const child = user.linkedStudentUid
             ? await fetchLinkedStudentForParent(user.linkedStudentUid)
@@ -240,11 +254,12 @@ export function App() {
           setKnowledgeResources([]);
           setLearningRoadmaps([]);
           setTeacherCustomQuestions([]);
+          setQuestionReports([]);
           return;
         }
 
         if (user.role === 'superadmin' || user.role === 'teacher') {
-          const [uRes, cRes, aRes, kRes, rRes, vRes, tqRes] = await Promise.allSettled([
+          const [uRes, cRes, aRes, kRes, rRes, vRes, tqRes, qrRes] = await Promise.allSettled([
             fetchUsersForActor({
               role: user.role,
               actorUid: user.uid,
@@ -279,6 +294,11 @@ export function App() {
               actorUid: user.uid,
               forceRefresh,
             }),
+            fetchQuestionReports({
+              role: user.role,
+              actorUid: user.uid,
+              forceRefresh,
+            }),
           ]);
           if (uRes.status === 'fulfilled') setUsersList(uRes.value);
           if (cRes.status === 'fulfilled') setClassesList(cRes.value);
@@ -287,12 +307,13 @@ export function App() {
           if (rRes.status === 'fulfilled') setLearningRoadmaps(rRes.value);
           if (vRes.status === 'fulfilled') setDailyVisitStats(vRes.value);
           if (tqRes.status === 'fulfilled') setTeacherCustomQuestions(tqRes.value);
+          if (qrRes.status === 'fulfilled') setQuestionReports(qrRes.value);
           setAttempts([]);
           return;
         }
 
         // Student
-        const [cls, cloudAttempts, cloudSession, kRes, roadmaps] = await Promise.all([
+        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports] = await Promise.all([
           fetchClassesForActor({
             role: 'student',
             actorUid: user.uid,
@@ -313,6 +334,11 @@ export function App() {
             studentAccountId: user.uid,
             forceRefresh,
           }),
+          fetchQuestionReports({
+            role: 'student',
+            actorUid: user.uid,
+            forceRefresh,
+          }),
         ]);
         setClassesList(cls);
         const merged = mergeCloudAndBackupAttempts(
@@ -322,6 +348,7 @@ export function App() {
         setAttempts(merged);
         setKnowledgeResources(kRes);
         setLearningRoadmaps(roadmaps);
+        setQuestionReports(stuReports);
         setTeacherCustomQuestions([]);
         setUsersList([]);
 
@@ -907,6 +934,36 @@ export function App() {
     return map;
   }, [attempts]);
 
+  const flaggedQuestionIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of questionReports) {
+      if (r.status === 'open' && r.kind === 'question_error') {
+        set.add(r.questionId);
+      }
+    }
+    for (const q of teacherCustomQuestions) {
+      if (q.isFlaggedError) set.add(q.id);
+    }
+    return set;
+  }, [questionReports, teacherCustomQuestions]);
+
+  const spacedReviewSummary = useMemo(
+    () =>
+      buildSpacedReviewSummary({
+        attempts,
+        availableQuestionIds: new Set(allQuestionsMap.keys()),
+        flaggedQuestionIds: flaggedQuestionIds,
+        maxDaily: 10,
+      }),
+    [attempts, allQuestionsMap, flaggedQuestionIds]
+  );
+
+  const handleStartSpacedReview = () => {
+    const ids = spacedReviewSummary.dueItems.map((i) => i.questionId);
+    if (ids.length === 0) return;
+    handleDrillMistakes(ids, 'Ôn câu sai đến hạn (1–3–7 ngày)');
+  };
+
   if (authLoading || !currentUser) {
     return (
       <AuthGateView
@@ -1009,6 +1066,35 @@ export function App() {
               }
             }}
             onDrillMistakes={handleDrillMistakes}
+            onReportQuestionError={
+              featureSettings.questionReportEnabled
+                ? async ({ question, examTitle, reason }) => {
+                    const res = await submitQuestionReport({
+                      kind: 'question_error',
+                      questionId: question.id,
+                      examTitle,
+                      subject:
+                        typeof question.examId === 'number'
+                          ? getSubjectByExamId(question.examId)
+                          : selectedSubject,
+                      reason,
+                      reporterUid: currentUser.uid,
+                      reporterName: currentUser.displayName,
+                      reporterRole: currentUser.role,
+                      classId: currentUser.classId,
+                    });
+                    if (res.ok) {
+                      const updated = await fetchQuestionReports({
+                        role: currentUser.role,
+                        actorUid: currentUser.uid,
+                        forceRefresh: true,
+                      });
+                      setQuestionReports(updated);
+                    }
+                    return res;
+                  }
+                : undefined
+            }
             onAskChatbotAboutQuestion={openAiExplainForQuestion}
             onAskChatbotAboutExamMistakes={(att) => {
               const firstWrong = att.answers.find((a) => !a.isCorrect);
@@ -1031,6 +1117,17 @@ export function App() {
             assignedExams={assignedExams}
             customQuestions={teacherCustomQuestions}
             dailyVisitStats={dailyVisitStats}
+            featureSettings={featureSettings}
+            onFeatureSettingsChange={setFeatureSettings}
+            questionReports={questionReports}
+            onRefreshReports={async () => {
+              const rows = await fetchQuestionReports({
+                role: currentUser.role,
+                actorUid: currentUser.uid,
+                forceRefresh: true,
+              });
+              setQuestionReports(rows);
+            }}
             onCurrentUserUpdated={(updated) => setCurrentUser(updated)}
             onRefreshAll={async () => {
               await loadRoleData(currentUser, true);
@@ -1133,6 +1230,8 @@ export function App() {
             attempts={attempts}
             assignedExams={assignedExams}
             exams={EXAMS}
+            streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
+            weeklyReportZaloEnabled={featureSettings.weeklyReportZaloEnabled}
             onRefresh={() => void loadRoleData(currentUser, true)}
             loading={refreshing}
           />
@@ -1150,6 +1249,16 @@ export function App() {
             studentUid={currentUser.uid}
             pendingSyncCount={pendingSyncCount}
             onSyncPending={() => syncOfflineQueueForUser(currentUser.uid)}
+            spacedReviewDueCount={
+              featureSettings.spacedReviewEnabled ? spacedReviewSummary.dueItems.length : 0
+            }
+            spacedReviewTotalPending={spacedReviewSummary.totalPendingCount}
+            spacedReviewMasteredCount={spacedReviewSummary.masteredCount}
+            onStartSpacedReview={
+              featureSettings.spacedReviewEnabled ? handleStartSpacedReview : undefined
+            }
+            streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
+            anonymizeContestNames={featureSettings.anonymizeContestNames}
             onStartExam={handleStartExam}
             onStartAssignedExam={handleStartAssignedExam}
             onResumeSession={() => {
@@ -1180,6 +1289,32 @@ export function App() {
         isAdmin={isStaff}
         completedQuestionIds={completedQuestionIds}
         completedAnswersMap={completedAnswersMap}
+        onReportAiExplanation={
+          featureSettings.questionReportEnabled
+            ? async ({ question, examTitle, subject, reason }) => {
+                const res = await submitQuestionReport({
+                  kind: 'ai_explanation',
+                  questionId: question.id,
+                  examTitle,
+                  subject,
+                  reason,
+                  reporterUid: currentUser.uid,
+                  reporterName: currentUser.displayName,
+                  reporterRole: currentUser.role,
+                  classId: currentUser.classId,
+                });
+                if (res.ok) {
+                  const updated = await fetchQuestionReports({
+                    role: currentUser.role,
+                    actorUid: currentUser.uid,
+                    forceRefresh: true,
+                  });
+                  setQuestionReports(updated);
+                }
+                return res;
+              }
+            : undefined
+        }
       />
 
       <StudyDocViewerModal

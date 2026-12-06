@@ -159,6 +159,59 @@ service cloud.firestore {
            isValidTimestampOrIsoString(request.resource.data.updatedAt)));
     }
 
+    function isValidAuditLogCreate() {
+      let d = request.resource.data;
+      return d.action is string &&
+        d.action.size() > 0 &&
+        d.action.size() <= 64 &&
+        d.targetId is string &&
+        d.targetId.size() > 0 &&
+        d.targetId.size() <= 160 &&
+        (!('id' in d) || (d.id is string && d.id.size() <= 120)) &&
+        (!('actorUid' in d) || (d.actorUid is string && d.actorUid.size() > 0 && d.actorUid.size() <= 128)) &&
+        (!('actorName' in d) || (d.actorName is string && d.actorName.size() <= 120)) &&
+        (!('actorRole' in d) || (d.actorRole is string && d.actorRole.size() <= 32)) &&
+        (!('targetLabel' in d) || (d.targetLabel is string && d.targetLabel.size() <= 200)) &&
+        (!('detail' in d) || (d.detail is string && d.detail.size() <= 1000)) &&
+        (!('createdAt' in d) || isValidTimestampOrIsoString(d.createdAt));
+    }
+
+    function isValidQuestionReportCreate() {
+      let d = request.resource.data;
+      return d.reporterUid == myUid() &&
+        d.questionId is string &&
+        d.questionId.size() > 0 &&
+        d.questionId.size() <= 160 &&
+        d.reason is string &&
+        d.reason.size() > 0 &&
+        d.reason.size() <= 2000 &&
+        (!('id' in d) || (d.id is string && d.id.size() <= 160)) &&
+        (!('kind' in d) || d.kind in ['question_error', 'ai_explanation']) &&
+        (!('examTitle' in d) || d.examTitle == null || (d.examTitle is string && d.examTitle.size() <= 200)) &&
+        (!('subject' in d) || d.subject == null || (d.subject is string && d.subject.size() <= 32)) &&
+        (!('reporterName' in d) || d.reporterName == null || (d.reporterName is string && d.reporterName.size() <= 120)) &&
+        (!('reporterRole' in d) || (d.reporterRole is string && d.reporterRole.size() <= 32)) &&
+        (!('classId' in d) || d.classId == null || (d.classId is string && d.classId.size() <= 120)) &&
+        (!('status' in d) || d.status == 'open') &&
+        !('resolvedByUid' in d) &&
+        (!('createdAt' in d) || isValidTimestampOrIsoString(d.createdAt)) &&
+        (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
+    }
+
+    function isValidQuestionReportUpdate() {
+      let d = request.resource.data;
+      return d.reporterUid == resource.data.reporterUid &&
+        d.questionId == resource.data.questionId &&
+        d.reason is string &&
+        d.reason.size() > 0 &&
+        d.reason.size() <= 2000 &&
+        (!('createdAt' in resource.data) || d.createdAt == resource.data.createdAt) &&
+        (!('status' in d) || d.status in ['open', 'resolved', 'dismissed']) &&
+        (!('resolvedByUid' in d) || d.resolvedByUid == null || (d.resolvedByUid is string && d.resolvedByUid.size() <= 128)) &&
+        (!('resolvedNote' in d) || d.resolvedNote == null || (d.resolvedNote is string && d.resolvedNote.size() <= 1000)) &&
+        (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -378,7 +431,8 @@ service cloud.firestore {
     match /teacher_questions/{questionId} {
       allow read: if isSignedIn() && (
         isSuperadmin() ||
-        (isTeacher() && resource.data.createdByUid == myUid())
+        (isTeacher() && resource.data.createdByUid == myUid()) ||
+        resource.data.approvalStatus == 'approved'
       );
 
       allow create: if isTeacherOrAdmin() && (
@@ -397,6 +451,33 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidDailyStatsCreate(dateKey);
       allow update: if isSignedIn() && isValidDailyStatsUpdate(dateKey);
       allow delete: if false;
+    }
+
+    // 7. Application Settings (feature flags, payment & economy configs)
+    match /app_settings/{settingId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSuperadmin();
+      allow delete: if false;
+    }
+
+    // 8. Immutable Governance Audit Logs
+    match /audit_logs/{logId} {
+      allow read: if isSuperadmin();
+      allow create: if isTeacherOrAdmin() &&
+        (isSuperadmin() || request.resource.data.actorUid == myUid()) &&
+        isValidAuditLogCreate();
+      allow update, delete: if false;
+    }
+
+    // 9. Question & AI Explanation Error Reports
+    match /question_reports/{reportId} {
+      allow read: if isSignedIn() && (
+        isTeacherOrAdmin() ||
+        resource.data.reporterUid == myUid()
+      );
+      allow create: if isSignedIn() && isValidQuestionReportCreate();
+      allow update: if isTeacherOrAdmin() && isValidQuestionReportUpdate();
+      allow delete: if isSuperadmin();
     }
 
     // Deny everything else by default

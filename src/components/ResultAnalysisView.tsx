@@ -49,6 +49,11 @@ interface ResultAnalysisViewProps {
     selectedOption: OptionLetter | null;
   }) => void;
   onGenerateSimilarReflex?: (attempt: ExamAttempt) => void;
+  onReportQuestionError?: (payload: {
+    question: Question;
+    examTitle: string;
+    reason: string;
+  }) => Promise<{ ok: boolean; errorVi?: string }>;
 }
 
 export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
@@ -62,10 +67,12 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
   onAskChatbotAboutExamMistakes,
   onAskTeacherAboutQuestion,
   onGenerateSimilarReflex,
+  onReportQuestionError,
 }) => {
   const [filter, setFilter] = useState<'wrong_only' | 'skipped_only' | 'all'>(
     attempt.score.wrongCount > 0 ? 'wrong_only' : 'all'
   );
+  const [reportedIds, setReportedIds] = useState<Record<string, string>>({});
 
   const wrongOrSkippedIds = attempt.answers
     .filter((a) => !a.isCorrect)
@@ -583,8 +590,40 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
                         </span>
                       </p>
                     )}
-                    {(onAskChatbotAboutQuestion || onAskTeacherAboutQuestion) && (
+                    {(onAskChatbotAboutQuestion || onAskTeacherAboutQuestion || onReportQuestionError) && (
                       <div className="pt-2.5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70">
+                        {onReportQuestionError && (
+                          reportedIds[q.id] ? (
+                            <span className="text-[11px] font-semibold text-emerald-700 mr-auto">
+                              ✓ {reportedIds[q.id]}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const reason = window.prompt(
+                                  `Mô tả ngắn lỗi của Câu ${q.number} (đề, hình ảnh hoặc đáp án):`
+                                );
+                                if (!reason || reason.trim().length < 4) return;
+                                const res = await onReportQuestionError({
+                                  question: q,
+                                  examTitle: attempt.examTitle,
+                                  reason: reason.trim(),
+                                });
+                                setReportedIds((prev) => ({
+                                  ...prev,
+                                  [q.id]: res.ok
+                                    ? 'Đã báo lỗi câu hỏi cho Giáo viên'
+                                    : res.errorVi || 'Lỗi gửi báo cáo',
+                                }));
+                              }}
+                              className="mr-auto inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            >
+                              <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                              Báo lỗi câu này
+                            </button>
+                          )
+                        )}
                         {onAskTeacherAboutQuestion && (
                           <button
                             type="button"

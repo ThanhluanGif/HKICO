@@ -20,7 +20,12 @@ import {
   UserAccountDoc,
 } from '../types/exam';
 import { analyzeTopicPerformance, formatDuration } from '../utils/scoring';
-import { buildStudentWeeklyProgressSummary } from '../utils/weeklyProgressReport';
+import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
+import {
+  buildCompactParentWeeklyText,
+  buildStudentWeeklyProgressSummary,
+} from '../utils/weeklyProgressReport';
+import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 
 interface ParentDashboardViewProps {
   parentName: string;
@@ -29,6 +34,8 @@ interface ParentDashboardViewProps {
   attempts: ExamAttempt[];
   assignedExams: AssignedExamRecord[];
   exams: ExamPaper[];
+  streakAndBadgesEnabled?: boolean;
+  weeklyReportZaloEnabled?: boolean;
   onRefresh: () => void;
   loading?: boolean;
 }
@@ -40,10 +47,17 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   attempts,
   assignedExams,
   exams,
+  streakAndBadgesEnabled = true,
+  weeklyReportZaloEnabled = true,
   onRefresh,
   loading = false,
 }) => {
   const [copiedReport, setCopiedReport] = useState(false);
+
+  const streakSummary = useMemo(
+    () => (streakAndBadgesEnabled ? evaluateStudentStreakAndBadges(attempts) : null),
+    [attempts, streakAndBadgesEnabled]
+  );
 
   const avgAccuracy = useMemo(() => {
     if (attempts.length === 0) return 0;
@@ -81,7 +95,7 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   const handleCopyWeeklyReport = async () => {
     if (!weeklySummary) return;
     try {
-      await navigator.clipboard.writeText(weeklySummary.formattedZaloText);
+      await navigator.clipboard.writeText(buildCompactParentWeeklyText(weeklySummary));
       setCopiedReport(true);
       window.setTimeout(() => setCopiedReport(false), 2000);
     } catch {
@@ -146,8 +160,16 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Streak & Earned Badges */}
+      {streakSummary && linkedStudent && (
+        <StreakAndBadgesStrip
+          summary={streakSummary}
+          compactTitle={`Chuỗi học tập & Huy hiệu của ${linkedStudent.displayName}`}
+        />
+      )}
+
       {/* Weekly Progress Report */}
-      {weeklySummary && (
+      {weeklyReportZaloEnabled && weeklySummary && (
         <section className="rounded-2xl border border-teal-200 bg-teal-50/40 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -201,7 +223,7 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
             </div>
           </div>
           <p className="text-xs text-slate-700 leading-relaxed bg-white/80 rounded-xl border border-teal-100 px-3.5 py-2.5 whitespace-pre-line">
-            {weeklySummary.formattedZaloText}
+            {buildCompactParentWeeklyText(weeklySummary)}
           </p>
         </section>
       )}

@@ -481,6 +481,8 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
           {examMode === 'custom_questions' && (
             <TeacherQuestionBankPanel
               actorUid={adminUid}
+              actorName={teacherName}
+              actorRole={role}
               subject={effectiveSubject}
               customQuestions={customQuestions}
               selectedIds={selectedCustomQIds}

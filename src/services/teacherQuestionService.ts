@@ -16,10 +16,13 @@ import {
   CourseSubject,
   ExamOption,
   OptionLetter,
+  QuestionApprovalStatus,
   TeacherCustomQuestion,
   TopicCategory,
+  UserRole,
 } from '../types/exam';
 import { getCachedOrFetch, invalidateFirestoreCachePrefix } from '../utils/firestoreCache';
+import { recordAuditLog } from './systemSettingsService';
 
 function tsToIso(val: unknown): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
@@ -85,6 +88,13 @@ function mapCustomQuestionDoc(
     commonMistakeVi: String(data.commonMistakeVi ?? ''),
     teacherUid: String(data.teacherUid ?? data.createdByUid ?? ''),
     createdByUid: String(data.createdByUid ?? ''),
+    approvalStatus:
+      data.approvalStatus === 'pending' || data.approvalStatus === 'rejected'
+        ? data.approvalStatus
+        : 'approved',
+    reviewedByUid:
+      typeof data.reviewedByUid === 'string' ? data.reviewedByUid : undefined,
+    isFlaggedError: Boolean(data.isFlaggedError),
     createdAt: tsToIso(data.createdAt),
     updatedAt: tsToIso(data.updatedAt),
   };
@@ -116,6 +126,7 @@ export async function fetchTeacherCustomQuestions(params: {
 export async function saveTeacherCustomQuestion(params: {
   id?: string;
   actorUid: string;
+  actorRole?: UserRole;
   subject: CourseSubject;
   topic: TopicCategory;
   difficulty: 'basic' | 'intermediate' | 'advanced';
@@ -176,6 +187,7 @@ export async function saveTeacherCustomQuestion(params: {
     teacherUid: params.actorUid,
     createdByUid: params.actorUid,
     sourceFileName: (params.sourceFileName ?? '').trim().slice(0, 120),
+    approvalStatus: params.actorRole === 'superadmin' ? 'approved' : 'pending',
     updatedAt: serverTimestamp(),
   };
   if (visual) docPayload.visual = visual;
@@ -210,6 +222,7 @@ export async function saveTeacherCustomQuestion(params: {
         commonMistakeVi: docPayload.commonMistakeVi as string,
         teacherUid: params.actorUid,
         createdByUid: params.actorUid,
+        approvalStatus: params.actorRole === 'superadmin' ? 'approved' : 'pending',
         createdAt: nowIso,
         updatedAt: nowIso,
       },
@@ -218,6 +231,43 @@ export async function saveTeacherCustomQuestion(params: {
     return {
       ok: false,
       errorVi: formatFriendlyFirestoreError(error, 'lưu câu hỏi tùy chỉnh'),
+    };
+  }
+}
+
+export async function reviewTeacherCustomQuestion(params: {
+  question: TeacherCustomQuestion;
+  approvalStatus: Exclude<QuestionApprovalStatus, 'pending'>;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  try {
+    await updateDoc(doc(db, 'teacher_questions', params.question.id), {
+      approvalStatus: params.approvalStatus,
+      reviewedByUid: params.actorUid,
+      updatedAt: serverTimestamp(),
+    });
+    invalidateFirestoreCachePrefix('teacher_questions:');
+    await recordAuditLog({
+      action:
+        params.approvalStatus === 'approved'
+          ? 'question_approve'
+          : 'question_reject',
+      actorUid: params.actorUid,
+      actorName: params.actorName,
+      actorRole: params.actorRole,
+      targetId: params.question.id,
+      targetLabel: params.question.prompt.slice(0, 80),
+      detail: `${
+        params.approvalStatus === 'approved' ? 'Duyệt' : 'Từ chối'
+      } câu hỏi tùy chỉnh môn ${params.question.subject}.`,
+    });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'duyệt câu hỏi tùy chỉnh'),
     };
   }
 }

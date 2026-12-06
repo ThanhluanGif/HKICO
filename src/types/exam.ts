@@ -1124,11 +1124,16 @@ export interface BusinessLegalProfile {
 
 export type AgeGroupId = 'elementary_1_5' | 'middle_6_9' | 'high_10_12';
 
+export type QuestionApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export interface TeacherCustomQuestion extends Question {
   subject: CourseSubject;
   teacherUid: string;
   createdByUid: string;
   sourceFileName?: string;
+  approvalStatus?: QuestionApprovalStatus;
+  reviewedByUid?: string;
+  isFlaggedError?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -1165,9 +1170,64 @@ export interface AssignedExamRecord {
   contestEndAt?: string | null;
   contestDurationMinutes?: number | null;
   antiTabSwitch?: boolean;
+  isWeeklyQuest?: boolean;
   targetStudentUids?: string[];
   customQuestions?: Question[];
   createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppFeatureSettings {
+  spacedReviewEnabled: boolean;
+  streakAndBadgesEnabled: boolean;
+  weeklyReportZaloEnabled: boolean;
+  weeklyQuestEnabled: boolean;
+  questionReportEnabled: boolean;
+  anonymizeContestNames: boolean;
+  defaultWeeklyQuestCount: number;
+  updatedByUid?: string;
+  updatedAt?: string;
+}
+
+export type AuditLogAction =
+  | 'role_change'
+  | 'class_delete'
+  | 'password_reset'
+  | 'feature_toggle'
+  | 'question_approve'
+  | 'question_reject'
+  | 'report_resolve';
+
+export interface AuditLogEntry {
+  id: string;
+  action: AuditLogAction;
+  actorUid: string;
+  actorName: string;
+  actorRole: UserRole;
+  targetId: string;
+  targetLabel: string;
+  detail: string;
+  createdAt: string;
+}
+
+export type QuestionReportKind = 'question_error' | 'ai_explanation';
+export type QuestionReportStatus = 'open' | 'resolved' | 'dismissed';
+
+export interface QuestionReportDoc {
+  id: string;
+  kind: QuestionReportKind;
+  questionId: string;
+  examTitle?: string;
+  subject?: CourseSubject;
+  reason: string;
+  reporterUid: string;
+  reporterName: string;
+  reporterRole: UserRole;
+  classId?: string;
+  status: QuestionReportStatus;
+  resolvedByUid?: string;
+  resolvedNote?: string;
   createdAt: string;
   updatedAt: string;
 }

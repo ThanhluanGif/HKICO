@@ -39,13 +39,23 @@ import {
   SUBJECT_ORDER,
   TeacherCustomQuestion,
   UserAccountDoc,
+  type AppFeatureSettings,
+  type QuestionReportDoc,
 } from '../types/exam';
+import { recordAuditLog } from '../services/systemSettingsService';
+import { DEFAULT_APP_FEATURE_SETTINGS } from '../utils/appSettingsUtils';
+import { findBrokenStreakStudents } from '../utils/streakAndBadges';
+import { QuestionReportsReviewModal } from './QuestionReportsReviewModal';
+import { SystemGovernancePanel } from './SystemGovernancePanel';
 import { saveAssignedExam } from '../services/assignedExamService';
 import {
   buildClassWeeklyZaloDigest,
+  buildCompactParentWeeklyText,
   buildStudentWeeklyProgressSummary,
   detectAtRiskStudents,
+  selectWeeklyQuestQuestions,
 } from '../utils/weeklyProgressReport';
+import { WeeklyQuestPreviewModal } from './WeeklyQuestPreviewModal';
 import {
   assignClassesToTeacherClient,
   assignStudentsToClassClient,
@@ -85,6 +95,10 @@ interface AdminViewProps {
   assignedExams: AssignedExamRecord[];
   customQuestions?: TeacherCustomQuestion[];
   dailyVisitStats?: AppDailyVisitStats[];
+  featureSettings?: AppFeatureSettings;
+  onFeatureSettingsChange?: (next: AppFeatureSettings) => void;
+  questionReports?: QuestionReportDoc[];
+  onRefreshReports?: () => Promise<void>;
   onCurrentUserUpdated?: (updated: UserAccountDoc) => void;
   onRefreshAll: () => Promise<void>;
   refreshing?: boolean;
@@ -98,6 +112,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   assignedExams,
   customQuestions = [],
   dailyVisitStats = [],
+  featureSettings = DEFAULT_APP_FEATURE_SETTINGS,
+  onFeatureSettingsChange,
+  questionReports = [],
+  onRefreshReports,
   onCurrentUserUpdated,
   onRefreshAll,
   refreshing = false,
@@ -217,9 +235,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
     fullDigest: string;
     rows: ReturnType<typeof buildStudentWeeklyProgressSummary>[];
   } | null>(null);
+  const [weeklyTemplateMode, setWeeklyTemplateMode] = useState<'compact' | 'detailed'>(
+    'compact'
+  );
+  const [editedWeeklyTexts, setEditedWeeklyTexts] = useState<Record<string, string>>({});
+  const [editedClassDigest, setEditedClassDigest] = useState('');
+  const [questPreviewState, setQuestPreviewState] = useState<{
+    student: UserAccountDoc;
+    classGroup: ClassGroup;
+    subject: CourseSubject;
+    weakTopicLabel: string;
+    questions: ExamPaper['questions'];
+  } | null>(null);
   const [copiedWeeklyKey, setCopiedWeeklyKey] = useState<string | null>(null);
   const [assigningRemedialUid, setAssigningRemedialUid] = useState<string | null>(null);
   const [showAtRiskPanel, setShowAtRiskPanel] = useState(true);
+  const [showReportsModal, setShowReportsModal] = useState(false);
+
+  const openReportsCount = useMemo(
+    () => questionReports.filter((r) => r.status === 'open').length,
+    [questionReports]
+  );
 
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
@@ -498,6 +534,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
     setNotice({ type: 'success', text: `Đã xóa lớp ${cls.classCode}.` });
+    void recordAuditLog({
+      action: 'class_delete',
+      actorUid: currentUser.uid,
+      actorName: currentUser.displayName,
+      actorRole: currentUser.role,
+      targetId: cls.id,
+      targetLabel: `${cls.classCode} — ${cls.className}`,
+      detail: `Xóa lớp học (${classStudentUids.length} học sinh chuyển trạng thái chưa xếp lớp).`,
+    });
     await onRefreshAll();
   };
 
@@ -745,6 +790,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
     const label = resetTarget.accountCode || resetTarget.displayName;
+    void recordAuditLog({
+      action: 'password_reset',
+      actorUid: currentUser.uid,
+      actorName: currentUser.displayName,
+      actorRole: currentUser.role,
+      targetId: resetTarget.uid,
+      targetLabel: label,
+      detail: `Đặt lại mật khẩu cho tài khoản ${resetTarget.role} (${label}).`,
+    });
     setNotice({
       type: 'success',
       text: `Đã đặt lại mật khẩu mới cho ${label}: ${resetPasswordInput}`,
@@ -917,6 +971,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
     });
   }, [classes, students, scoreClassId, classScoresMap]);
 
+  const brokenStreakUids = useMemo(() => {
+    if (!scoreClassId || !featureSettings.streakAndBadgesEnabled) return new Set<string>();
+    const classStudents = students.filter((s) => (s.classId || '') === scoreClassId);
+    const list = findBrokenStreakStudents({
+      students: classStudents,
+      attemptsMap: classScoresMap,
+    });
+    return new Set(list.map((i) => i.student.uid));
+  }, [students, scoreClassId, classScoresMap, featureSettings.streakAndBadgesEnabled]);
+
   const handleOpenWeeklyReportModal = () => {
     const cls = classes.find((c) => c.id === scoreClassId);
     if (!cls) return;
@@ -929,7 +993,27 @@ export const AdminView: React.FC<AdminViewProps> = ({
       })
     );
     const fullDigest = buildClassWeeklyZaloDigest(rows, cls);
+    const initialEdits: Record<string, string> = {};
+    for (const r of rows) {
+      initialEdits[r.studentUid] =
+        weeklyTemplateMode === 'compact'
+          ? buildCompactParentWeeklyText(r)
+          : r.formattedZaloText;
+    }
+    setEditedWeeklyTexts(initialEdits);
+    setEditedClassDigest(fullDigest);
     setWeeklyReportModal({ classGroup: cls, fullDigest, rows });
+  };
+
+  const handleSwitchWeeklyTemplate = (mode: 'compact' | 'detailed') => {
+    setWeeklyTemplateMode(mode);
+    if (!weeklyReportModal) return;
+    const nextEdits: Record<string, string> = {};
+    for (const r of weeklyReportModal.rows) {
+      nextEdits[r.studentUid] =
+        mode === 'compact' ? buildCompactParentWeeklyText(r) : r.formattedZaloText;
+    }
+    setEditedWeeklyTexts(nextEdits);
   };
 
   const handleCopyWeeklyText = async (key: string, text: string) => {
@@ -942,23 +1026,29 @@ export const AdminView: React.FC<AdminViewProps> = ({
     }
   };
 
-  const handleAssignRemedialDrill = async (alertItem: (typeof atRiskAlerts)[number]) => {
+  const openQuestPreviewForAlert = (alertItem: (typeof atRiskAlerts)[number]) => {
     const cls = classes.find((c) => c.id === scoreClassId);
     if (!cls) return;
     const subject: CourseSubject =
       alertItem.student.allowedSubjects?.[0] ??
       (isSuperadmin ? 'blockly' : currentUser.allowedSubjects?.[0] ?? 'blockly');
 
-    const subjectQuestions = exams
-      .filter((e) => e.subject === subject)
-      .flatMap((e) => e.questions);
-    const topicMatches = alertItem.weakTopic
-      ? subjectQuestions.filter((q) => q.topic === alertItem.weakTopic)
-      : [];
-    const chosen = (topicMatches.length > 0 ? topicMatches : subjectQuestions).slice(0, 10);
-    const questionIds = Array.from(new Set(chosen.map((q) => q.id))).slice(0, 10);
+    const excluded = new Set(
+      questionReports
+        .filter((r) => r.status === 'open' && r.kind === 'question_error')
+        .map((r) => r.questionId)
+    );
 
-    if (questionIds.length === 0) {
+    const chosen = selectWeeklyQuestQuestions({
+      exams,
+      extraQuestions: customQuestions.filter((q) => q.approvalStatus !== 'rejected'),
+      subject,
+      weakTopic: alertItem.weakTopic,
+      targetCount: featureSettings.defaultWeeklyQuestCount,
+      excludedQuestionIds: excluded,
+    });
+
+    if (chosen.length === 0) {
       setNotice({
         type: 'error',
         text: `Không tìm thấy câu hỏi phù hợp cho môn ${SUBJECT_INFO[subject].label}.`,
@@ -966,19 +1056,36 @@ export const AdminView: React.FC<AdminViewProps> = ({
       return;
     }
 
-    setAssigningRemedialUid(alertItem.student.uid);
-    const topicTitle = alertItem.weakTopicLabel || 'Kiến thức nền';
-    const res = await saveAssignedExam({
-      title: `Ôn kèm ${topicTitle} · ${alertItem.student.displayName}`,
+    setQuestPreviewState({
+      student: alertItem.student,
+      classGroup: cls,
       subject,
+      weakTopicLabel: alertItem.weakTopicLabel || 'Kiến thức nền',
+      questions: chosen,
+    });
+  };
+
+  const handleConfirmWeeklyQuest = async (params: {
+    title: string;
+    instructions: string;
+    questionIds: string[];
+    customQuestionsIncluded: ExamPaper['questions'];
+  }) => {
+    if (!questPreviewState) return;
+    setAssigningRemedialUid(questPreviewState.student.uid);
+    const res = await saveAssignedExam({
+      title: params.title,
+      subject: questPreviewState.subject,
       teacherId: currentUser.uid,
       teacherName: currentUser.displayName,
-      classId: cls.id,
-      classCode: cls.classCode,
+      classId: questPreviewState.classGroup.id,
+      classCode: questPreviewState.classGroup.classCode,
       examMode: 'custom_questions',
-      questionIds,
-      instructions: `Gói 10 câu luyện tăng cường chuyên đề ${topicTitle} dành riêng cho ${alertItem.student.displayName}.`,
-      targetStudentUids: [alertItem.student.uid],
+      questionIds: params.questionIds,
+      instructions: params.instructions,
+      isWeeklyQuest: true,
+      targetStudentUids: [questPreviewState.student.uid],
+      customQuestions: params.customQuestionsIncluded,
       createdByUid: currentUser.uid,
     });
     setAssigningRemedialUid(null);
@@ -987,9 +1094,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setNotice({ type: 'error', text: res.errorVi });
       return;
     }
+    const targetName = questPreviewState.student.displayName;
+    setQuestPreviewState(null);
     setNotice({
       type: 'success',
-      text: `Đã giao ${questionIds.length} câu ôn "${topicTitle}" cho ${alertItem.student.displayName}.`,
+      text: `Đã duyệt & giao Nhiệm vụ tuần (${params.questionIds.length} câu) cho ${targetName}.`,
     });
     await onRefreshAll();
   };
@@ -1031,6 +1140,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
               Cài đặt Admin
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setShowReportsModal(true)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer ${
+              openReportsCount > 0
+                ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4" />
+            Báo lỗi ({openReportsCount})
+          </button>
           <button
             type="button"
             onClick={() => void onRefreshAll()}
@@ -1099,6 +1220,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
           </button>
         </div>
+      )}
+
+      {isSuperadmin && onFeatureSettingsChange && (
+        <SystemGovernancePanel
+          currentUser={currentUser}
+          featureSettings={featureSettings}
+          onFeatureSettingsChange={onFeatureSettingsChange}
+        />
       )}
 
       {/* Tabs */}
@@ -1833,15 +1962,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 >
                   {classScoresLoading ? 'Đang tải...' : 'Làm mới điểm'}
                 </button>
-                <button
-                  type="button"
-                  disabled={!scoreClassId || classScoreSummary.rows.length === 0}
-                  onClick={handleOpenWeeklyReportModal}
-                  className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  Tạo phiếu nhận xét tuần
-                </button>
+                {featureSettings.weeklyReportZaloEnabled && (
+                  <button
+                    type="button"
+                    disabled={!scoreClassId || classScoreSummary.rows.length === 0}
+                    onClick={handleOpenWeeklyReportModal}
+                    className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Tạo phiếu nhận xét tuần
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={!scoreClassId || classScoreSummary.rows.length === 0}
@@ -1922,6 +2053,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 </span>
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {brokenStreakUids.has(alertItem.student.uid) && (
+                                  <span className="rounded-md bg-orange-100 px-2 py-0.5 font-semibold text-orange-800">
+                                    Đứt chuỗi ngày học
+                                  </span>
+                                )}
                                 {alertItem.isInactive && (
                                   <span className="rounded-md bg-rose-100 px-2 py-0.5 font-semibold text-rose-700">
                                     {alertItem.daysSinceLastActive === null
@@ -1936,17 +2072,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                                 )}
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              disabled={assigningRemedialUid === alertItem.student.uid}
-                              onClick={() => void handleAssignRemedialDrill(alertItem)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
-                            >
-                              <Send className="h-3 w-3" />
-                              {assigningRemedialUid === alertItem.student.uid
-                                ? 'Đang giao...'
-                                : `Giao 10 câu ${alertItem.weakTopicLabel || 'ôn tập'}`}
-                            </button>
+                            {featureSettings.weeklyQuestEnabled && (
+                              <button
+                                type="button"
+                                disabled={assigningRemedialUid === alertItem.student.uid}
+                                onClick={() => openQuestPreviewForAlert(alertItem)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Send className="h-3 w-3" />
+                                {assigningRemedialUid === alertItem.student.uid
+                                  ? 'Đang giao...'
+                                  : `Duyệt ${featureSettings.defaultWeeklyQuestCount} câu ${alertItem.weakTopicLabel || 'ôn tập'}`}
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -2939,14 +3077,33 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50 px-5 py-2.5">
-              <span className="text-xs font-medium text-slate-600">
-                Tổng {weeklyReportModal.rows.length} học sinh
-              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWeeklyTemplate('compact')}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                    weeklyTemplateMode === 'compact'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  Mẫu rút gọn 3 dòng
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWeeklyTemplate('detailed')}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer ${
+                    weeklyTemplateMode === 'detailed'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  Mẫu chi tiết
+                </button>
+              </div>
               <button
                 type="button"
-                onClick={() =>
-                  void handleCopyWeeklyText('full-digest', weeklyReportModal.fullDigest)
-                }
+                onClick={() => void handleCopyWeeklyText('full-digest', editedClassDigest)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 cursor-pointer"
               >
                 {copiedWeeklyKey === 'full-digest' ? (
@@ -2964,59 +3121,98 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-5 space-y-3">
-              {weeklyReportModal.rows.map((row) => (
-                <div
-                  key={row.studentUid}
-                  className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs sm:text-sm font-bold text-slate-900">
-                      {row.studentName}{' '}
-                      <span className="font-mono text-xs text-slate-400">({row.studentCode})</span>
+              {weeklyReportModal.rows.map((row) => {
+                const draftText =
+                  editedWeeklyTexts[row.studentUid] ?? row.formattedZaloText;
+                return (
+                  <div
+                    key={row.studentUid}
+                    className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs sm:text-sm font-bold text-slate-900">
+                        {row.studentName}{' '}
+                        <span className="font-mono text-xs text-slate-400">({row.studentCode})</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyWeeklyText(row.studentUid, draftText)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        {copiedWeeklyKey === row.studentUid ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-600" />
+                            Đã chép
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            Chép gửi riêng PH
+                          </>
+                        )}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyWeeklyText(row.studentUid, row.formattedZaloText)
+                    <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
+                      <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
+                        Vào app: <strong>{row.loginCount}</strong> lượt
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
+                        Đề 7 ngày: <strong>{row.weeklyAttemptCount}</strong> bài ({row.weeklyAvgAccuracyPercent}%)
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
+                        Cần ôn:{' '}
+                        <strong className="text-amber-700">
+                          {row.weakestTopics[0]?.label || 'Ổn định'}
+                        </strong>
+                      </span>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={draftText}
+                      onChange={(e) =>
+                        setEditedWeeklyTexts((prev) => ({
+                          ...prev,
+                          [row.studentUid]: e.target.value,
+                        }))
                       }
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                    >
-                      {copiedWeeklyKey === row.studentUid ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-600" />
-                          Đã chép
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          Chép gửi riêng PH
-                        </>
-                      )}
-                    </button>
+                      className="w-full rounded-lg border border-slate-200 bg-white p-2.5 text-xs text-slate-700 focus:border-indigo-400 focus:outline-none"
+                    />
                   </div>
-                  <div className="flex flex-wrap gap-2 text-[11px] text-slate-600">
-                    <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
-                      Vào app: <strong>{row.loginCount}</strong> lượt
-                    </span>
-                    <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
-                      Đề 7 ngày: <strong>{row.weeklyAttemptCount}</strong> bài ({row.weeklyAvgAccuracyPercent}%)
-                    </span>
-                    <span className="rounded bg-white px-2 py-0.5 border border-slate-200">
-                      Cần ôn:{' '}
-                      <strong className="text-amber-700">
-                        {row.weakestTopics[0]?.label || 'Ổn định'}
-                      </strong>
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-700 whitespace-pre-line bg-white rounded-lg border border-slate-100 p-2.5">
-                    {row.formattedZaloText}
-                  </p>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
       )}
+
+      <QuestionReportsReviewModal
+        isOpen={showReportsModal}
+        onClose={() => setShowReportsModal(false)}
+        reports={questionReports}
+        currentUser={currentUser}
+        onRefreshReports={onRefreshReports ?? onRefreshAll}
+      />
+
+      <WeeklyQuestPreviewModal
+        isOpen={Boolean(questPreviewState)}
+        onClose={() => setQuestPreviewState(null)}
+        student={questPreviewState?.student ?? null}
+        classGroup={questPreviewState?.classGroup ?? null}
+        subject={questPreviewState?.subject ?? 'blockly'}
+        weakTopicLabel={questPreviewState?.weakTopicLabel ?? 'Kiến thức nền'}
+        initialQuestions={questPreviewState?.questions ?? []}
+        exams={exams}
+        customQuestions={customQuestions}
+        excludedQuestionIds={
+          new Set(
+            questionReports
+              .filter((r) => r.status === 'open' && r.kind === 'question_error')
+              .map((r) => r.questionId)
+          )
+        }
+        onConfirmAssign={handleConfirmWeeklyQuest}
+        busy={Boolean(assigningRemedialUid)}
+      />
     </div>
   );
 };

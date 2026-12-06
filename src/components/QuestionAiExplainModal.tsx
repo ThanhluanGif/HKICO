@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Send, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, Send, Sparkles, X } from 'lucide-react';
 import { CourseSubject, Question } from '../types/exam';
 
 export interface QuestionExplainContext {
@@ -27,6 +27,12 @@ interface QuestionAiExplainModalProps {
   isAdmin?: boolean;
   completedQuestionIds?: string[];
   completedAnswersMap?: Record<string, string>;
+  onReportAiExplanation?: (payload: {
+    question: Question;
+    examTitle: string;
+    subject: CourseSubject;
+    reason: string;
+  }) => Promise<{ ok: boolean; errorVi?: string }>;
 }
 
 export const QuestionAiExplainModal: React.FC<QuestionAiExplainModalProps> = ({
@@ -40,10 +46,13 @@ export const QuestionAiExplainModal: React.FC<QuestionAiExplainModalProps> = ({
   isAdmin = false,
   completedQuestionIds = [],
   completedAnswersMap = {},
+  onReportAiExplanation,
 }) => {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [reportingAi, setReportingAi] = useState(false);
+  const [reportAiMsg, setReportAiMsg] = useState<string | null>(null);
   const lastSeedRef = useRef<string>('');
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -176,6 +185,7 @@ export const QuestionAiExplainModal: React.FC<QuestionAiExplainModalProps> = ({
     if (lastSeedRef.current !== seedKey) {
       lastSeedRef.current = seedKey;
       setTurns([]);
+      setReportAiMsg(null);
       void sendMessage(context.initialPrompt, []);
     }
   }, [isOpen, context]);
@@ -226,6 +236,12 @@ export const QuestionAiExplainModal: React.FC<QuestionAiExplainModalProps> = ({
                     : 'border border-slate-200 bg-slate-50 text-slate-800'
                 }`}
               >
+                {turn.role === 'assistant' && (
+                  <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    <Bot className="h-3 w-3" />
+                    Do AI viết — hãy đối chiếu lại với đáp án chuẩn
+                  </div>
+                )}
                 {turn.text || (loading ? 'Đang phân tích câu hỏi...' : '')}
               </div>
             </div>
@@ -234,6 +250,48 @@ export const QuestionAiExplainModal: React.FC<QuestionAiExplainModalProps> = ({
         </div>
 
         <div className="border-t border-slate-200 bg-white px-4 py-3 space-y-2.5">
+          {onReportAiExplanation && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+              <span>Giải thích bởi AI mang tính gợi ý tham khảo.</span>
+              {reportAiMsg ? (
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {reportAiMsg}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={loading || reportingAi || turns.length === 0}
+                  onClick={async () => {
+                    const lastAssistant = [...turns]
+                      .reverse()
+                      .find((t) => t.role === 'assistant' && t.text.trim());
+                    setReportingAi(true);
+                    const res = await onReportAiExplanation({
+                      question: context.question,
+                      examTitle: context.examTitle,
+                      subject: context.subject,
+                      reason: `Báo giải thích AI chưa chính xác${
+                        lastAssistant
+                          ? `: "${lastAssistant.text.trim().slice(0, 180)}..."`
+                          : ''
+                      }`,
+                    });
+                    setReportingAi(false);
+                    setReportAiMsg(
+                      res.ok
+                        ? 'Đã gửi báo lỗi AI cho Giáo viên kiểm tra.'
+                        : res.errorVi || 'Không gửi được báo lỗi.'
+                    );
+                  }}
+                  className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:underline disabled:opacity-40 cursor-pointer"
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  {reportingAi ? 'Đang gửi...' : 'Báo giải thích AI sai'}
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap gap-1.5">
             {[
               'Giải thích từng bước đáp án đúng',

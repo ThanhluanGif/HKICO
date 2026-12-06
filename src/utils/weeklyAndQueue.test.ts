@@ -16,10 +16,13 @@ import {
 } from './examSubmissionQueue';
 import {
   buildClassWeeklyZaloDigest,
+  buildCompactParentWeeklyText,
   buildStudentWeeklyProgressSummary,
   computeDaysSinceIso,
   detectAtRiskStudents,
+  selectWeeklyQuestQuestions,
 } from './weeklyProgressReport';
+import type { ExamPaper, Question } from '../types/exam';
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();
@@ -304,4 +307,79 @@ test('weeklyProgressReport builds weekly summary, Zalo digest, and flags at-risk
   assert.ok(absentAlert);
   assert.equal(absentAlert.isInactive, true);
   assert.equal(absentAlert.daysSinceLastActive, 8);
+
+  const compact = buildCompactParentWeeklyText(summary);
+  assert.ok(compact.includes('Trần Gia Bảo'));
+  assert.ok(compact.includes('1) Chuyên cần:'));
+  assert.ok(compact.includes('2) Tiến bộ:'));
+  assert.ok(compact.includes('3) Lỗ hổng cần củng cố:'));
+});
+
+test('selectWeeklyQuestQuestions mixes weak topic basic/intermediate first, skips excluded, and falls back when no history', () => {
+  const mkQ = (
+    id: string,
+    topic: Question['topic'],
+    difficulty: Question['difficulty']
+  ): Question => ({
+    id,
+    examId: 1,
+    number: 1,
+    topic,
+    difficulty,
+    prompt: `Q ${id}`,
+    options: [
+      { letter: 'A', text: '1' },
+      { letter: 'B', text: '2' },
+    ],
+    correctAnswer: 'A',
+    explanationVi: 'ok',
+    commonMistakeVi: 'none',
+  });
+
+  const fakePaper: ExamPaper = {
+    id: 1,
+    title: 'Sample Blockly',
+    subtitle: 'Demo',
+    yearLabel: '2026',
+    subject: 'blockly',
+    roundType: 'preliminary',
+    questionCount: 6,
+    pdfStartPage: 1,
+    durationMinutes: 60,
+    correctPoints: 2,
+    wrongPenalty: 1,
+    basePoints: 10,
+    maxScore: 40,
+    questions: [
+      mkQ('q_loop_adv', 'loops', 'advanced'),
+      mkQ('q_loop_bas1', 'loops', 'basic'),
+      mkQ('q_loop_int1', 'loops', 'intermediate'),
+      mkQ('q_loop_bad', 'loops', 'basic'),
+      mkQ('q_list_bas1', 'lists', 'basic'),
+      mkQ('q_math_bas1', 'math', 'basic'),
+    ],
+  };
+
+  const picked = selectWeeklyQuestQuestions({
+    exams: [fakePaper],
+    subject: 'blockly',
+    weakTopic: 'loops',
+    targetCount: 4,
+    excludedQuestionIds: new Set(['q_loop_bad']),
+  });
+
+  assert.equal(picked.length, 4);
+  assert.ok(!picked.some((q) => q.id === 'q_loop_bad'));
+  assert.equal(picked[0].id, 'q_loop_bas1');
+  assert.equal(picked[1].id, 'q_loop_int1');
+
+  // Fallback with null weakTopic still returns accessible basic pack
+  const starter = selectWeeklyQuestQuestions({
+    exams: [fakePaper],
+    subject: 'blockly',
+    weakTopic: null,
+    targetCount: 3,
+  });
+  assert.equal(starter.length, 3);
+  assert.equal(starter[0].difficulty, 'basic');
 });
