@@ -24,6 +24,7 @@
   },
   "vars": {
     "FIREBASE_PROJECT_ID": "jittery-torch-jbcxw",
-    "FIREBASE_DATABASE_ID": "ai-studio-hkicoblocklyaren-cdfdcff4-5f23-40b4-a853-9f72bcf05b57"
+    "FIREBASE_DATABASE_ID": "ai-studio-hkicoblocklyaren-cdfdcff4-5f23-40b4-a853-9f72bcf05b57",
+    "FIREBASE_WEB_API_KEY": "AIzaSyDjd3Ikr6iCdviuxha22WRUoDGgZu2RYBc"
   }
 }

@@ -38,6 +38,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [backendStatus, setBackendStatus] = useState<BackendAccountStatus | null>(null);
   const [bootstrapMsg, setBootstrapMsg] = useState<string | null>(null);
   const [bootstrapping, setBootstrapping] = useState(false);
+  const [adminMarkedReady, setAdminMarkedReady] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hkico_admin_bootstrapped') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     void fetchAccountBackendStatus().then(setBackendStatus);
@@ -66,13 +73,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
     setBootstrapping(false);
     if (res.ok) {
       setAccountCode('ADMIN');
+      try {
+        localStorage.setItem('hkico_admin_bootstrapped', '1');
+        setAdminMarkedReady(true);
+      } catch {
+        // Ignore storage errors
+      }
       if (res.defaultPassword) {
         setPassword(res.defaultPassword);
         setBootstrapMsg(
-          `Đã tạo ADMIN mặc định (Mã: ADMIN | Mật khẩu: ${res.defaultPassword}).`
+          `Đã tạo ADMIN mặc định (Mã: ADMIN | Mật khẩu: ${res.defaultPassword}). Bấm Đăng nhập để vào hệ thống.`
         );
       } else {
-        setBootstrapMsg('Tài khoản ADMIN đã sẵn sàng trên hệ thống.');
+        setBootstrapMsg('Tài khoản ADMIN đã sẵn sàng. Vui lòng nhập mật khẩu để đăng nhập.');
       }
       void fetchAccountBackendStatus().then(setBackendStatus);
     } else {
@@ -202,20 +215,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
         {backendStatus && !backendStatus.adminSdkReady && (
           <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-            <p className="font-semibold">Chưa cấu hình Service Account JSON cho Backend</p>
+            <p className="font-semibold">Backend chưa sẵn sàng</p>
             <p className="mt-1 text-amber-700">
-              Để tạo tài khoản mới đồng bộ, tải Service Account JSON từ Firebase Console và gắn vào biến{' '}
-              <code className="font-mono">GOOGLE_APPLICATION_CREDENTIALS</code> trong{' '}
-              <code className="font-mono">.env</code>.
+              {backendStatus.errorVi || 'Vui lòng kiểm tra cấu hình Firebase cho máy chủ.'}
             </p>
           </div>
         )}
 
-        {backendStatus?.adminSdkReady && !backendStatus.hasSuperadmin && (
+        {backendStatus?.adminSdkReady && !backendStatus.hasSuperadmin && !adminMarkedReady && (
           <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 text-blue-600 shrink-0" />
-              <span>Chưa có tài khoản ADMIN</span>
+              <span>Lần đầu dùng web? Khởi tạo tài khoản ADMIN</span>
             </div>
             <button
               type="button"

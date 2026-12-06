@@ -13,9 +13,18 @@ import {
 export interface WorkerRuntimeEnv {
   FIREBASE_PROJECT_ID: string;
   FIREBASE_DATABASE_ID: string;
+  FIREBASE_WEB_API_KEY?: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   ADMIN_DEFAULT_PASSWORD?: string;
   GEMINI_API_KEY?: string;
+}
+
+export interface AuthExecutionContext {
+  token: string;
+  projectId: string;
+  databaseId: string;
+  isServiceAccount: boolean;
+  webApiKey: string;
 }
 
 interface ServiceAccountJson {
@@ -55,6 +64,9 @@ export interface VerifiedIdToken {
   accountCode?: string;
   isAnonymous: boolean;
 }
+
+const DEFAULT_PROJECT_ID = 'jittery-torch-jbcxw';
+const DEFAULT_DATABASE_ID = 'ai-studio-hkicoblocklyaren-cdfdcff4-5f23-40b4-a853-9f72bcf05b57';
 
 // --- Base64URL & Web Crypto Helpers ---
 
@@ -114,8 +126,7 @@ function parseServiceAccount(env: WorkerRuntimeEnv): {
   if (!raw) {
     return {
       ok: false,
-      errorVi:
-        'Chưa cấu hình Secret FIREBASE_SERVICE_ACCOUNT_JSON trên Cloudflare Worker.',
+      errorVi: 'Chưa cấu hình Secret FIREBASE_SERVICE_ACCOUNT_JSON.',
     };
   }
   try {
@@ -129,10 +140,8 @@ function parseServiceAccount(env: WorkerRuntimeEnv): {
     return {
       ok: true,
       sa: parsed as ServiceAccountJson,
-      projectId: env.FIREBASE_PROJECT_ID || parsed.project_id || 'jittery-torch-jbcxw',
-      databaseId:
-        env.FIREBASE_DATABASE_ID ||
-        'ai-studio-hkicoblocklyaren-cdfdcff4-5f23-40b4-a853-9f72bcf05b57',
+      projectId: env.FIREBASE_PROJECT_ID || parsed.project_id || DEFAULT_PROJECT_ID,
+      databaseId: env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID,
     };
   } catch {
     return {
@@ -142,23 +151,26 @@ function parseServiceAccount(env: WorkerRuntimeEnv): {
   }
 }
 
-async function getGoogleAccessToken(env: WorkerRuntimeEnv): Promise<{
-  token: string;
-  projectId: string;
-  databaseId: string;
-}> {
+async function getGoogleAccessToken(env: WorkerRuntimeEnv): Promise<AuthExecutionContext> {
   const parsed = parseServiceAccount(env);
   if (!parsed.ok) {
     throw new Error(parsed.errorVi);
   }
   const { sa, projectId, databaseId } = parsed;
+  const webApiKey = env.FIREBASE_WEB_API_KEY?.trim() || '';
   const nowMs = Date.now();
   if (
     cachedAccessToken &&
     cachedAccessToken.clientEmail === sa.client_email &&
     cachedAccessToken.expiresAtMs > nowMs + 60_000
   ) {
-    return { token: cachedAccessToken.token, projectId, databaseId };
+    return {
+      token: cachedAccessToken.token,
+      projectId,
+      databaseId,
+      isServiceAccount: true,
+      webApiKey,
+    };
   }
 
   const nowSec = Math.floor(nowMs / 1000);
@@ -204,7 +216,13 @@ async function getGoogleAccessToken(env: WorkerRuntimeEnv): Promise<{
     clientEmail: sa.client_email,
     expiresAtMs: nowMs + (tokenData.expires_in ?? 3600) * 1000,
   };
-  return { token: tokenData.access_token, projectId, databaseId };
+  return {
+    token: tokenData.access_token,
+    projectId,
+    databaseId,
+    isServiceAccount: true,
+    webApiKey,
+  };
 }
 
 // --- Verify Firebase Client ID Token (JWK Web Crypto) ---
@@ -272,7 +290,7 @@ export async function verifyFirebaseIdToken(
     );
     if (!sigOk) return null;
 
-    const projectId = env.FIREBASE_PROJECT_ID || 'jittery-torch-jbcxw';
+    const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
     const nowSec = Math.floor(Date.now() / 1000);
     if (payload.aud !== projectId) return null;
     if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
@@ -498,7 +516,7 @@ async function fsCommit(
   }
 }
 
-// --- Firebase Identity Toolkit Admin REST Helpers ---
+// --- Firebase Identity Toolkit Admin REST Helpers (Service Account) ---
 
 function authBaseUrl(projectId: string): string {
   return `https://identitytoolkit.googleapis.com/v1/projects/${projectId}`;
@@ -599,6 +617,84 @@ async function authDeleteUser(
   }).catch(() => {});
 }
 
+// --- Firebase Identity Toolkit Web REST Helpers (Zero-Key Fallback) ---
+
+async function webAuthSignUp(
+  apiKey: string,
+  email: string,
+  password: string,
+  displayName: string
+): Promise<{ uid: string; idToken: string }> {
+  const resp = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    }
+  );
+  const data = (await resp.json()) as {
+    localId?: string;
+    idToken?: string;
+    error?: { message?: string };
+  };
+  if (!resp.ok || !data.localId || !data.idToken) {
+    throw new Error(data.error?.message || `AUTH_SIGNUP_${resp.status}`);
+  }
+  if (displayName) {
+    await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:update?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idToken: data.idToken,
+          displayName,
+          returnSecureToken: false,
+        }),
+      }
+    ).catch(() => {});
+  }
+  return { uid: data.localId, idToken: data.idToken };
+}
+
+async function webAuthSignIn(
+  apiKey: string,
+  email: string,
+  password: string
+): Promise<{ uid: string; idToken: string }> {
+  const resp = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(
+      apiKey
+    )}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    }
+  );
+  const data = (await resp.json()) as {
+    localId?: string;
+    idToken?: string;
+    error?: { message?: string };
+  };
+  if (!resp.ok || !data.localId || !data.idToken) {
+    throw new Error(data.error?.message || `AUTH_SIGNIN_${resp.status}`);
+  }
+  return { uid: data.localId, idToken: data.idToken };
+}
+
+async function webAuthDeleteSelf(apiKey: string, idToken: string): Promise<void> {
+  await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken }),
+    }
+  ).catch(() => {});
+}
+
 // --- Business Operations ---
 
 export function accountCodeToAuthEmail(rawCode: string): string {
@@ -625,12 +721,17 @@ function sanitizeSubjects(raw: unknown, fallbackGrade?: string): CourseSubject[]
 
 export async function getWorkerBackendStatus(env: WorkerRuntimeEnv) {
   const parsed = parseServiceAccount(env);
+  const webApiKey = env.FIREBASE_WEB_API_KEY?.trim() || '';
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  const databaseId = env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID;
+
   if (!parsed.ok) {
     return {
-      adminSdkReady: false,
-      errorVi: parsed.errorVi,
-      projectId: env.FIREBASE_PROJECT_ID || 'jittery-torch-jbcxw',
-      databaseId: env.FIREBASE_DATABASE_ID || '',
+      adminSdkReady: Boolean(webApiKey),
+      mode: webApiKey ? 'web_api' : 'unconfigured',
+      errorVi: webApiKey ? null : parsed.errorVi,
+      projectId,
+      databaseId,
       hasSuperadmin: false,
     };
   }
@@ -644,6 +745,7 @@ export async function getWorkerBackendStatus(env: WorkerRuntimeEnv) {
     );
     return {
       adminSdkReady: true,
+      mode: 'service_account',
       errorVi: null,
       projectId: authCtx.projectId,
       databaseId: authCtx.databaseId,
@@ -651,10 +753,15 @@ export async function getWorkerBackendStatus(env: WorkerRuntimeEnv) {
     };
   } catch (error) {
     return {
-      adminSdkReady: false,
-      errorVi: error instanceof Error ? error.message : 'Lỗi kết nối Firebase Admin REST.',
-      projectId: parsed.projectId,
-      databaseId: parsed.databaseId,
+      adminSdkReady: Boolean(webApiKey),
+      mode: webApiKey ? 'web_api' : 'error',
+      errorVi: webApiKey
+        ? null
+        : error instanceof Error
+        ? error.message
+        : 'Lỗi kết nối Firebase Admin REST.',
+      projectId,
+      databaseId,
       hasSuperadmin: false,
     };
   }
@@ -717,50 +824,154 @@ export async function bootstrapDefaultAdminIfEmpty(env: WorkerRuntimeEnv): Promi
   defaultPassword?: string;
   errorVi?: string;
 }> {
+  const accountCode = 'ADMIN';
+  const authEmail = accountCodeToAuthEmail(accountCode);
+  const defaultPassword = env.ADMIN_DEFAULT_PASSWORD?.trim() || 'Teky@2026';
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  const databaseId = env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID;
+  const webApiKey = env.FIREBASE_WEB_API_KEY?.trim() || '';
+
   const parsed = parseServiceAccount(env);
-  if (!parsed.ok) {
-    return { ok: false, accountCode: 'ADMIN', errorVi: parsed.errorVi };
+  if (parsed.ok) {
+    try {
+      const authCtx = await getGoogleAccessToken(env);
+      const admins = await fsQueryEqual(
+        authCtx,
+        'users',
+        [{ field: 'role', value: 'superadmin' }],
+        1
+      );
+      if (admins.length > 0) {
+        return { ok: true, created: false, accountCode };
+      }
+
+      const existingAuth = await authLookupByEmail(authCtx, authEmail);
+      let uid = existingAuth?.localId ?? '';
+      if (uid) {
+        await authUpdateUser(authCtx, {
+          uid,
+          password: defaultPassword,
+          displayName: 'Quản trị viên Hệ thống',
+          disabled: false,
+          customClaims: { role: 'superadmin', accountCode },
+        });
+      } else {
+        uid = await authCreateUser(authCtx, {
+          email: authEmail,
+          password: defaultPassword,
+          displayName: 'Quản trị viên Hệ thống',
+        });
+        await authUpdateUser(authCtx, {
+          uid,
+          customClaims: { role: 'superadmin', accountCode },
+        });
+      }
+
+      const now = new Date();
+      await fsCommit(authCtx, [
+        {
+          type: 'set',
+          docPath: 'system_meta/bootstrap',
+          data: { initializedAt: now, adminUid: uid },
+        },
+        {
+          type: 'set',
+          docPath: `users/${uid}`,
+          data: {
+            uid,
+            role: 'superadmin',
+            accountCode,
+            studentCode: accountCode,
+            authEmail,
+            email: authEmail,
+            contactEmail: 'nluan5517@gmail.com',
+            fullName: 'Quản trị viên Hệ thống',
+            phone: '',
+            school: 'HKICO Arena',
+            grade: '',
+            classId: '',
+            classCode: '',
+            teacherUid: '',
+            allowedSubjects: [...SUBJECT_ORDER],
+            preferredSubject: 'blockly',
+            avatarId: 'cat',
+            status: 'active',
+            createdByUid: 'system_bootstrap',
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+      ]);
+
+      return { ok: true, created: true, accountCode, defaultPassword };
+    } catch (error) {
+      return {
+        ok: false,
+        accountCode,
+        errorVi: error instanceof Error ? error.message : 'Lỗi khởi tạo ADMIN.',
+      };
+    }
   }
+
+  // Zero-Key Web API Mode
+  if (!webApiKey) {
+    return { ok: false, accountCode, errorVi: parsed.errorVi };
+  }
+
+  let uid = '';
+  let idToken = '';
   try {
-    const authCtx = await getGoogleAccessToken(env);
-    const admins = await fsQueryEqual(
-      authCtx,
-      'users',
-      [{ field: 'role', value: 'superadmin' }],
-      1
+    const signed = await webAuthSignUp(
+      webApiKey,
+      authEmail,
+      defaultPassword,
+      'Quản trị viên Hệ thống'
     );
-    if (admins.length > 0) {
-      return { ok: true, created: false, accountCode: 'ADMIN' };
+    uid = signed.uid;
+    idToken = signed.idToken;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('OPERATION_NOT_ALLOWED')) {
+      return {
+        ok: false,
+        accountCode,
+        errorVi: 'Chưa bật Email/Password trong Firebase Authentication -> Sign-in method.',
+      };
     }
-
-    const accountCode = 'ADMIN';
-    const authEmail = accountCodeToAuthEmail(accountCode);
-    const defaultPassword = env.ADMIN_DEFAULT_PASSWORD?.trim() || 'Teky@2026';
-
-    const existingAuth = await authLookupByEmail(authCtx, authEmail);
-    let uid = existingAuth?.localId ?? '';
-    if (uid) {
-      await authUpdateUser(authCtx, {
-        uid,
-        password: defaultPassword,
-        displayName: 'Quản trị viên Hệ thống',
-        disabled: false,
-        customClaims: { role: 'superadmin', accountCode },
-      });
+    if (msg.includes('EMAIL_EXISTS')) {
+      try {
+        const signedIn = await webAuthSignIn(webApiKey, authEmail, defaultPassword);
+        uid = signedIn.uid;
+        idToken = signedIn.idToken;
+      } catch {
+        return {
+          ok: true,
+          created: false,
+          accountCode,
+        };
+      }
     } else {
-      uid = await authCreateUser(authCtx, {
-        email: authEmail,
-        password: defaultPassword,
-        displayName: 'Quản trị viên Hệ thống',
-      });
-      await authUpdateUser(authCtx, {
-        uid,
-        customClaims: { role: 'superadmin', accountCode },
-      });
+      return {
+        ok: false,
+        accountCode,
+        errorVi: msg || 'Không thể khởi tạo tài khoản ADMIN.',
+      };
     }
+  }
 
+  const userCtx = { token: idToken, projectId, databaseId };
+  try {
+    const bootSnap = await fsGetDoc(userCtx, 'system_meta/bootstrap');
+    if (bootSnap.exists) {
+      return { ok: true, created: false, accountCode };
+    }
     const now = new Date();
-    await fsCommit(authCtx, [
+    await fsCommit(userCtx, [
+      {
+        type: 'set',
+        docPath: 'system_meta/bootstrap',
+        data: { initializedAt: now, adminUid: uid },
+      },
       {
         type: 'set',
         docPath: `users/${uid}`,
@@ -789,13 +1000,15 @@ export async function bootstrapDefaultAdminIfEmpty(env: WorkerRuntimeEnv): Promi
         },
       },
     ]);
-
     return { ok: true, created: true, accountCode, defaultPassword };
   } catch (error) {
     return {
       ok: false,
-      accountCode: 'ADMIN',
-      errorVi: error instanceof Error ? error.message : 'Lỗi khởi tạo ADMIN.',
+      accountCode,
+      errorVi:
+        error instanceof Error
+          ? `Lỗi ghi hồ sơ ADMIN lên Firestore: ${error.message}`
+          : 'Lỗi ghi hồ sơ ADMIN lên Firestore.',
     };
   }
 }
@@ -804,20 +1017,54 @@ export async function resolveActorFromAuthHeader(
   env: WorkerRuntimeEnv,
   authHeader: string | null
 ): Promise<
-  | { ok: true; actor: ActorIdentity; authCtx: { token: string; projectId: string; databaseId: string } }
+  | { ok: true; actor: ActorIdentity; authCtx: AuthExecutionContext }
   | { ok: false; status: number; errorVi: string }
 > {
-  const parsed = parseServiceAccount(env);
-  if (!parsed.ok) {
-    return { ok: false, status: 503, errorVi: parsed.errorVi };
-  }
   const decoded = await verifyFirebaseIdToken(env, authHeader);
   if (!decoded || decoded.isAnonymous) {
     return { ok: false, status: 401, errorVi: 'Phiên đăng nhập không hợp lệ.' };
   }
 
+  const bearerToken = authHeader!.slice('Bearer '.length).trim();
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  const databaseId = env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID;
+  const webApiKey = env.FIREBASE_WEB_API_KEY?.trim() || '';
+
+  let authCtx: AuthExecutionContext;
+  const parsed = parseServiceAccount(env);
+  if (parsed.ok) {
+    try {
+      authCtx = await getGoogleAccessToken(env);
+    } catch (error) {
+      if (!webApiKey) {
+        return {
+          ok: false,
+          status: 503,
+          errorVi: error instanceof Error ? error.message : 'Lỗi Service Account.',
+        };
+      }
+      authCtx = {
+        token: bearerToken,
+        projectId,
+        databaseId,
+        isServiceAccount: false,
+        webApiKey,
+      };
+    }
+  } else {
+    if (!webApiKey) {
+      return { ok: false, status: 503, errorVi: parsed.errorVi };
+    }
+    authCtx = {
+      token: bearerToken,
+      projectId,
+      databaseId,
+      isServiceAccount: false,
+      webApiKey,
+    };
+  }
+
   try {
-    const authCtx = await getGoogleAccessToken(env);
     const userDoc = await fsGetDoc(authCtx, `users/${decoded.uid}`);
     if (!userDoc.exists) {
       return { ok: false, status: 403, errorVi: 'Tài khoản chưa có hồ sơ trên hệ thống.' };
@@ -857,7 +1104,7 @@ export async function resolveActorFromAuthHeader(
 }
 
 export async function createUnifiedAccount(
-  authCtx: { token: string; projectId: string; databaseId: string },
+  authCtx: AuthExecutionContext,
   actor: ActorIdentity,
   raw: CreateAccountPayload
 ): Promise<
@@ -918,26 +1165,28 @@ export async function createUnifiedAccount(
       ? String(raw.grade ?? 'Lớp 5').trim().slice(0, BLUEPRINT_LIMITS.gradeMaxLength)
       : '';
 
-  const dupUsers = await fsQueryEqual(
-    authCtx,
-    'users',
-    [{ field: 'accountCode', value: accountCode }],
-    1
-  );
-  if (dupUsers.length > 0) {
-    return {
-      ok: false,
-      status: 409,
-      errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trên hệ thống.`,
-    };
-  }
-  const existingAuth = await authLookupByEmail(authCtx, authEmail);
-  if (existingAuth) {
-    return {
-      ok: false,
-      status: 409,
-      errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trong Firebase Auth.`,
-    };
+  if (authCtx.isServiceAccount) {
+    const dupUsers = await fsQueryEqual(
+      authCtx,
+      'users',
+      [{ field: 'accountCode', value: accountCode }],
+      1
+    );
+    if (dupUsers.length > 0) {
+      return {
+        ok: false,
+        status: 409,
+        errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trên hệ thống.`,
+      };
+    }
+    const existingAuth = await authLookupByEmail(authCtx, authEmail);
+    if (existingAuth) {
+      return {
+        ok: false,
+        status: 409,
+        errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trong Firebase Auth.`,
+      };
+    }
   }
 
   let classId = String(raw.classId ?? '').trim();
@@ -1045,21 +1294,33 @@ export async function createUnifiedAccount(
   const now = new Date();
 
   let createdUid = '';
+  let createdUserIdToken = '';
   try {
-    createdUid = await authCreateUser(authCtx, {
-      email: authEmail,
-      password,
-      displayName: fullName,
-    });
-    await authUpdateUser(authCtx, {
-      uid: createdUid,
-      customClaims: {
-        role: targetRole,
-        accountCode,
-        classId: targetRole === 'parent' ? parentClassId : classId,
-        linkedStudentUid: targetRole === 'parent' ? linkedStudentUid : '',
-      },
-    });
+    if (authCtx.isServiceAccount) {
+      createdUid = await authCreateUser(authCtx, {
+        email: authEmail,
+        password,
+        displayName: fullName,
+      });
+      await authUpdateUser(authCtx, {
+        uid: createdUid,
+        customClaims: {
+          role: targetRole,
+          accountCode,
+          classId: targetRole === 'parent' ? parentClassId : classId,
+          linkedStudentUid: targetRole === 'parent' ? linkedStudentUid : '',
+        },
+      });
+    } else {
+      const signed = await webAuthSignUp(
+        authCtx.webApiKey,
+        authEmail,
+        password,
+        fullName
+      );
+      createdUid = signed.uid;
+      createdUserIdToken = signed.idToken;
+    }
 
     const ops: FsWriteOp[] = [
       {
@@ -1126,21 +1387,32 @@ export async function createUnifiedAccount(
     };
   } catch (error) {
     if (createdUid) {
-      await authDeleteUser(authCtx, createdUid);
+      if (authCtx.isServiceAccount) {
+        await authDeleteUser(authCtx, createdUid);
+      } else if (createdUserIdToken) {
+        await webAuthDeleteSelf(authCtx.webApiKey, createdUserIdToken);
+      }
+    }
+    const msg = error instanceof Error ? error.message : '';
+    if (msg.includes('EMAIL_EXISTS')) {
+      return {
+        ok: false,
+        status: 409,
+        errorVi: `Mã tài khoản "${accountCode}" đã tồn tại trên hệ thống.`,
+      };
     }
     return {
       ok: false,
       status: 500,
-      errorVi:
-        error instanceof Error
-          ? `Không thể tạo tài khoản "${accountCode}": ${error.message}`
-          : `Không thể tạo tài khoản "${accountCode}".`,
+      errorVi: msg
+        ? `Không thể tạo tài khoản "${accountCode}": ${msg}`
+        : `Không thể tạo tài khoản "${accountCode}".`,
     };
   }
 }
 
 export async function updateUnifiedAccount(
-  authCtx: { token: string; projectId: string; databaseId: string },
+  authCtx: AuthExecutionContext,
   actor: ActorIdentity,
   targetUid: string,
   patch: {
@@ -1289,27 +1561,29 @@ export async function updateUnifiedAccount(
   }
 
   await fsCommit(authCtx, ops);
-  await authUpdateUser(authCtx, {
-    uid: targetUid,
-    displayName: nextFullName,
-    disabled: nextStatus === 'suspended',
-    ...(prevClassId !== nextClassId
-      ? {
-          customClaims: {
-            role: targetRole,
-            accountCode: String(existing.accountCode ?? ''),
-            classId: nextClassId,
-            linkedStudentUid: String(existing.linkedStudentUid ?? ''),
-          },
-        }
-      : {}),
-  });
+  if (authCtx.isServiceAccount) {
+    await authUpdateUser(authCtx, {
+      uid: targetUid,
+      displayName: nextFullName,
+      disabled: nextStatus === 'suspended',
+      ...(prevClassId !== nextClassId
+        ? {
+            customClaims: {
+              role: targetRole,
+              accountCode: String(existing.accountCode ?? ''),
+              classId: nextClassId,
+              linkedStudentUid: String(existing.linkedStudentUid ?? ''),
+            },
+          }
+        : {}),
+    });
+  }
 
   return { ok: true };
 }
 
 export async function resetUnifiedAccountPassword(
-  authCtx: { token: string; projectId: string; databaseId: string },
+  authCtx: AuthExecutionContext,
   actor: ActorIdentity,
   targetUid: string,
   rawPassword: string
@@ -1317,6 +1591,15 @@ export async function resetUnifiedAccountPassword(
   const password = String(rawPassword ?? '').trim();
   if (password.length < 6 || password.length > 64) {
     return { ok: false, status: 400, errorVi: 'Mật khẩu mới phải từ 6 đến 64 ký tự.' };
+  }
+
+  if (!authCtx.isServiceAccount) {
+    return {
+      ok: false,
+      status: 503,
+      errorVi:
+        'Đổi mật khẩu cho tài khoản khác yêu cầu Secret FIREBASE_SERVICE_ACCOUNT_JSON trên Worker (người dùng có thể tự đổi trong mục Hồ sơ, hoặc tạo mã tài khoản mới).',
+    };
   }
 
   if (actor.uid !== targetUid) {
@@ -1349,7 +1632,7 @@ export async function resetUnifiedAccountPassword(
 }
 
 export async function deleteUnifiedAccount(
-  authCtx: { token: string; projectId: string; databaseId: string },
+  authCtx: AuthExecutionContext,
   actor: ActorIdentity,
   targetUid: string
 ): Promise<{ ok: true } | { ok: false; status: number; errorVi: string }> {
@@ -1383,6 +1666,8 @@ export async function deleteUnifiedAccount(
     ops.push({ type: 'delete', docPath: `classes/${classId}/members/${targetUid}` });
   }
   await fsCommit(authCtx, ops);
-  await authDeleteUser(authCtx, targetUid);
+  if (authCtx.isServiceAccount) {
+    await authDeleteUser(authCtx, targetUid);
+  }
   return { ok: true };
 }

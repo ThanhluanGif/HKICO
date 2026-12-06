@@ -11,11 +11,19 @@ service cloud.firestore {
       return isSignedIn() ? request.auth.uid : '_none_';
     }
 
+    function myUserExists() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function myUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
     function hasRole(r) {
       return isSignedIn() && (
         request.auth.token.role == r ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == r)
+        (myUserExists() && myUserData().role == r && myUserData().status != 'suspended')
       );
     }
 
@@ -34,16 +42,14 @@ service cloud.firestore {
     function isParentOf(studentUid) {
       return isSignedIn() && (
         request.auth.token.linkedStudentUid == studentUid ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.linkedStudentUid == studentUid)
+        (myUserExists() && myUserData().linkedStudentUid == studentUid)
       );
     }
 
     function isMyClass(classId) {
       return classId is string && classId.size() > 0 && (
         request.auth.token.classId == classId ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classId == classId)
+        (myUserExists() && myUserData().classId == classId)
       );
     }
 
@@ -62,7 +68,15 @@ service cloud.firestore {
          get(/databases/$(database)/documents/classes/$(classId)).data.createdByUid == myUid());
     }
 
-    // 1. Unified Users Collection (created/deleted via Backend Admin SDK)
+    // 0. One-time ADMIN bootstrap guard
+    match /system_meta/bootstrap {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        !exists(/databases/$(database)/documents/system_meta/bootstrap);
+      allow update, delete: if false;
+    }
+
+    // 1. Unified Users Collection
     match /users/{uid} {
       allow read: if isSignedIn() && (
         uid == myUid() ||
@@ -74,14 +88,38 @@ service cloud.firestore {
         ))
       );
 
-      allow create, delete: if false;
+      allow create: if isSignedIn() && (
+        (uid == myUid() &&
+         request.resource.data.role == 'superadmin' &&
+         !exists(/databases/$(database)/documents/system_meta/bootstrap)) ||
+        isSuperadmin() ||
+        (isTeacher() &&
+         request.resource.data.role in ['student', 'parent'] &&
+         (request.resource.data.teacherUid == myUid() ||
+          request.resource.data.createdByUid == myUid()))
+      );
 
-      // Self can only update non-privileged profile fields
-      allow update: if isSignedIn() && uid == myUid() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'fullName', 'phone', 'school', 'contactEmail', 'avatarId',
-          'preferredSubject', 'reminderSettings', 'updatedAt'
-        ]);
+      allow update: if isSignedIn() && (
+        (uid == myUid() &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'fullName', 'phone', 'school', 'contactEmail', 'avatarId',
+           'preferredSubject', 'reminderSettings', 'updatedAt'
+         ])) ||
+        isSuperadmin() ||
+        (isTeacher() &&
+         resource.data.role in ['student', 'parent'] &&
+         request.resource.data.role in ['student', 'parent'] &&
+         (resource.data.teacherUid == myUid() ||
+          resource.data.createdByUid == myUid()))
+      );
+
+      allow delete: if isSignedIn() && (
+        (isSuperadmin() && uid != myUid()) ||
+        (isTeacher() &&
+         resource.data.role in ['student', 'parent'] &&
+         (resource.data.teacherUid == myUid() ||
+          resource.data.createdByUid == myUid()))
+      );
 
       // Exam attempts subcollection
       match /attempts/{attemptId} {
