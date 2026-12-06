@@ -4,6 +4,7 @@ import { AlertTriangle, X } from 'lucide-react';
 import {
   ActiveExamSession,
   AiLearningRoadmap,
+  AppDailyVisitStats,
   AssignedExamRecord,
   AvatarId,
   ClassGroup,
@@ -31,12 +32,14 @@ import {
 import {
   clearActiveExamSessionFromCloud,
   deleteStudentAttempt,
+  fetchAppDailyStats,
   fetchClassesForActor,
   fetchLinkedStudentForParent,
   fetchStudentAttempts,
   fetchUsersForActor,
   loadActiveExamSessionFromCloud,
   loadCurrentUserAccountResult,
+  recordAppSessionVisit,
   saveActiveExamSessionToCloud,
   saveStudentAttempt,
   signInWithAccountCodeAndPassword,
@@ -123,6 +126,7 @@ export function App() {
   const [assignedExams, setAssignedExams] = useState<AssignedExamRecord[]>([]);
   const [knowledgeResources, setKnowledgeResources] = useState<TeacherKnowledgeResource[]>([]);
   const [learningRoadmaps, setLearningRoadmaps] = useState<AiLearningRoadmap[]>([]);
+  const [dailyVisitStats, setDailyVisitStats] = useState<AppDailyVisitStats[]>([]);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -222,7 +226,7 @@ export function App() {
         }
 
         if (user.role === 'superadmin' || user.role === 'teacher') {
-          const [uRes, cRes, aRes, kRes, rRes] = await Promise.allSettled([
+          const [uRes, cRes, aRes, kRes, rRes, vRes] = await Promise.allSettled([
             fetchUsersForActor({
               role: user.role,
               actorUid: user.uid,
@@ -249,12 +253,16 @@ export function App() {
               teacherId: user.uid,
               forceRefresh,
             }),
+            user.role === 'superadmin'
+              ? fetchAppDailyStats(30, forceRefresh)
+              : Promise.resolve([]),
           ]);
           if (uRes.status === 'fulfilled') setUsersList(uRes.value);
           if (cRes.status === 'fulfilled') setClassesList(cRes.value);
           if (aRes.status === 'fulfilled') setAssignedExams(aRes.value);
           if (kRes.status === 'fulfilled') setKnowledgeResources(kRes.value);
           if (rRes.status === 'fulfilled') setLearningRoadmaps(rRes.value);
+          if (vRes.status === 'fulfilled') setDailyVisitStats(vRes.value);
           setAttempts([]);
           return;
         }
@@ -371,6 +379,7 @@ export function App() {
       syncRoute(initialTab, profile.role);
 
       await loadRoleData(profile, false);
+      void recordAppSessionVisit(profile);
       setAuthLoading(false);
     },
     [loadRoleData, syncRoute]
@@ -895,7 +904,20 @@ export function App() {
             classes={classesList}
             exams={EXAMS}
             assignedExams={assignedExams}
-            onRefreshAll={() => loadRoleData(currentUser, true)}
+            dailyVisitStats={dailyVisitStats}
+            onCurrentUserUpdated={(updated) => setCurrentUser(updated)}
+            onRefreshAll={async () => {
+              await loadRoleData(currentUser, true);
+              if (auth.currentUser) {
+                const fresh = await loadCurrentUserAccountResult(
+                  auth.currentUser.uid,
+                  auth.currentUser
+                );
+                if (fresh.status === 'ok') {
+                  setCurrentUser(fresh.userDoc);
+                }
+              }
+            }}
             refreshing={refreshing}
           />
         ) : activeTab === 'knowledge' ? (

@@ -457,3 +457,57 @@ export async function downloadAccountsExcel(
     ],
   }).toFile(fileName);
 }
+
+export async function exportClassScoresExcel(
+  rows: Array<{
+    studentCode: string;
+    fullName: string;
+    grade: string;
+    attemptCount: number;
+    avgScore: string;
+    bestScore: string;
+    avgAccuracy: string;
+    latestExam: string;
+    latestScore: string;
+  }>,
+  fileName: string
+): Promise<void> {
+  const headerRow: WriteRow = [
+    { value: 'Mã học sinh', fontWeight: 'bold' },
+    { value: 'Họ và tên', fontWeight: 'bold' },
+    { value: 'Khối lớp', fontWeight: 'bold' },
+    { value: 'Số bài đã làm', fontWeight: 'bold' },
+    { value: 'Điểm TB', fontWeight: 'bold' },
+    { value: 'Điểm cao nhất', fontWeight: 'bold' },
+    { value: 'Chính xác TB', fontWeight: 'bold' },
+    { value: 'Bài thi gần nhất', fontWeight: 'bold' },
+    { value: 'Điểm gần nhất', fontWeight: 'bold' },
+  ];
+
+  const dataRows: WriteRow[] = rows.map((r) => [
+    { type: String, value: r.studentCode },
+    { type: String, value: r.fullName },
+    { type: String, value: r.grade },
+    { type: Number, value: r.attemptCount },
+    { type: String, value: r.avgScore },
+    { type: String, value: r.bestScore },
+    { type: String, value: r.avgAccuracy },
+    { type: String, value: r.latestExam },
+    { type: String, value: r.latestScore },
+  ]);
+
+  await writeXlsxFile([headerRow, ...dataRows], {
+    sheet: 'Ket qua thi lop',
+    columns: [
+      { width: 15 },
+      { width: 24 },
+      { width: 12 },
+      { width: 16 },
+      { width: 14 },
+      { width: 16 },
+      { width: 14 },
+      { width: 32 },
+      { width: 18 },
+    ],
+  }).toFile(fileName);
+}

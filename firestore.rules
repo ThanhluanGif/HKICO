@@ -77,6 +77,88 @@ service cloud.firestore {
          get(/databases/$(database)/documents/classes/$(classId)).data.createdByUid == myUid());
     }
 
+    function isValidTimestampOrIsoString(val) {
+      return val is timestamp || (val is string && val.size() <= 64);
+    }
+
+    function isValidSelfLoginCountUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['loginCount']) || (
+        'loginCount' in request.resource.data &&
+        request.resource.data.loginCount is int &&
+        request.resource.data.loginCount >= 1 &&
+        request.resource.data.loginCount <= (
+          ('loginCount' in resource.data && resource.data.loginCount is int)
+            ? resource.data.loginCount + 1
+            : 1
+        )
+      );
+    }
+
+    function isValidDateKey(dateKey) {
+      return dateKey is string && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidDailyRoleCreate(data, field) {
+      return !(field in data) ||
+        (data[field] is int && data[field] >= 0 && data[field] <= 1);
+    }
+
+    function isValidDailyRoleUpdate(field) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([field]) || (
+        field in request.resource.data &&
+        request.resource.data[field] is int &&
+        request.resource.data[field] >= 1 &&
+        request.resource.data[field] == (
+          (field in resource.data && resource.data[field] is int)
+            ? resource.data[field] + 1
+            : 1
+        )
+      );
+    }
+
+    function isValidDailyStatsCreate(dateKey) {
+      return isValidDateKey(dateKey) &&
+        request.resource.data.keys().hasOnly([
+          'dateKey', 'totalVisits', 'studentVisits', 'teacherVisits',
+          'parentVisits', 'adminVisits', 'updatedAt'
+        ]) &&
+        request.resource.data.keys().hasAll(['dateKey', 'totalVisits']) &&
+        request.resource.data.dateKey == dateKey &&
+        request.resource.data.totalVisits is int &&
+        request.resource.data.totalVisits == 1 &&
+        isValidDailyRoleCreate(request.resource.data, 'studentVisits') &&
+        isValidDailyRoleCreate(request.resource.data, 'teacherVisits') &&
+        isValidDailyRoleCreate(request.resource.data, 'parentVisits') &&
+        isValidDailyRoleCreate(request.resource.data, 'adminVisits') &&
+        (!('updatedAt' in request.resource.data) ||
+          isValidTimestampOrIsoString(request.resource.data.updatedAt));
+    }
+
+    function isValidDailyStatsUpdate(dateKey) {
+      return isValidDateKey(dateKey) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'dateKey', 'totalVisits', 'studentVisits', 'teacherVisits',
+          'parentVisits', 'adminVisits', 'updatedAt'
+        ]) &&
+        'dateKey' in request.resource.data &&
+        request.resource.data.dateKey == dateKey &&
+        'totalVisits' in request.resource.data &&
+        request.resource.data.totalVisits is int &&
+        request.resource.data.totalVisits >= 1 &&
+        request.resource.data.totalVisits == (
+          ('totalVisits' in resource.data && resource.data.totalVisits is int)
+            ? resource.data.totalVisits + 1
+            : 1
+        ) &&
+        isValidDailyRoleUpdate('studentVisits') &&
+        isValidDailyRoleUpdate('teacherVisits') &&
+        isValidDailyRoleUpdate('parentVisits') &&
+        isValidDailyRoleUpdate('adminVisits') &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['updatedAt']) ||
+          ('updatedAt' in request.resource.data &&
+           isValidTimestampOrIsoString(request.resource.data.updatedAt)));
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -139,8 +221,13 @@ service cloud.firestore {
         (uid == myUid() &&
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
            'fullName', 'phone', 'school', 'contactEmail', 'avatarId',
-           'preferredSubject', 'reminderSettings', 'updatedAt'
-         ])) ||
+           'preferredSubject', 'reminderSettings', 'updatedAt',
+           'lastActiveAt', 'loginCount'
+         ]) &&
+         isValidSelfLoginCountUpdate() &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastActiveAt']) ||
+          ('lastActiveAt' in request.resource.data &&
+           isValidTimestampOrIsoString(request.resource.data.lastActiveAt)))) ||
         isSuperadmin() ||
         (isTeacher() &&
          resource.data.role in ['student', 'parent'] &&
@@ -269,6 +356,14 @@ service cloud.firestore {
       allow update, delete: if isSuperadmin() || (
         isTeacher() && resource.data.createdByUid == myUid()
       );
+    }
+
+    // 6. App Daily Visit Statistics
+    match /app_daily_stats/{dateKey} {
+      allow read: if isSuperadmin();
+      allow create: if isSignedIn() && isValidDailyStatsCreate(dateKey);
+      allow update: if isSignedIn() && isValidDailyStatsUpdate(dateKey);
+      allow delete: if false;
     }
 
     // Deny everything else by default

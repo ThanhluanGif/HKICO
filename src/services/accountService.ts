@@ -15,6 +15,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -33,6 +34,7 @@ import {
 } from '../firebase';
 import {
   ActiveExamSession,
+  AppDailyVisitStats,
   AvatarId,
   ClassGroup,
   ClassMember,
@@ -78,6 +80,15 @@ function tsToIso(val: unknown): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
   if (typeof val === 'string' && val.trim()) return val;
   return new Date().toISOString();
+}
+
+function optionalTsToIso(val: unknown): string | undefined {
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'string' && val.trim()) return val;
+  if (val && typeof val === 'object' && 'seconds' in val && typeof (val as { seconds: unknown }).seconds === 'number') {
+    return new Date((val as { seconds: number }).seconds * 1000).toISOString();
+  }
+  return undefined;
 }
 
 function normalizeSubjectsList(raw: unknown, fallbackGrade?: string): CourseSubject[] {
@@ -147,6 +158,11 @@ export function mapUserDoc(uid: string, data: Record<string, unknown>): UserAcco
     linkedStudentCode: String(data.linkedStudentCode ?? ''),
     linkedStudentName: String(data.linkedStudentName ?? ''),
     notes: String(data.notes ?? ''),
+    lastActiveAt: optionalTsToIso(data.lastActiveAt),
+    loginCount:
+      typeof data.loginCount === 'number' && Number.isFinite(data.loginCount)
+        ? data.loginCount
+        : 0,
     canCreateClasses: role === 'superadmin' || role === 'teacher',
     canAutoApproveClasses: role === 'superadmin' || role === 'teacher',
     canManageStudents: role === 'superadmin' || role === 'teacher',
@@ -988,12 +1004,110 @@ export async function saveClassGroup(params: {
   }
 }
 
-export async function deleteClassGroup(
-  classId: string
-): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+export async function assignStudentsToClassClient(params: {
+  classId: string;
+  addStudentUids?: string[];
+  removeStudentUids?: string[];
+}): Promise<{ ok: boolean; updatedCount: number; errorVi?: string }> {
+  const safeClassId = normalizeClassCode(params.classId);
+  const addIds = Array.from(new Set(params.addStudentUids ?? [])).filter(Boolean);
+  const removeIds = Array.from(new Set(params.removeStudentUids ?? [])).filter(Boolean);
+
+  let updatedCount = 0;
+  let firstError = '';
+  await Promise.all([
+    ...addIds.map(async (uid) => {
+      const res = await updateUnifiedAccountClient(uid, { classId: safeClassId });
+      if (res.ok) updatedCount += 1;
+      else if (!firstError) firstError = res.errorVi;
+    }),
+    ...removeIds.map(async (uid) => {
+      const res = await updateUnifiedAccountClient(uid, { classId: '' });
+      if (res.ok) updatedCount += 1;
+      else if (!firstError) firstError = res.errorVi;
+    }),
+  ]);
+  invalidateFirestoreCachePrefix('users:');
+  invalidateFirestoreCachePrefix('classes:');
+  if (firstError && updatedCount === 0) {
+    return { ok: false, updatedCount, errorVi: firstError };
+  }
+  return { ok: true, updatedCount, ...(firstError ? { errorVi: firstError } : {}) };
+}
+
+export async function assignClassesToTeacherClient(params: {
+  teacherUid: string;
+  teacherName: string;
+  addClassIds: string[];
+  removeClassIds: string[];
+  fallbackAdminUid: string;
+  fallbackAdminName: string;
+  studentsInAffectedClasses?: Array<{ uid: string; classId?: string }>;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
   try {
-    await deleteDoc(doc(db, 'classes', normalizeClassCode(classId)));
+    const addSet = new Set(params.addClassIds.map((c) => normalizeClassCode(c)).filter(Boolean));
+    const removeSet = new Set(params.removeClassIds.map((c) => normalizeClassCode(c)).filter(Boolean));
+
+    await Promise.all([
+      ...Array.from(addSet).map((cid) =>
+        updateDoc(doc(db, 'classes', cid), {
+          teacherId: params.teacherUid,
+          teacherUid: params.teacherUid,
+          teacherName: params.teacherName.trim() || 'Giáo viên',
+          updatedAt: serverTimestamp(),
+        })
+      ),
+      ...Array.from(removeSet).map((cid) =>
+        updateDoc(doc(db, 'classes', cid), {
+          teacherId: params.fallbackAdminUid,
+          teacherUid: params.fallbackAdminUid,
+          teacherName: params.fallbackAdminName.trim() || 'Admin',
+          updatedAt: serverTimestamp(),
+        })
+      ),
+    ]);
+
+    const affectedStudents = (params.studentsInAffectedClasses ?? []).filter(
+      (s) => s.classId && (addSet.has(normalizeClassCode(s.classId)) || removeSet.has(normalizeClassCode(s.classId)))
+    );
+    await Promise.all(
+      affectedStudents.map(async (st) => {
+        const cid = normalizeClassCode(st.classId || '');
+        const nextTeacherUid = addSet.has(cid) ? params.teacherUid : params.fallbackAdminUid;
+        await updateDoc(doc(db, 'users', st.uid), {
+          teacherUid: nextTeacherUid,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      })
+    );
+
     invalidateFirestoreCachePrefix('classes:');
+    invalidateFirestoreCachePrefix('users:');
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'phân công lớp cho giáo viên'),
+    };
+  }
+}
+
+export async function deleteClassGroup(
+  classId: string,
+  assignedStudentUids: string[] = []
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const safeClassId = normalizeClassCode(classId);
+  try {
+    if (assignedStudentUids.length > 0) {
+      await Promise.all(
+        assignedStudentUids.map((uid) =>
+          updateUnifiedAccountClient(uid, { classId: '' }).catch(() => null)
+        )
+      );
+    }
+    await deleteDoc(doc(db, 'classes', safeClassId));
+    invalidateFirestoreCachePrefix('classes:');
+    invalidateFirestoreCachePrefix('users:');
     return { ok: true };
   } catch (error) {
     return {
@@ -1001,6 +1115,74 @@ export async function deleteClassGroup(
       errorVi: formatFriendlyFirestoreError(error, 'xóa lớp học'),
     };
   }
+}
+
+export async function recordAppSessionVisit(user: UserAccountDoc): Promise<void> {
+  if (!user.uid || typeof window === 'undefined') return;
+  const now = new Date();
+  const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const sessionKey = `hkico_visit_v1_${dateKey}_${user.uid}`;
+  try {
+    if (window.sessionStorage.getItem(sessionKey) === '1') return;
+    window.sessionStorage.setItem(sessionKey, '1');
+  } catch {
+    // Continue if sessionStorage is restricted
+  }
+
+  const roleField =
+    user.role === 'teacher'
+      ? 'teacherVisits'
+      : user.role === 'parent'
+      ? 'parentVisits'
+      : user.role === 'superadmin'
+      ? 'adminVisits'
+      : 'studentVisits';
+
+  await Promise.allSettled([
+    updateDoc(doc(db, 'users', user.uid), {
+      lastActiveAt: serverTimestamp(),
+      loginCount: increment(1),
+    }),
+    setDoc(
+      doc(db, 'app_daily_stats', dateKey),
+      {
+        dateKey,
+        totalVisits: increment(1),
+        [roleField]: increment(1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    ),
+  ]);
+}
+
+export async function fetchAppDailyStats(
+  maxDays = 30,
+  forceRefresh = false
+): Promise<AppDailyVisitStats[]> {
+  return getCachedOrFetch(
+    `analytics:daily:${maxDays}`,
+    async () => {
+      const snap = await getDocs(
+        query(collection(db, 'app_daily_stats'), orderBy('dateKey', 'desc'), limit(maxDays))
+      );
+      return snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          dateKey: String(data.dateKey ?? d.id),
+          totalVisits: Number(data.totalVisits ?? 0),
+          studentVisits: Number(data.studentVisits ?? 0),
+          teacherVisits: Number(data.teacherVisits ?? 0),
+          parentVisits: Number(data.parentVisits ?? 0),
+          adminVisits: Number(data.adminVisits ?? 0),
+          updatedAt: optionalTsToIso(data.updatedAt) ?? '',
+        };
+      });
+    },
+    { ttlMs: 60_000, forceRefresh }
+  );
 }
 
 // --- 4. Exam Attempts & Active Session ---

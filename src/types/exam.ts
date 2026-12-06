@@ -590,6 +590,8 @@ export interface UserAccountDoc {
   linkedStudentCode?: string;
   linkedStudentName?: string;
   notes?: string;
+  lastActiveAt?: string;
+  loginCount?: number;
   reminderSettings: ReminderSettings;
   // Legacy optional fields kept optional for compatibility
   unlockedSubjects?: CourseSubject[];
@@ -611,6 +613,16 @@ export interface UserAccountDoc {
   badgeIds?: string[];
   weeklyXp?: number;
   weeklyXpWeekKey?: string;
+}
+
+export interface AppDailyVisitStats {
+  dateKey: string;
+  totalVisits: number;
+  studentVisits: number;
+  teacherVisits: number;
+  parentVisits: number;
+  adminVisits: number;
+  updatedAt: string;
 }
 
 export type DeviceSlotType = 'mobile_tablet' | 'desktop';
