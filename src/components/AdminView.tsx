@@ -88,7 +88,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
     [users]
   );
   const students = useMemo(
-    () => users.filter((u) => u.role === 'student'),
+    () =>
+      users.filter(
+        (u) =>
+          u.role === 'student' &&
+          (u.accountCode || u.studentCode).toUpperCase() !== 'ADMIN'
+      ),
     [users]
   );
   const parents = useMemo(
@@ -502,13 +507,16 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setBusy(false);
     if (!res.ok) {
       setNotice({ type: 'error', text: res.errorVi });
+      setResetTarget(null);
       return;
     }
+    const label = resetTarget.accountCode || resetTarget.displayName;
     setNotice({
       type: 'success',
-      text: `Đã đặt lại mật khẩu mới cho ${resetTarget.accountCode}: ${resetPasswordInput}`,
+      text: `Đã đặt lại mật khẩu mới cho ${label}: ${resetPasswordInput}`,
     });
     setResetTarget(null);
+    await onRefreshAll();
   };
 
   const handleViewStudentAttempts = async (student: UserAccountDoc) => {

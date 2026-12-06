@@ -7,17 +7,26 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid != null;
     }
 
+    function hasAuthLink() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/auth_links/$(request.auth.uid));
+    }
+
     function myUid() {
-      return isSignedIn() ? request.auth.uid : '_none_';
+      return !isSignedIn()
+        ? '_none_'
+        : hasAuthLink()
+        ? get(/databases/$(database)/documents/auth_links/$(request.auth.uid)).data.profileUid
+        : request.auth.uid;
     }
 
     function myUserExists() {
       return isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+        exists(/databases/$(database)/documents/users/$(myUid()));
     }
 
     function myUserData() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return get(/databases/$(database)/documents/users/$(myUid())).data;
     }
 
     function hasRole(r) {
@@ -74,6 +83,33 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
         !exists(/databases/$(database)/documents/system_meta/bootstrap);
       allow update, delete: if false;
+    }
+
+    // 0b. Public exact-document login email lookup (no listing, no PII)
+    match /account_login_lookup/{code} {
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isSignedIn() && (
+        !exists(/databases/$(database)/documents/system_meta/bootstrap) ||
+        isSuperadmin() ||
+        (isTeacher() && request.resource.data.role in ['student', 'parent'])
+      );
+      allow delete: if isSuperadmin() || isTeacher();
+    }
+
+    // 0c. Auth UID -> canonical Profile UID mapping (used when resetting passwords)
+    match /auth_links/{authUid} {
+      allow get: if isSignedIn() && (
+        authUid == request.auth.uid ||
+        isSuperadmin() ||
+        isTeacher()
+      );
+      allow list: if false;
+      allow create, update: if isSignedIn() && (
+        isSuperadmin() ||
+        (isTeacher() && request.resource.data.role in ['student', 'parent'])
+      );
+      allow delete: if isSuperadmin();
     }
 
     // 1. Unified Users Collection

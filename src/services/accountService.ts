@@ -99,7 +99,7 @@ export function mapUserDoc(uid: string, data: Record<string, unknown>): UserAcco
       : 'student'
   ) as UserRole;
   const accountCode = normalizeStudentCode(
-    String(data.accountCode ?? data.studentCode ?? '')
+    String(data.accountCode ?? data.teacherCode ?? data.studentCode ?? '')
   );
   const grade = String(data.grade ?? (role === 'student' ? 'Lớp 5' : ''));
   const allowedSubjects =
@@ -238,6 +238,19 @@ function mapClassGroupDoc(id: string, data: Record<string, unknown>): ClassGroup
 
 // --- 1. Authentication (Unified Account Code + Password) ---
 
+async function resolveCanonicalProfileUid(authUid: string): Promise<string> {
+  try {
+    const linkSnap = await getDocFromServer(doc(db, 'auth_links', authUid));
+    if (linkSnap.exists()) {
+      const profileUid = String(linkSnap.data()?.profileUid ?? '').trim();
+      if (profileUid) return profileUid;
+    }
+  } catch {
+    // No auth_links doc or fallback to authUid
+  }
+  return authUid;
+}
+
 export async function signInWithAccountCodeAndPassword(
   rawCode: string,
   rawPassword: string
@@ -286,7 +299,8 @@ export async function signInWithAccountCodeAndPassword(
 
   try {
     const cred = await signInWithEmailAndPassword(auth, authEmail, password);
-    const snap = await getDocFromServer(doc(db, 'users', cred.user.uid));
+    const profileUid = await resolveCanonicalProfileUid(cred.user.uid);
+    const snap = await getDocFromServer(doc(db, 'users', profileUid));
     if (!snap.exists()) {
       await signOut(auth).catch(() => {});
       return {
@@ -336,16 +350,17 @@ export async function signOutCurrentUser(): Promise<void> {
 }
 
 export async function loadCurrentUserAccountDoc(
-  uid: string
+  authUid: string
 ): Promise<UserAccountDoc | null> {
   try {
-    const snap = await getDocFromServer(doc(db, 'users', uid));
+    const profileUid = await resolveCanonicalProfileUid(authUid);
+    const snap = await getDocFromServer(doc(db, 'users', profileUid));
     if (!snap.exists()) return null;
     const mapped = mapUserDoc(snap.id, snap.data() as Record<string, unknown>);
     if (mapped.status === 'suspended') return null;
     return mapped;
   } catch (error) {
-    reportSoftFirestoreReadError(error, `users/${uid}`);
+    reportSoftFirestoreReadError(error, `users/${authUid}`);
     return null;
   }
 }

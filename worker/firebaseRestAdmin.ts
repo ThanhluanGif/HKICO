@@ -381,6 +381,22 @@ function fsDocResourceName(projectId: string, databaseId: string, docPath: strin
   return `projects/${projectId}/databases/${databaseId}/documents/${docPath}`;
 }
 
+async function fsGetPublicDoc(
+  projectId: string,
+  databaseId: string,
+  apiKey: string,
+  docPath: string
+): Promise<{ exists: boolean; data: Record<string, unknown> }> {
+  const resp = await fetch(
+    `${fsBaseUrl(projectId, databaseId)}/${docPath}?key=${encodeURIComponent(apiKey)}`
+  );
+  if (resp.status === 404 || !resp.ok) {
+    return { exists: false, data: {} };
+  }
+  const docJson = (await resp.json()) as { fields?: Record<string, FsValue> };
+  return { exists: true, data: fromFsFields(docJson.fields ?? {}) };
+}
+
 async function fsGetDoc(
   authCtx: { token: string; projectId: string; databaseId: string },
   docPath: string
@@ -788,8 +804,29 @@ export async function resolveLoginCodeStatus(
     };
   }
   const authEmail = accountCodeToAuthEmail(accountCode);
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  const databaseId = env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID;
+  const webApiKey = env.FIREBASE_WEB_API_KEY?.trim() || '';
   const parsed = parseServiceAccount(env);
+
   if (!parsed.ok) {
+    if (webApiKey) {
+      const lookup = await fsGetPublicDoc(
+        projectId,
+        databaseId,
+        webApiKey,
+        `account_login_lookup/${accountCode}`
+      ).catch(() => ({ exists: false, data: {} as Record<string, unknown> }));
+      if (lookup.exists) {
+        return {
+          ok: true,
+          accountCode,
+          authEmail: String(lookup.data.authEmail ?? authEmail),
+          exists: true,
+          suspended: lookup.data.suspended === true,
+        };
+      }
+    }
     return { ok: true, accountCode, authEmail, exists: true, suspended: false };
   }
 
@@ -802,6 +839,18 @@ export async function resolveLoginCodeStatus(
       1
     );
     if (matches.length === 0) {
+      const lookup = await fsGetDoc(authCtx, `account_login_lookup/${accountCode}`).catch(
+        () => ({ exists: false, id: '', data: {} as Record<string, unknown> })
+      );
+      if (lookup.exists) {
+        return {
+          ok: true,
+          accountCode,
+          authEmail: String(lookup.data.authEmail ?? authEmail),
+          exists: true,
+          suspended: lookup.data.suspended === true,
+        };
+      }
       return { ok: true, accountCode, authEmail, exists: false, suspended: false };
     }
     const data = matches[0].data;
@@ -873,6 +922,11 @@ export async function bootstrapDefaultAdminIfEmpty(env: WorkerRuntimeEnv): Promi
           type: 'set',
           docPath: 'system_meta/bootstrap',
           data: { initializedAt: now, adminUid: uid },
+        },
+        {
+          type: 'set',
+          docPath: `account_login_lookup/${accountCode}`,
+          data: { authEmail, suspended: false, role: 'superadmin' },
         },
         {
           type: 'set',
@@ -974,6 +1028,11 @@ export async function bootstrapDefaultAdminIfEmpty(env: WorkerRuntimeEnv): Promi
       },
       {
         type: 'set',
+        docPath: `account_login_lookup/${accountCode}`,
+        data: { authEmail, suspended: false, role: 'superadmin' },
+      },
+      {
+        type: 'set',
         docPath: `users/${uid}`,
         data: {
           uid,
@@ -1065,7 +1124,16 @@ export async function resolveActorFromAuthHeader(
   }
 
   try {
-    const userDoc = await fsGetDoc(authCtx, `users/${decoded.uid}`);
+    let canonicalUid = decoded.uid;
+    const linkDoc = await fsGetDoc(authCtx, `auth_links/${decoded.uid}`).catch(() => ({
+      exists: false,
+      id: '',
+      data: {} as Record<string, unknown>,
+    }));
+    if (linkDoc.exists && typeof linkDoc.data.profileUid === 'string' && linkDoc.data.profileUid) {
+      canonicalUid = linkDoc.data.profileUid;
+    }
+    const userDoc = await fsGetDoc(authCtx, `users/${canonicalUid}`);
     if (!userDoc.exists) {
       return { ok: false, status: 403, errorVi: 'Tài khoản chưa có hồ sơ trên hệ thống.' };
     }
@@ -1087,7 +1155,7 @@ export async function resolveActorFromAuthHeader(
     return {
       ok: true,
       actor: {
-        uid: decoded.uid,
+        uid: canonicalUid,
         role,
         accountCode,
         email: String(data.authEmail ?? decoded.email ?? ''),
@@ -1325,6 +1393,11 @@ export async function createUnifiedAccount(
     const ops: FsWriteOp[] = [
       {
         type: 'set',
+        docPath: `account_login_lookup/${accountCode}`,
+        data: { authEmail, suspended: false, role: targetRole },
+      },
+      {
+        type: 'set',
         docPath: `users/${createdUid}`,
         data: {
           uid: createdUid,
@@ -1524,6 +1597,20 @@ export async function updateUnifiedAccount(
   }
 
   const ops: FsWriteOp[] = [{ type: 'update', docPath: `users/${targetUid}`, data: updates }];
+  const existingCode = normalizeStudentCode(
+    String(existing.accountCode ?? existing.teacherCode ?? existing.studentCode ?? '')
+  );
+  if (patch.status && existingCode) {
+    ops.push({
+      type: 'set',
+      docPath: `account_login_lookup/${existingCode}`,
+      data: {
+        authEmail: String(existing.authEmail ?? accountCodeToAuthEmail(existingCode)),
+        suspended: nextStatus === 'suspended',
+        role: targetRole,
+      },
+    });
+  }
   if (targetRole === 'student' && prevClassId !== nextClassId) {
     if (prevClassId) {
       ops.push({ type: 'delete', docPath: `classes/${prevClassId}/members/${targetUid}` });
@@ -1593,25 +1680,18 @@ export async function resetUnifiedAccountPassword(
     return { ok: false, status: 400, errorVi: 'Mật khẩu mới phải từ 6 đến 64 ký tự.' };
   }
 
-  if (!authCtx.isServiceAccount) {
-    return {
-      ok: false,
-      status: 503,
-      errorVi:
-        'Đổi mật khẩu cho tài khoản khác yêu cầu Secret FIREBASE_SERVICE_ACCOUNT_JSON trên Worker (người dùng có thể tự đổi trong mục Hồ sơ, hoặc tạo mã tài khoản mới).',
-    };
+  const targetDoc = await fsGetDoc(authCtx, `users/${targetUid}`);
+  if (!targetDoc.exists) {
+    return { ok: false, status: 404, errorVi: 'Không tìm thấy tài khoản.' };
   }
+  const existing = targetDoc.data;
+  const targetRole = String(existing.role ?? 'student') as UserRole;
+  const ownerUid = String(existing.teacherUid ?? existing.createdByUid ?? '');
 
   if (actor.uid !== targetUid) {
     if (actor.role === 'student' || actor.role === 'parent') {
       return { ok: false, status: 403, errorVi: 'Bạn chỉ có thể đổi mật khẩu của chính mình.' };
     }
-    const targetDoc = await fsGetDoc(authCtx, `users/${targetUid}`);
-    if (!targetDoc.exists) {
-      return { ok: false, status: 404, errorVi: 'Không tìm thấy tài khoản.' };
-    }
-    const targetRole = String(targetDoc.data.role ?? 'student');
-    const ownerUid = String(targetDoc.data.teacherUid ?? targetDoc.data.createdByUid ?? '');
     if (
       actor.role === 'teacher' &&
       (targetRole === 'teacher' || targetRole === 'superadmin' || ownerUid !== actor.uid)
@@ -1624,11 +1704,123 @@ export async function resetUnifiedAccountPassword(
     }
   }
 
-  await authUpdateUser(authCtx, { uid: targetUid, password });
-  await fsCommit(authCtx, [
-    { type: 'update', docPath: `users/${targetUid}`, data: { updatedAt: new Date() } },
-  ]);
-  return { ok: true };
+  if (authCtx.isServiceAccount) {
+    const targetAuthUid = String(existing.activeAuthUid ?? targetUid);
+    await authUpdateUser(authCtx, { uid: targetAuthUid, password });
+    await fsCommit(authCtx, [
+      { type: 'update', docPath: `users/${targetUid}`, data: { updatedAt: new Date() } },
+    ]);
+    return { ok: true };
+  }
+
+  // Zero-Key Web API Mode: create a fresh credential alias linked to the canonical profile UID
+  const rawCode = String(
+    existing.accountCode ?? existing.teacherCode ?? existing.studentCode ?? ''
+  ).trim();
+  const accountCode =
+    normalizeStudentCode(rawCode) ||
+    normalizeStudentCode(
+      `${targetRole === 'teacher' ? 'GV' : targetRole === 'parent' ? 'PH' : 'HS'}-${targetUid.slice(
+        0,
+        6
+      )}`
+    );
+
+  const displayName = String(existing.fullName ?? existing.displayName ?? accountCode);
+  let nextVersion =
+    typeof existing.authVersion === 'number' && Number.isFinite(existing.authVersion)
+      ? Math.max(1, Math.floor(existing.authVersion)) + 1
+      : 2;
+
+  let newAuthUid = '';
+  let newAuthIdToken = '';
+  let nextAuthEmail = '';
+  let lastErrorMsg = '';
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const candidateEmail = `${accountCode.toLowerCase()}.v${nextVersion + attempt}@hkico.local`;
+    try {
+      const signed = await webAuthSignUp(
+        authCtx.webApiKey,
+        candidateEmail,
+        password,
+        displayName
+      );
+      newAuthUid = signed.uid;
+      newAuthIdToken = signed.idToken;
+      nextAuthEmail = candidateEmail;
+      nextVersion = nextVersion + attempt;
+      break;
+    } catch (err) {
+      lastErrorMsg = err instanceof Error ? err.message : String(err);
+      if (!lastErrorMsg.includes('EMAIL_EXISTS')) {
+        return {
+          ok: false,
+          status: 500,
+          errorVi: `Không thể đặt lại mật khẩu: ${lastErrorMsg}`,
+        };
+      }
+    }
+  }
+
+  if (!newAuthUid || !nextAuthEmail) {
+    return {
+      ok: false,
+      status: 500,
+      errorVi: lastErrorMsg || 'Không thể cấp phiên đăng nhập mới cho mật khẩu này.',
+    };
+  }
+
+  const now = new Date();
+  try {
+    await fsCommit(authCtx, [
+      {
+        type: 'set',
+        docPath: `auth_links/${newAuthUid}`,
+        data: {
+          profileUid: targetUid,
+          accountCode,
+          role: targetRole,
+          updatedAt: now,
+        },
+      },
+      {
+        type: 'set',
+        docPath: `account_login_lookup/${accountCode}`,
+        data: {
+          authEmail: nextAuthEmail,
+          suspended: existing.status === 'suspended',
+          role: targetRole,
+        },
+      },
+      {
+        type: 'update',
+        docPath: `users/${targetUid}`,
+        data: {
+          accountCode,
+          studentCode: accountCode,
+          authEmail: nextAuthEmail,
+          email: nextAuthEmail,
+          authVersion: nextVersion,
+          activeAuthUid: newAuthUid,
+          updatedAt: now,
+        },
+      },
+    ]);
+    return { ok: true };
+  } catch (error) {
+    if (newAuthIdToken) {
+      await webAuthDeleteSelf(authCtx.webApiKey, newAuthIdToken);
+    }
+    return {
+      ok: false,
+      status: 500,
+      errorVi:
+        error instanceof Error
+          ? `Không thể cập nhật mật khẩu lên Firestore: ${error.message}`
+          : 'Không thể cập nhật mật khẩu lên Firestore.',
+    };
+  }
 }
 
 export async function deleteUnifiedAccount(
