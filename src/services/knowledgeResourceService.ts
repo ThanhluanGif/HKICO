@@ -205,7 +205,7 @@ export async function saveKnowledgeResource(params: {
         authorId: params.authorRole === 'superadmin' ? 'SUPERADMIN' : params.authorId,
         authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
         authorRole: params.authorRole,
-        createdByUid: auth.currentUser?.uid || params.createdByUid,
+        createdByUid: params.createdByUid || auth.currentUser?.uid || '',
         ...auditFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -372,7 +372,7 @@ export async function saveLearningRoadmap(params: {
         authorId: params.authorRole === 'superadmin' ? 'SUPERADMIN' : params.authorId,
         authorName: params.authorName.trim().slice(0, 120) || 'Giáo viên HKICO',
         authorRole: params.authorRole,
-        createdByUid: auth.currentUser?.uid || params.createdByUid,
+        createdByUid: params.createdByUid || auth.currentUser?.uid || '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -452,7 +452,7 @@ export function subscribeKnowledgeResourcesForUser(params: {
     attach('all', query(colRef, limit(100)));
   } else if (params.role === 'teacher') {
     if (params.teacherId) {
-      attach('mine', query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+      attach('mine', query(colRef, where('createdByUid', '==', params.teacherId), limit(80)));
     }
     attach('subject', query(colRef, where('scope', '==', 'subject'), limit(80)));
   } else {
@@ -542,7 +542,7 @@ export function subscribeLearningRoadmapsForUser(params: {
     attach('all', query(colRef, limit(100)));
   } else if (params.role === 'teacher') {
     if (params.teacherId) {
-      attach('mine', query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+      attach('mine', query(colRef, where('createdByUid', '==', params.teacherId), limit(80)));
     }
   } else {
     if (params.studentAccountId) {
@@ -595,7 +595,7 @@ export async function fetchKnowledgeResourcesForUser(params: {
         queries.push(query(colRef, limit(100)));
       } else if (params.role === 'teacher') {
         if (params.teacherId) {
-          queries.push(query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+          queries.push(query(colRef, where('createdByUid', '==', params.teacherId), limit(80)));
         }
         queries.push(query(colRef, where('scope', '==', 'subject'), limit(80)));
       } else {
@@ -671,7 +671,7 @@ export async function fetchLearningRoadmapsForUser(params: {
         queries.push(query(colRef, limit(100)));
       } else if (params.role === 'teacher') {
         if (params.teacherId) {
-          queries.push(query(colRef, where('authorId', '==', params.teacherId), limit(80)));
+          queries.push(query(colRef, where('createdByUid', '==', params.teacherId), limit(80)));
         }
       } else {
         if (params.studentAccountId) {

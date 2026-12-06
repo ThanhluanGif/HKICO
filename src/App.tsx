@@ -25,6 +25,7 @@ import { SUBJECT_CURRICULUM_BUNDLES } from './data/curriculumLibrary';
 import {
   auth,
   FirestoreHealthAlert,
+  reportSoftFirestoreReadError,
   subscribeFirestoreHealthAlert,
 } from './firebase';
 import {
@@ -208,7 +209,7 @@ export function App() {
         }
 
         if (user.role === 'superadmin' || user.role === 'teacher') {
-          const [uList, cList, aExams, kRes, roadmaps] = await Promise.all([
+          const [uRes, cRes, aRes, kRes, rRes] = await Promise.allSettled([
             fetchUsersForActor({
               role: user.role,
               actorUid: user.uid,
@@ -236,11 +237,11 @@ export function App() {
               forceRefresh,
             }),
           ]);
-          setUsersList(uList);
-          setClassesList(cList);
-          setAssignedExams(aExams);
-          setKnowledgeResources(kRes);
-          setLearningRoadmaps(roadmaps);
+          if (uRes.status === 'fulfilled') setUsersList(uRes.value);
+          if (cRes.status === 'fulfilled') setClassesList(cRes.value);
+          if (aRes.status === 'fulfilled') setAssignedExams(aRes.value);
+          if (kRes.status === 'fulfilled') setKnowledgeResources(kRes.value);
+          if (rRes.status === 'fulfilled') setLearningRoadmaps(rRes.value);
           setAttempts([]);
           return;
         }
@@ -288,6 +289,8 @@ export function App() {
         } else if (cloudSession) {
           setActiveSession(cloudSession);
         }
+      } catch (err) {
+        reportSoftFirestoreReadError(err, `users/${user.uid}`);
       } finally {
         setRefreshing(false);
       }
