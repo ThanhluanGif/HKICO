@@ -11,6 +11,8 @@ import {
   Flag,
   Maximize2,
   Send,
+  ShieldAlert,
+  WifiOff,
   X,
   XCircle,
 } from 'lucide-react';
@@ -64,6 +66,10 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     letter: OptionLetter;
     url: string;
   } | null>(null);
+  const [tabLeaveAlert, setTabLeaveAlert] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const onUpdateRef = useRef(onUpdateSession);
@@ -71,17 +77,30 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   const onSubmitRef = useRef(onSubmitExam);
   onSubmitRef.current = onSubmitExam;
   const submittedRef = useRef(false);
+  const lastTabLeaveMsRef = useRef(0);
 
   const currentQuestion = questions[session.currentIndex];
   const total = questions.length;
   const isMock = session.mode === 'mock';
   const hasTimer = isMock && session.remainingSeconds !== null;
+  const trackTabSwitches = Boolean(
+    session.antiTabSwitch || session.isContest || session.mode === 'mock'
+  );
 
-  const [displayRemainingSeconds, setDisplayRemainingSeconds] = useState<number>(
-    () => session.remainingSeconds ?? 0
+  const computeEffectiveInitialSeconds = (s: ActiveExamSession): number => {
+    const baseSec = Math.max(0, s.remainingSeconds ?? 0);
+    if (!s.contestEndAt) return baseSec;
+    const contestEndMs = Date.parse(s.contestEndAt);
+    if (!Number.isFinite(contestEndMs)) return baseSec;
+    const untilContestEndSec = Math.max(0, Math.ceil((contestEndMs - Date.now()) / 1000));
+    return Math.min(baseSec, untilContestEndSec);
+  };
+
+  const [displayRemainingSeconds, setDisplayRemainingSeconds] = useState<number>(() =>
+    computeEffectiveInitialSeconds(session)
   );
   const endsAtMsRef = useRef<number>(
-    Date.now() + Math.max(0, session.remainingSeconds ?? 0) * 1000
+    Date.now() + computeEffectiveInitialSeconds(session) * 1000
   );
   const lastCloudSyncMsRef = useRef<number>(Date.now());
 
@@ -91,14 +110,67 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
     onSubmitRef.current(finalSession, timedOut);
   };
 
-  // Anchor wall-clock countdown on exam start/resume; throttle cloud writes to every 20s
+  // Anchor wall-clock countdown (respecting synchronized contestEndAt)
   useEffect(() => {
     submittedRef.current = false;
-    const initialSec = Math.max(0, sessionRef.current.remainingSeconds ?? 0);
+    const initialSec = computeEffectiveInitialSeconds(sessionRef.current);
     setDisplayRemainingSeconds(initialSec);
     endsAtMsRef.current = Date.now() + initialSec * 1000;
     lastCloudSyncMsRef.current = Date.now();
-  }, [session.examId, session.startedAt]);
+  }, [session.examId, session.startedAt, session.contestEndAt]);
+
+  // Network connectivity listener (for offline-resilient exam feedback)
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  // Anti-tab-switch / focus-loss logger for Mock & Live Contest modes
+  useEffect(() => {
+    if (!trackTabSwitches) return;
+
+    const recordLeave = () => {
+      if (submittedRef.current) return;
+      const now = Date.now();
+      if (now - lastTabLeaveMsRef.current < 1500) return;
+      lastTabLeaveMsRef.current = now;
+
+      const latest = sessionRef.current;
+      const nextCount = (latest.tabSwitchCount ?? 0) + 1;
+      const nextEvents = [
+        ...(latest.tabSwitchEvents ?? []).slice(-29),
+        new Date(now).toISOString(),
+      ];
+      onUpdateRef.current({
+        ...latest,
+        tabSwitchCount: nextCount,
+        tabSwitchEvents: nextEvents,
+      });
+      setTabLeaveAlert(
+        `Hệ thống vừa ghi nhận bạn rời khỏi màn hình làm bài (lần ${nextCount}). Vui lòng tập trung trên trang thi.`
+      );
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) recordLeave();
+    };
+    const onWindowBlur = () => {
+      recordLeave();
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [trackTabSwitches, session.startedAt]);
 
   useEffect(() => {
     if (!hasTimer) return;
@@ -335,7 +407,9 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span className="font-medium">
-                  {isMock
+                  {session.isContest
+                    ? `Đấu trường HKICO · Mã ${session.contestCode || ''}`
+                    : isMock
                     ? 'Thi thử áp lực thời gian thực'
                     : session.mode === 'weak_drill'
                     ? 'Luyện tập khắc phục điểm yếu'
@@ -345,6 +419,21 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
                 <span className="font-mono tabular-nums">
                   +{scoringConfig.correctPoints} đúng / -{scoringConfig.wrongPenalty} sai / 0 bỏ
                 </span>
+                {(session.antiTabSwitch || session.isContest || (session.tabSwitchCount ?? 0) > 0) && (
+                  <>
+                    <span aria-hidden="true" className="text-slate-300">·</span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                        (session.tabSwitchCount ?? 0) > 0
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+                      Rời tab: {session.tabSwitchCount ?? 0}
+                    </span>
+                  </>
+                )}
               </div>
               <h1 className="text-base sm:text-lg font-extrabold text-slate-900 truncate">
                 {session.examTitle}
@@ -439,6 +528,37 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
           {isTimeCritical
             ? 'Cảnh báo: Chỉ còn dưới 1 phút! Hệ thống sẽ tự động nộp bài khi hết giờ.'
             : 'Lưu ý: Còn dưới 5 phút. Hãy kiểm tra lại các câu đánh dấu và cân nhắc bỏ trống câu chưa chắc chắn để tránh bị trừ -1 điểm.'}
+        </div>
+      )}
+
+      {/* Offline / Tab-Switch Alert Banners */}
+      {!isOnline && (
+        <div
+          role="status"
+          className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-900 flex items-center justify-center gap-2"
+        >
+          <WifiOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            Mất kết nối mạng — bài làm vẫn lưu an toàn trên máy và sẽ tự đồng bộ khi có mạng lại lúc nộp bài.
+          </span>
+        </div>
+      )}
+
+      {tabLeaveAlert && (
+        <div
+          role="alert"
+          className="border-b border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 flex items-center justify-center gap-3"
+        >
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{tabLeaveAlert}</span>
+          <button
+            type="button"
+            onClick={() => setTabLeaveAlert(null)}
+            aria-label="Đóng cảnh báo rời tab"
+            className="opacity-70 hover:opacity-100 cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
 

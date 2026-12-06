@@ -1,9 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Calendar,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Copy,
+  FileText,
   RefreshCw,
   TrendingUp,
   UserRound,
@@ -17,6 +20,7 @@ import {
   UserAccountDoc,
 } from '../types/exam';
 import { analyzeTopicPerformance, formatDuration } from '../utils/scoring';
+import { buildStudentWeeklyProgressSummary } from '../utils/weeklyProgressReport';
 
 interface ParentDashboardViewProps {
   parentName: string;
@@ -39,6 +43,8 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   onRefresh,
   loading = false,
 }) => {
+  const [copiedReport, setCopiedReport] = useState(false);
+
   const avgAccuracy = useMemo(() => {
     if (attempts.length === 0) return 0;
     const sum = attempts.reduce((acc, a) => acc + a.score.accuracyPercent, 0);
@@ -51,10 +57,37 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
       .slice(0, 4);
   }, [attempts]);
 
+  const weeklySummary = useMemo(() => {
+    if (!linkedStudent) return null;
+    return buildStudentWeeklyProgressSummary({
+      student: linkedStudent,
+      classGroup: studentClass,
+      attempts,
+    });
+  }, [linkedStudent, studentClass, attempts]);
+
   const activeAssignments = useMemo(
-    () => assignedExams.filter((a) => a.status === 'active'),
-    [assignedExams]
+    () =>
+      assignedExams.filter((a) => {
+        if (a.status !== 'active') return false;
+        if (a.targetStudentUids && a.targetStudentUids.length > 0) {
+          return Boolean(linkedStudent && a.targetStudentUids.includes(linkedStudent.uid));
+        }
+        return true;
+      }),
+    [assignedExams, linkedStudent]
   );
+
+  const handleCopyWeeklyReport = async () => {
+    if (!weeklySummary) return;
+    try {
+      await navigator.clipboard.writeText(weeklySummary.formattedZaloText);
+      setCopiedReport(true);
+      window.setTimeout(() => setCopiedReport(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const completedTitleSet = useMemo(
     () => new Set(attempts.map((a) => a.examTitle.trim().toLowerCase())),
@@ -112,6 +145,66 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
           </p>
         </div>
       </div>
+
+      {/* Weekly Progress Report */}
+      {weeklySummary && (
+        <section className="rounded-2xl border border-teal-200 bg-teal-50/40 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <FileText className="h-4 w-4 text-teal-700" />
+              <h2 className="text-sm font-bold text-slate-900">
+                Phiếu nhận xét tuần của con
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleCopyWeeklyReport()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-white px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 cursor-pointer"
+            >
+              {copiedReport ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  Đã sao chép
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  Sao chép báo cáo
+                </>
+              )}
+            </button>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-4 text-xs">
+            <div className="rounded-xl border border-teal-100 bg-white px-3 py-2">
+              <span className="text-slate-500">Số buổi vào app</span>
+              <p className="mt-0.5 text-sm font-bold text-slate-900">
+                {weeklySummary.loginCount} lượt
+              </p>
+            </div>
+            <div className="rounded-xl border border-teal-100 bg-white px-3 py-2">
+              <span className="text-slate-500">Đề làm trong 7 ngày</span>
+              <p className="mt-0.5 text-sm font-bold text-slate-900">
+                {weeklySummary.weeklyAttemptCount} bài
+              </p>
+            </div>
+            <div className="rounded-xl border border-teal-100 bg-white px-3 py-2">
+              <span className="text-slate-500">Độ chính xác tuần</span>
+              <p className="mt-0.5 text-sm font-bold text-teal-700">
+                {weeklySummary.weeklyAvgAccuracyPercent}%
+              </p>
+            </div>
+            <div className="rounded-xl border border-teal-100 bg-white px-3 py-2">
+              <span className="text-slate-500">Chuyên đề cần củng cố</span>
+              <p className="mt-0.5 text-sm font-bold text-amber-700 truncate">
+                {weeklySummary.weakestTopics[0]?.label || 'Ổn định'}
+              </p>
+            </div>
+          </div>
+          <p className="text-xs text-slate-700 leading-relaxed bg-white/80 rounded-xl border border-teal-100 px-3.5 py-2.5 whitespace-pre-line">
+            {weeklySummary.formattedZaloText}
+          </p>
+        </section>
+      )}
 
       {/* Assigned Exams */}
       {activeAssignments.length > 0 && (

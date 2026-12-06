@@ -8,6 +8,7 @@ import {
   AssignedExamRecord,
   AvatarId,
   ClassGroup,
+  ContestSubmissionEntry,
   CourseSubject,
   ExamAttempt,
   ExamMode,
@@ -17,6 +18,7 @@ import {
   SmartRecommendation,
   StudentProfile,
   SUBJECT_ORDER,
+  TeacherCustomQuestion,
   TeacherKnowledgeResource,
   UserAccountDoc,
 } from './types/exam';
@@ -41,20 +43,26 @@ import {
   loadCurrentUserAccountResult,
   recordAppSessionVisit,
   saveActiveExamSessionToCloud,
-  saveStudentAttempt,
   signInWithAccountCodeAndPassword,
   signOutCurrentUser,
+  syncPendingExamSubmissions,
   updateOwnUserProfile,
   userDocToProvisionedStudent,
 } from './services/accountService';
 import {
   fetchAssignedExamsForUser,
+  saveContestSubmission,
   subscribeAssignedExamsForClass,
 } from './services/assignedExamService';
+import { fetchTeacherCustomQuestions } from './services/teacherQuestionService';
 import {
   fetchKnowledgeResourcesForUser,
   fetchLearningRoadmapsForUser,
 } from './services/knowledgeResourceService';
+import {
+  enqueuePendingSubmission,
+  loadPendingSubmissions,
+} from './utils/examSubmissionQueue';
 import {
   loadLocalAttemptBackups,
   mergeCloudAndBackupAttempts,
@@ -127,6 +135,10 @@ export function App() {
   const [knowledgeResources, setKnowledgeResources] = useState<TeacherKnowledgeResource[]>([]);
   const [learningRoadmaps, setLearningRoadmaps] = useState<AiLearningRoadmap[]>([]);
   const [dailyVisitStats, setDailyVisitStats] = useState<AppDailyVisitStats[]>([]);
+  const [teacherCustomQuestions, setTeacherCustomQuestions] = useState<TeacherCustomQuestion[]>(
+    []
+  );
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -172,8 +184,13 @@ export function App() {
       }
     }
     for (const q of generatedQuestions) map.set(q.id, q);
+    for (const q of teacherCustomQuestions) map.set(q.id, q);
+    for (const asgn of assignedExams) {
+      for (const q of asgn.customQuestions ?? []) map.set(q.id, q);
+    }
+    for (const q of activeSession?.customQuestions ?? []) map.set(q.id, q);
     return map;
-  }, [generatedQuestions]);
+  }, [generatedQuestions, teacherCustomQuestions, assignedExams, activeSession]);
 
   const isStaff =
     currentUser?.role === 'superadmin' || currentUser?.role === 'teacher';
@@ -222,11 +239,12 @@ export function App() {
           setUsersList([]);
           setKnowledgeResources([]);
           setLearningRoadmaps([]);
+          setTeacherCustomQuestions([]);
           return;
         }
 
         if (user.role === 'superadmin' || user.role === 'teacher') {
-          const [uRes, cRes, aRes, kRes, rRes, vRes] = await Promise.allSettled([
+          const [uRes, cRes, aRes, kRes, rRes, vRes, tqRes] = await Promise.allSettled([
             fetchUsersForActor({
               role: user.role,
               actorUid: user.uid,
@@ -256,6 +274,11 @@ export function App() {
             user.role === 'superadmin'
               ? fetchAppDailyStats(30, forceRefresh)
               : Promise.resolve([]),
+            fetchTeacherCustomQuestions({
+              role: user.role,
+              actorUid: user.uid,
+              forceRefresh,
+            }),
           ]);
           if (uRes.status === 'fulfilled') setUsersList(uRes.value);
           if (cRes.status === 'fulfilled') setClassesList(cRes.value);
@@ -263,6 +286,7 @@ export function App() {
           if (kRes.status === 'fulfilled') setKnowledgeResources(kRes.value);
           if (rRes.status === 'fulfilled') setLearningRoadmaps(rRes.value);
           if (vRes.status === 'fulfilled') setDailyVisitStats(vRes.value);
+          if (tqRes.status === 'fulfilled') setTeacherCustomQuestions(tqRes.value);
           setAttempts([]);
           return;
         }
@@ -298,6 +322,7 @@ export function App() {
         setAttempts(merged);
         setKnowledgeResources(kRes);
         setLearningRoadmaps(roadmaps);
+        setTeacherCustomQuestions([]);
         setUsersList([]);
 
         const localRaw = localStorage.getItem(`${LOCAL_SESSION_PREFIX}${user.uid}`);
@@ -517,18 +542,80 @@ export function App() {
     syncRoute('exam', currentUser?.role);
   };
 
-  const handleStartAssignedExam = (assignment: AssignedExamRecord, mode: ExamMode) => {
-    if (assignment.examMode === 'official_exam' && assignment.examId) {
-      handleStartExam(assignment.examId, mode);
+  const syncOfflineQueueForUser = useCallback(async (uid: string) => {
+    const queue = loadPendingSubmissions(uid);
+    setPendingSyncCount(queue.length);
+    if (queue.length === 0) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const res = await syncPendingExamSubmissions(uid, saveContestSubmission);
+    setPendingSyncCount(res.remaining);
+  }, []);
+
+  useEffect(() => {
+    const uid = currentUser?.uid;
+    if (!uid) {
+      setPendingSyncCount(0);
       return;
     }
-    const qIds = assignment.questionIds.filter((id) => allQuestionsMap.has(id));
+    void syncOfflineQueueForUser(uid);
+    const onOnline = () => {
+      void syncOfflineQueueForUser(uid);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [currentUser?.uid, syncOfflineQueueForUser]);
+
+  const handleStartAssignedExam = (assignment: AssignedExamRecord, mode: ExamMode) => {
+    if (assignment.examMode === 'official_exam' && assignment.examId) {
+      const paper = EXAMS.find((e) => e.id === assignment.examId);
+      if (!paper) return;
+      const durationMin =
+        assignment.isContest && assignment.contestDurationMinutes
+          ? assignment.contestDurationMinutes
+          : paper.durationMinutes;
+      const totalSeconds = mode === 'mock' ? durationMin * 60 : null;
+      const session: ActiveExamSession = {
+        examId: paper.id,
+        examTitle: assignment.isContest ? `[Đấu trường] ${assignment.title}` : assignment.title,
+        mode,
+        questionIds: paper.questions.map((q) => q.id),
+        currentIndex: 0,
+        answers: {},
+        checkedInPractice: {},
+        flaggedIds: [],
+        startedAt: new Date().toISOString(),
+        remainingSeconds: totalSeconds,
+        totalLimitSeconds: totalSeconds,
+        assignmentId: assignment.id,
+        isContest: assignment.isContest,
+        contestCode: assignment.contestCode ?? undefined,
+        contestEndAt: assignment.contestEndAt ?? undefined,
+        antiTabSwitch: assignment.antiTabSwitch || assignment.isContest,
+        tabSwitchCount: 0,
+        tabSwitchEvents: [],
+      };
+      setCustomExamMeta(null);
+      setActiveSession(session);
+      persistSession(session);
+      setInspectedAttempt(null);
+      setIsInExam(true);
+      syncRoute('exam', currentUser?.role);
+      return;
+    }
+
+    const customById = new Map((assignment.customQuestions ?? []).map((q) => [q.id, q]));
+    const qIds = assignment.questionIds.filter(
+      (id) => allQuestionsMap.has(id) || customById.has(id)
+    );
     if (qIds.length === 0) return;
-    const durationMin = Math.max(15, qIds.length * 2);
+    const durationMin =
+      assignment.isContest && assignment.contestDurationMinutes
+        ? assignment.contestDurationMinutes
+        : Math.max(15, qIds.length * 2);
     const totalSeconds = mode === 'mock' ? durationMin * 60 : null;
     const session: ActiveExamSession = {
       examId: 'weak_drill',
-      examTitle: assignment.title,
+      examTitle: assignment.isContest ? `[Đấu trường] ${assignment.title}` : assignment.title,
       mode,
       questionIds: qIds,
       currentIndex: 0,
@@ -538,9 +625,17 @@ export function App() {
       startedAt: new Date().toISOString(),
       remainingSeconds: totalSeconds,
       totalLimitSeconds: totalSeconds,
+      assignmentId: assignment.id,
+      isContest: assignment.isContest,
+      contestCode: assignment.contestCode ?? undefined,
+      contestEndAt: assignment.contestEndAt ?? undefined,
+      antiTabSwitch: assignment.antiTabSwitch || assignment.isContest,
+      tabSwitchCount: 0,
+      tabSwitchEvents: [],
+      customQuestions: assignment.customQuestions,
     };
     setCustomExamMeta({
-      title: assignment.title,
+      title: session.examTitle,
       correctPoints: 2,
       wrongPenalty: 1,
       basePoints: qIds.length,
@@ -720,13 +815,43 @@ export function App() {
       durationSeconds,
       timeLimitSeconds: finalSession.totalLimitSeconds,
       timedOut,
+      tabSwitchCount: finalSession.tabSwitchCount ?? 0,
+      tabSwitchEvents: finalSession.tabSwitchEvents,
+      assignmentId: finalSession.assignmentId,
+      contestCode: finalSession.contestCode,
       score,
       answers,
     };
 
+    const contestSubmission:
+      | { assignmentId: string; entry: ContestSubmissionEntry }
+      | undefined =
+      finalSession.isContest && finalSession.assignmentId
+        ? {
+            assignmentId: finalSession.assignmentId,
+            entry: {
+              studentUid: currentUser.uid,
+              studentCode: currentUser.accountCode || currentUser.studentCode,
+              studentName: currentUser.displayName,
+              finalScore: score.finalScore,
+              maxScore: score.maxScore,
+              accuracyPercent: score.accuracyPercent,
+              durationSeconds,
+              tabSwitchCount: finalSession.tabSwitchCount ?? 0,
+              submittedAt: completedAt,
+            },
+          }
+        : undefined;
+
     setAttempts((prev) => [attempt, ...prev]);
     saveLocalAttemptBackup(currentUser.uid, attempt);
-    void saveStudentAttempt(currentUser.uid, attempt);
+    enqueuePendingSubmission(currentUser.uid, {
+      attempt,
+      contestSubmission,
+      queuedAt: completedAt,
+    });
+    setPendingSyncCount(loadPendingSubmissions(currentUser.uid).length);
+    void syncOfflineQueueForUser(currentUser.uid);
 
     setActiveSession(null);
     persistSession(null);
@@ -904,6 +1029,7 @@ export function App() {
             classes={classesList}
             exams={EXAMS}
             assignedExams={assignedExams}
+            customQuestions={teacherCustomQuestions}
             dailyVisitStats={dailyVisitStats}
             onCurrentUserUpdated={(updated) => setCurrentUser(updated)}
             onRefreshAll={async () => {
@@ -1021,6 +1147,9 @@ export function App() {
             onSelectSubject={setSelectedSubject}
             myClass={myClass}
             assignedExams={assignedExams}
+            studentUid={currentUser.uid}
+            pendingSyncCount={pendingSyncCount}
+            onSyncPending={() => syncOfflineQueueForUser(currentUser.uid)}
             onStartExam={handleStartExam}
             onStartAssignedExam={handleStartAssignedExam}
             onResumeSession={() => {

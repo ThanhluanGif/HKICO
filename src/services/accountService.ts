@@ -38,6 +38,7 @@ import {
   AvatarId,
   ClassGroup,
   ClassMember,
+  ContestSubmissionEntry,
   CourseSubject,
   ExamAttempt,
   ProvisionedStudentAccount,
@@ -64,6 +65,10 @@ import {
   getCachedOrFetch,
   invalidateFirestoreCachePrefix,
 } from '../utils/firestoreCache';
+import {
+  loadPendingSubmissions,
+  removePendingSubmission,
+} from '../utils/examSubmissionQueue';
 
 export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
   enabled: false,
@@ -1207,6 +1212,19 @@ function mapAttemptDoc(id: string, data: Record<string, unknown>): ExamAttempt {
     timeLimitSeconds:
       typeof data.timeLimitSeconds === 'number' ? data.timeLimitSeconds : null,
     timedOut: Boolean(data.timedOut),
+    tabSwitchCount:
+      typeof data.tabSwitchCount === 'number' ? data.tabSwitchCount : undefined,
+    tabSwitchEvents: Array.isArray(data.tabSwitchEvents)
+      ? data.tabSwitchEvents.filter((x): x is string => typeof x === 'string')
+      : undefined,
+    assignmentId:
+      typeof data.assignmentId === 'string' && data.assignmentId
+        ? data.assignmentId
+        : undefined,
+    contestCode:
+      typeof data.contestCode === 'string' && data.contestCode
+        ? data.contestCode
+        : undefined,
     score: {
       correctCount: Number(rawScore.correctCount ?? 0),
       wrongCount: Number(rawScore.wrongCount ?? 0),
@@ -1274,17 +1292,51 @@ export async function loadStudentsAttemptsBatch(
 export async function saveStudentAttempt(
   studentUid: string,
   attempt: ExamAttempt
-): Promise<void> {
-  if (!studentUid) return;
+): Promise<boolean> {
+  if (!studentUid) return false;
   try {
     await setDoc(doc(db, 'users', studentUid, 'attempts', attempt.id), {
       ...attempt,
       updatedAt: serverTimestamp(),
     });
     invalidateFirestoreCachePrefix(`attempts:${studentUid}`);
+    return true;
   } catch (error) {
     reportSoftFirestoreReadError(error, `users/${studentUid}/attempts/${attempt.id}`);
+    return false;
   }
+}
+
+export async function syncPendingExamSubmissions(
+  studentUid: string,
+  onContestSubmit?: (assignmentId: string, entry: ContestSubmissionEntry) => Promise<boolean>
+): Promise<{ synced: number; remaining: number }> {
+  if (!studentUid) return { synced: 0, remaining: 0 };
+  const pending = loadPendingSubmissions(studentUid);
+  if (pending.length === 0) return { synced: 0, remaining: 0 };
+
+  let synced = 0;
+  let remaining = 0;
+
+  for (const item of pending) {
+    const attemptOk = await saveStudentAttempt(studentUid, item.attempt);
+    let contestOk = true;
+    if (attemptOk && item.contestSubmission && onContestSubmit) {
+      contestOk = await onContestSubmit(
+        item.contestSubmission.assignmentId,
+        item.contestSubmission.entry
+      );
+    }
+
+    if (attemptOk && contestOk) {
+      removePendingSubmission(studentUid, item.attempt.id);
+      synced += 1;
+    } else {
+      remaining += 1;
+    }
+  }
+
+  return { synced, remaining };
 }
 
 export async function deleteStudentAttempt(

@@ -314,6 +314,22 @@ service cloud.firestore {
       allow update, delete: if isSuperadmin() || (
         isTeacher() && resource.data.createdByUid == myUid()
       );
+
+      match /submissions/{studentUid} {
+        allow read: if isSignedIn() && (
+          isSuperadmin() ||
+          isTeacher() ||
+          studentUid == myUid() ||
+          isMyClass(get(/databases/$(database)/documents/assigned_exams/$(assignmentId)).data.classId)
+        );
+        allow create, update: if isSignedIn() &&
+          studentUid == myUid() &&
+          request.resource.data.studentUid == myUid();
+        allow delete: if isSuperadmin() || (
+          isTeacher() &&
+          get(/databases/$(database)/documents/assigned_exams/$(assignmentId)).data.createdByUid == myUid()
+        );
+      }
     }
 
     // 4. Knowledge Resources
@@ -346,6 +362,23 @@ service cloud.firestore {
         isMyClass(resource.data.targetId) ||
         resource.data.targetId == myUid() ||
         isParentOf(resource.data.targetId)
+      );
+
+      allow create: if isTeacherOrAdmin() && (
+        isSuperadmin() ||
+        request.resource.data.createdByUid == myUid()
+      );
+
+      allow update, delete: if isSuperadmin() || (
+        isTeacher() && resource.data.createdByUid == myUid()
+      );
+    }
+
+    // 5b. Teacher Custom Questions Bank
+    match /teacher_questions/{questionId} {
+      allow read: if isSignedIn() && (
+        isSuperadmin() ||
+        (isTeacher() && resource.data.createdByUid == myUid())
       );
 
       allow create: if isTeacherOrAdmin() && (

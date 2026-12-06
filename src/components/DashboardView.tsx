@@ -1,21 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  CloudUpload,
   GraduationCap,
   Play,
   RefreshCw,
   Search,
+  ShieldAlert,
   Sparkles,
   Trash2,
+  Trophy,
+  WifiOff,
+  X,
 } from 'lucide-react';
 import {
   ActiveExamSession,
   AssignedExamRecord,
   ClassGroup,
+  ContestSubmissionEntry,
   CourseSubject,
   ExamAttempt,
   ExamMode,
@@ -25,6 +31,8 @@ import {
   SUBJECT_INFO,
   SUBJECT_ORDER,
 } from '../types/exam';
+import { fetchContestLeaderboard } from '../services/assignedExamService';
+import { getContestPhase, sortContestLeaderboard } from '../utils/examSubmissionQueue';
 import {
   filterAttemptsBySubject,
   generateSmartRecommendations,
@@ -47,6 +55,9 @@ interface DashboardViewProps {
   onStartWeakDrill: (rec: SmartRecommendation) => void;
   onOpenKnowledge: () => void;
   onRefreshData?: () => void;
+  studentUid?: string;
+  pendingSyncCount?: number;
+  onSyncPending?: () => Promise<void> | void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -66,9 +77,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onStartWeakDrill,
   onOpenKnowledge,
   onRefreshData,
+  studentUid,
+  pendingSyncCount = 0,
+  onSyncPending,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
+  const [contestCodeInput, setContestCodeInput] = useState('');
+  const [contestJoinMessage, setContestJoinMessage] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [syncingPending, setSyncingPending] = useState(false);
+  const [leaderboardModal, setLeaderboardModal] = useState<{
+    assignment: AssignedExamRecord;
+    entries: ContestSubmissionEntry[];
+    loading: boolean;
+  } | null>(null);
 
   const visibleSubjects = useMemo(
     () => SUBJECT_ORDER.filter((s) => allowedSubjects.includes(s)),
@@ -117,9 +140,91 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [subjectExams, subjectAttempts]);
 
   const activeAssignedExams = useMemo(
-    () => assignedExams.filter((a) => a.status === 'active'),
-    [assignedExams]
+    () =>
+      assignedExams.filter((a) => {
+        if (a.status !== 'active') return false;
+        if (a.targetStudentUids && a.targetStudentUids.length > 0) {
+          return Boolean(studentUid && a.targetStudentUids.includes(studentUid));
+        }
+        return true;
+      }),
+    [assignedExams, studentUid]
   );
+
+  const hasContestAssignment = useMemo(
+    () => activeAssignedExams.some((a) => a.isContest),
+    [activeAssignedExams]
+  );
+
+  useEffect(() => {
+    if (!hasContestAssignment) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 5000);
+    return () => window.clearInterval(id);
+  }, [hasContestAssignment]);
+
+  const openContestLeaderboard = async (assignment: AssignedExamRecord) => {
+    setLeaderboardModal({ assignment, entries: [], loading: true });
+    try {
+      const entries = await fetchContestLeaderboard(assignment.id, true);
+      setLeaderboardModal({
+        assignment,
+        entries: sortContestLeaderboard(entries),
+        loading: false,
+      });
+    } catch {
+      setLeaderboardModal({ assignment, entries: [], loading: false });
+    }
+  };
+
+  const handleJoinContestByCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = contestCodeInput.trim().toUpperCase();
+    if (!code) return;
+    setContestJoinMessage(null);
+    const match = activeAssignedExams.find(
+      (a) => (a.contestCode || '').trim().toUpperCase() === code
+    );
+    if (!match) {
+      setContestJoinMessage(`Không tìm thấy phòng thi mã "${code}" trong lớp của bạn.`);
+      return;
+    }
+    const phase = getContestPhase(match.contestStartAt, match.contestEndAt, nowMs);
+    if (phase === 'upcoming') {
+      setContestJoinMessage(
+        `Phòng thi "${match.title}" chưa mở (mở lúc ${new Date(
+          match.contestStartAt || ''
+        ).toLocaleString('vi-VN')}).`
+      );
+      return;
+    }
+    if (phase === 'ended') {
+      setContestJoinMessage(`Phòng thi "${match.title}" đã kết thúc và chốt bảng xếp hạng.`);
+      void openContestLeaderboard(match);
+      return;
+    }
+    setContestCodeInput('');
+    onStartAssignedExam(match, 'mock');
+  };
+
+  const handleManualSync = async () => {
+    if (!onSyncPending || syncingPending) return;
+    setSyncingPending(true);
+    try {
+      await onSyncPending();
+    } finally {
+      setSyncingPending(false);
+    }
+  };
+
+  const formatCountdownText = (ms: number): string => {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) return `${h}g ${String(m).padStart(2, '0')}p`;
+    return `${m}p ${String(s).padStart(2, '0')}s`;
+  };
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 space-y-6">
@@ -189,67 +294,202 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       )}
 
-      {/* Teacher Assigned Exams (Realtime) */}
-      {activeAssignedExams.length > 0 && (
+      {/* Offline Pending Sync Queue Banner */}
+      {pendingSyncCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-900">
+          <div className="flex items-center gap-2.5">
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-700" />
+            <span>
+              Có <strong>{pendingSyncCount}</strong> bài thi đã lưu an toàn trên máy và đang chờ đồng bộ lên hệ thống.
+            </span>
+          </div>
+          {onSyncPending && (
+            <button
+              type="button"
+              onClick={() => void handleManualSync()}
+              disabled={syncingPending}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+            >
+              <CloudUpload className="h-3.5 w-3.5" />
+              {syncingPending ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Teacher Assigned Exams & Live Contest Room */}
+      {(activeAssignedExams.length > 0 || myClass) && (
         <section className="space-y-3">
-          <div className="flex items-center gap-2">
-            <ClipboardCheck className="h-4 w-4 text-blue-600" />
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700">
-              Đề giáo viên giao ({activeAssignedExams.length})
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4 w-4 text-blue-600" />
+              <h2 className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                Đề giáo viên giao ({activeAssignedExams.length})
+              </h2>
+            </div>
+
+            <form
+              onSubmit={handleJoinContestByCode}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={contestCodeInput}
+                onChange={(e) => {
+                  setContestCodeInput(e.target.value.toUpperCase());
+                  if (contestJoinMessage) setContestJoinMessage(null);
+                }}
+                placeholder="Nhập mã phòng thi..."
+                className="w-40 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold uppercase tracking-wider text-slate-800 placeholder:normal-case placeholder:tracking-normal focus:border-blue-500 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                Vào phòng
+              </button>
+            </form>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {activeAssignedExams.map((item) => {
-              const subj = SUBJECT_INFO[item.subject];
-              return (
-                <div
-                  key={item.id}
-                  className="flex flex-col justify-between rounded-2xl border border-blue-200 bg-blue-50/40 p-4 shadow-2xs"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-lg bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-700">
-                        {subj.label}
-                      </span>
-                      {item.dueDate && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                          <Calendar className="h-3 w-3" />
-                          Hạn: {item.dueDate}
-                        </span>
+          {contestJoinMessage && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              {contestJoinMessage}
+            </div>
+          )}
+
+          {activeAssignedExams.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {activeAssignedExams.map((item) => {
+                const subj = SUBJECT_INFO[item.subject];
+                const phase = item.isContest
+                  ? getContestPhase(item.contestStartAt, item.contestEndAt, nowMs)
+                  : null;
+                const remainingMs =
+                  phase === 'upcoming' && item.contestStartAt
+                    ? Math.max(0, Date.parse(item.contestStartAt) - nowMs)
+                    : phase === 'live' && item.contestEndAt
+                    ? Math.max(0, Date.parse(item.contestEndAt) - nowMs)
+                    : 0;
+                const isLocked = phase === 'upcoming' || phase === 'ended';
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-2xs ${
+                      item.isContest
+                        ? 'border-indigo-200 bg-indigo-50/40'
+                        : 'border-blue-200 bg-blue-50/40'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-lg bg-blue-100 px-2 py-0.5 text-[11px] font-bold text-blue-700">
+                            {subj.label}
+                          </span>
+                          {item.isContest && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
+                              <Trophy className="h-3 w-3" />
+                              {item.contestCode || 'Đấu trường'}
+                            </span>
+                          )}
+                          {item.antiTabSwitch && (
+                            <span
+                              title="Chế độ chống chuyển tab"
+                              className="inline-flex items-center gap-0.5 rounded-lg bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                            >
+                              <ShieldAlert className="h-3 w-3" />
+                              Giám sát tab
+                            </span>
+                          )}
+                          {item.targetStudentUids && item.targetStudentUids.length > 0 && (
+                            <span className="rounded-lg bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              Ôn kèm riêng
+                            </span>
+                          )}
+                        </div>
+                        {item.dueDate && !item.isContest && (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                            <Calendar className="h-3 w-3" />
+                            Hạn: {item.dueDate}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="text-sm font-bold text-slate-900 line-clamp-2">
+                        {item.title}
+                      </h3>
+                      {item.instructions && (
+                        <p className="text-xs text-slate-600 line-clamp-2">
+                          {item.instructions}
+                        </p>
+                      )}
+                      {phase && (
+                        <div className="pt-1">
+                          {phase === 'upcoming' && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700">
+                              <Clock className="h-3 w-3" />
+                              Mở sau {formatCountdownText(remainingMs)}
+                            </span>
+                          )}
+                          {phase === 'live' && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                              <Clock className="h-3 w-3" />
+                              {remainingMs > 0
+                                ? `Đang mở · còn ${formatCountdownText(remainingMs)}`
+                                : 'Đang mở phòng thi'}
+                            </span>
+                          )}
+                          {phase === 'ended' && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700">
+                              <Clock className="h-3 w-3" />
+                              Đã đóng phòng & chốt bảng xếp hạng
+                            </span>
+                          )}
+                        </div>
                       )}
                     </div>
-                    <h3 className="text-sm font-bold text-slate-900 line-clamp-2">
-                      {item.title}
-                    </h3>
-                    {item.instructions && (
-                      <p className="text-xs text-slate-600 line-clamp-2">
-                        {item.instructions}
-                      </p>
-                    )}
-                  </div>
 
-                  <div className="mt-4 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onStartAssignedExam(item, 'mock')}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      Làm bài ngay
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartAssignedExam(item, 'practice')}
-                      className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer"
-                    >
-                      Ôn tập
-                    </button>
+                    <div className="mt-4 flex items-center gap-2">
+                      {!isLocked && (
+                        <button
+                          type="button"
+                          onClick={() => onStartAssignedExam(item, 'mock')}
+                          className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold text-white cursor-pointer ${
+                            item.isContest
+                              ? 'bg-indigo-600 hover:bg-indigo-700'
+                              : 'bg-blue-600 hover:bg-blue-700'
+                          }`}
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          {item.isContest ? 'Vào thi ngay' : 'Làm bài ngay'}
+                        </button>
+                      )}
+                      {item.isContest ? (
+                        <button
+                          type="button"
+                          onClick={() => void openContestLeaderboard(item)}
+                          className={`inline-flex items-center justify-center gap-1 rounded-xl border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 cursor-pointer ${
+                            isLocked ? 'flex-1' : ''
+                          }`}
+                        >
+                          <Trophy className="h-3.5 w-3.5" />
+                          Xếp hạng
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onStartAssignedExam(item, 'practice')}
+                          className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50 cursor-pointer"
+                        >
+                          Ôn tập
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 
@@ -408,6 +648,92 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         )}
       </section>
+
+      {leaderboardModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          onClick={() => setLeaderboardModal(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl bg-white p-5 shadow-xl space-y-4 max-h-[85vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-amber-500" />
+                  Bảng xếp hạng · {leaderboardModal.assignment.title}
+                </h3>
+                {leaderboardModal.assignment.contestCode && (
+                  <p className="text-xs text-slate-500">
+                    Mã phòng: {leaderboardModal.assignment.contestCode}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaderboardModal(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              {leaderboardModal.loading ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  Đang tải bảng xếp hạng...
+                </p>
+              ) : leaderboardModal.entries.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  Chưa có học sinh nào nộp bài trong phòng thi này.
+                </p>
+              ) : (
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 px-2.5">#</th>
+                      <th className="py-2 px-2.5">Học sinh</th>
+                      <th className="py-2 px-2.5 text-right">Điểm</th>
+                      <th className="py-2 px-2.5 text-right">Đúng</th>
+                      <th className="py-2 px-2.5 text-right">Thời gian</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {leaderboardModal.entries.map((row, idx) => (
+                      <tr
+                        key={row.studentUid}
+                        className={
+                          row.studentUid === studentUid
+                            ? 'bg-indigo-50/60 font-semibold'
+                            : 'hover:bg-slate-50'
+                        }
+                      >
+                        <td className="py-2 px-2.5 font-bold text-slate-700">{idx + 1}</td>
+                        <td className="py-2 px-2.5 text-slate-900">
+                          {row.studentName}
+                          <span className="ml-1.5 text-[11px] text-slate-400">
+                            {row.studentCode}
+                          </span>
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-bold text-indigo-700">
+                          {row.finalScore}/{row.maxScore}
+                        </td>
+                        <td className="py-2 px-2.5 text-right text-slate-700">
+                          {row.accuracyPercent}%
+                        </td>
+                        <td className="py-2 px-2.5 text-right text-slate-500">
+                          {Math.floor(row.durationSeconds / 60)}p {row.durationSeconds % 60}s
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

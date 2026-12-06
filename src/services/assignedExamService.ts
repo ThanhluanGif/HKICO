@@ -22,9 +22,12 @@ import {
 } from '../firebase';
 import {
   AssignedExamRecord,
+  ContestSubmissionEntry,
   CourseSubject,
+  Question,
   SUBJECT_ORDER,
 } from '../types/exam';
+import { sortContestLeaderboard } from '../utils/examSubmissionQueue';
 import {
   getCachedOrFetch,
   invalidateFirestoreCachePrefix,
@@ -68,6 +71,26 @@ function mapAssignedExamDoc(
         ? data.instructions
         : null,
     status: data.status === 'archived' ? 'archived' : 'active',
+    isContest: Boolean(data.isContest),
+    contestCode:
+      typeof data.contestCode === 'string' && data.contestCode ? data.contestCode : null,
+    contestStartAt:
+      typeof data.contestStartAt === 'string' && data.contestStartAt
+        ? data.contestStartAt
+        : null,
+    contestEndAt:
+      typeof data.contestEndAt === 'string' && data.contestEndAt
+        ? data.contestEndAt
+        : null,
+    contestDurationMinutes:
+      typeof data.contestDurationMinutes === 'number' ? data.contestDurationMinutes : null,
+    antiTabSwitch: Boolean(data.antiTabSwitch),
+    targetStudentUids: Array.isArray(data.targetStudentUids)
+      ? data.targetStudentUids.filter((x): x is string => typeof x === 'string')
+      : [],
+    customQuestions: Array.isArray(data.customQuestions)
+      ? (data.customQuestions as Question[])
+      : [],
     createdByUid: String(data.createdByUid ?? ''),
     createdAt: tsToIso(data.createdAt),
     updatedAt: tsToIso(data.updatedAt),
@@ -88,6 +111,14 @@ export async function saveAssignedExam(params: {
   dueDate?: string | null;
   instructions?: string | null;
   status?: 'active' | 'archived';
+  isContest?: boolean;
+  contestCode?: string | null;
+  contestStartAt?: string | null;
+  contestEndAt?: string | null;
+  contestDurationMinutes?: number | null;
+  antiTabSwitch?: boolean;
+  targetStudentUids?: string[];
+  customQuestions?: Question[];
   createdByUid: string;
 }): Promise<{ ok: true; id: string } | { ok: false; errorVi: string }> {
   const cleanTitle = params.title.trim().slice(0, 160);
@@ -118,7 +149,7 @@ export async function saveAssignedExam(params: {
   const assignmentId =
     params.id?.trim() ||
     `asgn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-  const effectiveAuthUid = auth.currentUser?.uid || params.createdByUid;
+  const effectiveAuthUid = params.createdByUid || auth.currentUser?.uid || '';
   const cleanDue = params.dueDate?.trim() ? params.dueDate.trim().slice(0, 32) : null;
   const cleanInstructions = params.instructions?.trim()
     ? params.instructions.trim().slice(0, 500)
@@ -127,6 +158,25 @@ export async function saveAssignedExam(params: {
     params.examMode === 'official_exam' && typeof params.examId === 'number'
       ? params.examId
       : null;
+  const cleanContest = Boolean(params.isContest);
+  const cleanContestCode = cleanContest
+    ? (params.contestCode?.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') ||
+        `ARENA-${Math.random().toString(36).slice(2, 6).toUpperCase()}`)
+    : null;
+  const cleanContestStart =
+    cleanContest && params.contestStartAt?.trim() ? params.contestStartAt.trim() : null;
+  const cleanContestEnd =
+    cleanContest && params.contestEndAt?.trim() ? params.contestEndAt.trim() : null;
+  const cleanContestDur =
+    cleanContest && typeof params.contestDurationMinutes === 'number'
+      ? Math.max(5, Math.min(180, Math.round(params.contestDurationMinutes)))
+      : null;
+  const cleanTargetUids = Array.from(
+    new Set((params.targetStudentUids ?? []).filter((u) => typeof u === 'string' && u.trim()))
+  ).slice(0, 200);
+  const cleanCustomQuestions = Array.isArray(params.customQuestions)
+    ? params.customQuestions.slice(0, 40)
+    : [];
 
   try {
     const ref = doc(db, 'assigned_exams', assignmentId);
@@ -143,6 +193,14 @@ export async function saveAssignedExam(params: {
         dueDate: cleanDue,
         instructions: cleanInstructions,
         status: params.status === 'archived' ? 'archived' : 'active',
+        isContest: cleanContest,
+        contestCode: cleanContestCode,
+        contestStartAt: cleanContestStart,
+        contestEndAt: cleanContestEnd,
+        contestDurationMinutes: cleanContestDur,
+        antiTabSwitch: Boolean(params.antiTabSwitch ?? cleanContest),
+        targetStudentUids: cleanTargetUids,
+        customQuestions: cleanCustomQuestions,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -160,6 +218,14 @@ export async function saveAssignedExam(params: {
         dueDate: cleanDue,
         instructions: cleanInstructions,
         status: params.status === 'archived' ? 'archived' : 'active',
+        isContest: cleanContest,
+        contestCode: cleanContestCode,
+        contestStartAt: cleanContestStart,
+        contestEndAt: cleanContestEnd,
+        contestDurationMinutes: cleanContestDur,
+        antiTabSwitch: Boolean(params.antiTabSwitch ?? cleanContest),
+        targetStudentUids: cleanTargetUids,
+        customQuestions: cleanCustomQuestions,
         createdByUid: effectiveAuthUid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -294,5 +360,56 @@ export function subscribeAssignedExamsForClass(
     (error) => {
       reportFirestoreListenerError(error, OperationType.LIST, 'assigned_exams');
     }
+  );
+}
+
+export async function saveContestSubmission(
+  assignmentId: string,
+  entry: ContestSubmissionEntry
+): Promise<boolean> {
+  if (!assignmentId || !entry.studentUid) return false;
+  try {
+    await setDoc(
+      doc(db, 'assigned_exams', assignmentId, 'submissions', entry.studentUid),
+      {
+        ...entry,
+        updatedAt: serverTimestamp(),
+      }
+    );
+    invalidateFirestoreCachePrefix(`contest_lb:${assignmentId}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchContestLeaderboard(
+  assignmentId: string,
+  forceRefresh = false
+): Promise<ContestSubmissionEntry[]> {
+  if (!assignmentId) return [];
+  return getCachedOrFetch(
+    `contest_lb:${assignmentId}`,
+    async () => {
+      const snap = await getDocs(
+        query(collection(db, 'assigned_exams', assignmentId, 'submissions'), limit(200))
+      );
+      const list: ContestSubmissionEntry[] = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          studentUid: String(data.studentUid ?? d.id),
+          studentCode: String(data.studentCode ?? ''),
+          studentName: String(data.studentName ?? 'Học sinh'),
+          finalScore: Number(data.finalScore ?? 0),
+          maxScore: Number(data.maxScore ?? 0),
+          accuracyPercent: Number(data.accuracyPercent ?? 0),
+          durationSeconds: Number(data.durationSeconds ?? 0),
+          tabSwitchCount: Number(data.tabSwitchCount ?? 0),
+          submittedAt: String(data.submittedAt ?? ''),
+        };
+      });
+      return sortContestLeaderboard(list);
+    },
+    { ttlMs: 30_000, forceRefresh }
   );
 }

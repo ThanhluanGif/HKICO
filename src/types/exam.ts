@@ -316,6 +316,10 @@ export interface ExamAttempt {
   durationSeconds: number;
   timeLimitSeconds: number | null;
   timedOut: boolean;
+  tabSwitchCount?: number;
+  tabSwitchEvents?: string[];
+  assignmentId?: string;
+  contestCode?: string;
   score: ScoreBreakdown;
   answers: AnswerRecord[];
 }
@@ -332,6 +336,14 @@ export interface ActiveExamSession {
   startedAt: string;
   remainingSeconds: number | null;
   totalLimitSeconds: number | null;
+  assignmentId?: string;
+  isContest?: boolean;
+  contestCode?: string;
+  contestEndAt?: string | null;
+  antiTabSwitch?: boolean;
+  tabSwitchCount?: number;
+  tabSwitchEvents?: string[];
+  customQuestions?: Question[];
 }
 
 export interface TopicPerformance {
@@ -1112,6 +1124,27 @@ export interface BusinessLegalProfile {
 
 export type AgeGroupId = 'elementary_1_5' | 'middle_6_9' | 'high_10_12';
 
+export interface TeacherCustomQuestion extends Question {
+  subject: CourseSubject;
+  teacherUid: string;
+  createdByUid: string;
+  sourceFileName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContestSubmissionEntry {
+  studentUid: string;
+  studentCode: string;
+  studentName: string;
+  finalScore: number;
+  maxScore: number;
+  accuracyPercent: number;
+  durationSeconds: number;
+  tabSwitchCount: number;
+  submittedAt: string;
+}
+
 export interface AssignedExamRecord {
   id: string;
   title: string;
@@ -1126,6 +1159,14 @@ export interface AssignedExamRecord {
   dueDate?: string | null;
   instructions?: string | null;
   status: 'active' | 'archived';
+  isContest?: boolean;
+  contestCode?: string | null;
+  contestStartAt?: string | null;
+  contestEndAt?: string | null;
+  contestDurationMinutes?: number | null;
+  antiTabSwitch?: boolean;
+  targetStudentUids?: string[];
+  customQuestions?: Question[];
   createdByUid: string;
   createdAt: string;
   updatedAt: string;

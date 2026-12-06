@@ -8,23 +8,31 @@ import {
   Edit3,
   Plus,
   Send,
+  ShieldAlert,
   Trash2,
+  Trophy,
   X,
 } from 'lucide-react';
 import {
   AssignedExamRecord,
   ClassGroup,
+  ContestSubmissionEntry,
   CourseSubject,
   ExamPaper,
   SUBJECT_INFO,
+  TeacherCustomQuestion,
   TOPIC_LABELS,
   TopicCategory,
 } from '../types/exam';
 import {
   deleteAssignedExam,
+  fetchContestLeaderboard,
   saveAssignedExam,
 } from '../services/assignedExamService';
 import { SUPERADMIN_ACTOR_ID } from '../utils/accountValidation';
+import { getContestPhase } from '../utils/examSubmissionQueue';
+import { formatDuration } from '../utils/scoring';
+import { TeacherQuestionBankPanel } from './TeacherQuestionBankPanel';
 
 interface TeacherExamAssignmentPanelProps {
   role: 'superadmin' | 'teacher';
@@ -35,7 +43,18 @@ interface TeacherExamAssignmentPanelProps {
   classes: ClassGroup[];
   exams: ExamPaper[];
   assignedExams: AssignedExamRecord[];
+  customQuestions?: TeacherCustomQuestion[];
   onRefreshData?: () => void;
+}
+
+function toDatetimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours()
+  )}:${pad(d.getMinutes())}`;
 }
 
 export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProps> = ({
@@ -47,6 +66,7 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
   classes,
   exams,
   assignedExams,
+  customQuestions = [],
   onRefreshData,
 }) => {
   const isSuperadmin = role === 'superadmin';
@@ -64,6 +84,15 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
   const [customCount, setCustomCount] = useState<number>(10);
   const [dueDate, setDueDate] = useState('');
   const [instructions, setInstructions] = useState('');
+  const [selectedCustomQIds, setSelectedCustomQIds] = useState<string[]>([]);
+  const [isContest, setIsContest] = useState(false);
+  const [contestCode, setContestCode] = useState('');
+  const [contestStartLocal, setContestStartLocal] = useState('');
+  const [contestEndLocal, setContestEndLocal] = useState('');
+  const [antiTabSwitch, setAntiTabSwitch] = useState(true);
+  const [leaderboardTarget, setLeaderboardTarget] = useState<AssignedExamRecord | null>(null);
+  const [leaderboardRows, setLeaderboardRows] = useState<ContestSubmissionEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -94,8 +123,10 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
     const pool = subjectExams.flatMap((e) => e.questions);
     const filtered =
       selectedTopic === 'all' ? pool : pool.filter((q) => q.topic === selectedTopic);
-    return filtered.slice(0, Math.max(5, Math.min(30, customCount))).map((q) => q.id);
-  }, [subjectExams, selectedTopic, customCount]);
+    const hkicoSlots = Math.max(0, Math.min(40, customCount) - selectedCustomQIds.length);
+    const hkicoIds = filtered.slice(0, hkicoSlots).map((q) => q.id);
+    return [...selectedCustomQIds, ...hkicoIds].slice(0, 40);
+  }, [subjectExams, selectedTopic, customCount, selectedCustomQIds]);
 
   const resetForm = () => {
     setEditingId('');
@@ -103,6 +134,12 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
     setDueDate('');
     setInstructions('');
     setExamMode('official_exam');
+    setSelectedCustomQIds([]);
+    setIsContest(false);
+    setContestCode('');
+    setContestStartLocal('');
+    setContestEndLocal('');
+    setAntiTabSwitch(true);
   };
 
   const handleStartEdit = (item: AssignedExamRecord) => {
@@ -113,7 +150,21 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
     if (typeof item.examId === 'number') setSelectedExamId(item.examId);
     setDueDate(item.dueDate ?? '');
     setInstructions(item.instructions ?? '');
+    setSelectedCustomQIds((item.customQuestions ?? []).map((q) => q.id));
+    setIsContest(Boolean(item.isContest));
+    setContestCode(item.contestCode ?? '');
+    setContestStartLocal(toDatetimeLocalValue(item.contestStartAt));
+    setContestEndLocal(toDatetimeLocalValue(item.contestEndAt));
+    setAntiTabSwitch(Boolean(item.antiTabSwitch ?? item.isContest));
     setNotice(null);
+  };
+
+  const handleOpenLeaderboard = async (item: AssignedExamRecord) => {
+    setLeaderboardTarget(item);
+    setLeaderboardLoading(true);
+    const rows = await fetchContestLeaderboard(item.id, true);
+    setLeaderboardRows(rows);
+    setLeaderboardLoading(false);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -137,6 +188,32 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
         ? resolvedExamObj.title
         : `Luyện tập ${SUBJECT_INFO[effectiveSubject].label} (${questionIds.length} câu)`);
 
+    const includedCustomQuestions =
+      examMode === 'custom_questions'
+        ? customQuestions.filter((q) => selectedCustomQIds.includes(q.id))
+        : [];
+
+    const contestStartIso =
+      isContest && contestStartLocal ? new Date(contestStartLocal).toISOString() : null;
+    const contestEndIso =
+      isContest && contestEndLocal ? new Date(contestEndLocal).toISOString() : null;
+    if (isContest && contestStartIso && contestEndIso) {
+      if (Date.parse(contestEndIso) <= Date.parse(contestStartIso)) {
+        setNotice({
+          type: 'error',
+          text: 'Giờ đóng phòng thi phải sau giờ mở phòng.',
+        });
+        return;
+      }
+    }
+    const contestDurMin =
+      isContest && contestStartIso && contestEndIso
+        ? Math.max(
+            5,
+            Math.round((Date.parse(contestEndIso) - Date.parse(contestStartIso)) / 60_000)
+          )
+        : null;
+
     setSaving(true);
     setNotice(null);
     const res = await saveAssignedExam({
@@ -155,6 +232,13 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
       dueDate: dueDate || null,
       instructions: instructions || null,
       status: 'active',
+      isContest,
+      contestCode: isContest ? contestCode || undefined : null,
+      contestStartAt: contestStartIso,
+      contestEndAt: contestEndIso,
+      contestDurationMinutes: contestDurMin,
+      antiTabSwitch: isContest ? antiTabSwitch : false,
+      customQuestions: includedCustomQuestions,
       createdByUid: adminUid,
     });
     setSaving(false);
@@ -394,6 +478,93 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
             )}
           </div>
 
+          {examMode === 'custom_questions' && (
+            <TeacherQuestionBankPanel
+              actorUid={adminUid}
+              subject={effectiveSubject}
+              customQuestions={customQuestions}
+              selectedIds={selectedCustomQIds}
+              onToggleSelectId={(qId) =>
+                setSelectedCustomQIds((prev) =>
+                  prev.includes(qId) ? prev.filter((id) => id !== qId) : [...prev, qId]
+                )
+              }
+              onQuestionsChanged={() => onRefreshData?.()}
+            />
+          )}
+
+          {/* Live Contest Room Configuration */}
+          <div className="rounded-xl border border-amber-200/90 bg-amber-50/45 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs font-bold text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isContest}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setIsContest(next);
+                    if (next && !contestCode) {
+                      setContestCode(
+                        `ARENA-${Math.random().toString(36).slice(2, 6).toUpperCase()}`
+                      );
+                    }
+                  }}
+                />
+                <Trophy className="h-4 w-4 text-amber-600" />
+                Mở chế độ Đấu trường / Phòng thi theo giờ cố định
+              </label>
+
+              {isContest && (
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={antiTabSwitch}
+                    onChange={(e) => setAntiTabSwitch(e.target.checked)}
+                  />
+                  <ShieldAlert className="h-3.5 w-3.5 text-rose-600" />
+                  Ghi nhận rời tab thi
+                </label>
+              )}
+            </div>
+
+            {isContest && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <label className="space-y-1 text-xs block">
+                  <span className="font-semibold text-slate-700">Mã phòng thi</span>
+                  <input
+                    type="text"
+                    value={contestCode}
+                    onChange={(e) =>
+                      setContestCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))
+                    }
+                    placeholder="ARENA-204"
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-mono font-bold"
+                  />
+                </label>
+                <label className="space-y-1 text-xs block">
+                  <span className="font-semibold text-slate-700">Giờ mở phòng *</span>
+                  <input
+                    type="datetime-local"
+                    required={isContest}
+                    value={contestStartLocal}
+                    onChange={(e) => setContestStartLocal(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                  />
+                </label>
+                <label className="space-y-1 text-xs block">
+                  <span className="font-semibold text-slate-700">Giờ đóng &amp; chốt BXH *</span>
+                  <input
+                    type="datetime-local"
+                    required={isContest}
+                    value={contestEndLocal}
+                    onChange={(e) => setContestEndLocal(e.target.value)}
+                    className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+
           <label className="space-y-1 text-xs block">
             <span className="font-semibold text-slate-700">Lời dặn / Ghi chú cho lớp</span>
             <input
@@ -462,13 +633,32 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
                   >
                     {item.status === 'active' ? 'Đang mở cho lớp' : 'Đã lưu trữ'}
                   </span>
+                  {item.isContest && (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 border border-amber-300 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900">
+                      <Trophy className="h-3 w-3" />
+                      {item.contestCode || 'CONTEST'} ·{' '}
+                      {getContestPhase(item.contestStartAt, item.contestEndAt) === 'upcoming'
+                        ? 'Sắp mở'
+                        : getContestPhase(item.contestStartAt, item.contestEndAt) === 'ended'
+                        ? 'Đã chốt BXH'
+                        : 'Đang diễn ra'}
+                    </span>
+                  )}
                 </div>
                 <p className="text-sm font-bold text-slate-900 truncate">{item.title}</p>
                 <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-slate-500">
                   <span className="inline-flex items-center gap-1">
                     <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     {item.questionIds.length} câu hỏi
+                    {(item.customQuestions?.length ?? 0) > 0 &&
+                      ` (${item.customQuestions!.length} câu GV)`}
                   </span>
+                  {item.isContest && item.contestStartAt && item.contestEndAt && (
+                    <span className="text-amber-800 font-medium">
+                      {new Date(item.contestStartAt).toLocaleString('vi-VN')} →{' '}
+                      {new Date(item.contestEndAt).toLocaleString('vi-VN')}
+                    </span>
+                  )}
                   {item.dueDate && (
                     <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
                       <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
@@ -482,6 +672,16 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {item.isContest && (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenLeaderboard(item)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                  >
+                    <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Bảng xếp hạng
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busyId === item.id}
@@ -518,6 +718,75 @@ export const TeacherExamAssignmentPanel: React.FC<TeacherExamAssignmentPanelProp
           ))
         )}
       </div>
+      {/* Live Contest Leaderboard Modal */}
+      {leaderboardTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Trophy className="h-4 w-4 text-amber-600" />
+                  Bảng xếp hạng phòng {leaderboardTarget.contestCode || ''}
+                </h3>
+                <p className="text-xs text-slate-500">{leaderboardTarget.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLeaderboardTarget(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5">
+              {leaderboardLoading ? (
+                <p className="py-8 text-center text-xs text-slate-500">Đang tải bảng xếp hạng...</p>
+              ) : leaderboardRows.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  Chưa có học sinh nào nộp bài trong phòng thi này.
+                </p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">#</th>
+                      <th className="px-3 py-2">Mã HS</th>
+                      <th className="px-3 py-2">Họ tên</th>
+                      <th className="px-3 py-2">Điểm</th>
+                      <th className="px-3 py-2">Thời gian</th>
+                      <th className="px-3 py-2">Rời tab</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {leaderboardRows.map((row, idx) => (
+                      <tr key={row.studentUid}>
+                        <td className="px-3 py-2 font-mono font-bold text-amber-700">#{idx + 1}</td>
+                        <td className="px-3 py-2 font-mono font-bold">{row.studentCode}</td>
+                        <td className="px-3 py-2 font-medium">{row.studentName}</td>
+                        <td className="px-3 py-2 font-bold text-blue-700">
+                          {row.finalScore}/{row.maxScore} ({row.accuracyPercent}%)
+                        </td>
+                        <td className="px-3 py-2 font-mono">{formatDuration(row.durationSeconds)}</td>
+                        <td className="px-3 py-2 font-mono">
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                              row.tabSwitchCount > 0
+                                ? 'bg-rose-50 text-rose-700'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            {row.tabSwitchCount}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
