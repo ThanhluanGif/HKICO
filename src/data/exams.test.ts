@@ -108,4 +108,12 @@ test('Subject lookup helpers and official Scratch/Python answer keys match PDFs'
     const actual = exam.questions.map((q) => q.correctAnswer).join('');
     assert.equal(actual, expected, `Python exam ${idStr} key mismatch`);
   }
+
+  const blocklyExam9 = getExamById(9);
+  assert.ok(blocklyExam9, 'Missing Blockly Exam 9');
+  const qByNum = new Map(blocklyExam9.questions.map((q) => [q.number, q]));
+  assert.equal(qByNum.get(5)?.correctAnswer, 'E');
+  assert.equal(qByNum.get(17)?.correctAnswer, 'D');
+  assert.equal(qByNum.get(18)?.correctAnswer, 'B');
+  assert.equal(qByNum.get(20)?.correctAnswer, 'B');
 });

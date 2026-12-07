@@ -46,6 +46,8 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
   const validPdfFigures = pdfFigures.filter((url) => !failedUrls[url]);
   const isCustomTeacherWithCode =
     questionId.startsWith('tq_') && Boolean(fallbackVisual) && validPdfFigures.length > 0;
+  const isGeneratedSvg =
+    validPdfFigures.length > 0 && validPdfFigures.every((u) => u.startsWith('data:image/svg+xml'));
 
   if (validPdfFigures.length === 0) {
     if (fallbackVisual) {
@@ -75,7 +77,7 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
             : 'Ảnh khối / mã minh họa'}
         </span>
 
-        {fallbackVisual && !isCustomTeacherWithCode && (
+        {fallbackVisual && !isCustomTeacherWithCode && !isGeneratedSvg && (
           <button
             type="button"
             onClick={() => setViewMode((m) => (m === 'pdf' ? 'interactive' : 'pdf'))}

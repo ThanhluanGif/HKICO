@@ -94,14 +94,34 @@ interface MeasuredBlock {
 }
 
 const PART_GAP = 6;
+const TAB_GAP = 6;
 const PAD_X = 11;
-const MIN_ROW_H = 30;
+const MIN_ROW_H = 31;
 const C_SPINE_W = 24;
 const C_FOOTER_H = 15;
 const C_EMPTY_H = 26;
 const STACK_OVERLAP = 1;
 
-function measureParts(parts: BlockInlinePart[], isScratch: boolean): MeasuredRow {
+function hasBlocklyPuzzleTab(part: BlockInlinePart, isScratch: boolean): boolean {
+  if (isScratch) return false;
+  if (part.type === 'str' || part.type === 'var' || part.type === 'num') return true;
+  if (part.type === 'block' && part.block && part.block.shape !== 'boolean') return true;
+  return false;
+}
+
+function isNestedValueBlock(part: BlockInlinePart, isScratch: boolean, blockColor?: BlockColor): boolean {
+  if (isScratch) return false;
+  if (part.type === 'str') return true;
+  if (part.type === 'var' && blockColor !== 'variables') return true;
+  if (part.type === 'num' && blockColor !== 'math') return true;
+  return false;
+}
+
+function measureParts(
+  parts: BlockInlinePart[],
+  isScratch: boolean,
+  blockColor?: BlockColor
+): MeasuredRow {
   const measured: MeasuredPart[] = [];
   let totalW = 0;
   let maxH = 22;
@@ -117,16 +137,31 @@ function measureParts(parts: BlockInlinePart[], isScratch: boolean): MeasuredRow
         h = 20;
         break;
       case 'num':
-        w = Math.max(26, approxTextWidth(part.text ?? '0', 12, true) + 14);
-        h = 22;
+        if (isNestedValueBlock(part, isScratch, blockColor)) {
+          w = Math.max(32, approxTextWidth(part.text ?? '0', 12, true) + 22);
+          h = 25;
+        } else {
+          w = Math.max(26, approxTextWidth(part.text ?? '0', 12, true) + 14);
+          h = 22;
+        }
         break;
       case 'str':
-        w = Math.max(30, approxTextWidth(part.text ?? '', 12, false) + 22);
-        h = 22;
+        if (!isScratch) {
+          w = Math.max(56, approxTextWidth(part.text ?? '', 12, false) + 38);
+          h = 25;
+        } else {
+          w = Math.max(30, approxTextWidth(part.text ?? '', 12, false) + 22);
+          h = 22;
+        }
         break;
       case 'var':
-        w = Math.max(34, approxTextWidth(part.text ?? 'x', 12, true) + 22);
-        h = 22;
+        if (isNestedValueBlock(part, isScratch, blockColor)) {
+          w = Math.max(46, approxTextWidth(part.text ?? 'x', 12, true) + 32);
+          h = 25;
+        } else {
+          w = Math.max(34, approxTextWidth(part.text ?? 'x', 12, true) + 22);
+          h = 22;
+        }
         break;
       case 'dropdown':
         w = Math.max(36, approxTextWidth(part.text ?? '', 12, true) + 22);
@@ -155,7 +190,14 @@ function measureParts(parts: BlockInlinePart[], isScratch: boolean): MeasuredRow
         break;
     }
 
-    if (measured.length > 0) totalW += PART_GAP;
+    const extraGap =
+      !isScratch &&
+      (part.type === 'block'
+        ? hasBlocklyPuzzleTab(part, false)
+        : isNestedValueBlock(part, false, blockColor))
+        ? TAB_GAP
+        : 0;
+    if (measured.length > 0) totalW += PART_GAP + extraGap;
     measured.push({ part, width: w, height: h, nested });
     totalW += w;
     if (h > maxH) maxH = h;
@@ -195,14 +237,14 @@ function measureBlock(node: BlockVisualNode, isNested: boolean): MeasuredBlock {
     node.elseChildren !== undefined ||
     (node.elseIfBranches && node.elseIfBranches.length > 0);
 
-  const header = measureParts(node.parts, scratch);
+  const header = measureParts(node.parts, scratch, node.color);
   const isHat = node.shape === 'hat';
   const hatBump = isHat ? 12 : 0;
 
   if (!hasCShape) {
     const extraW =
       node.shape === 'boolean' ? 14 : node.shape === 'reporter' ? 6 : 0;
-    const h = isNested ? Math.max(24, header.height - 2) : header.height + hatBump;
+    const h = isNested ? Math.max(25, header.height - 2) : header.height + hatBump;
     return {
       node,
       isScratch: scratch,
@@ -215,14 +257,14 @@ function measureBlock(node: BlockVisualNode, isNested: boolean): MeasuredBlock {
       elseBlocks: null,
       elseHeight: 0,
       elseWidth: 0,
-      width: Math.max(76, header.width + extraW),
+      width: Math.max(isNested ? 52 : 76, header.width + extraW),
       height: h,
     };
   }
 
   const body = measureStackList(node.children ?? []);
   const elseIfMeasured = (node.elseIfBranches ?? []).map((br) => {
-    const brHeader = measureParts(br.parts, scratch);
+    const brHeader = measureParts(br.parts, scratch, node.color);
     const brBody = measureStackList(br.children);
     return {
       header: brHeader,
@@ -265,10 +307,71 @@ function measureBlock(node: BlockVisualNode, isNested: boolean): MeasuredBlock {
   };
 }
 
-function buildStatementPath(w: number, h: number, shape?: BlockVisualNode['shape'], isNested?: boolean): string {
+function buildBlocklyTabValuePath(w: number, h: number): string {
+  const r = 2.5;
+  const mid = h / 2;
+  return [
+    `M ${r},0`,
+    `L ${w - r},0 Q ${w},0 ${w},${r}`,
+    `L ${w},${h - r} Q ${w},${h} ${w - r},${h}`,
+    `L ${r},${h} Q 0,${h} 0,${h - r}`,
+    `L 0,${mid + 6}`,
+    `C -1.4,${mid + 6} -2.6,${mid + 2.8} -4.6,${mid + 2.8}`,
+    `C -6.8,${mid + 2.8} -7.4,${mid + 5.2} -7.4,${mid}`,
+    `C -7.4,${mid - 5.2} -6.8,${mid - 2.8} -4.6,${mid - 2.8}`,
+    `C -2.6,${mid - 2.8} -1.4,${mid - 6} 0,${mid - 6}`,
+    `L 0,${r} Q 0,0 ${r},0 Z`,
+  ].join(' ');
+}
+
+function renderBlocklyValueShell(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  palette: BlockPaletteEntry
+): string {
+  const d = buildBlocklyTabValuePath(w, h);
+  return (
+    `<g transform="translate(${x}, ${y})">` +
+    `<path d="${d}" fill="${palette.fill}" stroke="${palette.stroke}" stroke-width="1"/>` +
+    `<path d="M 1.5,1 L ${w - 1.5},1" stroke="rgba(255,255,255,0.34)" stroke-width="1" fill="none"/>` +
+    `</g>`
+  );
+}
+
+function renderFrostedDropdownSvg(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  centerY: number,
+  text: string,
+  textColor = '#1E293B'
+): string {
+  return (
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="rgba(255,255,255,0.74)" stroke="rgba(0,0,0,0.12)" stroke-width="0.9"/>` +
+    `<text x="${x + 8}" y="${centerY + 4.2}" fill="${textColor}" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.8" font-weight="600">${escapeXml(text)}</text>` +
+    `<polygon points="${x + w - 11},${centerY - 2} ${x + w - 5},${centerY - 2} ${x + w - 8},${centerY + 3}" fill="#64748B"/>`
+  );
+}
+
+function buildStatementPath(
+  w: number,
+  h: number,
+  shape?: BlockVisualNode['shape'],
+  isNested?: boolean,
+  isScratch?: boolean
+): string {
   if (shape === 'boolean') {
     const tip = Math.min(12, h / 2);
     return `M ${tip},0 L ${w - tip},0 L ${w},${h / 2} L ${w - tip},${h} L ${tip},${h} L 0,${h / 2} Z`;
+  }
+  if (isNested && !isScratch) {
+    return buildBlocklyTabValuePath(w, h);
+  }
+  if (shape === 'reporter' && !isScratch) {
+    return buildBlocklyTabValuePath(w, h);
   }
   if (shape === 'reporter' || isNested) {
     const r = Math.min(13, h / 2);
@@ -310,14 +413,27 @@ function renderRowPartsSvg(
   y: number,
   palette: BlockPaletteEntry,
   isScratch: boolean,
-  offsetX = PAD_X
+  offsetX = PAD_X,
+  blockColor?: BlockColor
 ): string {
   const pieces: string[] = [];
   let cursorX = x + offsetX;
   const centerY = y + row.height / 2;
 
-  for (const mp of row.parts) {
+  for (let i = 0; i < row.parts.length; i += 1) {
+    const mp = row.parts[i];
     const { part, width, height, nested } = mp;
+
+    if (
+      i > 0 &&
+      !isScratch &&
+      (part.type === 'block'
+        ? hasBlocklyPuzzleTab(part, false)
+        : isNestedValueBlock(part, false, blockColor))
+    ) {
+      cursorX += TAB_GAP;
+    }
+
     const py = centerY - height / 2;
 
     switch (part.type) {
@@ -351,37 +467,87 @@ function renderRowPartsSvg(
         break;
       }
       case 'num': {
-        const rx = isScratch ? 11 : 4;
-        pieces.push(
-          `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="${rx}" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="1"/>` +
-            `<text x="${cursorX + width / 2}" y="${centerY + 4.2}" text-anchor="middle" fill="#0F172A" font-family="'JetBrains Mono', Consolas, monospace" font-size="12" font-weight="700">${escapeXml(part.text ?? '0')}</text>`
-        );
+        if (isScratch) {
+          pieces.push(
+            `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="11" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="1"/>` +
+              `<text x="${cursorX + width / 2}" y="${centerY + 4.2}" text-anchor="middle" fill="#0F172A" font-family="'JetBrains Mono', Consolas, monospace" font-size="12" font-weight="700">${escapeXml(part.text ?? '0')}</text>`
+          );
+        } else if (isNestedValueBlock(part, false, blockColor)) {
+          const mathPalette = AUTHENTIC_PALETTE.math;
+          const innerW = Math.max(20, width - 10);
+          const innerH = Math.max(18, height - 6);
+          const innerY = centerY - innerH / 2;
+          pieces.push(
+            renderBlocklyValueShell(cursorX, py, width, height, mathPalette) +
+              `<rect x="${cursorX + 5}" y="${innerY}" width="${innerW}" height="${innerH}" rx="4" fill="rgba(255,255,255,0.78)"/>` +
+              `<text x="${cursorX + width / 2}" y="${centerY + 4.2}" text-anchor="middle" fill="#0F172A" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="600">${escapeXml(part.text ?? '0')}</text>`
+          );
+        } else {
+          pieces.push(
+            `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="4" fill="rgba(255,255,255,0.8)" stroke="rgba(0,0,0,0.12)" stroke-width="0.9"/>` +
+              `<text x="${cursorX + width / 2}" y="${centerY + 4.2}" text-anchor="middle" fill="#0F172A" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="12" font-weight="600">${escapeXml(part.text ?? '0')}</text>`
+          );
+        }
         break;
       }
       case 'str': {
-        const rx = isScratch ? 11 : 4;
-        const label = isScratch ? part.text ?? '' : `“${part.text ?? ''}”`;
-        pieces.push(
-          `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="${rx}" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="1"/>` +
-            `<text x="${cursorX + width / 2}" y="${centerY + 4.2}" text-anchor="middle" fill="#065F46" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" font-weight="600">${escapeXml(label)}</text>`
-        );
+        if (isScratch) {
+          pieces.push(
+            `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="11" fill="#FFFFFF" stroke="${palette.stroke}" stroke-width="1"/>` +
+              `<text x="${cursorX + width / 2}" y="${centerY + 4.2}" text-anchor="middle" fill="#065F46" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.5" font-weight="600">${escapeXml(part.text ?? '')}</text>`
+          );
+        } else {
+          const textPalette = AUTHENTIC_PALETTE.text;
+          const rawText = part.text ?? '';
+          const innerW = Math.max(24, width - 28);
+          const innerH = Math.max(18, height - 6);
+          const innerY = centerY - innerH / 2;
+          const pillX = cursorX + 14;
+          pieces.push(
+            renderBlocklyValueShell(cursorX, py, width, height, textPalette) +
+              `<text x="${cursorX + 4}" y="${centerY + 5.2}" fill="#FFFFFF" font-family="Georgia, serif" font-size="16" font-weight="700">“</text>` +
+              `<rect x="${pillX}" y="${innerY}" width="${innerW}" height="${innerH}" rx="4" fill="#D5EBE2"/>` +
+              `<text x="${pillX + innerW / 2}" y="${centerY + 4.1}" text-anchor="middle" fill="#0F172A" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.8" font-weight="600">${escapeXml(rawText)}</text>` +
+              `<text x="${pillX + innerW + 2}" y="${centerY + 5.2}" fill="#FFFFFF" font-family="Georgia, serif" font-size="16" font-weight="700">”</text>`
+          );
+        }
         break;
       }
       case 'var': {
-        const fill = isScratch ? '#E87E14' : '#96476F';
-        pieces.push(
-          `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="${isScratch ? 11 : 4}" fill="${fill}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>` +
-            `<text x="${cursorX + 8}" y="${centerY + 4.2}" fill="#FFFFFF" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.8" font-weight="700">${escapeXml(part.text ?? 'x')}</text>` +
-            `<polygon points="${cursorX + width - 11},${centerY - 2} ${cursorX + width - 5},${centerY - 2} ${cursorX + width - 8},${centerY + 3}" fill="#FFFFFF" opacity="0.9"/>`
-        );
+        if (isScratch) {
+          pieces.push(
+            `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="11" fill="#E87E14" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>` +
+              `<text x="${cursorX + 8}" y="${centerY + 4.2}" fill="#FFFFFF" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.8" font-weight="700">${escapeXml(part.text ?? 'x')}</text>` +
+              `<polygon points="${cursorX + width - 11},${centerY - 2} ${cursorX + width - 5},${centerY - 2} ${cursorX + width - 8},${centerY + 3}" fill="#FFFFFF" opacity="0.9"/>`
+          );
+        } else if (isNestedValueBlock(part, false, blockColor)) {
+          const varPalette = AUTHENTIC_PALETTE.variables;
+          const innerW = Math.max(32, width - 12);
+          const innerH = Math.max(18, height - 6);
+          const innerY = centerY - innerH / 2;
+          pieces.push(
+            renderBlocklyValueShell(cursorX, py, width, height, varPalette) +
+              renderFrostedDropdownSvg(cursorX + 6, innerY, innerW, innerH, centerY, part.text ?? 'x')
+          );
+        } else {
+          pieces.push(
+            renderFrostedDropdownSvg(cursorX, py, width, height, centerY, part.text ?? 'x')
+          );
+        }
         break;
       }
       case 'dropdown': {
-        pieces.push(
-          `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="4" fill="${palette.inner}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>` +
-            `<text x="${cursorX + 8}" y="${centerY + 4.2}" fill="#FFFFFF" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.8" font-weight="700">${escapeXml(part.text ?? '')}</text>` +
-            `<polygon points="${cursorX + width - 11},${centerY - 2} ${cursorX + width - 5},${centerY - 2} ${cursorX + width - 8},${centerY + 3}" fill="#FFFFFF" opacity="0.9"/>`
-        );
+        if (isScratch) {
+          pieces.push(
+            `<rect x="${cursorX}" y="${py}" width="${width}" height="${height}" rx="4" fill="${palette.inner}" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>` +
+              `<text x="${cursorX + 8}" y="${centerY + 4.2}" fill="#FFFFFF" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.8" font-weight="700">${escapeXml(part.text ?? '')}</text>` +
+              `<polygon points="${cursorX + width - 11},${centerY - 2} ${cursorX + width - 5},${centerY - 2} ${cursorX + width - 8},${centerY + 3}" fill="#FFFFFF" opacity="0.9"/>`
+          );
+        } else {
+          pieces.push(
+            renderFrostedDropdownSvg(cursorX, py, width, height, centerY, part.text ?? '')
+          );
+        }
         break;
       }
       case 'gear': {
@@ -424,13 +590,17 @@ function renderBlockSvg(mb: MeasuredBlock, x: number, y: number, isNested: boole
   const parts: string[] = [];
 
   if (!mb.hasCShape) {
-    const pathD = buildStatementPath(mb.width, mb.height, mb.node.shape, isNested);
+    const pathD = buildStatementPath(mb.width, mb.height, mb.node.shape, isNested, mb.isScratch);
     const hatOffset = mb.node.shape === 'hat' ? 12 : 0;
     const textOffset = mb.node.shape === 'boolean' ? PAD_X + 6 : PAD_X;
+    const bevelLine = !mb.isScratch && mb.node.shape !== 'boolean'
+      ? `<path d="M 3,${hatOffset + 1} L ${mb.width - 3},${hatOffset + 1}" stroke="rgba(255,255,255,0.3)" stroke-width="1" fill="none"/>`
+      : '';
     parts.push(
       `<g transform="translate(${x}, ${y})">` +
-        `<path d="${pathD}" fill="${palette.fill}" stroke="${palette.stroke}" stroke-width="1.2"/>` +
-        renderRowPartsSvg(mb.header, 0, hatOffset, palette, mb.isScratch, textOffset) +
+        `<path d="${pathD}" fill="${palette.fill}" stroke="${palette.stroke}" stroke-width="1.15"/>` +
+        bevelLine +
+        renderRowPartsSvg(mb.header, 0, hatOffset, palette, mb.isScratch, textOffset, mb.node.color) +
         `</g>`
     );
     return parts.join('');
@@ -526,7 +696,7 @@ function renderBlockSvg(mb: MeasuredBlock, x: number, y: number, isNested: boole
   for (const sec of sections) {
     if (sec.headerRow) {
       innerContent.push(
-        renderRowPartsSvg(sec.headerRow, 0, sec.headerY, palette, mb.isScratch, PAD_X)
+        renderRowPartsSvg(sec.headerRow, 0, sec.headerY, palette, mb.isScratch, PAD_X, mb.node.color)
       );
     } else if (sec.kind === 'else') {
       innerContent.push(
@@ -562,45 +732,35 @@ export function renderBlockStacksToSvgDataUrl(
     theme?: 'blockly' | 'scratch';
   }
 ): string {
-  const pad = 18;
-  const stackGap = 16;
+  void options;
+  const pad = 14;
+  const stackGap = 14;
   const measuredStacks = stacks.map((st) => measureStackList(st));
 
-  const maxStackW = measuredStacks.reduce((acc, s) => Math.max(acc, s.width), 240);
+  const maxStackW = measuredStacks.reduce((acc, s) => Math.max(acc, s.width), 180);
   const totalStacksH =
     measuredStacks.reduce((acc, s) => acc + s.height, 0) +
     Math.max(0, measuredStacks.length - 1) * stackGap;
 
-  const captionH = options?.caption ? 24 : 0;
-  const svgW = Math.max(320, maxStackW + pad * 2 + 12);
-  const svgH = Math.max(88, totalStacksH + pad * 2 + captionH + 6);
+  const svgW = Math.max(220, maxStackW + pad * 2 + 8);
+  const svgH = Math.max(70, totalStacksH + pad * 2 + 6);
 
   const pieces: string[] = [];
-  // Crisp printed exam-sheet canvas (subtle dot grid for workspace authenticity)
+  // Authentic edge-to-edge Blockly / Scratch workspace dot-cross grid (no inner frame or caption clutter)
   pieces.push(
     `<defs>` +
-      `<pattern id="wsgrid" width="16" height="16" patternUnits="userSpaceOnUse">` +
-      `<circle cx="1.5" cy="1.5" r="0.7" fill="#E2E8F0"/>` +
+      `<pattern id="wsgrid" width="18" height="18" patternUnits="userSpaceOnUse">` +
+      `<path d="M 3,1 L 3,5 M 1,3 L 5,3" stroke="#CBD5E1" stroke-width="1" stroke-linecap="round"/>` +
       `</pattern>` +
       `<filter id="bshadow" x="-4%" y="-4%" width="108%" height="112%">` +
       `<feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0F172A" flood-opacity="0.08"/>` +
       `</filter>` +
       `</defs>`
   );
-  pieces.push(
-    `<rect x="0.5" y="0.5" width="${svgW - 1}" height="${svgH - 1}" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>`
-  );
-  pieces.push(
-    `<rect x="6" y="6" width="${svgW - 12}" height="${svgH - 12}" rx="7" fill="url(#wsgrid)" opacity="0.65"/>`
-  );
+  pieces.push(`<rect x="0" y="0" width="${svgW}" height="${svgH}" fill="#FFFFFF"/>`);
+  pieces.push(`<rect x="0" y="0" width="${svgW}" height="${svgH}" fill="url(#wsgrid)" opacity="0.72"/>`);
 
   let y = pad;
-  if (options?.caption) {
-    pieces.push(
-      `<text x="${pad}" y="${y + 12}" fill="#475569" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="600">${escapeXml(options.caption)}</text>`
-    );
-    y += captionH;
-  }
 
   pieces.push(`<g filter="url(#bshadow)">`);
   for (const st of measuredStacks) {
@@ -700,23 +860,18 @@ export function renderCodeToExamSheetSvgDataUrl(
   const svgW = Math.max(380, Math.min(760, gutterW + longestLen * 8.4 + 34));
   const svgH = headerH + lines.length * lineH + 22;
   const langTitle =
-    options?.caption ??
-    (options?.language === 'javascript'
+    options?.language === 'javascript'
       ? 'JavaScript'
       : options?.language === 'xml'
       ? 'XML'
-      : 'Python 3 · Đề thi HKICO');
+      : 'Python 3';
 
   const pieces: string[] = [];
+  pieces.push(`<rect x="0" y="0" width="${svgW}" height="${svgH}" fill="#FFFFFF"/>`);
+  // Crisp minimal header bar without double border
+  pieces.push(`<rect x="0" y="0" width="${svgW}" height="${headerH}" fill="#F8FAFC"/>`);
   pieces.push(
-    `<rect x="0.5" y="0.5" width="${svgW - 1}" height="${svgH - 1}" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>`
-  );
-  // Crisp exam header bar
-  pieces.push(
-    `<path d="M 1,10 Q 1,1 10,1 L ${svgW - 10},1 Q ${svgW - 1},1 ${svgW - 1},10 L ${svgW - 1},${headerH} L 1,${headerH} Z" fill="#F8FAFC"/>`
-  );
-  pieces.push(
-    `<line x1="1" y1="${headerH}" x2="${svgW - 1}" y2="${headerH}" stroke="#E2E8F0" stroke-width="1"/>`
+    `<line x1="0" y1="${headerH}" x2="${svgW}" y2="${headerH}" stroke="#E2E8F0" stroke-width="1"/>`
   );
   pieces.push(
     `<text x="14" y="19" fill="#334155" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="700">${escapeXml(langTitle)}</text>`

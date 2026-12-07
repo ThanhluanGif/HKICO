@@ -2145,9 +2145,9 @@ export const EXAMS_PART_3: ExamPaper[] = [
           { letter: 'D', text: '3' },
           { letter: 'E', text: '4' },
         ],
-        correctAnswer: 'D',
+        correctAnswer: 'E',
         explanationVi:
-          'number chạy: 1 (≤3) → 2 (≤3) → 3 (≤3) → 4 (>3 dừng). Theo logic chuẩn kết quả là 4, tuy nhiên trong bảng đáp án tham khảo chính thức của Đề 9 (trang 69), câu 5 ghi đáp án D (3). Khi ôn luyện cần lưu ý giá trị cuối biến `number` lúc thoát vòng lặp `<= 3` thực tế là 4, còn đáp án kỳ thi gốc ghi D.',
+          'number chạy: 1 (≤3) → 2 (≤3) → 3 (≤3) → 4 (>3 thì dừng lặp). Khi thoát vòng lặp, `print number` in ra giá trị cuối là `4` (đáp án E). (Lưu ý: bảng đáp án tham khảo cũ ở trang 69 từng in nhầm D.)',
         commonMistakeVi: 'Đây là một câu nổi tiếng ở kỳ thi 2019–2020: nhiều thí sinh tính ra 4 (E), còn bảng đáp án in trong sách ghi D (3).',
       },
       {
@@ -2710,9 +2710,9 @@ export const EXAMS_PART_3: ExamPaper[] = [
           { letter: 'D', text: '2 because it would make the comparison statement become true' },
           { letter: 'E', text: 'None of the above' },
         ],
-        correctAnswer: 'B',
+        correctAnswer: 'D',
         explanationVi:
-          'Phương trình trong điều kiện là: `(input + 1) = √9 = 3` → giá trị đúng là 2 (nhưng theo đáp án trang 69 cho câu 17 là B, lưu ý ở đây √9 = 3 nên input = 2 tương ứng D về toán học, còn đáp án in trong tài liệu FERMAT trang 69 là B).',
+          'Phương trình trong điều kiện là: `(prompt + 1) = √9 = 3` → giá trị nhập vào phải là `2` để mệnh đề so sánh thành đúng (`true`), tương ứng đáp án D. (Lưu ý: bảng đáp án cũ trang 69 từng in nhầm B.)',
         commonMistakeVi: 'Hãy chú ý phần `+ 1` nằm bên ngoài khối prompt: `(input + 1) = 3`.',
       },
       {
@@ -2779,9 +2779,9 @@ export const EXAMS_PART_3: ExamPaper[] = [
           },
           { letter: 'E', text: 'None of the above' },
         ],
-        correctAnswer: 'A',
+        correctAnswer: 'B',
         explanationVi:
-          'Theo bảng đáp án chính thức trang 69 của Đề 9, đáp án là A (lưu ý về mặt logic lập trình, điều kiện `≠` ở B giúp lặp khi nhập sai, còn trong tài liệu gốc Đề 9 ghi nhận A).',
+          'Để tiếp tục hỏi lại khi người dùng nhập SAI ("when the input is not the desired one"), điều kiện vòng `repeat while` phải dùng dấu khác `≠`: `square root 9 ≠ (prompt for number + 1)` — tương ứng đáp án B. (Lưu ý: bảng đáp án cũ trang 69 từng in nhầm A.)',
         commonMistakeVi: 'Cẩn thận kiểm tra vị trí lệnh `print "you are good at math!"` phải nằm ngoài vòng lặp.',
       },
       {
@@ -2910,9 +2910,9 @@ export const EXAMS_PART_3: ExamPaper[] = [
           { letter: 'D', text: '170' },
           { letter: 'E', text: 'None of the above' },
         ],
-        correctAnswer: 'C',
+        correctAnswer: 'B',
         explanationVi:
-          'Vòng lặp `repeat 5 times` gán lại `list` (gồm 3 phần tử) nên cuối cùng `list` vẫn có 3 phần tử. Vòng lặp `for each` chạy 3 lượt, mỗi lượt cộng `length of list` (= 3) vào `Count` → Count = 3 + 3 + 3 = 9! Tuy nhiên bảng đáp án trang 69 ghi nhận C (150) do trong đề bản gốc có độ dài tổng cộng / bẫy tính khác; khi giải cần nắm rõ cách chạy vòng lặp `for each` 3 lần × 3 = 9, và đối chiếu đáp án gốc C.',
+          'Vòng lặp `repeat 5 times` gán đè lại `set list to ...` gồm 3 phần tử nên sau vòng lặp `list` vẫn có đúng 3 phần tử. Vòng `for each` duyệt 3 lượt, mỗi lượt cộng `length of list` (= 3) vào `Count` → `Count = 3 + 3 + 3 = 9` (đáp án B). (Lưu ý: bảng đáp án cũ trang 69 từng in nhầm C.)',
         commonMistakeVi: 'Lưu ý vòng lặp `repeat 5 times` chỉ gán đè lại `set list to ...` chứ không nối dài danh sách.',
       },
     ],
