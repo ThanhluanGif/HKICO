@@ -968,7 +968,28 @@ export default {
       }
     }
 
+    const STATIC_HTML_ROUTES: Record<string, string> = {
+      '/gioi-thieu': '/gioi-thieu.html',
+      '/lien-he': '/lien-he.html',
+      '/chinh-sach-bao-mat': '/chinh-sach-bao-mat.html',
+      '/dieu-khoan-su-dung': '/dieu-khoan-su-dung.html',
+    };
+
     const normalizedPath = normalizePathname(url.pathname);
+    const mappedStaticHtml = STATIC_HTML_ROUTES[normalizedPath];
+    if (mappedStaticHtml) {
+      const staticReq = new Request(new URL(mappedStaticHtml, url.origin).toString(), {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: request.headers,
+      });
+      const staticRes = await env.ASSETS.fetch(staticReq);
+      if (staticRes.status !== 404) {
+        return withSecurityHeaders(staticRes, {
+          'Content-Type': 'text/html; charset=utf-8',
+        });
+      }
+    }
+
     const assetResponse = await env.ASSETS.fetch(request);
     if (assetResponse.status !== 404) {
       if (normalizedPath === '/llms.txt') {

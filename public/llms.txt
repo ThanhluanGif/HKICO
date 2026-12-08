@@ -1,6 +1,6 @@
 # SteamLab TL · HKICO Arena
 
-> Nền tảng giáo dục STEAM và Đấu trường ôn tập, thi thử Olympic Tin học Quốc tế HKICO dành cho học sinh phổ thông Việt Nam (https://steamlabtl.online/).
+> Nền tảng giáo dục STEAM và Đấu trường ôn tập, thi thử Olympic Tin học Quốc tế HKICO dành cho học sinh phổ thông Việt Nam (https://steamlabtl.online/), do thầy Nguyễn Thành Luân sáng lập và vận hành.
 
 ## Lộ trình môn học chính
 - **Scratch (Lớp 1–4)**: 12 bộ đề (240 câu hỏi) — Sân khấu, tọa độ, vòng lặp, Clone, sự kiện và Pen 2D.
@@ -13,9 +13,11 @@
 - Phòng thi Đấu trường trực tiếp (Live Contest Mode) đồng bộ giờ, chống chuyển tab và tự lưu hàng đợi khi rớt mạng.
 - Gia sư AI 3 bước giải thích bài làm sai và kết nối Giáo viên — Học sinh — Phụ huynh theo dõi báo cáo tiến độ tuần.
 
-## Các đường dẫn công khai
+## Các đường dẫn công khai & Thông tin đơn vị
 - Trang chủ: https://steamlabtl.online/
 - Kho đề HKICO: https://steamlabtl.online/exams
 - Ôn luyện chuyên đề: https://steamlabtl.online/practice
-- Lịch sử & Bảng xếp hạng: https://steamlabtl.online/history
-- Hồ sơ học viên: https://steamlabtl.online/profile
+- Giới thiệu SteamLab TL: https://steamlabtl.online/gioi-thieu
+- Liên hệ & Hỗ trợ (nluan5517@gmail.com): https://steamlabtl.online/lien-he
+- Chính sách bảo mật: https://steamlabtl.online/chinh-sach-bao-mat
+- Điều khoản sử dụng: https://steamlabtl.online/dieu-khoan-su-dung

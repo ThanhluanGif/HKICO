@@ -119,7 +119,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 text-xs font-semibold text-slate-600">
+          <div className="hidden sm:flex items-center gap-3 text-xs font-semibold text-slate-600">
+            <a
+              href="/gioi-thieu"
+              className="rounded-lg px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            >
+              Giới thiệu
+            </a>
+            <a
+              href="/lien-he"
+              className="rounded-lg px-2.5 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+            >
+              Liên hệ
+            </a>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-sky-800">
               <Award className="h-3.5 w-3.5 text-sky-600" />
               35 bộ đề · 692 câu hỏi chuẩn
@@ -355,8 +367,32 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         </section>
       </main>
 
-      <footer className="border-t border-slate-200/80 bg-white/80 py-4 text-center text-xs text-slate-500">
-        © 2026 SteamLab TL · HKICO Arena (steamlabtl.online) — Học viện Ôn thi Olympic Tin học Quốc tế
+      <footer className="border-t border-slate-200/80 bg-white/90 py-4 text-xs text-slate-600">
+        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 sm:flex-row sm:px-6">
+          <p className="text-center sm:text-left">
+            © 2026 SteamLab TL · HKICO Arena · Hỗ trợ:{' '}
+            <a
+              href="mailto:nluan5517@gmail.com"
+              className="font-semibold text-sky-700 hover:underline"
+            >
+              nluan5517@gmail.com
+            </a>
+          </p>
+          <nav aria-label="Thông tin & Pháp lý" className="flex flex-wrap items-center justify-center gap-4 font-medium">
+            <a href="/gioi-thieu" className="hover:text-slate-900 hover:underline">
+              Giới thiệu
+            </a>
+            <a href="/lien-he" className="hover:text-slate-900 hover:underline">
+              Liên hệ
+            </a>
+            <a href="/chinh-sach-bao-mat" className="hover:text-slate-900 hover:underline">
+              Chính sách bảo mật
+            </a>
+            <a href="/dieu-khoan-su-dung" className="hover:text-slate-900 hover:underline">
+              Điều khoản sử dụng
+            </a>
+          </nav>
+        </div>
       </footer>
     </div>
   );
