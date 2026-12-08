@@ -8,6 +8,18 @@ interface RouteMatch {
   requiresAdmin: boolean;
 }
 
+export const VALID_SPA_PATHS = new Set<string>([
+  '/',
+  '/exams',
+  '/practice',
+  '/knowledge',
+  '/history',
+  '/profile',
+  '/admin',
+  '/teacher',
+  '/login',
+]);
+
 const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/': { tab: 'dashboard', requiresAdmin: false },
   '/exams': { tab: 'dashboard', requiresAdmin: false },
@@ -17,6 +29,7 @@ const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/profile': { tab: 'profile', requiresAdmin: false },
   '/admin': { tab: 'admin', requiresAdmin: true },
   '/teacher': { tab: 'admin', requiresAdmin: true },
+  '/login': { tab: 'dashboard', requiresAdmin: false },
 };
 
 export function normalizePathname(rawPathname: string): string {

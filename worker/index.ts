@@ -1,3 +1,4 @@
+import { normalizePathname, VALID_SPA_PATHS } from '../src/utils/appRoutes';
 import { CourseSubject } from '../src/types/exam';
 import {
   containsForbiddenOutputLeak,
@@ -863,9 +864,77 @@ async function handleApiRequest(
   return jsonResponse({ error: 'API endpoint không tồn tại.' }, 404);
 }
 
+const SECURITY_HEADERS: Record<string, string> = {
+  'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Permissions-Policy': 'camera=(), microphone=(self), geolocation=()',
+  'Content-Security-Policy-Report-Only':
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.cloudfunctions.net wss://*.firebaseio.com https://cdn.jsdelivr.net; frame-src 'self' https://*.firebaseapp.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+};
+
+function withSecurityHeaders(response: Response, extraHeaders?: Record<string, string>): Response {
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    headers.set(key, value);
+  }
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      headers.set(key, value);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function buildNotFoundHtmlResponse(pathname: string): Response {
+  const safePath = pathname.replace(/[<>&"']/g, '');
+  const html = `<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>404 — Không tìm thấy trang | SteamLab TL</title>
+  </head>
+  <body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F6F8FB;color:#0F172A;font-family:system-ui,-apple-system,sans-serif;padding:24px;">
+    <main style="max-width:520px;width:100%;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:20px;padding:32px;text-align:center;box-shadow:0 4px 20px rgba(15,23,42,0.06);">
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#0284C7;letter-spacing:0.06em;">MÃ LỖI 404</p>
+      <h1 style="margin:0 0 12px;font-size:26px;font-weight:800;color:#0B2242;">Không tìm thấy đường dẫn</h1>
+      <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#475569;">
+        Đường dẫn <code>${safePath}</code> không tồn tại trên hệ thống SteamLab TL · HKICO Arena.
+      </p>
+      <a href="/" style="display:inline-block;background:#0B2242;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:12px 22px;border-radius:12px;">
+        Về trang chủ SteamLab TL
+      </a>
+    </main>
+  </body>
+</html>`;
+  return withSecurityHeaders(
+    new Response(html, {
+      status: 404,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'X-Robots-Tag': 'noindex, nofollow',
+      },
+    })
+  );
+}
+
 export default {
   async fetch(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
+    const isLocalHost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    const forwardedProto = request.headers.get('x-forwarded-proto');
+    if (!isLocalHost && (url.protocol === 'http:' || forwardedProto === 'http')) {
+      url.protocol = 'https:';
+      return withSecurityHeaders(Response.redirect(url.toString(), 301));
+    }
+
     if (url.pathname.startsWith('/api/')) {
       try {
         const response = await handleApiRequest(request, env, ctx);
@@ -877,7 +946,7 @@ export default {
             status: response.status,
           })
         );
-        return response;
+        return withSecurityHeaders(response);
       } catch (error) {
         console.error(
           JSON.stringify({
@@ -887,16 +956,40 @@ export default {
             error: error instanceof Error ? error.message : String(error),
           })
         );
-        return jsonResponse(
-          {
-            ok: false,
-            errorVi: error instanceof Error ? error.message : 'Lỗi xử lý máy chủ.',
-          },
-          500
+        return withSecurityHeaders(
+          jsonResponse(
+            {
+              ok: false,
+              errorVi: error instanceof Error ? error.message : 'Lỗi xử lý máy chủ.',
+            },
+            500
+          )
         );
       }
     }
 
-    return env.ASSETS.fetch(request);
+    const normalizedPath = normalizePathname(url.pathname);
+    const assetResponse = await env.ASSETS.fetch(request);
+    if (assetResponse.status !== 404) {
+      if (normalizedPath === '/llms.txt') {
+        return withSecurityHeaders(assetResponse, {
+          'Content-Type': 'text/plain; charset=utf-8',
+        });
+      }
+      return withSecurityHeaders(assetResponse);
+    }
+
+    const lastSegment = normalizedPath.split('/').pop() ?? '';
+    const hasFileExtension = lastSegment.includes('.');
+    if (!hasFileExtension && VALID_SPA_PATHS.has(normalizedPath)) {
+      const spaIndexRequest = new Request(new URL('/index.html', url.origin).toString(), {
+        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: request.headers,
+      });
+      const spaResponse = await env.ASSETS.fetch(spaIndexRequest);
+      return withSecurityHeaders(spaResponse);
+    }
+
+    return buildNotFoundHtmlResponse(url.pathname);
   },
 } satisfies ExportedHandler<AppEnv>;

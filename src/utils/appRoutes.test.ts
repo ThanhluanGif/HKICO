@@ -4,6 +4,7 @@ import {
   getPathForAppView,
   normalizePathname,
   resolveAuthorizedViewFromPath,
+  VALID_SPA_PATHS,
 } from './appRoutes';
 
 test('normalizePathname strips trailing slashes and query parameters', () => {
@@ -45,4 +46,6 @@ test('getPathForAppView returns canonical path by view and role', () => {
   assert.equal(getPathForAppView('profile', 'student'), '/profile');
   assert.equal(getPathForAppView('admin', 'teacher'), '/teacher');
   assert.equal(getPathForAppView('admin', 'superadmin'), '/admin');
+  assert.equal(VALID_SPA_PATHS.has('/exams'), true);
+  assert.equal(VALID_SPA_PATHS.has('/non-existent-path'), false);
 });
