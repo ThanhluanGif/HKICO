@@ -193,10 +193,10 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                       <img src={logo.src} alt={logo.alt} className="h-full w-full object-contain" />
                     </div>
                     <div className="min-w-0">
-                      <h2 className="text-sm font-bold text-slate-900 truncate">
+                      <h2 className="text-sm font-bold text-slate-900">
                         {info.subjectTitle}
                       </h2>
-                      <p className="text-[11px] font-semibold text-sky-700 truncate">
+                      <p className="text-[11px] font-semibold text-sky-700 leading-snug">
                         {info.trackLabel}
                       </p>
                     </div>
