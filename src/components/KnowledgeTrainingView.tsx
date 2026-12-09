@@ -15,6 +15,7 @@ import {
   Lock,
   Maximize2,
   Play,
+  Presentation,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -64,6 +65,7 @@ import {
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
 import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
+import { LessonSlideStudio } from './LessonSlideStudio';
 import { ResilientImage } from './ResilientImage';
 import {
   RoadmapLaunchTarget,
@@ -71,6 +73,7 @@ import {
 } from './TeacherKnowledgeRoadmapPanel';
 
 export type KnowledgeSubTab =
+  | 'slides'
   | 'curriculum'
   | 'library'
   | 'mixer'
@@ -147,7 +150,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onClearRoadmapLaunchTarget,
   onSelectSubject,
   onStartCustomExam,
-  initialSubTab = 'curriculum',
+  initialSubTab = 'slides',
   isGuest = false,
   onOpenCurriculumLesson,
   onOpenStudyDoc,
@@ -596,6 +599,20 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={subTab === 'slides'}
+              onClick={() => setSubTab('slides')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'slides'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <Presentation className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Bài giảng &amp; Slide ({bundle.chapters.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={subTab === 'curriculum'}
               onClick={() => setSubTab('curriculum')}
               className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
@@ -605,7 +622,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
               }`}
             >
               <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Giáo trình ({bundle.chapters.length})
+              Giáo trình
             </button>
             <button
               type="button"
@@ -686,6 +703,21 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           </button>
         </div>
       </section>
+
+      {/* =====================================================================
+          TAB 0 (DEFAULT): INTERACTIVE LESSON & SLIDE STUDIO (SELF-STUDY + TEACHING)
+          ===================================================================== */}
+      {subTab === 'slides' && (
+        <LessonSlideStudio
+          bundle={bundle}
+          userScope={currentUid || actorId || 'guest'}
+          isStaff={isStaff}
+          onStartChapterPractice={(chapterId) => handleLaunchChapterPractice(chapterId)}
+          onOpenStudyPdf={(url, title, page) =>
+            onOpenStudyDoc?.(url, title, page, selectedSubject)
+          }
+        />
+      )}
 
       {/* =====================================================================
           DEDICATED TAB: PROTECTED STUDY PDF LIBRARY
