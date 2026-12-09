@@ -599,30 +599,16 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             <button
               type="button"
               role="tab"
-              aria-selected={subTab === 'slides'}
+              aria-selected={subTab === 'slides' || subTab === 'curriculum'}
               onClick={() => setSubTab('slides')}
               className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                subTab === 'slides'
+                subTab === 'slides' || subTab === 'curriculum'
                   ? 'bg-[#0B2242] text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
               }`}
             >
               <Presentation className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Bài giảng &amp; Slide ({bundle.chapters.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'curriculum'}
-              onClick={() => setSubTab('curriculum')}
-              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                subTab === 'curriculum'
-                  ? 'bg-[#0B2242] text-white'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
-              }`}
-            >
-              <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-              Giáo trình
+              Bài giảng &amp; Giáo trình ({bundle.chapters.length})
             </button>
             <button
               type="button"
@@ -705,9 +691,9 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       </section>
 
       {/* =====================================================================
-          TAB 0 (DEFAULT): INTERACTIVE LESSON & SLIDE STUDIO (SELF-STUDY + TEACHING)
+          TAB 0 (DEFAULT): MERGED LESSON SLIDES + QUICK CURRICULUM OVERVIEW
           ===================================================================== */}
-      {subTab === 'slides' && (
+      {(subTab === 'slides' || subTab === 'curriculum') && (
         <LessonSlideStudio
           bundle={bundle}
           userScope={currentUid || actorId || 'guest'}
@@ -773,7 +759,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       {/* =====================================================================
           TAB 1: UNIFIED MULTI-SUBJECT CURRICULUM (REAL PDF SCREENSHOTS)
       ===================================================================== */}
-      {subTab === 'curriculum' && activeChapter && (
+      {false && activeChapter && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Chapters Navigation (4 cols) */}
           <aside className="lg:col-span-4 space-y-3">

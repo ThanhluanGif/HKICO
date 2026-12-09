@@ -9,15 +9,19 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
+  LayoutGrid,
   Lightbulb,
   Maximize2,
   Minimize2,
   Play,
   Presentation,
   RotateCcw,
+  Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import type { SubjectCurriculumBundle } from '../data/curriculumLibrary';
+import type { CurriculumFigureNote } from '../data/blocklyCurriculum';
 import type { OptionLetter } from '../types/exam';
 import {
   buildLessonDeckForChapter,
@@ -39,6 +43,7 @@ interface LessonSlideStudioProps {
   onOpenStudyPdf?: (pdfUrl: string, title: string, page?: number) => void;
 }
 
+type StudioView = 'slides' | 'overview';
 type StudioMode = 'self_study' | 'teaching';
 
 export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
@@ -59,20 +64,21 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
   const [selectedChapterId, setSelectedChapterId] = useState<string>(
     decks[0]?.chapterId ?? ''
   );
+  const [lessonSearch, setLessonSearch] = useState('');
+  const [studioView, setStudioView] = useState<StudioView>('slides');
   const [slideIndex, setSlideIndex] = useState(0);
   const [studioMode, setStudioMode] = useState<StudioMode>(
     isStaff ? 'teaching' : 'self_study'
   );
   const [showTeacherNotes, setShowTeacherNotes] = useState(isStaff);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [zoomedFigure, setZoomedFigure] = useState<CurriculumFigureNote | null>(null);
 
-  // Interactive quiz states keyed by `${chapterId}:${questionId}`
   const [quizAnswers, setQuizAnswers] = useState<Record<string, OptionLetter>>({});
   const [revealedTeachingQuiz, setRevealedTeachingQuiz] = useState<
     Record<string, boolean>
   >({});
 
-  // Persistent completion state per user
   const [progress, setProgress] = useState<LessonProgressRecord>(() =>
     loadLessonProgress(userScope)
   );
@@ -81,13 +87,23 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     setProgress(loadLessonProgress(userScope));
   }, [userScope]);
 
-  // Reset to first lesson when switching subject bundle
   useEffect(() => {
     if (!decks.some((d) => d.chapterId === selectedChapterId)) {
       setSelectedChapterId(decks[0]?.chapterId ?? '');
       setSlideIndex(0);
+      setLessonSearch('');
     }
   }, [decks, selectedChapterId]);
+
+  const filteredDecks = useMemo(() => {
+    const q = lessonSearch.trim().toLowerCase();
+    if (!q) return decks;
+    return decks.filter(
+      (d) =>
+        d.title.toLowerCase().includes(q) ||
+        d.englishTitle.toLowerCase().includes(q)
+    );
+  }, [decks, lessonSearch]);
 
   const activeDeck = useMemo(
     () => decks.find((d) => d.chapterId === selectedChapterId) ?? decks[0],
@@ -99,8 +115,14 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     [bundle.chapters, activeDeck]
   );
 
+  const activeChapterQuestionsCount = activeDeck
+    ? (bundle.chapterQuestionsMap[activeDeck.chapterId] ?? []).length
+    : 0;
+
   const activeSlide: LessonSlide | undefined =
-    activeDeck?.slides[Math.min(slideIndex, Math.max(0, (activeDeck?.slides.length ?? 1) - 1))];
+    activeDeck?.slides[
+      Math.min(slideIndex, Math.max(0, (activeDeck?.slides.length ?? 1) - 1))
+    ];
 
   const group = getHkicoGroupBySubject(bundle.subject);
   const theme = HKICO_GROUP_THEMES[group];
@@ -116,16 +138,12 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     activeDeck && progress.completedChapterIds.includes(activeDeck.chapterId)
   );
 
-  const goPrevSlide = () => {
-    setSlideIndex((prev) => Math.max(0, prev - 1));
-  };
-
+  const goPrevSlide = () => setSlideIndex((prev) => Math.max(0, prev - 1));
   const goNextSlide = () => {
     if (!activeDeck) return;
     setSlideIndex((prev) => Math.min(activeDeck.slides.length - 1, prev + 1));
   };
 
-  // Keyboard navigation (← / → / Esc) — safely ignored when typing inside input/textarea
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -137,29 +155,32 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
       ) {
         return;
       }
+      if (e.key === 'Escape') {
+        if (zoomedFigure) setZoomedFigure(null);
+        else if (isFullscreen) setIsFullscreen(false);
+        return;
+      }
+      if (studioView !== 'slides') return;
       if (e.key === 'ArrowRight') {
         setSlideIndex((prev) =>
           activeDeck ? Math.min(activeDeck.slides.length - 1, prev + 1) : prev
         );
       } else if (e.key === 'ArrowLeft') {
         setSlideIndex((prev) => Math.max(0, prev - 1));
-      } else if (e.key === 'Escape' && isFullscreen) {
-        setIsFullscreen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeDeck, isFullscreen]);
+  }, [activeDeck, isFullscreen, zoomedFigure, studioView]);
 
-  // Lock body scroll in fullscreen presentation mode cleanly
   useEffect(() => {
-    if (!isFullscreen) return;
+    if (!isFullscreen && !zoomedFigure) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, zoomedFigure]);
 
   const selectLesson = (chapterId: string) => {
     setSelectedChapterId(chapterId);
@@ -186,7 +207,6 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     const key = `${chapterId}:${questionId}`;
     setQuizAnswers((prev) => ({ ...prev, [key]: letter }));
 
-    // Auto-record quiz score for this chapter
     if (activeDeck) {
       const quizSlides = activeDeck.slides.filter(
         (s): s is Extract<LessonSlide, { kind: 'interactive_quiz' }> =>
@@ -221,7 +241,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
   const activeDeckIdx = decks.findIndex((d) => d.chapterId === activeDeck?.chapterId);
   const nextDeck = activeDeckIdx >= 0 ? decks[activeDeckIdx + 1] : undefined;
 
-  if (!activeDeck || !activeSlide) {
+  if (!activeDeck || !activeSlide || !activeChapter) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
         Chưa có bài giảng cho môn học này.
@@ -232,6 +252,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
   const totalSlides = activeDeck.slides.length;
   const progressPercent = Math.round(((slideIndex + 1) / totalSlides) * 100);
   const isTeaching = studioMode === 'teaching';
+  const shortTitle = activeDeck.title.replace(/^Chương\s+\d+:\s*/i, '');
 
   const renderSlideBody = (slide: LessonSlide) => {
     const textLg = isFullscreen || isTeaching;
@@ -239,20 +260,20 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     switch (slide.kind) {
       case 'cover':
         return (
-          <div className="flex flex-col justify-between gap-6 py-2">
+          <div className="flex flex-col justify-between gap-5 py-1">
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold ${theme.badgeClass}`}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  {slide.badge}
+                  Bài {activeDeck.chapterNumber} · {theme.languageLabel}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs font-semibold text-slate-600 tabular-nums">
-                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-xs font-semibold text-slate-600 tabular-nums">
+                  <Clock className="h-3 w-3" aria-hidden="true" />
                   ~{slide.estimatedMinutes} phút · {totalSlides} slide
                 </span>
-                <span className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600">
+                <span className="text-xs font-medium text-slate-500">
                   {slide.pageRange}
                 </span>
               </div>
@@ -262,23 +283,24 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   textLg ? 'text-2xl sm:text-4xl' : 'text-xl sm:text-3xl'
                 }`}
               >
-                {slide.title}
+                {shortTitle}
               </h2>
-              <p className="text-xs sm:text-sm font-medium text-slate-500">
-                {slide.englishTitle}
-              </p>
-              <p
-                className={`max-w-[65ch] leading-relaxed text-slate-700 ${
-                  textLg ? 'text-base sm:text-lg' : 'text-sm sm:text-base'
-                }`}
-              >
-                {slide.summary}
-              </p>
+
+              <div className="flex flex-wrap gap-1.5">
+                {slide.topicLabels.map((t) => (
+                  <span
+                    key={t}
+                    className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700"
+                  >
+                    {t}
+                  </span>
+                ))}
+              </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:p-5 space-y-2.5">
-              <p className="text-xs font-bold text-[#0B2242]">
-                Sau bài giảng này học sinh sẽ làm chủ được:
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+              <p className="text-xs font-extrabold text-[#0B2242]">
+                Mục tiêu chính của bài:
               </p>
               <ul className="space-y-2">
                 {slide.outcomes.map((item, idx) => (
@@ -289,10 +311,21 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                     }`}
                   >
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                    <span className="leading-relaxed">{item}</span>
+                    <span className="leading-snug">{item}</span>
                   </li>
                 ))}
               </ul>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={goNextSlide}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0B2242] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#133463] active:scale-[0.98] transition-colors cursor-pointer"
+              >
+                Bắt đầu xem bài
+                <ArrowRight className="h-4 w-4" />
+              </button>
             </div>
           </div>
         );
@@ -300,22 +333,19 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
       case 'concepts':
         return (
           <div className="space-y-4">
-            <div>
-              <span
-                className={`inline-flex rounded-md border px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}
-              >
-                {slide.badge}
-              </span>
+            <div className="flex items-center justify-between gap-2">
               <h2
-                className={`mt-2 font-extrabold text-[#0B2242] ${
+                className={`font-extrabold text-[#0B2242] ${
                   textLg ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
                 }`}
               >
-                {slide.title}
+                Quy tắc vàng cần nhớ
               </h2>
-              {slide.subtitle && (
-                <p className="mt-1 text-xs sm:text-sm text-slate-600">{slide.subtitle}</p>
-              )}
+              <span
+                className={`rounded-md border px-2 py-0.5 font-mono text-xs font-bold ${theme.badgeClass}`}
+              >
+                {slide.takeaways.length} điểm chốt
+              </span>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -325,10 +355,10 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex items-start gap-3"
                 >
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#0B2242] font-mono text-xs font-extrabold text-white tabular-nums">
-                    {tk.step}
+                    {String(tk.step).padStart(2, '0')}
                   </span>
                   <p
-                    className={`leading-relaxed text-slate-800 font-medium ${
+                    className={`leading-snug text-slate-800 font-medium ${
                       textLg ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
                     }`}
                   >
@@ -342,56 +372,53 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
 
       case 'visual_example':
         return (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+              <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className={`inline-flex rounded-md border px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
                 >
                   {slide.badge}
                 </span>
                 <h2
-                  className={`mt-1.5 font-extrabold text-[#0B2242] ${
-                    textLg ? 'text-xl sm:text-3xl' : 'text-lg sm:text-2xl'
+                  className={`font-extrabold text-[#0B2242] ${
+                    textLg ? 'text-xl sm:text-2xl' : 'text-base sm:text-xl'
                   }`}
                 >
                   {slide.title}
                 </h2>
               </div>
-              {onOpenStudyPdf && activeChapter && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onOpenStudyPdf(
-                      activeChapter.pdfUrl,
-                      `${activeChapter.title} · Trang ${slide.pdfPage}`,
-                      slide.pdfPage
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B2242] hover:bg-slate-50 cursor-pointer"
-                >
-                  <BookOpen className="h-3.5 w-3.5 text-sky-700" />
-                  Mở trang {slide.pdfPage} giáo trình
-                </button>
-              )}
             </div>
 
-            <div className="grid gap-5 lg:grid-cols-12 items-center">
-              <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white p-3 flex items-center justify-center min-h-[220px]">
+            <div className="grid gap-4 lg:grid-cols-12 items-center">
+              <button
+                type="button"
+                onClick={() =>
+                  setZoomedFigure({
+                    id: slide.id,
+                    title: slide.figureTitle,
+                    caption: slide.caption,
+                    imageUrl: slide.imageUrl,
+                    pdfPage: slide.pdfPage,
+                  })
+                }
+                title="Bấm để phóng to hình"
+                className="lg:col-span-8 rounded-2xl border border-slate-200 bg-white p-3 flex items-center justify-center min-h-[240px] hover:border-sky-300 transition-colors cursor-zoom-in"
+              >
                 <img
                   src={slide.imageUrl}
                   alt={slide.figureTitle}
-                  className="max-h-[340px] w-auto max-w-full object-contain rounded-lg"
+                  className="max-h-[360px] w-auto max-w-full object-contain rounded-lg"
                 />
-              </div>
+              </button>
 
-              <div className="lg:col-span-5 space-y-3">
-                <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4">
-                  <p className="text-xs font-bold text-sky-900 mb-1">
-                    Giải thích trực quan
+              <div className="lg:col-span-4 space-y-3">
+                <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4">
+                  <p className="text-[11px] font-extrabold text-sky-900 mb-1">
+                    Điểm mấu chốt
                   </p>
                   <p
-                    className={`leading-relaxed text-slate-800 ${
+                    className={`leading-snug text-slate-800 font-medium ${
                       textLg ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
                     }`}
                   >
@@ -399,18 +426,9 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   </p>
                 </div>
 
-                <ul className="space-y-2">
-                  {slide.stepBullets.slice(1).map((b, i) => (
-                    <li
-                      key={i}
-                      className={`rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-slate-700 leading-relaxed ${
-                        textLg ? 'text-sm' : 'text-xs'
-                      }`}
-                    >
-                      {b}
-                    </li>
-                  ))}
-                </ul>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 leading-snug">
+                  <strong>Mẹo đọc nhanh:</strong> Lần vết từng bước từ trên xuống dưới, bấm vào hình để phóng to nếu cần.
+                </div>
               </div>
             </div>
           </div>
@@ -419,44 +437,41 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
       case 'pitfalls':
         return (
           <div className="space-y-4">
-            <div>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                {slide.badge}
-              </span>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" aria-hidden="true" />
               <h2
-                className={`mt-1.5 font-extrabold text-[#0B2242] ${
+                className={`font-extrabold text-[#0B2242] ${
                   textLg ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
                 }`}
               >
-                {slide.title}
+                Né nhanh lỗi hay nhầm
               </h2>
             </div>
 
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {slide.pitfalls.map((p, idx) => (
                 <div
                   key={idx}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 grid gap-3 sm:grid-cols-2"
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 grid gap-2.5 sm:grid-cols-2"
                 >
-                  <div className="rounded-xl border border-rose-200/80 bg-rose-50/60 p-3">
-                    <p className="text-[11px] font-bold text-rose-800 mb-1">
-                      Bẫy hay mắc #{idx + 1}
-                    </p>
+                  <div className="rounded-xl bg-rose-50/80 border border-rose-200/70 px-3.5 py-2.5">
+                    <span className="block text-[11px] font-bold text-rose-800 mb-0.5">
+                      Hay nhầm #{idx + 1}
+                    </span>
                     <p
-                      className={`text-rose-950 leading-relaxed ${
+                      className={`text-rose-950 leading-snug ${
                         textLg ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
                       }`}
                     >
                       {p.mistake}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3">
-                    <p className="text-[11px] font-bold text-emerald-800 mb-1">
-                      Cách giải đúng chuẩn
-                    </p>
+                  <div className="rounded-xl bg-emerald-50/80 border border-emerald-200/70 px-3.5 py-2.5">
+                    <span className="block text-[11px] font-bold text-emerald-800 mb-0.5">
+                      Cách làm đúng
+                    </span>
                     <p
-                      className={`text-emerald-950 leading-relaxed ${
+                      className={`text-emerald-950 leading-snug ${
                         textLg ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
                       }`}
                     >
@@ -477,22 +492,13 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
         const showAnswerNow = isTeaching ? isTeacherRevealed : Boolean(chosen);
 
         return (
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <span
-                  className={`inline-flex rounded-md border px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}
-                >
-                  {slide.badge}
-                </span>
-                <h2
-                  className={`mt-1.5 font-extrabold text-[#0B2242] ${
-                    textLg ? 'text-xl sm:text-2xl' : 'text-base sm:text-xl'
-                  }`}
-                >
-                  {slide.title}
-                </h2>
-              </div>
+              <span
+                className={`rounded-md border px-2.5 py-0.5 text-xs font-bold ${theme.badgeClass}`}
+              >
+                {slide.badge}
+              </span>
 
               {isTeaching ? (
                 <button
@@ -503,7 +509,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                       [quizKey]: !prev[quizKey],
                     }))
                   }
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#133463] cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#133463] cursor-pointer"
                 >
                   {isTeacherRevealed ? (
                     <>
@@ -513,7 +519,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   ) : (
                     <>
                       <Eye className="h-3.5 w-3.5" />
-                      Hiện đáp án &amp; lời giải
+                      Hiện đáp án
                     </>
                   )}
                 </button>
@@ -528,7 +534,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                         return next;
                       })
                     }
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Chọn lại
@@ -538,7 +544,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
             </div>
 
             <p
-              className={`font-semibold text-slate-900 leading-relaxed ${
+              className={`font-bold text-[#0B2242] leading-snug ${
                 textLg ? 'text-base sm:text-lg' : 'text-sm sm:text-base'
               }`}
             >
@@ -546,7 +552,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
             </p>
 
             {(q.figureUrls?.length || q.visual) && (
-              <div className="max-w-2xl">
+              <div className="max-w-xl">
                 <QuestionFigureGallery
                   questionId={q.id}
                   figureUrls={q.figureUrls}
@@ -555,7 +561,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
               </div>
             )}
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="grid gap-2 sm:grid-cols-2">
               {q.options.map((opt) => {
                 const isSelected = chosen === opt.letter;
                 const isCorrect = opt.letter === q.correctAnswer;
@@ -583,11 +589,11 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                       !isTeaching &&
                       handleSelectQuizAnswer(activeDeck.chapterId, q.id, opt.letter)
                     }
-                    className={`flex min-h-[48px] items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                    className={`flex min-h-[44px] items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
                       isTeaching ? 'cursor-default' : 'cursor-pointer'
                     } ${cls}`}
                   >
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-100 font-mono text-xs font-extrabold text-slate-800">
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-slate-100 font-mono text-xs font-extrabold text-slate-800">
                       {opt.letter}
                     </span>
                     <span className={textLg ? 'text-sm sm:text-base font-medium' : 'text-xs sm:text-sm font-medium'}>
@@ -601,22 +607,17 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
             {showAnswerNow && (
               <div
                 aria-live="polite"
-                className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-1.5 text-xs sm:text-sm text-emerald-950"
+                className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-xs sm:text-sm text-emerald-950 space-y-1"
               >
                 <p className="font-extrabold">
-                  Đáp án đúng: {q.correctAnswer}
+                  Đáp án {q.correctAnswer}
                   {!isTeaching && chosen
                     ? chosen === q.correctAnswer
-                      ? ' — Chính xác!'
-                      : ` — Bạn vừa chọn ${chosen}`
+                      ? ' · Chính xác!'
+                      : ` · Bạn chọn ${chosen}`
                     : ''}
                 </p>
-                <p className="leading-relaxed">{q.explanationVi}</p>
-                {q.commonMistakeVi && (
-                  <p className="text-xs text-amber-900 pt-1">
-                    <strong>Mẹo tránh nhầm:</strong> {q.commonMistakeVi}
-                  </p>
-                )}
+                <p className="leading-snug">{q.explanationVi}</p>
               </div>
             )}
           </div>
@@ -625,35 +626,28 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
 
       case 'summary':
         return (
-          <div className="space-y-5 py-2">
-            <div className="space-y-2">
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {slide.badge}
-              </span>
+          <div className="space-y-4 py-1">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
               <h2
                 className={`font-extrabold text-[#0B2242] ${
-                  textLg ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
+                  textLg ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-2xl'
                 }`}
               >
-                {slide.title}
+                Chốt bài {activeDeck.chapterNumber}: {shortTitle}
               </h2>
-              <p className="text-sm text-slate-600">{slide.subtitle}</p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 space-y-2">
-              <p className="text-xs font-bold text-[#0B2242]">3 điểm chốt cần nhớ:</p>
-              <ul className="space-y-2">
-                {slide.recapPoints.map((pt, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-xs sm:text-sm text-slate-800">
-                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                    <span className="leading-relaxed">{pt}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              {slide.recapPoints.map((pt, idx) => (
+                <li key={idx} className="flex items-start gap-2 text-xs sm:text-sm text-slate-800">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+                  <span className="leading-snug">{pt}</span>
+                </li>
+              ))}
+            </ul>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => toggleMarkCompleted(activeDeck.chapterId)}
@@ -664,9 +658,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                 }`}
               >
                 <CheckCircle2 className="h-4 w-4" />
-                {isCurrentLessonCompleted
-                  ? 'Đã hoàn thành bài học ✓'
-                  : 'Đánh dấu hoàn thành bài học'}
+                {isCurrentLessonCompleted ? 'Đã học xong ✓' : 'Đánh dấu đã học xong'}
               </button>
 
               {slide.practiceQuestionCount > 0 && (
@@ -679,7 +671,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-[#133463] cursor-pointer"
                 >
                   <Play className="h-4 w-4" />
-                  Làm {slide.practiceQuestionCount} câu thực hành chương này
+                  Luyện {slide.practiceQuestionCount} câu ngay
                 </button>
               )}
 
@@ -689,7 +681,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   onClick={() => selectLesson(nextDeck.chapterId)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-bold text-[#0B2242] hover:bg-slate-50 cursor-pointer"
                 >
-                  Bài tiếp: Bài {nextDeck.chapterNumber}
+                  Sang Bài {nextDeck.chapterNumber}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               )}
@@ -699,6 +691,104 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     }
   };
 
+  /* ================= QUICK SUMMARY VIEW (MERGED CURRICULUM) ================= */
+  const overviewView = (
+    <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div>
+          <span
+            className={`inline-flex rounded-md border px-2 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
+          >
+            Bài {activeDeck.chapterNumber} · {activeChapter.pageRange}
+          </span>
+          <h2 className="mt-1 text-lg font-extrabold text-[#0B2242]">{shortTitle}</h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenStudyPdf && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenStudyPdf(
+                  activeChapter.pdfUrl,
+                  activeChapter.title,
+                  activeChapter.pdfStartPage
+                )
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0B2242] hover:bg-slate-50 cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-sky-700" />
+              Mở PDF gốc
+            </button>
+          )}
+          {activeChapterQuestionsCount > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onStartChapterPractice(activeDeck.chapterId, activeDeck.title)
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#133463] cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Luyện {activeChapterQuestionsCount} câu
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Key Rules */}
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        {activeChapter.keyTakeaways.map((rule, idx) => (
+          <div
+            key={idx}
+            className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-slate-800"
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#0B2242] font-mono text-[10px] font-bold text-white tabular-nums">
+              {idx + 1}
+            </span>
+            <span className="leading-snug">{rule}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Visual Gallery of All Figures */}
+      {activeChapter.figures.length > 0 && (
+        <div className="space-y-2.5">
+          <p className="text-xs font-extrabold text-[#0B2242]">
+            Hình minh họa chuẩn ({activeChapter.figures.length} hình · bấm để phóng to)
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {activeChapter.figures.map((fig) => (
+              <button
+                key={fig.id}
+                type="button"
+                onClick={() => setZoomedFigure(fig)}
+                className="group rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-sky-300 transition-colors cursor-zoom-in flex flex-col justify-between gap-2"
+              >
+                <div className="h-36 w-full flex items-center justify-center bg-slate-50/60 rounded-lg p-2 overflow-hidden">
+                  <img
+                    src={fig.imageUrl}
+                    alt={fig.title}
+                    loading="lazy"
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+                <div>
+                  <p className="text-xs font-bold text-[#0B2242] leading-snug">
+                    {fig.title}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-slate-500 line-clamp-2 leading-snug">
+                    {fig.caption}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   const slideStage = (
     <div
       className={`flex flex-col ${
@@ -707,16 +797,17 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           : 'rounded-2xl border border-slate-200 bg-white overflow-hidden'
       }`}
     >
-      {/* Top Slide Studio Toolbar */}
+      {/* Unified Compact Toolbar */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-4 py-3 ${
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5 ${
           isFullscreen ? 'rounded-t-2xl border-x border-t' : ''
         }`}
       >
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Mode: Tự học / Giảng dạy */}
           <div
             role="group"
-            aria-label="Chế độ xem bài giảng"
+            aria-label="Chế độ học hay giảng dạy"
             className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1"
           >
             <button
@@ -725,7 +816,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                 setStudioMode('self_study');
                 setShowTeacherNotes(false);
               }}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
                 studioMode === 'self_study'
                   ? 'bg-[#0B2242] text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -740,7 +831,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                 setStudioMode('teaching');
                 setShowTeacherNotes(true);
               }}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold cursor-pointer ${
                 studioMode === 'teaching'
                   ? 'bg-[#0B2242] text-white'
                   : 'text-slate-600 hover:text-slate-900'
@@ -768,23 +859,39 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {!isFullscreen && onOpenStudyPdf && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenStudyPdf(
+                  activeChapter.pdfUrl,
+                  activeChapter.title,
+                  activeChapter.pdfStartPage
+                )
+              }
+              className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <BookOpen className="h-3.5 w-3.5 text-sky-700" />
+              PDF gốc
+            </button>
+          )}
           <span className="font-mono text-xs font-bold text-slate-600 tabular-nums">
-            Slide {slideIndex + 1} / {totalSlides}
+            {slideIndex + 1}/{totalSlides}
           </span>
           <button
             type="button"
             onClick={() => setIsFullscreen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-[#0B2242] hover:bg-slate-100 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-[#0B2242] hover:bg-slate-100 cursor-pointer"
           >
             {isFullscreen ? (
               <>
                 <Minimize2 className="h-3.5 w-3.5" />
-                Thoát chiếu
+                Thoát
               </>
             ) : (
               <>
                 <Maximize2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Trình chiếu</span>
+                <span className="hidden sm:inline">Chiếu</span>
               </>
             )}
           </button>
@@ -799,31 +906,29 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
         />
       </div>
 
-      {/* Slide Canvas Content */}
+      {/* Slide Body */}
       <div
-        className={`flex-1 overflow-y-auto bg-white p-5 sm:p-8 ${
-          isFullscreen ? 'border-x border-slate-200' : 'min-h-[430px]'
+        className={`flex-1 overflow-y-auto bg-white p-5 sm:p-7 ${
+          isFullscreen ? 'border-x border-slate-200' : 'min-h-[410px]'
         }`}
       >
         <div className={isFullscreen ? 'mx-auto max-w-5xl' : ''}>
           {renderSlideBody(activeSlide)}
 
-          {/* Teacher Pedagogical Note (only in Teaching mode when enabled) */}
           {isTeaching && showTeacherNotes && (
-            <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950 flex items-start gap-2.5">
+            <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2">
               <Lightbulb className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
-              <div>
-                <span className="font-bold">Gợi ý dẫn lớp cho Giáo viên: </span>
-                <span className="leading-relaxed">{activeSlide.teacherNote}</span>
-              </div>
+              <span className="leading-snug">
+                <strong>Gợi ý GV:</strong> {activeSlide.teacherNote}
+              </span>
             </div>
           )}
         </div>
       </div>
 
-      {/* Slide Navigation Footer */}
+      {/* Bottom Slide Navigation */}
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/90 px-4 py-3 ${
+        className={`flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/90 px-4 py-2.5 ${
           isFullscreen ? 'rounded-b-2xl border-x border-b' : ''
         }`}
       >
@@ -831,21 +936,20 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           type="button"
           onClick={goPrevSlide}
           disabled={slideIndex === 0}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-[#0B2242] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-[#0B2242] hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Slide trước
+          Trước
         </button>
 
-        {/* Direct Slide Number Pills */}
         <div className="flex flex-wrap items-center justify-center gap-1">
           {activeDeck.slides.map((sl, i) => (
             <button
               key={sl.id}
               type="button"
               onClick={() => setSlideIndex(i)}
-              aria-label={`Tới slide ${i + 1}: ${sl.title}`}
-              className={`h-7 min-w-[28px] rounded-lg px-1.5 font-mono text-xs font-bold transition-colors cursor-pointer tabular-nums ${
+              aria-label={`Tới slide ${i + 1}`}
+              className={`h-7 min-w-[26px] rounded-lg px-1.5 font-mono text-xs font-bold transition-colors cursor-pointer tabular-nums ${
                 i === slideIndex
                   ? 'bg-[#0B2242] text-white'
                   : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
@@ -860,9 +964,9 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           type="button"
           onClick={goNextSlide}
           disabled={slideIndex >= totalSlides - 1}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#133463] disabled:opacity-40 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-xl bg-[#0B2242] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#133463] disabled:opacity-40 cursor-pointer"
         >
-          Slide tiếp
+          Tiếp
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -872,14 +976,14 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
   return (
     <div className="flex flex-col lg:flex-row items-start gap-5">
       {/* Left Lesson Rail */}
-      <aside className="w-full lg:w-72 shrink-0 rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3 lg:sticky lg:top-5">
-        <div className="flex items-center justify-between gap-2 px-1">
-          <div>
+      <aside className="w-full lg:w-68 shrink-0 rounded-2xl border border-slate-200 bg-white p-3.5 space-y-3 lg:sticky lg:top-5">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="min-w-0">
             <h2 className="text-sm font-extrabold text-[#0B2242]">
-              Lộ trình bài giảng ({decks.length} bài)
+              Bài học ({decks.length})
             </h2>
             <p className="text-[11px] text-slate-500 tabular-nums">
-              Đã hoàn thành {completedInSubjectCount}/{decks.length} bài học
+              Đã xong {completedInSubjectCount}/{decks.length} bài
             </p>
           </div>
           <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${theme.badgeClass}`}>
@@ -900,8 +1004,19 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           />
         </div>
 
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={lessonSearch}
+            onChange={(e) => setLessonSearch(e.target.value)}
+            placeholder="Tìm bài học..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-600 focus:bg-white focus:outline-none"
+          />
+        </div>
+
         <div className="space-y-1.5">
-          {decks.map((deck) => {
+          {filteredDecks.map((deck) => {
             const active = deck.chapterId === activeDeck.chapterId;
             const done = progress.completedChapterIds.includes(deck.chapterId);
             return (
@@ -909,10 +1024,10 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                 key={deck.chapterId}
                 type="button"
                 onClick={() => selectLesson(deck.chapterId)}
-                className={`w-full rounded-xl border p-3 text-left transition-colors cursor-pointer ${
+                className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                   active
                     ? 'border-[#0B2242] bg-[#0B2242] text-white'
-                    : 'border-slate-200/80 bg-slate-50/60 text-slate-800 hover:border-slate-300 hover:bg-white'
+                    : 'border-slate-200/80 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -925,22 +1040,14 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                   </span>
                   {done && (
                     <CheckCircle2
-                      className={`h-4 w-4 shrink-0 ${
+                      className={`h-3.5 w-3.5 shrink-0 ${
                         active ? 'text-emerald-300' : 'text-emerald-600'
                       }`}
-                      aria-label="Đã hoàn thành"
                     />
                   )}
                 </div>
-                <p className="mt-1 text-xs font-bold leading-snug line-clamp-2">
+                <p className="mt-0.5 text-xs font-bold leading-snug line-clamp-2">
                   {deck.title.replace(/^Chương\s+\d+:\s*/i, '')}
-                </p>
-                <p
-                  className={`mt-1 text-[11px] tabular-nums ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  ~{deck.estimatedMinutes} phút · {deck.quizCount} câu thực hành
                 </p>
               </button>
             );
@@ -948,8 +1055,100 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
         </div>
       </aside>
 
-      {/* Main Slide Stage */}
-      <div className="w-full lg:flex-1 min-w-0">{slideStage}</div>
+      {/* Right Unified Main Stage: Switch between Interactive Slides & Quick Visual Summary */}
+      <div className="w-full lg:flex-1 min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="tablist"
+            aria-label="Kiểu xem bài giảng"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioView === 'slides'}
+              onClick={() => setStudioView('slides')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                studioView === 'slides'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Presentation className="h-3.5 w-3.5" aria-hidden="true" />
+              Slide tương tác
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioView === 'overview'}
+              onClick={() => setStudioView('overview')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                studioView === 'overview'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              Tóm tắt &amp; Hình ({activeChapter.figures.length})
+            </button>
+          </div>
+
+          {activeChapterQuestionsCount > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onStartChapterPractice(activeDeck.chapterId, activeDeck.title)
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800 transition-colors cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5" />
+              Luyện {activeChapterQuestionsCount} câu bài này
+            </button>
+          )}
+        </div>
+
+        {studioView === 'slides' ? slideStage : overviewView}
+      </div>
+
+      {/* Figure Zoom Lightbox */}
+      {zoomedFigure && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedFigure.title}
+          onClick={() => setZoomedFigure(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl rounded-2xl bg-white p-4 sm:p-5 space-y-3 shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                  {zoomedFigure.title}
+                </h3>
+                <p className="text-xs text-slate-600">{zoomedFigure.caption}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedFigure(null)}
+                aria-label="Đóng phóng to"
+                className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-3 max-h-[75vh] overflow-auto">
+              <img
+                src={zoomedFigure.imageUrl}
+                alt={zoomedFigure.title}
+                className="max-h-[70vh] w-auto max-w-full object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
