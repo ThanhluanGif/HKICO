@@ -1104,3 +1104,34 @@
     display: none !important;
   }
 }
+
+/* =====================================================================
+   HKICO 2026 Single Design System — 3 Group Theme Tokens (A / B / C)
+   ===================================================================== */
+[data-hkico-group="A"] {
+  --hk-accent: #d97706;
+  --hk-accent-soft: #fffbeb;
+  --hk-accent-border: #fde68a;
+  --hk-radius-card: 1.25rem;
+  --hk-canvas: #f8fafc;
+}
+
+[data-hkico-group="B"] {
+  --hk-accent: #1d4ed8;
+  --hk-accent-soft: #eff6ff;
+  --hk-accent-border: #bfdbfe;
+  --hk-radius-card: 1rem;
+  --hk-canvas: #f8fafc;
+}
+
+[data-hkico-group="C"] {
+  --hk-accent: #047857;
+  --hk-accent-soft: #ecfdf5;
+  --hk-accent-border: #a7f3d0;
+  --hk-radius-card: 0.75rem;
+  --hk-canvas: #f8fafc;
+}
+
+[data-hkico-density="compact"] {
+  --hk-card-pad: 0.875rem;
+}

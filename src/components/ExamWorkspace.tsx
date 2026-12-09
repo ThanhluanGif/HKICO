@@ -386,9 +386,9 @@ export const ExamWorkspace: React.FC<ExamWorkspaceProps> = ({
   const isTimeCritical = isMock && remaining <= 60;
 
   return (
-    <div className="min-h-[calc(100vh-4rem)] bg-[#F6F8FB]">
+    <div className="min-h-[calc(100vh-4rem)] bg-[#F8FAFC]">
       {/* Focused Exam Status Header */}
-      <div className="border-b border-slate-200/85 bg-white">
+      <div className="border-b border-slate-200/90 bg-white">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button

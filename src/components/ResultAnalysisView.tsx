@@ -175,7 +175,7 @@ export const ResultAnalysisView: React.FC<ResultAnalysisViewProps> = ({
           <button
             type="button"
             onClick={onRetryExam}
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0B2242] px-4 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#133463] active:scale-[0.98] transition-colors cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             Làm lại đề này

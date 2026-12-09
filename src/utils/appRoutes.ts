@@ -19,6 +19,7 @@ export const VALID_SPA_PATHS = new Set<string>([
   '/teacher',
   '/login',
   '/register',
+  '/v2/styleguide',
 ]);
 
 const ROUTE_TABLE: Record<string, RouteMatch> = {
@@ -32,6 +33,7 @@ const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/teacher': { tab: 'admin', requiresAdmin: true },
   '/login': { tab: 'dashboard', requiresAdmin: false },
   '/register': { tab: 'dashboard', requiresAdmin: false },
+  '/v2/styleguide': { tab: 'dashboard', requiresAdmin: false },
 };
 
 export function normalizePathname(rawPathname: string): string {

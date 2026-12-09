@@ -535,15 +535,15 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       {/* Studio Header + Subject Switcher + 5-Tab Segmented Switcher */}
-      <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1 max-w-3xl">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700">
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700">
               <Flame className="h-4 w-4" aria-hidden="true" />
-              <span>{subjectMeta.title}</span>
+              <span>{subjectMeta.title} · {subjectMeta.gradeRange}</span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">
-              Ôn luyện Kiến thức &amp; Đề thi HKICO {subjectMeta.label}
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#0B2242]">
+              Ôn luyện Kiến thức &amp; Chuyên đề HKICO {subjectMeta.label}
             </h1>
           </div>
 

@@ -41,6 +41,8 @@ import {
   generateSmartRecommendations,
 } from '../utils/scoring';
 import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
+import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
+import { SkillMapPanel } from './SkillMapPanel';
 import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 
 interface DashboardViewProps {
@@ -104,6 +106,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     () => (streakAndBadgesEnabled ? evaluateStudentStreakAndBadges(attempts) : null),
     [attempts, streakAndBadgesEnabled]
   );
+  const workspaceTheme = useMemo(
+    () =>
+      resolveWorkspaceTheme({
+        grade: profile.grade,
+        subject: selectedSubject,
+        role: profile.role,
+      }),
+    [profile.grade, selectedSubject, profile.role]
+  );
+  const completedUniqueExamsCount = useMemo(() => {
+    const ids = new Set<number>();
+    for (const att of attempts) {
+      if (typeof att.examId === 'number') ids.add(att.examId);
+    }
+    return ids.size;
+  }, [attempts]);
+  const avgSubjectAccuracy = useMemo(() => {
+    const subjAtts = filterAttemptsBySubject(attempts, selectedSubject);
+    if (subjAtts.length === 0) return null;
+    return Math.round(
+      subjAtts.reduce((sum, a) => sum + a.score.accuracyPercent, 0) / subjAtts.length
+    );
+  }, [attempts, selectedSubject]);
   const [searchTerm, setSearchTerm] = useState('');
   const [roundFilter, setRoundFilter] = useState<'all' | 'preliminary' | 'national_final'>('all');
   const [contestCodeInput, setContestCodeInput] = useState('');
@@ -250,42 +275,78 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 space-y-6">
-      {/* Compact Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-            Làm đề HKICO
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            {profile.name}
-            {profile.grade ? ` · ${profile.grade}` : ''}
-            {myClass ? ` · Lớp ${myClass.classCode}` : ''}
-          </p>
-        </div>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-6">
+      {/* Bright Studio Workspace Header */}
+      <section className={`${workspaceTheme.cardRadiusClass} border border-slate-200 bg-white p-5 sm:p-6`}>
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-bold ${workspaceTheme.badgeClass}`}
+              >
+                <span className={`h-2 w-2 rounded-full ${workspaceTheme.accentDotClass}`} aria-hidden="true" />
+                {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel} ({workspaceTheme.gradeRange})
+              </span>
+              {myClass && (
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                  Lớp {myClass.classCode}
+                </span>
+              )}
+            </div>
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#0B2242]">
+              Chào {profile.name}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600">
+              {profile.grade ? `${profile.grade} · ` : ''}
+              {workspaceTheme.styleNote}
+            </p>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenKnowledge}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            <GraduationCap className="h-4 w-4 text-blue-600" />
-            Ôn tập kiến thức
-          </button>
-          {onRefreshData && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={onRefreshData}
-              title="Làm mới dữ liệu"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              onClick={onOpenKnowledge}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-2 text-xs sm:text-sm font-bold text-white hover:bg-[#133463] active:scale-[0.98] transition-colors cursor-pointer"
             >
-              <RefreshCw className="h-4 w-4" />
-              <span className="hidden sm:inline">Làm mới</span>
+              <GraduationCap className="h-4 w-4" aria-hidden="true" />
+              Ôn tập kiến thức
             </button>
-          )}
+            {onRefreshData && (
+              <button
+                type="button"
+                onClick={onRefreshData}
+                title="Làm mới dữ liệu"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs sm:text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Làm mới</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+
+        {/* Crisp KPI Strip */}
+        <dl className="mt-5 grid grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200/90 bg-slate-50/70 py-3 text-center">
+          <div className="px-2">
+            <dt className="text-[11px] font-medium text-slate-500">Đề đã luyện</dt>
+            <dd className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-[#0B2242] tabular-nums">
+              {completedUniqueExamsCount}/{exams.length}
+            </dd>
+          </div>
+          <div className="px-2">
+            <dt className="text-[11px] font-medium text-slate-500">Độ chính xác TB</dt>
+            <dd className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-[#0B2242] tabular-nums">
+              {avgSubjectAccuracy !== null ? `${avgSubjectAccuracy}%` : '—'}
+            </dd>
+          </div>
+          <div className="px-2">
+            <dt className="text-[11px] font-medium text-slate-500">Ôn đến hạn hôm nay</dt>
+            <dd className="mt-0.5 font-mono text-base sm:text-lg font-extrabold text-emerald-700 tabular-nums">
+              {spacedReviewDueCount} câu
+            </dd>
+          </div>
+        </dl>
+      </section>
 
       {/* Resume Unfinished Exam Banner */}
       {activeSession && (
@@ -368,6 +429,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* Streak & 8 Virtual Badges (computed deterministically from graded attempts) */}
       {streakSummary && <StreakAndBadgesStrip summary={streakSummary} />}
+
+      {/* Knowledge Graph Skill Map (HKICO 2026) */}
+      <SkillMapPanel
+        group={workspaceTheme.group}
+        density={workspaceTheme.density}
+        attempts={subjectAttempts}
+        exams={exams}
+        onPracticeKnowledge={onOpenKnowledge}
+      />
 
       {/* Recent Recognition Moments from Parents / Teachers */}
       {kudos.length > 0 && (
@@ -705,15 +775,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onStartExam(exam.id, 'mock')}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0B2242] px-3 py-2 text-xs font-bold text-white hover:bg-[#133463] active:scale-[0.98] transition-colors cursor-pointer"
                     >
-                      <Play className="h-3.5 w-3.5" />
+                      <Play className="h-3.5 w-3.5" aria-hidden="true" />
                       Thi thử
                     </button>
                     <button
                       type="button"
                       onClick={() => onStartExam(exam.id, 'practice')}
-                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0B2242] hover:border-sky-300 hover:bg-sky-50 transition-colors cursor-pointer"
                     >
                       Ôn từng câu
                     </button>

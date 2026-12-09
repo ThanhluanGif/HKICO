@@ -26,7 +26,9 @@ import {
   buildCompactParentWeeklyText,
   buildStudentWeeklyProgressSummary,
 } from '../utils/weeklyProgressReport';
+import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
 import { ParentCompanionPanel } from './ParentCompanionPanel';
+import { SkillMapPanel } from './SkillMapPanel';
 import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 
 interface ParentDashboardViewProps {
@@ -65,6 +67,16 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   const streakSummary = useMemo(
     () => (streakAndBadgesEnabled ? evaluateStudentStreakAndBadges(attempts) : null),
     [attempts, streakAndBadgesEnabled]
+  );
+
+  const childTheme = useMemo(
+    () =>
+      resolveWorkspaceTheme({
+        grade: linkedStudent?.grade,
+        subject: linkedStudent?.preferredSubject,
+        role: 'student',
+      }),
+    [linkedStudent?.grade, linkedStudent?.preferredSubject]
   );
 
   const avgAccuracy = useMemo(() => {
@@ -117,22 +129,32 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   );
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-            <UserRound className="h-6 w-6" />
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 py-6 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-teal-200 bg-teal-50 text-teal-800">
+            <UserRound className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <p className="text-xs text-slate-500">Phụ huynh: {parentName}</p>
-            <h1 className="text-lg font-bold text-slate-900">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-xs font-semibold text-slate-500">Phụ huynh: {parentName}</p>
+              {linkedStudent && (
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${childTheme.badgeClass}`}
+                >
+                  {childTheme.groupLabel} · {childTheme.languageLabel}
+                </span>
+              )}
+            </div>
+            <h1 className="mt-0.5 text-lg sm:text-xl font-extrabold tracking-tight text-[#0B2242]">
               {linkedStudent
-                ? `Theo dõi học sinh: ${linkedStudent.displayName} (${linkedStudent.accountCode})`
+                ? `Hành trình học tập của ${linkedStudent.displayName}`
                 : 'Chưa liên kết học sinh'}
             </h1>
             {linkedStudent && (
-              <p className="text-xs text-slate-500">
-                {linkedStudent.grade || 'Chưa rõ lớp'}
+              <p className="mt-0.5 text-xs text-slate-600">
+                Mã HS: <span className="font-mono font-semibold text-[#0B2242]">{linkedStudent.accountCode}</span>
+                {linkedStudent.grade ? ` · ${linkedStudent.grade}` : ''}
                 {studentClass ? ` · Lớp ${studentClass.classCode} (${studentClass.className})` : ''}
               </p>
             )}
@@ -143,30 +165,45 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
           type="button"
           onClick={onRefresh}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-[#0B2242] hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           Làm mới
         </button>
       </div>
 
-      {/* 3 Compact KPIs */}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Số bài đã làm</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">{attempts.length}</p>
+      {/* 3 Compact KPIs — So sánh với chính con, không xếp hạng áp lực */}
+      <dl className="grid grid-cols-3 divide-x divide-slate-200 rounded-2xl border border-slate-200 bg-white py-4 text-center">
+        <div className="px-3">
+          <dt className="text-xs font-medium text-slate-500">Số bài con đã làm</dt>
+          <dd className="mt-1 font-mono text-2xl font-extrabold text-[#0B2242] tabular-nums">
+            {attempts.length}
+          </dd>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Độ chính xác trung bình</p>
-          <p className="mt-1 text-2xl font-bold text-blue-600">{avgAccuracy}%</p>
+        <div className="px-3">
+          <dt className="text-xs font-medium text-slate-500">Độ chính xác trung bình</dt>
+          <dd className="mt-1 font-mono text-2xl font-extrabold text-sky-700 tabular-nums">
+            {avgAccuracy}%
+          </dd>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Đề giáo viên giao</p>
-          <p className="mt-1 text-2xl font-bold text-slate-900">
+        <div className="px-3">
+          <dt className="text-xs font-medium text-slate-500">Bài thầy cô giao</dt>
+          <dd className="mt-1 font-mono text-2xl font-extrabold text-[#0B2242] tabular-nums">
             {activeAssignments.length}
-          </p>
+          </dd>
         </div>
-      </div>
+      </dl>
+
+      {/* Parent-Friendly Knowledge Graph Skill Map */}
+      {linkedStudent && (
+        <SkillMapPanel
+          group={childTheme.group}
+          attempts={attempts}
+          exams={exams}
+          readOnlyForParent
+          studentName={linkedStudent.displayName}
+        />
+      )}
 
       {/* Streak & Earned Badges */}
       {streakSummary && linkedStudent && (

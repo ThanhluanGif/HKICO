@@ -81,6 +81,7 @@ import {
 } from './utils/attemptBackup';
 import {
   getPathForAppView,
+  normalizePathname,
   resolveAuthorizedViewFromPath,
   RoutedAppView,
 } from './utils/appRoutes';
@@ -99,6 +100,8 @@ import {
 } from './utils/studyDocAccess';
 import { AdminView } from './components/AdminView';
 import { AuthGateView } from './components/AuthGateView';
+import { V2StyleguideView } from './components/V2StyleguideView';
+import { resolveWorkspaceTheme } from './utils/hkicoTheme';
 import { DashboardView } from './components/DashboardView';
 import { ExamWorkspace } from './components/ExamWorkspace';
 import { HistoryView } from './components/HistoryView';
@@ -973,6 +976,20 @@ export function App() {
     handleDrillMistakes(ids, 'Ôn câu sai đến hạn (1–3–7 ngày)');
   };
 
+  if (
+    typeof window !== 'undefined' &&
+    normalizePathname(window.location.pathname) === '/v2/styleguide'
+  ) {
+    return (
+      <V2StyleguideView
+        onBack={() => {
+          window.history.replaceState({}, '', '/');
+          window.location.reload();
+        }}
+      />
+    );
+  }
+
   if (authLoading || !currentUser) {
     return (
       <AuthGateView
@@ -1008,8 +1025,18 @@ export function App() {
 
   const myClass = classesList.find((c) => c.id === currentUser.classId) ?? classesList[0] ?? null;
 
+  const workspaceTheme = resolveWorkspaceTheme({
+    grade: currentUser.grade,
+    subject: selectedSubject,
+    role: currentUser.role,
+  });
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div
+      data-hkico-group={workspaceTheme.group}
+      data-hkico-density={workspaceTheme.density}
+      className="min-h-screen bg-[#F8FAFC] text-slate-900"
+    >
       <TopNav
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -1019,6 +1046,7 @@ export function App() {
         userLabel={currentUser.displayName}
         accountCode={currentUser.accountCode}
         avatarId={currentUser.avatarId}
+        workspaceTheme={workspaceTheme}
         onSignOut={() => void handleSignOut()}
       />
 

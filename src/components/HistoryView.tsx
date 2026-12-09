@@ -143,12 +143,12 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-10">
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1.5">
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight">
-            Lịch sử làm bài & Ngân hàng lỗi sai
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+        <div className="space-y-1">
+          <h1 className="text-xl sm:text-2xl font-extrabold text-[#0B2242] tracking-tight">
+            Lịch sử làm bài &amp; Ngân hàng lỗi sai
           </h1>
-          <p className="text-sm text-slate-600 max-w-2xl">
+          <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
             {isSingleCourseLocked
               ? `Theo dõi toàn bộ quá trình ôn luyện môn ${SUBJECT_INFO[lockedSubject].label}, mở lại chi tiết từng bài thi và luyện lại câu làm sai.`
               : 'Theo dõi toàn bộ quá trình ôn luyện theo môn Scratch, Blockly, Python, mở lại chi tiết từng bài thi và luyện lại câu làm sai.'}
@@ -164,7 +164,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 `Ôn tập ${Math.min(12, mistakeList.length)} câu hay sai nhất`
               )
             }
-            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2 rounded-xl bg-[#0B2242] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#133463] active:scale-[0.98] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Play className="h-4 w-4 fill-current" aria-hidden="true" />
             Luyện lại câu sai ({mistakeList.length})
@@ -214,9 +214,9 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
       )}
 
       {/* Topic Mastery Grid (Flat clean cells inside unified card) */}
-      <section aria-labelledby="mastery-heading" className="surface-card rounded-2xl p-6 space-y-5">
+      <section aria-labelledby="mastery-heading" className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 id="mastery-heading" className="text-lg font-extrabold text-slate-900">
+          <h2 id="mastery-heading" className="text-base sm:text-lg font-extrabold text-[#0B2242]">
             Bản đồ năng lực theo 9 chuyên đề{' '}
             {effectiveSubjectFilter === 'all' ? 'HKICO' : SUBJECT_INFO[effectiveSubjectFilter].label}
           </h2>
