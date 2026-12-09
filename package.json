@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
     "test": "tsx --test src/utils/*.test.ts",
+    "draft:skills": "tsx scripts/generate-question-skill-drafts.ts",
     "check": "npm run lint && npm test && npm run lint:rules && npm run build"
   },
   "dependencies": {

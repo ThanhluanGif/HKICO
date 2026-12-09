@@ -626,6 +626,81 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SkillNode": {
+      "title": "SkillNode",
+      "description": "Granular assessable HKICO 2026 skill node in the Knowledge Graph",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "topicId": {
+          "type": "string",
+          "enum": ["loops", "lists", "text", "logic", "math", "variables", "functions", "colour_turtle", "blockly_core"]
+        },
+        "description": { "type": "string", "maxLength": 500 },
+        "groups": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["A", "B", "C"] }
+        },
+        "subject": { "type": "string", "enum": ["scratch", "blockly", "python"] },
+        "order": { "type": "number" },
+        "keywords": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "required": ["id", "name", "topicId", "description", "groups", "subject", "order"]
+    },
+    "SkillEdge": {
+      "title": "SkillEdge",
+      "description": "Directed relationship between two skills (prerequisite, reinforces, extends, sibling)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_]+$" },
+        "from": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "to": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "type": { "type": "string", "enum": ["prerequisite", "reinforces", "extends", "sibling"] },
+        "note": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "from", "to", "type"]
+    },
+    "StudentSkillRecord": {
+      "title": "StudentSkillRecord",
+      "description": "Per-student mastery and spaced review state for a single skill keyed by {studentUid}_{skillId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 200 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "skillId": { "type": "string", "maxLength": 64 },
+        "mastery": { "type": "number", "minimum": 0, "maximum": 1 },
+        "attemptsCount": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "streak": { "type": "number" },
+        "nextReview": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentUid", "skillId", "mastery", "attemptsCount", "correctCount", "lastSeen", "streak", "nextReview", "updatedAt"]
+    },
+    "ReviewQueueItem": {
+      "title": "ReviewQueueItem",
+      "description": "Per-student 1/3/7-day spaced review queue item keyed by {studentUid}_{questionId}",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 200 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "questionId": { "type": "string", "maxLength": 64 },
+        "skillIds": { "type": "array", "items": { "type": "string" } },
+        "group": { "type": "string", "enum": ["A", "B", "C"] },
+        "dueAt": { "type": "string", "format": "date-time" },
+        "intervalDays": { "type": "number", "enum": [1, 3, 7] },
+        "correctStreak": { "type": "number" },
+        "wrongCount": { "type": "number" },
+        "lastReviewedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentUid", "questionId", "skillIds", "group", "dueAt", "intervalDays", "correctStreak", "wrongCount", "updatedAt"]
     }
   },
   "firestore": {
@@ -709,6 +784,22 @@
     "/payment_orders/{orderId}": {
       "schema": { "$ref": "#/entities/PaymentOrder" },
       "description": "VietQR coin top-up orders and automatic subject pass unlock state"
+    },
+    "/skills/{skillId}": {
+      "schema": { "$ref": "#/entities/SkillNode" },
+      "description": "HKICO 2026 Knowledge Graph skill catalog readable by signed-in users and managed by superadmin"
+    },
+    "/skill_edges/{edgeId}": {
+      "schema": { "$ref": "#/entities/SkillEdge" },
+      "description": "HKICO 2026 Knowledge Graph skill relationships (prerequisite, reinforces, extends, sibling)"
+    },
+    "/student_skill/{docId}": {
+      "schema": { "$ref": "#/entities/StudentSkillRecord" },
+      "description": "Per-student skill mastery keyed by {studentUid}_{skillId}, isolated by student/parent/owning teacher/superadmin"
+    },
+    "/review_queue/{docId}": {
+      "schema": { "$ref": "#/entities/ReviewQueueItem" },
+      "description": "Per-student spaced repetition queue (1/3/7 days) keyed by {studentUid}_{questionId}"
     }
   }
 }

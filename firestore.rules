@@ -236,6 +236,143 @@ service cloud.firestore {
         (!('createdAt' in d) || isValidTimestampOrIsoString(d.createdAt));
     }
 
+    // ===============================================================
+    // Knowledge Graph Domain Validators (skills, skill_edges,
+    // student_skill, review_queue) — invoked on BOTH create & update
+    // ===============================================================
+
+    function isValidSkill(skillId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'name', 'topicId', 'description',
+          'groups', 'subject', 'order', 'keywords'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'name', 'topicId', 'description',
+          'groups', 'subject', 'order'
+        ]) &&
+        d.id is string &&
+        d.id == skillId &&
+        d.id.size() > 0 &&
+        d.id.size() <= 64 &&
+        d.name is string &&
+        d.name.size() > 0 &&
+        d.name.size() <= 160 &&
+        d.topicId in [
+          'loops', 'lists', 'text', 'logic', 'math',
+          'variables', 'functions', 'colour_turtle', 'blockly_core'
+        ] &&
+        d.description is string &&
+        d.description.size() <= 500 &&
+        d.groups is list &&
+        d.groups.size() >= 1 &&
+        d.groups.size() <= 3 &&
+        d.groups.hasOnly(['A', 'B', 'C']) &&
+        d.subject in ['scratch', 'blockly', 'python'] &&
+        d.order is int &&
+        d.order >= 1 &&
+        d.order <= 1000 &&
+        (!('keywords' in d) || (
+          d.keywords is list &&
+          d.keywords.size() <= 40 &&
+          (d.keywords.size() == 0 || (d.keywords[0] is string && d.keywords[0].size() <= 80))
+        ));
+    }
+
+    function isValidSkillEdge(edgeId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['id', 'from', 'to', 'type', 'note']) &&
+        d.keys().hasAll(['id', 'from', 'to', 'type']) &&
+        d.id is string &&
+        d.id == edgeId &&
+        d.id.size() > 0 &&
+        d.id.size() <= 64 &&
+        d.from is string &&
+        d.from.size() > 0 &&
+        d.from.size() <= 64 &&
+        d.to is string &&
+        d.to.size() > 0 &&
+        d.to.size() <= 64 &&
+        d.from != d.to &&
+        d.type in ['prerequisite', 'reinforces', 'extends', 'sibling'] &&
+        (!('note' in d) || (d.note is string && d.note.size() <= 300));
+    }
+
+    function isValidStudentSkill(docId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'studentUid', 'skillId', 'mastery', 'attemptsCount',
+          'correctCount', 'lastSeen', 'streak', 'nextReview', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'studentUid', 'skillId', 'mastery', 'attemptsCount',
+          'correctCount', 'lastSeen', 'streak', 'nextReview', 'updatedAt'
+        ]) &&
+        d.id is string &&
+        d.id == docId &&
+        d.studentUid is string &&
+        d.studentUid.size() > 0 &&
+        d.studentUid.size() <= 128 &&
+        d.skillId is string &&
+        d.skillId.size() > 0 &&
+        d.skillId.size() <= 64 &&
+        docId == d.studentUid + '_' + d.skillId &&
+        d.mastery is number &&
+        d.mastery >= 0 &&
+        d.mastery <= 1 &&
+        d.attemptsCount is int &&
+        d.attemptsCount >= 0 &&
+        d.attemptsCount <= 100000 &&
+        d.correctCount is int &&
+        d.correctCount >= 0 &&
+        d.correctCount <= d.attemptsCount &&
+        d.streak is int &&
+        d.streak >= 0 &&
+        d.streak <= 10000 &&
+        isValidTimestampOrIsoString(d.lastSeen) &&
+        isValidTimestampOrIsoString(d.nextReview) &&
+        isValidTimestampOrIsoString(d.updatedAt);
+    }
+
+    function isValidReviewQueueItem(docId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'studentUid', 'questionId', 'skillIds', 'group', 'dueAt',
+          'intervalDays', 'correctStreak', 'wrongCount', 'lastReviewedAt', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'studentUid', 'questionId', 'skillIds', 'group', 'dueAt',
+          'intervalDays', 'correctStreak', 'wrongCount', 'updatedAt'
+        ]) &&
+        d.id is string &&
+        d.id == docId &&
+        d.studentUid is string &&
+        d.studentUid.size() > 0 &&
+        d.studentUid.size() <= 128 &&
+        d.questionId is string &&
+        d.questionId.size() > 0 &&
+        d.questionId.size() <= 64 &&
+        docId == d.studentUid + '_' + d.questionId &&
+        d.skillIds is list &&
+        d.skillIds.size() >= 1 &&
+        d.skillIds.size() <= 10 &&
+        d.skillIds[0] is string &&
+        d.skillIds[0].size() > 0 &&
+        d.skillIds[0].size() <= 64 &&
+        d.group in ['A', 'B', 'C'] &&
+        d.intervalDays is int &&
+        d.intervalDays in [1, 3, 7] &&
+        d.correctStreak is int &&
+        d.correctStreak >= 0 &&
+        d.correctStreak <= 10 &&
+        d.wrongCount is int &&
+        d.wrongCount >= 0 &&
+        d.wrongCount <= 10000 &&
+        isValidTimestampOrIsoString(d.dueAt) &&
+        isValidTimestampOrIsoString(d.updatedAt) &&
+        (!('lastReviewedAt' in d) || isValidTimestampOrIsoString(d.lastReviewedAt));
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -518,6 +655,72 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isSuperadmin() || (
         isSignedIn() && resource.data.senderUid == myUid()
+      );
+    }
+
+    // 11. Knowledge Graph: Curriculum Skills Taxonomy
+    // Document ID: {skillId} (non-PII curriculum metadata, superadmin-managed)
+    match /skills/{skillId} {
+      allow read: if isSignedIn();
+      allow create: if isSuperadmin() && isValidSkill(skillId);
+      allow update: if isSuperadmin() &&
+        isValidSkill(skillId) &&
+        request.resource.data.id == resource.data.id;
+      allow delete: if isSuperadmin();
+    }
+
+    // 12. Knowledge Graph: Skill Prerequisite & Relationship Edges
+    // Document ID: {edgeId} (non-PII graph edges, superadmin-managed)
+    match /skill_edges/{edgeId} {
+      allow read: if isSignedIn();
+      allow create: if isSuperadmin() && isValidSkillEdge(edgeId);
+      allow update: if isSuperadmin() &&
+        isValidSkillEdge(edgeId) &&
+        request.resource.data.id == resource.data.id;
+      allow delete: if isSuperadmin();
+    }
+
+    // 13. Knowledge Graph: Per-Student Skill Mastery State
+    // Document ID: {studentUid}_{skillId}
+    match /student_skill/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.studentUid == myUid() ||
+        isParentOf(resource.data.studentUid) ||
+        ownsStudent(resource.data.studentUid) ||
+        isSuperadmin()
+      );
+      allow create: if isSignedIn() &&
+        (request.resource.data.studentUid == myUid() || isSuperadmin()) &&
+        isValidStudentSkill(docId);
+      allow update: if isSignedIn() &&
+        (resource.data.studentUid == myUid() || isSuperadmin()) &&
+        isValidStudentSkill(docId) &&
+        request.resource.data.studentUid == resource.data.studentUid &&
+        request.resource.data.skillId == resource.data.skillId &&
+        request.resource.data.id == resource.data.id;
+      allow delete: if isSuperadmin();
+    }
+
+    // 14. Knowledge Graph: Spaced-Repetition Review Queue (1d / 3d / 7d)
+    // Document ID: {studentUid}_{questionId}
+    match /review_queue/{docId} {
+      allow read: if isSignedIn() && (
+        resource.data.studentUid == myUid() ||
+        isParentOf(resource.data.studentUid) ||
+        ownsStudent(resource.data.studentUid) ||
+        isSuperadmin()
+      );
+      allow create: if isSignedIn() &&
+        (request.resource.data.studentUid == myUid() || isSuperadmin()) &&
+        isValidReviewQueueItem(docId);
+      allow update: if isSignedIn() &&
+        (resource.data.studentUid == myUid() || isSuperadmin()) &&
+        isValidReviewQueueItem(docId) &&
+        request.resource.data.studentUid == resource.data.studentUid &&
+        request.resource.data.questionId == resource.data.questionId &&
+        request.resource.data.id == resource.data.id;
+      allow delete: if isSuperadmin() || (
+        isSignedIn() && resource.data.studentUid == myUid()
       );
     }
 
