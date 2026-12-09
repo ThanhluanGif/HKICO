@@ -1,20 +1,27 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   Blocks,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Code2,
+  Filter,
   Lightbulb,
+  ListChecks,
+  Loader2,
   Play,
   RotateCcw,
   Sparkles,
   Terminal,
+  Trash2,
+  Wand2,
   XCircle,
 } from 'lucide-react';
 import type { CourseSubject } from '../types/exam';
 import {
   type BlocklyRunResult,
-  type CodingLabExercise,
   executePythonCode,
   getLabExercisesBySubject,
   type LabCheckResult,
@@ -23,6 +30,18 @@ import {
   saveCompletedLabIds,
   type ScratchRunResult,
 } from '../utils/codingLabEngine';
+import {
+  type CodingLabDifficulty,
+  type ExtendedCodingLabExercise,
+  type GeneratedCodingExerciseDto,
+  hydrateGeneratedExercise,
+  loadSavedAiExercises,
+  resolveTopicForBuiltinExercise,
+  saveAiExercises,
+  SUBJECT_CODING_TOPICS,
+  synthesizeParametricExercises,
+  verifyGeneratedExercise,
+} from '../utils/codingLabAiGenerator';
 import {
   blocklyBlocksToBlocklyState,
   executeBlocklyWorkspaceState,
@@ -76,18 +95,67 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
   userScope = 'guest',
   initialChapterId,
 }) => {
-  const exercises = useMemo(() => getLabExercisesBySubject(subject), [subject]);
   const group = getHkicoGroupBySubject(subject);
   const theme = HKICO_GROUP_THEMES[group];
+  const topics = SUBJECT_CODING_TOPICS[subject];
 
-  const [selectedId, setSelectedId] = useState<string>(exercises[0]?.id ?? '');
+  // Saved AI-generated exercises for this subject
+  const [aiDtos, setAiDtos] = useState<GeneratedCodingExerciseDto[]>(() =>
+    loadSavedAiExercises(userScope, subject)
+  );
   const [completedIds, setCompletedIds] = useState<string[]>(() =>
     loadCompletedLabIds(userScope)
   );
+
+  // Sync saved lists when user or subject changes
+  useEffect(() => {
+    setCompletedIds(loadCompletedLabIds(userScope));
+    setAiDtos(loadSavedAiExercises(userScope, subject));
+  }, [userScope, subject]);
+
+  // Unified exercise list: AI-generated items on top + built-in HKICO bank
+  const allExercises: ExtendedCodingLabExercise[] = useMemo(() => {
+    const builtins: ExtendedCodingLabExercise[] = getLabExercisesBySubject(subject).map((ex) => {
+      const resolved = resolveTopicForBuiltinExercise(ex);
+      return {
+        ...ex,
+        topicId: resolved.topicId,
+        topicLabel: resolved.topicLabel,
+        isAiGenerated: false,
+      };
+    });
+    const aiHydrated = aiDtos.map((dto, idx) => hydrateGeneratedExercise(dto, idx + 1));
+    return [...aiHydrated, ...builtins].map((ex, idx) => ({
+      ...ex,
+      number: idx + 1,
+    }));
+  }, [subject, aiDtos]);
+
+  // View mode: 'list' (question list + AI generator) or 'workspace' (Blockly/Scratch/Python IDE)
+  const [viewMode, setViewMode] = useState<'list' | 'workspace'>(() =>
+    initialChapterId ? 'workspace' : 'list'
+  );
+  const [selectedId, setSelectedId] = useState<string>(allExercises[0]?.id ?? '');
+
+  // List filters
+  const [filterTopicId, setFilterTopicId] = useState<string>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'todo' | 'done' | 'ai'>('all');
+
+  // AI Generator Form State
+  const [aiTopicId, setAiTopicId] = useState<string>('all');
+  const [aiDifficulty, setAiDifficulty] = useState<CodingLabDifficulty | 'all'>('all');
+  const [aiCount, setAiCount] = useState<number>(2);
+  const [aiPrompt, setAiPrompt] = useState<string>('');
+  const [aiBusy, setAiBusy] = useState<boolean>(false);
+  const [aiNotice, setAiNotice] = useState<{
+    message: string;
+    firstId?: string;
+    isError?: boolean;
+  } | null>(null);
+
+  // Per-exercise workspace states
   const [checkedSteps, setCheckedSteps] = useState<Record<string, boolean>>({});
   const [hintIndex, setHintIndex] = useState(0);
-
-  // Blockly / Scratch workspace states
   const [workspaceInitialState, setWorkspaceInitialState] = useState<BlocklyWorkspaceState>({});
   const [workspaceLiveState, setWorkspaceLiveState] = useState<BlocklyWorkspaceState>({});
   const [workspaceVersion, setWorkspaceVersion] = useState(1);
@@ -106,23 +174,44 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
   const [pythonResult, setPythonResult] = useState<PythonRunResult | null>(null);
   const [checkResults, setCheckResults] = useState<LabCheckResult[]>([]);
 
+  // Reset filters when subject changes
   useEffect(() => {
-    setCompletedIds(loadCompletedLabIds(userScope));
-  }, [userScope]);
+    setFilterTopicId('all');
+    setFilterStatus('all');
+    setAiTopicId('all');
+    setAiNotice(null);
+  }, [subject]);
 
-  // Select matching exercise when subject or initialChapterId changes
+  // If jumped directly from a LessonSlideStudio chapter, open that chapter's exercise in workspace
   useEffect(() => {
-    const byChap = initialChapterId
-      ? exercises.find((e) => e.chapterId === initialChapterId)
-      : undefined;
-    const target = byChap ?? exercises[0];
-    if (target) setSelectedId(target.id);
-  }, [exercises, initialChapterId]);
+    if (initialChapterId) {
+      const byChap = allExercises.find((e) => e.chapterId === initialChapterId);
+      if (byChap) {
+        setSelectedId(byChap.id);
+        setViewMode('workspace');
+        return;
+      }
+    }
+    if (!allExercises.some((e) => e.id === selectedId) && allExercises[0]) {
+      setSelectedId(allExercises[0].id);
+    }
+  }, [initialChapterId, allExercises, selectedId]);
 
-  const activeEx: CodingLabExercise | undefined = useMemo(
-    () => exercises.find((e) => e.id === selectedId) ?? exercises[0],
-    [exercises, selectedId]
+  const activeEx: ExtendedCodingLabExercise | undefined = useMemo(
+    () => allExercises.find((e) => e.id === selectedId) ?? allExercises[0],
+    [allExercises, selectedId]
   );
+
+  // Filtered list for the Question List view
+  const filteredExercises = useMemo(() => {
+    return allExercises.filter((ex) => {
+      if (filterTopicId !== 'all' && ex.topicId !== filterTopicId) return false;
+      if (filterStatus === 'done' && !completedIds.includes(ex.id)) return false;
+      if (filterStatus === 'todo' && completedIds.includes(ex.id)) return false;
+      if (filterStatus === 'ai' && !ex.isAiGenerated) return false;
+      return true;
+    });
+  }, [allExercises, filterTopicId, filterStatus, completedIds]);
 
   // Load starter workspace whenever active exercise changes
   useEffect(() => {
@@ -159,6 +248,97 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
       saveCompletedLabIds(userScope, next);
       return next;
     });
+  };
+
+  const openExerciseInWorkspace = (exId: string) => {
+    setSelectedId(exId);
+    setViewMode('workspace');
+  };
+
+  const handleDeleteAiExercise = (exId: string) => {
+    setAiDtos((prev) => {
+      const next = prev.filter((item) => item.id !== exId);
+      saveAiExercises(userScope, subject, next);
+      return next;
+    });
+  };
+
+  const handleGenerateAiExercises = async (overrideTopicId?: string, autoOpenFirst = false) => {
+    const targetTopic = overrideTopicId ?? aiTopicId;
+    setAiBusy(true);
+    setAiNotice(null);
+
+    try {
+      let created: GeneratedCodingExerciseDto[] = [];
+      let usedGemini = false;
+
+      try {
+        const resp = await fetch('/api/ai/generate-coding-exercises', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            subject,
+            topicId: targetTopic,
+            difficulty: aiDifficulty,
+            count: overrideTopicId ? 1 : aiCount,
+            customPrompt: aiPrompt.trim(),
+          }),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            exercises?: GeneratedCodingExerciseDto[];
+            source?: string;
+          };
+          if (Array.isArray(data.exercises)) {
+            created = data.exercises.filter((item) => verifyGeneratedExercise(item));
+            usedGemini = data.source === 'gemini';
+          }
+        }
+      } catch {
+        // Fallback to local verified synthesizer below
+      }
+
+      if (created.length === 0) {
+        created = synthesizeParametricExercises({
+          subject,
+          topicId: targetTopic,
+          difficulty: aiDifficulty,
+          count: overrideTopicId ? 1 : aiCount,
+          seed: Date.now() + Math.floor(Math.random() * 10000),
+          customPrompt: aiPrompt.trim(),
+        });
+      }
+
+      if (created.length > 0) {
+        setAiDtos((prev) => {
+          const next = [...created, ...prev].slice(0, 30);
+          saveAiExercises(userScope, subject, next);
+          return next;
+        });
+        setFilterStatus('all');
+        if (targetTopic !== 'all') setFilterTopicId(targetTopic);
+
+        const firstId = created[0].id;
+        setAiNotice({
+          message: `Đã tạo ${created.length} bài thực hành mới (${
+            usedGemini ? 'Gemini AI' : 'Bộ sinh HKICO thông minh'
+          }) và kiểm chứng 100% lời giải.`,
+          firstId,
+        });
+
+        if (autoOpenFirst) {
+          setSelectedId(firstId);
+          setViewMode('workspace');
+        }
+      } else {
+        setAiNotice({
+          message: 'Chưa tạo được bài mới lúc này, bạn vui lòng thử lại.',
+          isError: true,
+        });
+      }
+    } finally {
+      setAiBusy(false);
+    }
   };
 
   const runScratchState = (state: BlocklyWorkspaceState) => {
@@ -237,81 +417,453 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
     }
   };
 
-  if (!activeEx) return null;
-
-  const subjectDoneCount = exercises.filter((ex) => completedIds.includes(ex.id)).length;
+  const subjectDoneCount = allExercises.filter((ex) => completedIds.includes(ex.id)).length;
+  const activeIdx = activeEx ? allExercises.findIndex((e) => e.id === activeEx.id) : -1;
+  const prevEx = activeIdx > 0 ? allExercises[activeIdx - 1] : null;
+  const nextEx =
+    activeIdx >= 0 && activeIdx < allExercises.length - 1 ? allExercises[activeIdx + 1] : null;
   const allChecksPassed = checkResults.length > 0 && checkResults.every((c) => c.passed);
-  const activeIdx = exercises.findIndex((e) => e.id === activeEx.id);
-  const nextEx = activeIdx >= 0 && activeIdx < exercises.length - 1 ? exercises[activeIdx + 1] : null;
 
-  return (
-    <section aria-label="Phòng thực hành lập trình trực tiếp" className="space-y-4">
-      {/* Compact Top Exercise Bar */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+  /* ==========================================================================
+     VIEW 1: QUESTION LIST + AI TOPIC EXERCISE GENERATOR
+     ========================================================================== */
+  if (viewMode === 'list' || !activeEx) {
+    return (
+      <section aria-label="Danh sách bài tập thực hành và AI tạo đề" className="space-y-4">
+        {/* Header Bar */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
             <span
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-xl text-white shrink-0 ${theme.accentDotClass}`}
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl text-white shrink-0 ${theme.accentDotClass}`}
             >
-              {subject === 'python' ? (
-                <Terminal className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <Blocks className="w-4 h-4" aria-hidden="true" />
-              )}
+              <ListChecks className="w-5 h-5" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242] leading-tight">
+              <h2 className="text-base sm:text-lg font-extrabold text-[#0B2242] leading-tight">
+                Danh sách bài tập thực hành{' '}
                 {subject === 'scratch'
-                  ? 'Phòng thực hành Scratch 3.0 (Kéo-thả khối trực tiếp)'
+                  ? 'Scratch 3.0'
                   : subject === 'blockly'
-                  ? 'Phòng thực hành Blockly Demo Code (Kéo-thả & Sinh mã)'
-                  : 'Phòng thực hành Python 3 & Blockly → Python'}
+                  ? 'Blockly Demo Code'
+                  : 'Python 3'}
               </h2>
-              <p className="text-xs text-slate-500">
-                Chọn bài bên dưới → kéo thả khối hoặc viết mã → bấm Chạy để chấm tự động.
+              <p className="text-xs text-slate-500 mt-0.5">
+                Chọn câu hỏi bên dưới để mở phòng code kéo-thả, hoặc dùng AI tạo thêm đề mới theo chủ đề.
               </p>
             </div>
           </div>
 
-          <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-[#0B2242] tabular-nums">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
-            Hoàn thành {subjectDoneCount}/{exercises.length} bài
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0B2242] tabular-nums">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+              Đã đạt {subjectDoneCount}/{allExercises.length} bài
+            </span>
+            {activeEx && (
+              <button
+                type="button"
+                onClick={() => setViewMode('workspace')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#133463] px-3.5 py-2 text-xs font-extrabold text-white transition-colors cursor-pointer"
+              >
+                <Blocks className="w-4 h-4" aria-hidden="true" />
+                Mở phòng thực hành
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Horizontal Exercise Selector Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {exercises.map((ex) => {
-            const isSelected = ex.id === activeEx.id;
-            const isDone = completedIds.includes(ex.id);
-            return (
+        {/* AI Topic Exercise Generator Studio */}
+        <div className="rounded-2xl border border-sky-200 bg-gradient-to-br from-sky-50/90 via-white to-indigo-50/40 p-4 sm:p-5 shadow-[0_1px_4px_rgba(2,132,199,0.06)] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-[#0284C7] text-white shrink-0">
+                <Wand2 className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div>
+                <h3 className="text-sm font-extrabold text-[#0B2242]">
+                  AI Tạo đề thực hành theo chủ đề
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Mọi bài AI sinh ra đều tự kiểm chứng lời giải 100% trước khi đưa vào danh sách làm bài.
+                </p>
+              </div>
+            </div>
+            {aiDtos.length > 0 && (
+              <span className="rounded-lg bg-sky-100 border border-sky-200 px-2.5 py-1 text-[11px] font-bold text-sky-900 tabular-nums">
+                {aiDtos.length} bài do AI tạo
+              </span>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+            {/* Topic select */}
+            <div className="md:col-span-4 space-y-1">
+              <label
+                htmlFor="ai-coding-topic"
+                className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600"
+              >
+                Chủ đề ôn tập
+              </label>
+              <select
+                id="ai-coding-topic"
+                value={aiTopicId}
+                onChange={(e) => setAiTopicId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="all">Tất cả chủ đề ({topics.length} chủ đề)</option>
+                {topics.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Difficulty select */}
+            <div className="md:col-span-2 space-y-1">
+              <label
+                htmlFor="ai-coding-diff"
+                className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600"
+              >
+                Độ khó
+              </label>
+              <select
+                id="ai-coding-diff"
+                value={aiDifficulty}
+                onChange={(e) =>
+                  setAiDifficulty(e.target.value as CodingLabDifficulty | 'all')
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="all">Ngẫu nhiên</option>
+                <option value="Cơ bản">Cơ bản</option>
+                <option value="Trung bình">Trung bình</option>
+                <option value="Nâng cao">Nâng cao</option>
+              </select>
+            </div>
+
+            {/* Count select */}
+            <div className="md:col-span-2 space-y-1">
+              <label
+                htmlFor="ai-coding-count"
+                className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600"
+              >
+                Số bài
+              </label>
+              <select
+                id="ai-coding-count"
+                value={aiCount}
+                onChange={(e) => setAiCount(Number(e.target.value))}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-sky-500 focus:outline-none"
+              >
+                <option value={1}>1 bài</option>
+                <option value={2}>2 bài</option>
+                <option value={3}>3 bài</option>
+              </select>
+            </div>
+
+            {/* Optional custom prompt */}
+            <div className="md:col-span-4 space-y-1">
+              <label
+                htmlFor="ai-coding-prompt"
+                className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600"
+              >
+                Yêu cầu thêm (tuỳ chọn)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="ai-coding-prompt"
+                  type="text"
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  placeholder={
+                    subject === 'scratch'
+                      ? 'VD: Vẽ ngũ giác đều...'
+                      : subject === 'blockly'
+                      ? 'VD: Tổng bội số của 3...'
+                      : 'VD: Slicing đảo chuỗi...'
+                  }
+                  className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={aiBusy}
+                  onClick={() => handleGenerateAiExercises()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] disabled:opacity-60 px-3.5 py-2 text-xs font-extrabold text-white whitespace-nowrap shadow-xs transition-colors active:scale-[0.98] cursor-pointer shrink-0"
+                >
+                  {aiBusy ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      Đang tạo...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      AI Tạo đề
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {aiNotice && (
+            <div
+              role="status"
+              className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                aiNotice.isError
+                  ? 'border-rose-200 bg-rose-50 text-rose-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              }`}
+            >
+              <span className="font-semibold">{aiNotice.message}</span>
+              {aiNotice.firstId && (
+                <button
+                  type="button"
+                  onClick={() => openExerciseInWorkspace(aiNotice.firstId!)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1 text-xs font-extrabold text-white transition-colors cursor-pointer"
+                >
+                  Làm bài AI vừa tạo
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Filter Bar + Vertical Exercise Question List */}
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+            {/* Topic Chips */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 mr-1">
+                <Filter className="w-3.5 h-3.5" aria-hidden="true" />
+                Chủ đề:
+              </span>
               <button
-                key={ex.id}
                 type="button"
-                onClick={() => setSelectedId(ex.id)}
-                className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-bold whitespace-nowrap transition-colors cursor-pointer shrink-0 ${
-                  isSelected
-                    ? 'bg-[#0B2242] text-white border-[#0B2242] shadow-xs'
-                    : isDone
-                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                onClick={() => setFilterTopicId('all')}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  filterTopicId === 'all'
+                    ? 'bg-[#0B2242] text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                <span
-                  className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[11px] font-mono tabular-nums ${
-                    isSelected
-                      ? 'bg-white/20 text-white'
-                      : isDone
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-100 text-slate-700'
+                Tất cả ({allExercises.length})
+              </button>
+              {topics.map((t) => {
+                const count = allExercises.filter((e) => e.topicId === t.id).length;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setFilterTopicId(t.id)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      filterTopicId === t.id
+                        ? 'bg-[#0B2242] text-white'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {t.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Status Filter Pills */}
+            <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold">
+              {(
+                [
+                  { id: 'all', label: 'Tất cả' },
+                  { id: 'todo', label: 'Chưa làm' },
+                  { id: 'done', label: 'Đã đạt' },
+                  { id: 'ai', label: 'AI tạo' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilterStatus(tab.id)}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                    filterStatus === tab.id
+                      ? 'bg-white text-[#0B2242] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {isDone ? '✓' : ex.number}
-                </span>
-                <span>{ex.title}</span>
-              </button>
-            );
-          })}
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Vertical Question List */}
+          {filteredExercises.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center space-y-2">
+              <p className="text-sm font-bold text-slate-700">
+                Chưa có câu hỏi nào khớp bộ lọc này.
+              </p>
+              <p className="text-xs text-slate-500">
+                Bạn có thể đổi bộ lọc hoặc bấm “AI Tạo đề” ở trên để sinh ngay bài mới cho chủ đề này.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {filteredExercises.map((ex) => {
+                const isDone = completedIds.includes(ex.id);
+                return (
+                  <div
+                    key={ex.id}
+                    className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`mt-0.5 inline-flex h-8 w-8 items-center justify-center rounded-xl font-mono text-xs font-extrabold tabular-nums shrink-0 ${
+                          isDone
+                            ? 'bg-emerald-600 text-white'
+                            : ex.isAiGenerated
+                            ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                            : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        {isDone ? '✓' : String(ex.number).padStart(2, '0')}
+                      </span>
+
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="text-sm font-extrabold text-[#0B2242] leading-snug">
+                            {ex.title}
+                          </h3>
+                          <span className="inline-flex items-center rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[10.5px] font-bold text-slate-700">
+                            {ex.topicLabel}
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-bold border ${
+                              ex.difficulty === 'Cơ bản'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : ex.difficulty === 'Trung bình'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-rose-50 text-rose-800 border-rose-200'
+                            }`}
+                          >
+                            {ex.difficulty}
+                          </span>
+                          {ex.isAiGenerated && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10.5px] font-extrabold text-sky-800">
+                              <Sparkles className="w-3 h-3" aria-hidden="true" />
+                              AI tạo
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
+                          {ex.goal}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 sm:pl-2">
+                      {ex.isAiGenerated && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAiExercise(ex.id)}
+                          title="Xóa bài AI này khỏi danh sách"
+                          aria-label={`Xóa bài ${ex.title}`}
+                          className="p-2 rounded-xl border border-slate-200 bg-white text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openExerciseInWorkspace(ex.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap ${
+                          isDone
+                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'bg-[#0B2242] text-white hover:bg-[#133463]'
+                        }`}
+                      >
+                        {isDone ? 'Làm lại' : 'Làm bài ngay'}
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  /* ==========================================================================
+     VIEW 2: ACTIVE PRACTICE WORKSPACE (BLOCKLY DEMO CODE / SCRATCH / PYTHON)
+     ========================================================================== */
+  return (
+    <section aria-label="Phòng thực hành lập trình trực tiếp" className="space-y-4">
+      {/* Compact Workspace Top Navigation Bar */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 px-3 py-1.5 text-xs font-extrabold text-[#0B2242] transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            Danh sách bài tập ({allExercises.length})
+          </button>
+
+          <span className="hidden sm:inline text-slate-300">|</span>
+
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-lg bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+              {activeEx.topicLabel}
+            </span>
+            {activeEx.isAiGenerated && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-extrabold text-sky-800">
+                <Sparkles className="w-3 h-3" aria-hidden="true" />
+                AI tạo
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={aiBusy}
+            onClick={() => handleGenerateAiExercises(activeEx.topicId, true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 disabled:opacity-60 px-3 py-1.5 text-xs font-extrabold text-sky-900 transition-colors cursor-pointer"
+          >
+            {aiBusy ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+            )}
+            AI tạo bài mới cùng chủ đề
+          </button>
+
+          <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <button
+              type="button"
+              disabled={!prevEx}
+              onClick={() => prevEx && setSelectedId(prevEx.id)}
+              aria-label="Bài trước"
+              className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+            >
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <span className="px-2.5 text-xs font-mono font-bold text-slate-700 tabular-nums border-x border-slate-200">
+              {activeEx.number}/{allExercises.length}
+            </span>
+            <button
+              type="button"
+              disabled={!nextEx}
+              onClick={() => nextEx && setSelectedId(nextEx.id)}
+              aria-label="Bài tiếp theo"
+              className="p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-35 cursor-pointer disabled:cursor-default"
+            >
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -323,7 +875,7 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center rounded-lg bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-extrabold text-sky-800 tabular-nums">
-                  Bài {activeEx.number}/{exercises.length}
+                  Bài {activeEx.number}/{allExercises.length}
                 </span>
                 <span
                   className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold border ${
@@ -482,16 +1034,26 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
                       <p className="text-xs font-extrabold">
                         Xuất sắc! Bạn đã hoàn thành bài thực hành này.
                       </p>
-                      {nextEx && (
+                      <div className="flex flex-wrap gap-2">
+                        {nextEx && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(nextEx.id)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
+                          >
+                            Bài tiếp theo
+                            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setSelectedId(nextEx.id)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-emerald-800 hover:bg-emerald-50 transition-colors cursor-pointer"
+                          onClick={() => handleGenerateAiExercises(activeEx.topicId, true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 px-3 py-1.5 text-xs font-bold text-white transition-colors cursor-pointer"
                         >
-                          Sang Bài {nextEx.number}: {nextEx.title}
-                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                          AI tạo bài mới
                         </button>
-                      )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -773,7 +1335,10 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
                       <span className="text-slate-400 font-semibold mr-1">Chèn nhanh:</span>
                       {[
                         { label: 'for range', snippet: 'for i in range(1, 11):\n    print(i)\n' },
-                        { label: 'if / elif', snippet: 'if x >= 80:\n    print("Pass")\nelse:\n    print("Try")\n' },
+                        {
+                          label: 'if / elif',
+                          snippet: 'if x >= 80:\n    print("Pass")\nelse:\n    print("Try")\n',
+                        },
                         { label: 'def hàm', snippet: 'def solve(n):\n    return n\n' },
                         { label: 'print()', snippet: 'print()\n' },
                       ].map((item) => (
@@ -900,7 +1465,6 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
         </div>
       </div>
 
-      {/* Keep reference to live state to avoid unused warnings while allowing future autosave */}
       <span className="sr-only" data-block-count={workspaceLiveState.blocks?.blocks.length ?? 0} />
     </section>
   );
@@ -911,7 +1475,6 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
    ============================================================================ */
 
 const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result }) => {
-  // Stage coordinates: x in [-160, 160], y in [-110, 110] -> SVG viewBox 320 x 220
   const toSvgX = (x: number) => 160 + x;
   const toSvgY = (y: number) => 110 - y;
 
@@ -919,8 +1482,6 @@ const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result
   const spriteY = result?.y ?? 0;
   const heading = result?.direction ?? 90;
   const lastSay = result?.sayHistory[result.sayHistory.length - 1];
-
-  // SVG rotation: Scratch heading 90 = right (0 deg in SVG), 0 = up (-90 deg)
   const svgAngle = heading - 90;
 
   return (
@@ -930,7 +1491,6 @@ const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result
       role="img"
       aria-label={`Sân khấu Scratch: nhân vật ở tọa độ (${spriteX}, ${spriteY}), hướng ${heading} độ`}
     >
-      {/* Subtle 20px grid */}
       <defs>
         <pattern id="scratchStageGrid" width="20" height="20" patternUnits="userSpaceOnUse">
           <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#E2E8F0" strokeWidth="0.7" />
@@ -939,9 +1499,24 @@ const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result
       <rect width="320" height="220" fill="#FFFFFF" />
       <rect width="320" height="220" fill="url(#scratchStageGrid)" />
 
-      {/* Center axes x=0, y=0 */}
-      <line x1="0" y1="110" x2="320" y2="110" stroke="#CBD5E1" strokeWidth="1.2" strokeDasharray="4 3" />
-      <line x1="160" y1="0" x2="160" y2="220" stroke="#CBD5E1" strokeWidth="1.2" strokeDasharray="4 3" />
+      <line
+        x1="0"
+        y1="110"
+        x2="320"
+        y2="110"
+        stroke="#CBD5E1"
+        strokeWidth="1.2"
+        strokeDasharray="4 3"
+      />
+      <line
+        x1="160"
+        y1="0"
+        x2="160"
+        y2="220"
+        stroke="#CBD5E1"
+        strokeWidth="1.2"
+        strokeDasharray="4 3"
+      />
       <text x="304" y="105" fontSize="9" fill="#64748B" fontWeight="700">
         +x
       </text>
@@ -952,7 +1527,6 @@ const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result
         (0,0)
       </text>
 
-      {/* Pen Segments */}
       {(result?.penSegments ?? []).map((seg, i) => (
         <line
           key={i}
@@ -966,7 +1540,6 @@ const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result
         />
       ))}
 
-      {/* Oriented Sprite Marker */}
       <g transform={`translate(${toSvgX(spriteX)}, ${toSvgY(spriteY)}) rotate(${svgAngle})`}>
         <circle r="11" fill="#FF8C1A" stroke="#0B2242" strokeWidth="2" />
         <polygon points="15,0 6,-5 6,5" fill="#0B2242" />
@@ -974,7 +1547,6 @@ const ScratchStageSvg: React.FC<{ result: ScratchRunResult | null }> = ({ result
         <circle cx="-2" cy="3" r="1.5" fill="#FFFFFF" />
       </g>
 
-      {/* Speech Bubble */}
       {lastSay && (
         <g
           transform={`translate(${Math.min(235, Math.max(45, toSvgX(spriteX) + 14))}, ${Math.max(

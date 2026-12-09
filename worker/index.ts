@@ -17,6 +17,13 @@ import {
   buildDeterministicFallbackRoadmap,
   RoadmapTelemetrySummary,
 } from '../src/utils/knowledgeRoadmapUtils';
+import {
+  type CodingLabDifficulty,
+  type GeneratedCodingExerciseDto,
+  SUBJECT_CODING_TOPICS,
+  synthesizeParametricExercises,
+  verifyGeneratedExercise,
+} from '../src/utils/codingLabAiGenerator';
 import { generateLocalTutorReply } from '../src/utils/localTutorEngine';
 import {
   bootstrapDefaultAdminIfEmpty,
@@ -813,6 +820,142 @@ async function handleApiRequest(
       roadmap: fallback,
       model: 'hkico-resource-synthesizer',
       fallbackUsed: true,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/ai/generate-coding-exercises') {
+    const body = await readJsonBody<{
+      subject?: CourseSubject;
+      topicId?: string;
+      difficulty?: CodingLabDifficulty | 'all';
+      count?: number;
+      customPrompt?: string;
+    }>(request);
+
+    const subject: CourseSubject =
+      body?.subject && VALID_SUBJECTS.includes(body.subject) ? body.subject : 'blockly';
+    const topics = SUBJECT_CODING_TOPICS[subject];
+    const requestedTopicId = sanitizeContextString(body?.topicId, 40) || 'all';
+    const matchedTopic = topics.find((t) => t.id === requestedTopicId);
+    const topicId = matchedTopic ? matchedTopic.id : 'all';
+    const validDiffs: Array<CodingLabDifficulty | 'all'> = [
+      'all',
+      'Cơ bản',
+      'Trung bình',
+      'Nâng cao',
+    ];
+    const difficulty: CodingLabDifficulty | 'all' =
+      body?.difficulty && validDiffs.includes(body.difficulty) ? body.difficulty : 'all';
+    const count = Math.max(1, Math.min(3, Math.floor(Number(body?.count) || 2)));
+    const customPrompt = sanitizeContextString(body?.customPrompt, 220);
+
+    const verifiedFromGemini: GeneratedCodingExerciseDto[] = [];
+    const apiKey = env.GEMINI_API_KEY?.trim();
+
+    if (apiKey) {
+      try {
+        const schemaGuide =
+          subject === 'python'
+            ? `Mỗi phần tử JSON cần có: { "title", "difficulty": "Cơ bản"|"Trung bình"|"Nâng cao", "goal", "steps": string[], "hints": string[], "starterPython": string, "solutionPython": string, "checks": [{"kind":"python_output","label":string,"index":number,"expected":string}] }. Chỉ dùng Python cơ bản (biến, //, %, chuỗi/slice, list, range, for, while, if/elif/else, def, print).`
+            : subject === 'blockly'
+            ? `Mỗi phần tử JSON cần có: { "title", "difficulty": "Cơ bản"|"Trung bình"|"Nâng cao", "goal", "steps": string[], "hints": string[], "starterBlockly": Block[], "solutionBlockly": Block[], "checks": [{"kind":"blockly_var","label":string,"varName":string,"expected":number} | {"kind":"blockly_output","label":string,"index":number,"expected":string}] }. Loại Block hợp lệ: set_var(varName,expr), change_var(varName,expr), count_loop(loopVar,from,to,by,children), repeat(times,children), if_compare(varName,op,compareValue,children), print(expr).`
+            : `Mỗi phần tử JSON cần có: { "title", "difficulty": "Cơ bản"|"Trung bình"|"Nâng cao", "goal", "steps": string[], "hints": string[], "starterScratch": Block[], "solutionScratch": Block[], "checks": [{"kind":"scratch_x"|"scratch_y","label":string,"expected":number} | {"kind":"scratch_var","label":string,"varName":string,"expected":number} | {"kind":"scratch_say_last","label":string,"expected":string} | {"kind":"scratch_pen_count","label":string,"expected":number}] }. Loại Block hợp lệ: go_to(x,y), move(steps), turn_right(degrees), turn_left(degrees), pen_down, pen_up, set_var(varName,value), change_var(varName,value), say(text), repeat(times,children).`;
+
+        const promptText = [
+          `Tạo đúng ${count} bài tập thực hành lập trình HKICO môn ${SUBJECT_NAMES[subject]} bằng tiếng Việt.`,
+          matchedTopic ? `Chủ đề bắt buộc: ${matchedTopic.label} (${matchedTopic.description}).` : '',
+          difficulty !== 'all' ? `Độ khó: ${difficulty}.` : '',
+          customPrompt ? `Yêu cầu thêm từ người học: ${customPrompt}` : '',
+          `Trả về JSON dạng { "exercises": [...] }. ${schemaGuide}`,
+          `Đảm bảo solution chạy ra đúng 100% giá trị trong checks.`,
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const rawText = await callGeminiGenerateContent({
+          apiKey,
+          model: PRIMARY_CHAT_MODEL,
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          responseMimeType: 'application/json',
+        });
+
+        if (rawText) {
+          const parsed = JSON.parse(rawText) as { exercises?: unknown[] };
+          const list = Array.isArray(parsed?.exercises) ? parsed.exercises : [];
+          const now = Date.now();
+          for (let i = 0; i < list.length && verifiedFromGemini.length < count; i += 1) {
+            const raw = list[i] as Partial<GeneratedCodingExerciseDto>;
+            const fallbackTopic = matchedTopic ?? topics[i % topics.length];
+            const normalized: GeneratedCodingExerciseDto = {
+              id: `gem-${subject}-${now.toString(36)}-${i}`,
+              subject,
+              topicId: fallbackTopic.id,
+              topicLabel: fallbackTopic.label,
+              chapterId: fallbackTopic.chapterId,
+              title: sanitizeContextString(raw.title, 120),
+              difficulty:
+                raw.difficulty === 'Cơ bản' ||
+                raw.difficulty === 'Trung bình' ||
+                raw.difficulty === 'Nâng cao'
+                  ? raw.difficulty
+                  : difficulty === 'all'
+                  ? 'Trung bình'
+                  : difficulty,
+              goal: sanitizeContextString(raw.goal, 260),
+              steps: Array.isArray(raw.steps)
+                ? raw.steps
+                    .map((s) => sanitizeContextString(s, 180))
+                    .filter(Boolean)
+                    .slice(0, 5)
+                : [],
+              hints: Array.isArray(raw.hints)
+                ? raw.hints
+                    .map((h) => sanitizeContextString(h, 180))
+                    .filter(Boolean)
+                    .slice(0, 3)
+                : [],
+              source: 'gemini',
+              createdAt: now,
+              starterScratch: raw.starterScratch,
+              solutionScratch: raw.solutionScratch,
+              starterBlockly: raw.starterBlockly,
+              solutionBlockly: raw.solutionBlockly,
+              starterPython:
+                typeof raw.starterPython === 'string' ? raw.starterPython.slice(0, 2000) : undefined,
+              solutionPython:
+                typeof raw.solutionPython === 'string'
+                  ? raw.solutionPython.slice(0, 2000)
+                  : undefined,
+              checks: Array.isArray(raw.checks) ? raw.checks : [],
+            };
+            if (verifyGeneratedExercise(normalized)) {
+              verifiedFromGemini.push(normalized);
+            }
+          }
+        }
+      } catch {
+        // Fall through to deterministic verified synthesizer
+      }
+    }
+
+    const needed = count - verifiedFromGemini.length;
+    const synthesized =
+      needed > 0
+        ? synthesizeParametricExercises({
+            subject,
+            topicId,
+            difficulty,
+            count: needed,
+            seed: Date.now() + Math.floor(Math.random() * 10000),
+            customPrompt,
+          })
+        : [];
+
+    const exercises = [...verifiedFromGemini, ...synthesized];
+    return jsonResponse({
+      exercises,
+      source: verifiedFromGemini.length > 0 ? 'gemini' : 'synthesizer',
+      verifiedCount: exercises.length,
     });
   }
 
