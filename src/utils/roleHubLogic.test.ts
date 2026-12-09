@@ -5,9 +5,13 @@ import type { SpacedReviewSummary } from './spacedReview';
 import {
   aggregateClassWrongQuestions,
   computeEarnedStudentXu,
+  getEquippedFrameRingClass,
+  mergeStudentWallets,
   redeemStudentReward,
   resolveLinkedStudentUids,
   resolveStudentNextAction,
+  sanitizeParentReminderPref,
+  sanitizeVirtualWallet,
 } from './roleHubLogic';
 
 const emptySpaced: SpacedReviewSummary = {
@@ -268,4 +272,56 @@ test('resolveLinkedStudentUids merges single and multi-child fields without dupl
     }),
     ['stu-1', 'stu-2', 'stu-3']
   );
+});
+
+test('sanitizeVirtualWallet and mergeStudentWallets enforce bounds and preserve cloud/local union', () => {
+  const dirty = sanitizeVirtualWallet({
+    ownedIds: ['title_explorer', 'title_explorer', ''],
+    equippedTitleId: 'unowned_title',
+    equippedFrameId: 'frame_gold',
+    spentXu: -50,
+  });
+  assert.deepEqual(dirty.ownedIds, ['title_explorer']);
+  assert.equal(dirty.equippedTitleId, null);
+  assert.equal(dirty.equippedFrameId, null);
+  assert.equal(dirty.spentXu, 0);
+
+  const merged = mergeStudentWallets(
+    {
+      ownedIds: ['title_explorer'],
+      equippedTitleId: 'title_explorer',
+      equippedFrameId: null,
+      spentXu: 20,
+    },
+    {
+      ownedIds: ['frame_gold'],
+      equippedTitleId: null,
+      equippedFrameId: 'frame_gold',
+      spentXu: 60,
+    }
+  );
+  assert.deepEqual(merged.ownedIds, ['title_explorer', 'frame_gold']);
+  assert.equal(merged.equippedTitleId, 'title_explorer');
+  assert.equal(merged.equippedFrameId, 'frame_gold');
+  assert.equal(merged.spentXu, 60);
+  assert.ok(getEquippedFrameRingClass('frame_gold').includes('amber-400'));
+  assert.equal(getEquippedFrameRingClass(null), '');
+});
+
+test('sanitizeParentReminderPref validates HH:MM format and boolean flags', () => {
+  const fallback = sanitizeParentReminderPref({
+    dailyStudyTime: 'invalid-time',
+    notifyOnMissedDay: false,
+  });
+  assert.equal(fallback.dailyStudyTime, '19:30');
+  assert.equal(fallback.notifyOnMissedDay, false);
+  assert.equal(fallback.notifyBeforeDueExam, true);
+
+  const valid = sanitizeParentReminderPref({
+    dailyStudyTime: '20:15',
+    notifyOnMissedDay: true,
+    notifyBeforeDueExam: false,
+  });
+  assert.equal(valid.dailyStudyTime, '20:15');
+  assert.equal(valid.notifyBeforeDueExam, false);
 });

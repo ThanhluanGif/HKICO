@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Eye,
   Heart,
   Loader2,
@@ -13,8 +16,11 @@ import {
 import {
   ClassGroup,
   ExamAttempt,
+  getTopicLabelForSubject,
+  Question,
   UserAccountDoc,
 } from '../types/exam';
+import { getSubjectByExamId } from '../utils/scoring';
 import { loadStudentsAttemptsBatch } from '../services/accountService';
 import { sendStudentKudo } from '../services/kudosService';
 import { sendDirectMessage } from '../services/messagingService';
@@ -31,6 +37,7 @@ interface TeacherGradingPanelProps {
   users: UserAccountDoc[];
   classes: ClassGroup[];
   chatDirectory: ChatParticipantProfile[];
+  questionsMap?: Map<string, Question>;
   onInspectAttempt: (attempt: ExamAttempt) => void;
   onOpenMessages?: () => void;
 }
@@ -46,6 +53,7 @@ export const TeacherGradingPanel: React.FC<TeacherGradingPanelProps> = ({
   users,
   classes,
   chatDirectory,
+  questionsMap,
   onInspectAttempt,
   onOpenMessages,
 }) => {
@@ -55,6 +63,7 @@ export const TeacherGradingPanel: React.FC<TeacherGradingPanelProps> = ({
   const [attemptsMap, setAttemptsMap] = useState<Record<string, ExamAttempt[]>>({});
   const [loading, setLoading] = useState(false);
   const [selectedRow, setSelectedRow] = useState<TeacherSubmissionRow | null>(null);
+  const [showMistakesPreview, setShowMistakesPreview] = useState(true);
   const [commentText, setCommentText] = useState('');
   const [sendToParent, setSendToParent] = useState(true);
   const [sendKudoToStudent, setSendKudoToStudent] = useState(true);
@@ -128,6 +137,30 @@ export const TeacherGradingPanel: React.FC<TeacherGradingPanelProps> = ({
   const selectedParent = selectedRow
     ? parentByStudentUid.get(selectedRow.studentUid) ?? null
     : null;
+
+  const selectedWrongAnswers = useMemo(() => {
+    if (!selectedRow) return [];
+    return (selectedRow.attempt.answers ?? []).filter((a) => !a.isCorrect);
+  }, [selectedRow]);
+
+  const handleInsertMistakeSummary = () => {
+    if (!selectedRow || selectedWrongAnswers.length === 0) return;
+    const subj =
+      typeof selectedRow.attempt.examId === 'number'
+        ? getSubjectByExamId(selectedRow.attempt.examId)
+        : 'blockly';
+    const topicLabels = Array.from(
+      new Set(
+        selectedWrongAnswers.map((a) => getTopicLabelForSubject(a.topic, subj))
+      )
+    ).slice(0, 3);
+    const nums = selectedWrongAnswers
+      .slice(0, 5)
+      .map((a) => `Câu ${a.questionNumber}`)
+      .join(', ');
+    const snippet = `Con cần xem lại ${selectedWrongAnswers.length} câu (${nums}) tập trung ở chuyên đề: ${topicLabels.join(', ')}.`;
+    setCommentText((prev) => (prev.trim() ? `${prev.trim()}\n${snippet}` : snippet));
+  };
 
   const handleSendFeedback = async () => {
     if (!selectedRow) return;
@@ -411,6 +444,70 @@ export const TeacherGradingPanel: React.FC<TeacherGradingPanelProps> = ({
                   </strong>
                 </div>
               </div>
+
+              {/* Inline Wrong-Questions Quick Accordion */}
+              {selectedWrongAnswers.length > 0 && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50/40 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowMistakesPreview((p) => !p)}
+                    aria-expanded={showMistakesPreview}
+                    className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-bold text-rose-900 hover:bg-rose-50 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
+                      Tóm tắt câu làm sai ({selectedWrongAnswers.length} câu)
+                    </span>
+                    {showMistakesPreview ? (
+                      <ChevronUp className="h-4 w-4 text-rose-600" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-rose-600" />
+                    )}
+                  </button>
+                  {showMistakesPreview && (
+                    <div className="border-t border-rose-200/70 bg-white px-3.5 py-2.5 space-y-2 max-h-48 overflow-y-auto">
+                      {selectedWrongAnswers.slice(0, 8).map((ans) => {
+                        const q = questionsMap?.get(ans.questionId);
+                        const subj =
+                          typeof ans.examId === 'number'
+                            ? getSubjectByExamId(ans.examId)
+                            : 'blockly';
+                        return (
+                          <div
+                            key={`${ans.questionId}_${ans.questionNumber}`}
+                            className="rounded-lg border border-slate-100 bg-slate-50/70 p-2 text-[11px] space-y-1"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-bold text-[#0B2242]">
+                                Câu {ans.questionNumber} · {getTopicLabelForSubject(ans.topic, subj)}
+                              </span>
+                              <span className="font-mono text-[10px]">
+                                <span className="text-rose-700 font-bold">
+                                  HS: {ans.selectedOption ?? 'Bỏ trống'}
+                                </span>{' '}
+                                ·{' '}
+                                <span className="text-emerald-700 font-bold">
+                                  Đúng: {ans.correctOption}
+                                </span>
+                              </span>
+                            </div>
+                            {q?.prompt && (
+                              <p className="text-slate-600 line-clamp-2 leading-snug">{q.prompt}</p>
+                            )}
+                          </div>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={handleInsertMistakeSummary}
+                        className="w-full rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 py-1.5 text-[11px] font-bold text-rose-800 transition-colors cursor-pointer"
+                      >
+                        + Chèn tóm tắt câu sai vào khung nhận xét
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <p className="text-[11px] font-bold text-slate-500">Mẫu nhận xét nhanh:</p>

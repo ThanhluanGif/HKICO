@@ -19,10 +19,15 @@ import {
   ClassGroup,
   ExamAttempt,
   ExamPaper,
+  ParentReminderPref,
   StudentKudoDoc,
   SUBJECT_INFO,
   UserAccountDoc,
 } from '../types/exam';
+import {
+  DEFAULT_PARENT_REMINDER_PREF,
+  sanitizeParentReminderPref,
+} from '../utils/roleHubLogic';
 import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
 import { analyzeTopicPerformance, formatDuration } from '../utils/scoring';
 import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
@@ -53,32 +58,21 @@ interface ParentDashboardViewProps {
   onOpenMessages?: () => void;
   streakAndBadgesEnabled?: boolean;
   weeklyReportZaloEnabled?: boolean;
+  reminderPref?: ParentReminderPref;
+  onSaveReminderPref?: (next: ParentReminderPref) => Promise<void> | void;
   onRefresh: () => void;
   loading?: boolean;
 }
 
 const PARENT_REMINDER_KEY_PREFIX = 'hkico_parent_reminder_v1_';
 
-interface ParentReminderPref {
-  dailyStudyTime: string;
-  notifyOnMissedDay: boolean;
-  notifyBeforeDueExam: boolean;
-}
-
 function loadReminderPref(uid: string): ParentReminderPref {
   try {
     const raw = localStorage.getItem(`${PARENT_REMINDER_KEY_PREFIX}${uid || 'guest'}`);
-    if (!raw) {
-      return { dailyStudyTime: '19:30', notifyOnMissedDay: true, notifyBeforeDueExam: true };
-    }
-    const p = JSON.parse(raw) as Partial<ParentReminderPref>;
-    return {
-      dailyStudyTime: typeof p.dailyStudyTime === 'string' ? p.dailyStudyTime : '19:30',
-      notifyOnMissedDay: p.notifyOnMissedDay !== false,
-      notifyBeforeDueExam: p.notifyBeforeDueExam !== false,
-    };
+    if (!raw) return { ...DEFAULT_PARENT_REMINDER_PREF };
+    return sanitizeParentReminderPref(JSON.parse(raw));
   } catch {
-    return { dailyStudyTime: '19:30', notifyOnMissedDay: true, notifyBeforeDueExam: true };
+    return { ...DEFAULT_PARENT_REMINDER_PREF };
   }
 }
 
@@ -98,13 +92,16 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   onOpenMessages,
   streakAndBadgesEnabled = true,
   weeklyReportZaloEnabled = true,
+  reminderPref: reminderPrefProp,
+  onSaveReminderPref,
   onRefresh,
   loading = false,
 }) => {
   const [copiedReport, setCopiedReport] = useState(false);
-  const [reminderPref, setReminderPref] = useState<ParentReminderPref>(() =>
-    loadReminderPref(parentUid)
+  const [localReminderPref, setLocalReminderPref] = useState<ParentReminderPref>(() =>
+    reminderPrefProp ?? loadReminderPref(parentUid)
   );
+  const reminderPref = reminderPrefProp ?? localReminderPref;
   const [reminderSaved, setReminderSaved] = useState(false);
 
   const streakSummary = useMemo(
@@ -189,12 +186,17 @@ export const ParentDashboardView: React.FC<ParentDashboardViewProps> = ({
   };
 
   const handleSaveReminder = (next: ParentReminderPref) => {
-    setReminderPref(next);
+    const clean = sanitizeParentReminderPref(next);
+    setLocalReminderPref(clean);
     try {
-      localStorage.setItem(`${PARENT_REMINDER_KEY_PREFIX}${parentUid || 'guest'}`, JSON.stringify(next));
+      localStorage.setItem(
+        `${PARENT_REMINDER_KEY_PREFIX}${parentUid || 'guest'}`,
+        JSON.stringify(clean)
+      );
     } catch {
       // ignore storage errors
     }
+    void onSaveReminderPref?.(clean);
     setReminderSaved(true);
     window.setTimeout(() => setReminderSaved(false), 1800);
   };

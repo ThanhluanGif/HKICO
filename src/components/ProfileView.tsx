@@ -12,6 +12,7 @@ import {
 import { AvatarId, ExamAttempt, StudentProfile, UserRole } from '../types/exam';
 import { changeOwnPassword } from '../services/accountService';
 import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
+import { getEquippedFrameRingClass } from '../utils/roleHubLogic';
 import { evaluateMascotTier } from '../utils/studentJourney';
 import { AVATAR_CATALOG, StudentAvatar } from './StudentAvatar';
 import { SttlMascot } from './SttlMascot';
@@ -22,6 +23,8 @@ interface ProfileViewProps {
   accountCode: string;
   classNameLabel?: string;
   attempts?: ExamAttempt[];
+  equippedFrameId?: string | null;
+  equippedTitleName?: string | null;
   onUpdateProfile: (patch: {
     name: string;
     phone: string;
@@ -46,8 +49,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   accountCode,
   classNameLabel,
   attempts = [],
+  equippedFrameId = null,
+  equippedTitleName = null,
   onUpdateProfile,
 }) => {
+  const frameRingClass = getEquippedFrameRingClass(equippedFrameId);
   const [subTab, setSubTab] = useState<ProfileSubTab>('info');
   const mascotTier = useMemo(
     () => (role === 'student' ? evaluateMascotTier(attempts) : null),
@@ -173,11 +179,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <aside className="lg:col-span-4 space-y-4">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
             <div className="flex items-center gap-3.5">
-              <StudentAvatar avatarId={avatarId} role={role} size="lg" />
+              <div className={`rounded-full shrink-0 ${frameRingClass}`}>
+                <StudentAvatar avatarId={avatarId} role={role} size="lg" />
+              </div>
               <div className="min-w-0">
                 <h2 className="text-base font-extrabold text-[#0B2242] leading-snug">
                   {profile.name}
                 </h2>
+                {equippedTitleName && role === 'student' && (
+                  <span className="mt-0.5 inline-flex items-center rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    {equippedTitleName}
+                  </span>
+                )}
                 <p className="text-xs font-medium text-slate-500">
                   {ROLE_LABELS[role]}
                   {profile.grade ? ` · ${profile.grade}` : ''}

@@ -46,6 +46,8 @@ import {
   loadCurrentUserAccountResult,
   recordAppSessionVisit,
   saveActiveExamSessionToCloud,
+  saveOwnParentReminderPref,
+  saveOwnVirtualWallet,
   signInWithAccountCodeAndPassword,
   signOutCurrentUser,
   syncPendingExamSubmissions,
@@ -117,7 +119,17 @@ import { StudentHomeView } from './components/StudentHomeView';
 import { StudentJourneyView } from './components/StudentJourneyView';
 import { TeacherGradingPanel } from './components/TeacherGradingPanel';
 import { TeacherReportsPanel } from './components/TeacherReportsPanel';
-import { resolveLinkedStudentUids } from './utils/roleHubLogic';
+import {
+  DEFAULT_PARENT_REMINDER_PREF,
+  EMPTY_VIRTUAL_WALLET,
+  loadStudentRewardWallet,
+  mergeStudentWallets,
+  ParentReminderPref,
+  resolveLinkedStudentUids,
+  sanitizeParentReminderPref,
+  StudentVirtualWalletState,
+  VIRTUAL_REWARD_ITEMS,
+} from './utils/roleHubLogic';
 import {
   subscribeChatDirectory,
   subscribeMyDirectThreads,
@@ -179,6 +191,11 @@ export function App() {
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
   const [linkedChildren, setLinkedChildren] = useState<UserAccountDoc[]>([]);
   const [knowledgeSubTabHint, setKnowledgeSubTabHint] = useState<KnowledgeSubTab>('slides');
+  const [studentWallet, setStudentWallet] =
+    useState<StudentVirtualWalletState>(EMPTY_VIRTUAL_WALLET);
+  const [parentReminderPref, setParentReminderPref] = useState<ParentReminderPref>(
+    DEFAULT_PARENT_REMINDER_PREF
+  );
   const [chatDirectory, setChatDirectory] = useState<ChatParticipantProfile[]>([]);
   const [directThreads, setDirectThreads] = useState<DirectThreadRecord[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -560,6 +577,29 @@ export function App() {
       setCurrentUser(profile);
       setAuthError(null);
       setSelectedSubject(profile.preferredSubject ?? profile.allowedSubjects?.[0] ?? 'blockly');
+      if (profile.role === 'student') {
+        const mergedWallet = mergeStudentWallets(
+          profile.virtualWallet,
+          loadStudentRewardWallet(profile.uid)
+        );
+        setStudentWallet(mergedWallet);
+        // Backfill local-only purchases to Firestore seamlessly if cloud was empty
+        if (
+          (!profile.virtualWallet || profile.virtualWallet.ownedIds.length === 0) &&
+          mergedWallet.ownedIds.length > 0
+        ) {
+          void saveOwnVirtualWallet(profile.uid, mergedWallet);
+        }
+      } else {
+        setStudentWallet(EMPTY_VIRTUAL_WALLET);
+      }
+      if (profile.role === 'parent') {
+        setParentReminderPref(
+          profile.parentReminderPref
+            ? sanitizeParentReminderPref(profile.parentReminderPref)
+            : DEFAULT_PARENT_REMINDER_PREF
+        );
+      }
 
       const canAdmin = profile.role === 'superadmin' || profile.role === 'teacher';
       const normalizedPath = normalizePathname(window.location.pathname);
@@ -1195,6 +1235,16 @@ export function App() {
     role: currentUser.role,
   });
 
+  const equippedTitleItem =
+    currentUser.role === 'student' && studentWallet.equippedTitleId
+      ? VIRTUAL_REWARD_ITEMS.find((i) => i.id === studentWallet.equippedTitleId) ?? null
+      : null;
+  const equippedTitleLabel = equippedTitleItem
+    ? `${equippedTitleItem.icon} ${equippedTitleItem.name}`
+    : null;
+  const hasMobileBottomBar =
+    !isInExam && (currentUser.role === 'student' || currentUser.role === 'parent');
+
   return (
     <div
       data-hkico-group={workspaceTheme.group}
@@ -1218,6 +1268,8 @@ export function App() {
         }
         assignedCount={assignedExams.filter((a) => a.status === 'active').length}
         unreadMessagesCount={unreadMessagesCount}
+        equippedFrameId={currentUser.role === 'student' ? studentWallet.equippedFrameId : null}
+        equippedTitleName={equippedTitleLabel}
         onSignOut={() => void handleSignOut()}
       />
 
@@ -1240,7 +1292,17 @@ export function App() {
           </div>
         )}
 
-        <main className={`flex-1 ${activeTab === 'messages' ? 'pb-2' : 'pb-12'}`}>
+        <main
+          className={`flex-1 ${
+            activeTab === 'messages'
+              ? hasMobileBottomBar
+                ? 'pb-20 md:pb-2'
+                : 'pb-2'
+              : hasMobileBottomBar
+              ? 'pb-24 md:pb-12'
+              : 'pb-12'
+          }`}
+        >
         {isInExam && activeSession && activeExamQuestions.length > 0 ? (
           <ExamWorkspace
             session={activeSession}
@@ -1369,6 +1431,7 @@ export function App() {
             users={usersList}
             classes={classesList}
             chatDirectory={mergedChatDirectory}
+            questionsMap={allQuestionsMap}
             onInspectAttempt={(att) => {
               setInspectedAttempt(att);
               syncRoute('result', currentUser.role);
@@ -1447,6 +1510,11 @@ export function App() {
             questionsMap={allQuestionsMap}
             allowedSubjects={allowedSubjects}
             selectedSubject={selectedSubject}
+            wallet={studentWallet}
+            onWalletChange={async (next) => {
+              setStudentWallet(next);
+              await saveOwnVirtualWallet(currentUser.uid, next);
+            }}
             onInspectAttempt={(att) => {
               setInspectedAttempt(att);
               syncRoute('result', currentUser.role);
@@ -1505,6 +1573,7 @@ export function App() {
             assignedExams={assignedExams}
             spacedReview={spacedReviewSummary}
             kudos={studentKudos}
+            wallet={studentWallet}
             onResumeSession={() => {
               if (activeSession) {
                 setIsInExam(true);
@@ -1532,6 +1601,8 @@ export function App() {
               myClass ? `${myClass.classCode} — ${myClass.className}` : currentUser.classCode
             }
             attempts={attempts}
+            equippedFrameId={currentUser.role === 'student' ? studentWallet.equippedFrameId : null}
+            equippedTitleName={equippedTitleLabel}
             onUpdateProfile={async (patch) => {
               const res = await updateOwnUserProfile(currentUser.uid, {
                 displayName: patch.name,
@@ -1582,6 +1653,11 @@ export function App() {
             onOpenMessages={() => handleSelectTab('messages')}
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             weeklyReportZaloEnabled={featureSettings.weeklyReportZaloEnabled}
+            reminderPref={parentReminderPref}
+            onSaveReminderPref={async (next) => {
+              setParentReminderPref(next);
+              await saveOwnParentReminderPref(currentUser.uid, next);
+            }}
             onRefresh={() => void loadRoleData(currentUser, true)}
             loading={refreshing}
           />
@@ -1610,6 +1686,7 @@ export function App() {
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             anonymizeContestNames={featureSettings.anonymizeContestNames}
             kudos={studentKudos}
+            equippedTitleName={equippedTitleLabel}
             onStartExam={handleStartExam}
             onStartAssignedExam={handleStartAssignedExam}
             onResumeSession={() => {

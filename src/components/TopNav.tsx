@@ -25,6 +25,7 @@ import {
 import { AvatarId, UserRole } from '../types/exam';
 import type { HkicoWorkspaceTheme } from '../utils/hkicoTheme';
 import { APP_VISUALS } from '../utils/visualAssets';
+import { getEquippedFrameRingClass } from '../utils/roleHubLogic';
 import { StudentAvatar } from './StudentAvatar';
 
 export type AppTab =
@@ -59,6 +60,8 @@ interface TopNavProps {
   spacedReviewDueCount?: number;
   assignedCount?: number;
   unreadMessagesCount?: number;
+  equippedFrameId?: string | null;
+  equippedTitleName?: string | null;
   onSignOut: () => void;
 }
 
@@ -103,8 +106,12 @@ export const TopNav: React.FC<TopNavProps> = ({
   spacedReviewDueCount = 0,
   assignedCount = 0,
   unreadMessagesCount = 0,
+  equippedFrameId = null,
+  equippedTitleName = null,
   onSignOut,
 }) => {
+  const frameRingClass = getEquippedFrameRingClass(equippedFrameId);
+  const useMobileBottomBar = role === 'student' || role === 'parent';
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
   const [showRolePreview, setShowRolePreview] = useState(
     () => activeTab === 'dashboard' || activeTab === 'knowledge'
@@ -237,6 +244,13 @@ export const TopNav: React.FC<TopNavProps> = ({
         ];
 
   // Secondary "Xem như vai trò khác" group for Admin (and quick slide/Code Lab preview for Teacher)
+  const mobileBottomItems: NavMenuItem[] =
+    role === 'student'
+      ? navItems.filter((item) => item.id !== 'profile').slice(0, 5)
+      : role === 'parent'
+      ? navItems.slice(0, 4)
+      : [];
+
   const previewRoleItems: NavMenuItem[] =
     role === 'superadmin'
       ? [
@@ -505,9 +519,16 @@ export const TopNav: React.FC<TopNavProps> = ({
               onClick={() => onSelectTab('profile')}
               className="flex flex-1 min-w-0 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left hover:border-slate-300 transition-colors cursor-pointer"
             >
-              <StudentAvatar avatarId={avatarId} role={role} size="xs" />
+              <div className={`rounded-full shrink-0 ${frameRingClass}`}>
+                <StudentAvatar avatarId={avatarId} role={role} size="xs" />
+              </div>
               <div className="min-w-0 flex-1 leading-tight">
                 <div className="text-xs font-bold text-[#0B2242] truncate">{userLabel}</div>
+                {equippedTitleName && role === 'student' && (
+                  <div className="mt-0.5 text-[10px] font-bold text-amber-700 truncate">
+                    {equippedTitleName}
+                  </div>
+                )}
                 <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
                   {accountCode && (
                     <span className="font-mono font-semibold truncate">{accountCode}</span>
@@ -588,6 +609,16 @@ export const TopNav: React.FC<TopNavProps> = ({
               )}
             </button>
 
+            {/* Quick Avatar -> Profile on mobile (especially helpful when bottom bar shows 5 study tabs) */}
+            <button
+              type="button"
+              onClick={() => onSelectTab('profile')}
+              aria-label="Mở Hồ sơ cá nhân"
+              className={`inline-flex items-center justify-center rounded-full cursor-pointer ${frameRingClass}`}
+            >
+              <StudentAvatar avatarId={avatarId} role={role} size="xs" />
+            </button>
+
             <button
               type="button"
               onClick={onSignOut}
@@ -595,13 +626,17 @@ export const TopNav: React.FC<TopNavProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Thoát</span>
+              <span className="hidden sm:inline">Thoát</span>
             </button>
           </div>
         </div>
 
-        {/* Mobile/Tablet Tab Strip with Left/Right Scroll Arrows */}
-        <div className="flex items-center gap-1 border-t border-slate-100 bg-slate-50/80 px-2 py-1.5">
+        {/* Tablet/Staff Horizontal Tab Strip with Left/Right Scroll Arrows (hidden on < md for student/parent who use Bottom Nav) */}
+        <div
+          className={`${
+            useMobileBottomBar ? 'hidden md:flex' : 'flex'
+          } items-center gap-1 border-t border-slate-100 bg-slate-50/80 px-2 py-1.5`}
+        >
           <button
             type="button"
             onClick={() => scrollMobileTabs(-1)}
@@ -659,6 +694,52 @@ export const TopNav: React.FC<TopNavProps> = ({
           </button>
         </div>
       </header>
+
+      {/* ================= MOBILE FIXED BOTTOM TAB BAR (< md, Student & Parent) ================= */}
+      {useMobileBottomBar && mobileBottomItems.length > 0 && (
+        <nav
+          aria-label="Thanh điều hướng nhanh dưới cùng"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(11,34,66,0.06)]"
+        >
+          <div
+            className={`grid ${
+              mobileBottomItems.length === 5 ? 'grid-cols-5' : 'grid-cols-4'
+            } px-1 py-1.5`}
+          >
+            {mobileBottomItems.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                activeTab === item.id ||
+                (item.id === 'achievements' && activeTab === 'history') ||
+                (item.id === 'arena' && activeTab === 'dashboard' && role === 'student');
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 px-1 text-[10px] font-bold transition-colors cursor-pointer min-h-[48px] ${
+                    isActive ? 'text-[#0B2242] bg-sky-50' : 'text-slate-500 hover:text-[#0B2242]'
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon
+                      className={`h-4.5 w-4.5 ${isActive ? 'text-sky-600' : 'text-slate-500'}`}
+                      aria-hidden="true"
+                    />
+                    {typeof item.badge === 'number' && item.badge > 0 && (
+                      <span className="absolute -right-2 -top-1.5 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[9px] font-bold text-white tabular-nums">
+                        {item.badge > 9 ? '9+' : item.badge}
+                      </span>
+                    )}
+                  </div>
+                  <span className="leading-tight truncate max-w-full">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </>
   );
 };

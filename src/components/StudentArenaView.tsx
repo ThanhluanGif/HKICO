@@ -49,6 +49,7 @@ interface StudentArenaViewProps {
   streakAndBadgesEnabled?: boolean;
   anonymizeContestNames?: boolean;
   kudos?: StudentKudoDoc[];
+  equippedTitleName?: string | null;
 }
 
 type ArenaTabId = 'exams' | 'season' | 'clan';
@@ -122,9 +123,16 @@ export const StudentArenaView: React.FC<StudentArenaViewProps> = (props) => {
               <Swords className="h-4.5 w-4.5" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="text-base sm:text-lg font-extrabold text-[#0B2242]">
-                Đấu trường HKICO
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base sm:text-lg font-extrabold text-[#0B2242]">
+                  Đấu trường HKICO
+                </h1>
+                {props.equippedTitleName && (
+                  <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                    {props.equippedTitleName}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-500">
                 Thi thử có giờ, mùa giải tiến bộ và thi đấu theo đội lớp
               </p>
@@ -187,8 +195,8 @@ export const StudentArenaView: React.FC<StudentArenaViewProps> = (props) => {
         </div>
       </div>
 
-      {/* TAB 1: TIMED EXAMS & ASSIGNMENTS */}
-      {arenaTab === 'exams' && <DashboardView {...props} />}
+      {/* TAB 1: TIMED EXAMS & ASSIGNMENTS (Embedded clean mode — zero duplicate header/streak) */}
+      {arenaTab === 'exams' && <DashboardView {...props} embeddedInArena />}
 
       {/* TAB 2: SEASON PROGRESS & PERSONAL RANKING */}
       {arenaTab === 'season' && (

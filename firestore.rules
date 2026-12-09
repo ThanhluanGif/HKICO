@@ -149,6 +149,65 @@ service cloud.firestore {
       );
     }
 
+    // Optional self-update fields on users/{uid}:
+    // - virtualWallet: map { ownedIds: list<=30 of string<=60,
+    //     equippedTitleId: null|string<=60, equippedFrameId: null|string<=60,
+    //     spentXu: int 0..100000 }
+    // - parentReminderPref: map { dailyStudyTime: string<=10,
+    //     notifyOnMissedDay: bool, notifyBeforeDueExam: bool }
+    function isValidVirtualWallet(w) {
+      return w is map &&
+        w.keys().hasOnly([
+          'ownedIds', 'equippedTitleId', 'equippedFrameId', 'spentXu'
+        ]) &&
+        w.keys().hasAll(['ownedIds', 'spentXu']) &&
+        w.ownedIds is list &&
+        w.ownedIds.size() <= 30 &&
+        (w.ownedIds.size() == 0 || (
+          w.ownedIds[0] is string &&
+          w.ownedIds[0].size() <= 60 &&
+          w.ownedIds[w.ownedIds.size() - 1] is string &&
+          w.ownedIds[w.ownedIds.size() - 1].size() <= 60
+        )) &&
+        (!('equippedTitleId' in w) ||
+          w.equippedTitleId == null ||
+          (w.equippedTitleId is string && w.equippedTitleId.size() <= 60)) &&
+        (!('equippedFrameId' in w) ||
+          w.equippedFrameId == null ||
+          (w.equippedFrameId is string && w.equippedFrameId.size() <= 60)) &&
+        w.spentXu is int &&
+        w.spentXu >= 0 &&
+        w.spentXu <= 100000;
+    }
+
+    function isValidSelfVirtualWalletUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['virtualWallet']) || (
+        'virtualWallet' in request.resource.data &&
+        isValidVirtualWallet(request.resource.data.virtualWallet)
+      );
+    }
+
+    function isValidParentReminderPref(pref) {
+      return pref is map &&
+        pref.keys().hasOnly([
+          'dailyStudyTime', 'notifyOnMissedDay', 'notifyBeforeDueExam'
+        ]) &&
+        pref.keys().hasAll([
+          'dailyStudyTime', 'notifyOnMissedDay', 'notifyBeforeDueExam'
+        ]) &&
+        pref.dailyStudyTime is string &&
+        pref.dailyStudyTime.size() <= 10 &&
+        pref.notifyOnMissedDay is bool &&
+        pref.notifyBeforeDueExam is bool;
+    }
+
+    function isValidSelfParentReminderPrefUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['parentReminderPref']) || (
+        'parentReminderPref' in request.resource.data &&
+        isValidParentReminderPref(request.resource.data.parentReminderPref)
+      );
+    }
+
     function isValidDateKey(dateKey) {
       return dateKey is string && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
@@ -1152,9 +1211,11 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
            'fullName', 'phone', 'school', 'contactEmail', 'avatarId',
            'preferredSubject', 'reminderSettings', 'updatedAt',
-           'lastActiveAt', 'loginCount'
+           'lastActiveAt', 'loginCount', 'virtualWallet', 'parentReminderPref'
          ]) &&
          isValidSelfLoginCountUpdate() &&
+         isValidSelfVirtualWalletUpdate() &&
+         isValidSelfParentReminderPrefUpdate() &&
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastActiveAt']) ||
           ('lastActiveAt' in request.resource.data &&
            isValidTimestampOrIsoString(request.resource.data.lastActiveAt)))) ||

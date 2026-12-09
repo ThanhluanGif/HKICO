@@ -31,8 +31,10 @@ import { loadCompletedLabIds } from '../utils/codingLabEngine';
 import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
 import {
   computeEarnedStudentXu,
+  getEquippedFrameRingClass,
   loadStudentRewardWallet,
   resolveStudentNextAction,
+  StudentVirtualWalletState,
   VIRTUAL_REWARD_ITEMS,
 } from '../utils/roleHubLogic';
 import { filterAttemptsBySubject } from '../utils/scoring';
@@ -54,6 +56,7 @@ interface StudentHomeViewProps {
   assignedExams: AssignedExamRecord[];
   spacedReview: SpacedReviewSummary;
   kudos: StudentKudoDoc[];
+  wallet?: StudentVirtualWalletState;
   onResumeSession: () => void;
   onDiscardSession: () => void;
   onStartExam: (examId: number, mode: ExamMode) => void;
@@ -77,6 +80,7 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   assignedExams,
   spacedReview,
   kudos,
+  wallet: walletProp,
   onResumeSession,
   onDiscardSession,
   onStartExam,
@@ -117,8 +121,8 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   );
 
   const wallet = useMemo(
-    () => loadStudentRewardWallet(currentUser.uid),
-    [currentUser.uid]
+    () => walletProp ?? loadStudentRewardWallet(currentUser.uid),
+    [walletProp, currentUser.uid]
   );
 
   const totalEarnedXu = useMemo(
@@ -185,12 +189,9 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
     onNavigateTab('knowledge', 'code_lab');
   };
 
-  const frameRingClass =
-    wallet.equippedFrameId === 'frame_gold'
-      ? 'ring-2 ring-amber-400 ring-offset-2'
-      : wallet.equippedFrameId === 'frame_cyber'
-      ? 'ring-2 ring-sky-400 ring-offset-2'
-      : '';
+  const frameRingClass = getEquippedFrameRingClass(wallet.equippedFrameId);
+  const isYoungLearner = workspaceTheme.group === 'A';
+  const isAdvancedLearner = workspaceTheme.group === 'C';
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-6">
@@ -238,7 +239,13 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
               <button
                 type="button"
                 onClick={handleTriggerPrimaryCta}
-                className="inline-flex items-center gap-2 rounded-xl bg-sky-400 hover:bg-sky-300 active:scale-[0.98] px-5 py-3 text-sm font-extrabold text-[#0B2242] transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-2 rounded-xl bg-sky-400 hover:bg-sky-300 active:scale-[0.98] font-extrabold text-[#0B2242] transition-colors cursor-pointer ${
+                  isYoungLearner
+                    ? 'min-h-[52px] px-6 py-3.5 text-base'
+                    : isAdvancedLearner
+                    ? 'px-4.5 py-2.5 text-sm'
+                    : 'px-5 py-3 text-sm'
+                }`}
               >
                 <Play className="h-4 w-4 fill-current" aria-hidden="true" />
                 {nextAction.ctaLabel}

@@ -59,6 +59,7 @@ export interface CreateAccountPayload {
   allowedSubjects?: CourseSubject[];
   preferredSubject?: CourseSubject;
   linkedStudentUid?: string;
+  linkedStudentUids?: string[];
   linkedStudentCode?: string;
   notes?: string;
 }
@@ -1348,6 +1349,19 @@ export async function createUnifiedAccount(
   }
 
   let linkedStudentUid = String(raw.linkedStudentUid ?? '').trim();
+  const rawLinkedUids = Array.isArray(raw.linkedStudentUids)
+    ? Array.from(
+        new Set(
+          raw.linkedStudentUids
+            .map((x) => String(x ?? '').trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 10)
+    : [];
+  if (!linkedStudentUid && rawLinkedUids.length > 0) {
+    linkedStudentUid = rawLinkedUids[0];
+  }
+  const linkedStudentUids: string[] = [];
   let linkedStudentCode = normalizeStudentCode(raw.linkedStudentCode ?? '');
   let parentGrade = '';
   let parentAllowedSubjects: CourseSubject[] = ['scratch', 'blockly', 'python'];
@@ -1356,10 +1370,39 @@ export async function createUnifiedAccount(
   let parentTeacherUid = teacherUid;
 
   if (targetRole === 'parent') {
-    let studentData: Record<string, unknown> | null = null;
-    if (linkedStudentUid) {
-      const sDoc = await fsGetDoc(authCtx, `users/${linkedStudentUid}`);
-      if (sDoc.exists) studentData = sDoc.data;
+    const candidateUids = Array.from(
+      new Set([linkedStudentUid, ...rawLinkedUids].filter(Boolean))
+    ).slice(0, 10);
+    let primaryStudentData: Record<string, unknown> | null = null;
+    const collectedSubjects = new Set<CourseSubject>();
+
+    if (candidateUids.length > 0) {
+      for (const sUid of candidateUids) {
+        const sDoc = await fsGetDoc(authCtx, `users/${sUid}`);
+        if (!sDoc.exists || sDoc.data.role !== 'student') continue;
+        const stTeacherUid = String(sDoc.data.teacherUid ?? '');
+        if (
+          actor.role === 'teacher' &&
+          stTeacherUid !== actor.uid &&
+          sDoc.data.createdByUid !== actor.uid
+        ) {
+          return {
+            ok: false,
+            status: 403,
+            errorVi: 'Bạn chỉ có thể tạo tài khoản Phụ huynh cho học sinh thuộc lớp mình.',
+          };
+        }
+        linkedStudentUids.push(sUid);
+        if (!primaryStudentData) {
+          primaryStudentData = sDoc.data;
+          linkedStudentUid = sUid;
+        }
+        if (Array.isArray(sDoc.data.allowedSubjects)) {
+          for (const sub of sanitizeSubjects(sDoc.data.allowedSubjects)) {
+            collectedSubjects.add(sub);
+          }
+        }
+      }
     } else if (linkedStudentCode) {
       const found = await fsQueryEqual(
         authCtx,
@@ -1372,37 +1415,43 @@ export async function createUnifiedAccount(
       );
       if (found.length > 0) {
         linkedStudentUid = found[0].id;
-        studentData = found[0].data;
+        primaryStudentData = found[0].data;
+        const stTeacherUid = String(primaryStudentData.teacherUid ?? '');
+        if (
+          actor.role === 'teacher' &&
+          stTeacherUid !== actor.uid &&
+          primaryStudentData.createdByUid !== actor.uid
+        ) {
+          return {
+            ok: false,
+            status: 403,
+            errorVi: 'Bạn chỉ có thể tạo tài khoản Phụ huynh cho học sinh thuộc lớp mình.',
+          };
+        }
+        linkedStudentUids.push(linkedStudentUid);
+        if (Array.isArray(primaryStudentData.allowedSubjects)) {
+          for (const sub of sanitizeSubjects(primaryStudentData.allowedSubjects)) {
+            collectedSubjects.add(sub);
+          }
+        }
       }
     }
-    if (!studentData || studentData.role !== 'student') {
+    if (!primaryStudentData || primaryStudentData.role !== 'student') {
       return {
         ok: false,
         status: 400,
         errorVi: 'Cần chọn hoặc nhập đúng Mã học sinh để gắn Phụ huynh.',
       };
     }
-    const stTeacherUid = String(studentData.teacherUid ?? '');
-    if (
-      actor.role === 'teacher' &&
-      stTeacherUid !== actor.uid &&
-      studentData.createdByUid !== actor.uid
-    ) {
-      return {
-        ok: false,
-        status: 403,
-        errorVi: 'Bạn chỉ có thể tạo tài khoản Phụ huynh cho học sinh thuộc lớp mình.',
-      };
-    }
     linkedStudentCode = normalizeStudentCode(
-      String(studentData.accountCode ?? studentData.studentCode ?? '')
+      String(primaryStudentData.accountCode ?? primaryStudentData.studentCode ?? '')
     );
-    parentGrade = String(studentData.grade ?? '');
-    parentClassId = String(studentData.classId ?? '');
-    parentClassCode = String(studentData.classCode ?? '');
-    parentTeacherUid = stTeacherUid || parentTeacherUid;
-    if (Array.isArray(studentData.allowedSubjects)) {
-      parentAllowedSubjects = sanitizeSubjects(studentData.allowedSubjects);
+    parentGrade = String(primaryStudentData.grade ?? '');
+    parentClassId = String(primaryStudentData.classId ?? '');
+    parentClassCode = String(primaryStudentData.classCode ?? '');
+    parentTeacherUid = String(primaryStudentData.teacherUid ?? '') || parentTeacherUid;
+    if (collectedSubjects.size > 0) {
+      parentAllowedSubjects = Array.from(collectedSubjects);
     }
   }
 
@@ -1517,6 +1566,7 @@ export async function createUnifiedAccount(
           allowedSubjects,
           preferredSubject,
           linkedStudentUid: targetRole === 'parent' ? linkedStudentUid : '',
+          linkedStudentUids: targetRole === 'parent' ? linkedStudentUids : [],
           linkedStudentCode: targetRole === 'parent' ? linkedStudentCode : '',
           notes,
           avatarId,
@@ -1597,6 +1647,8 @@ export async function updateUnifiedAccount(
     allowedSubjects?: CourseSubject[];
     preferredSubject?: CourseSubject;
     status?: 'active' | 'suspended';
+    linkedStudentUid?: string;
+    linkedStudentUids?: string[];
     notes?: string;
   }
 ): Promise<{ ok: true } | { ok: false; status: number; errorVi: string }> {
@@ -1695,6 +1747,68 @@ export async function updateUnifiedAccount(
     updates.classCode = nextClassCode;
   }
 
+  let nextLinkedStudentUid = String(existing.linkedStudentUid ?? '');
+  let linkedChanged = false;
+  if (
+    targetRole === 'parent' &&
+    (Array.isArray(patch.linkedStudentUids) || typeof patch.linkedStudentUid === 'string')
+  ) {
+    const rawList: string[] = [];
+    if (Array.isArray(patch.linkedStudentUids)) {
+      for (const item of patch.linkedStudentUids) {
+        const clean = String(item ?? '').trim();
+        if (clean) rawList.push(clean);
+      }
+    }
+    if (typeof patch.linkedStudentUid === 'string' && patch.linkedStudentUid.trim()) {
+      rawList.unshift(patch.linkedStudentUid.trim());
+    }
+    const uniqueCandidateUids = Array.from(new Set(rawList)).slice(0, 10);
+    const verifiedUids: string[] = [];
+    let primaryStudentData: Record<string, unknown> | null = null;
+    for (const sUid of uniqueCandidateUids) {
+      const sDoc = await fsGetDoc(authCtx, `users/${sUid}`);
+      if (!sDoc.exists || sDoc.data.role !== 'student') continue;
+      const stTeacherUid = String(sDoc.data.teacherUid ?? '');
+      if (
+        actor.role === 'teacher' &&
+        stTeacherUid !== actor.uid &&
+        sDoc.data.createdByUid !== actor.uid
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          errorVi: 'Giáo viên chỉ có thể gắn học sinh thuộc lớp mình cho phụ huynh.',
+        };
+      }
+      verifiedUids.push(sUid);
+      if (!primaryStudentData) primaryStudentData = sDoc.data;
+    }
+    if (verifiedUids.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        errorVi: 'Tài khoản Phụ huynh cần gắn ít nhất 1 học sinh hợp lệ.',
+      };
+    }
+    nextLinkedStudentUid = verifiedUids[0];
+    linkedChanged = true;
+    updates.linkedStudentUids = verifiedUids;
+    updates.linkedStudentUid = nextLinkedStudentUid;
+    updates.linkedStudentCode = normalizeStudentCode(
+      String(primaryStudentData?.accountCode ?? primaryStudentData?.studentCode ?? '')
+    );
+    updates.linkedStudentName = String(
+      primaryStudentData?.fullName ?? primaryStudentData?.displayName ?? ''
+    );
+    if (primaryStudentData?.classId) {
+      nextClassId = String(primaryStudentData.classId);
+      nextClassCode = String(primaryStudentData.classCode ?? '');
+      updates.classId = nextClassId;
+      updates.classCode = nextClassCode;
+    }
+  }
+
   const ops: FsWriteOp[] = [{ type: 'update', docPath: `users/${targetUid}`, data: updates }];
   const existingCode = normalizeStudentCode(
     String(existing.accountCode ?? existing.teacherCode ?? existing.studentCode ?? '')
@@ -1752,13 +1866,13 @@ export async function updateUnifiedAccount(
       uid: targetUid,
       displayName: nextFullName,
       disabled: nextStatus === 'suspended',
-      ...(prevClassId !== nextClassId
+      ...(prevClassId !== nextClassId || linkedChanged
         ? {
             customClaims: {
               role: targetRole,
               accountCode: String(existing.accountCode ?? ''),
               classId: nextClassId,
-              linkedStudentUid: String(existing.linkedStudentUid ?? ''),
+              linkedStudentUid: nextLinkedStudentUid,
             },
           }
         : {}),

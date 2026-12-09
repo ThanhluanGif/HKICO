@@ -83,6 +83,7 @@ import {
   parseSpreadsheetFile,
 } from '../utils/excelAccounts';
 import { formatDuration } from '../utils/scoring';
+import { resolveLinkedStudentUids } from '../utils/roleHubLogic';
 import { RetentionAndClanPanel } from './RetentionAndClanPanel';
 import { TeacherExamAssignmentPanel } from './TeacherExamAssignmentPanel';
 
@@ -166,7 +167,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const parentByStudentUid = useMemo(() => {
     const map = new Map<string, UserAccountDoc>();
     for (const p of parents) {
-      if (p.linkedStudentUid) map.set(p.linkedStudentUid, p);
+      for (const stuUid of resolveLinkedStudentUids(p)) {
+        map.set(stuUid, p);
+      }
     }
     return map;
   }, [parents]);
@@ -238,6 +241,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [editStatus, setEditStatus] = useState<'active' | 'suspended'>('active');
   const [editNotes, setEditNotes] = useState('');
   const [editTeacherClassIds, setEditTeacherClassIds] = useState<string[]>([]);
+  const [editParentStudentUids, setEditParentStudentUids] = useState<string[]>([]);
+  const [editParentStudentSearch, setEditParentStudentSearch] = useState('');
 
   // App Analytics Modal (Daily & User Visits)
   const [showVisitsModal, setShowVisitsModal] = useState(false);
@@ -584,8 +589,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       setEditTeacherClassIds(
         classes.filter((c) => (c.teacherUid || c.teacherId) === user.uid).map((c) => c.id)
       );
+      setEditParentStudentUids([]);
+    } else if (user.role === 'parent') {
+      setEditTeacherClassIds([]);
+      setEditParentStudentUids(resolveLinkedStudentUids(user));
+      setEditParentStudentSearch('');
     } else {
       setEditTeacherClassIds([]);
+      setEditParentStudentUids([]);
     }
   };
 
@@ -619,6 +630,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
     if (editTarget.role === 'student') {
       patch.grade = editGrade;
       patch.classId = editClassId;
+    }
+    if (editTarget.role === 'parent') {
+      if (editParentStudentUids.length === 0) {
+        setBusy(false);
+        setNotice({ type: 'error', text: 'Chọn ít nhất 1 học sinh để gắn cho tài khoản Phụ huynh.' });
+        return;
+      }
+      patch.linkedStudentUids = editParentStudentUids;
+      patch.linkedStudentUid = editParentStudentUids[0];
     }
 
     const res = await updateUnifiedAccountClient(editTarget.uid, patch);
@@ -1593,6 +1613,19 @@ export const AdminView: React.FC<AdminViewProps> = ({
                               <span className="font-mono font-semibold text-teal-700">
                                 {linkedParent.accountCode}
                               </span>
+                              {resolveLinkedStudentUids(linkedParent).length > 1 && (
+                                <span className="rounded bg-teal-50 border border-teal-200 px-1.5 py-0 text-[10px] font-bold text-teal-800">
+                                  {resolveLinkedStudentUids(linkedParent).length} con
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                title="Sửa Phụ huynh / Gắn thêm con"
+                                onClick={() => openEditAccountModal(linkedParent)}
+                                className="rounded p-1 text-slate-400 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 title="Đặt lại mật khẩu Phụ huynh"
@@ -2739,7 +2772,15 @@ export const AdminView: React.FC<AdminViewProps> = ({
           >
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
               <h3 className="text-sm font-bold text-slate-900">
-                Chỉnh sửa {editTarget.role === 'superadmin' ? 'thông số Admin' : editTarget.role === 'teacher' ? 'Giáo viên' : 'Học sinh'}: {editTarget.accountCode}
+                Chỉnh sửa{' '}
+                {editTarget.role === 'superadmin'
+                  ? 'thông số Admin'
+                  : editTarget.role === 'teacher'
+                  ? 'Giáo viên'
+                  : editTarget.role === 'parent'
+                  ? 'Phụ huynh'
+                  : 'Học sinh'}
+                : {editTarget.accountCode}
               </h3>
               <button
                 type="button"
@@ -2882,6 +2923,66 @@ export const AdminView: React.FC<AdminViewProps> = ({
                       );
                     })}
                   </div>
+                </div>
+              )}
+
+              {editTarget.role === 'parent' && (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Học sinh liên kết ({editParentStudentUids.length} con — hỗ trợ gắn nhiều con)
+                  </label>
+                  <input
+                    type="text"
+                    value={editParentStudentSearch}
+                    onChange={(e) => setEditParentStudentSearch(e.target.value)}
+                    placeholder="Tìm tên hoặc mã học sinh..."
+                    className="w-full rounded-xl border border-slate-200 px-3 py-1.5 text-xs"
+                  />
+                  {students.length === 0 ? (
+                    <p className="text-xs text-slate-500">Chưa có học sinh nào để liên kết.</p>
+                  ) : (
+                    <div className="max-h-40 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100">
+                      {students
+                        .filter((st) => {
+                          const q = editParentStudentSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            st.displayName.toLowerCase().includes(q) ||
+                            (st.accountCode || st.studentCode).toLowerCase().includes(q)
+                          );
+                        })
+                        .map((st) => {
+                          const checked = editParentStudentUids.includes(st.uid);
+                          return (
+                            <label
+                              key={st.uid}
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-xs cursor-pointer hover:bg-slate-50"
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setEditParentStudentUids((prev) =>
+                                      checked
+                                        ? prev.filter((id) => id !== st.uid)
+                                        : [...prev, st.uid]
+                                    )
+                                  }
+                                />
+                                <span className="font-mono font-bold text-[#0B2242]">
+                                  {st.accountCode || st.studentCode}
+                                </span>
+                                <span className="truncate text-slate-700">{st.displayName}</span>
+                              </span>
+                              <span className="text-[11px] text-slate-500 shrink-0">
+                                {st.classCode || st.grade}
+                              </span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  )}
                 </div>
               )}
 

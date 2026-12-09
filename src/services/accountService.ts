@@ -41,8 +41,10 @@ import {
   ContestSubmissionEntry,
   CourseSubject,
   ExamAttempt,
+  ParentReminderPref,
   ProvisionedStudentAccount,
   ReminderSettings,
+  StudentVirtualWalletState,
   SUBJECT_ORDER,
   TeacherAccount,
   UserAccountDoc,
@@ -65,6 +67,11 @@ import {
   getCachedOrFetch,
   invalidateFirestoreCachePrefix,
 } from '../utils/firestoreCache';
+import {
+  sanitizeParentReminderPref,
+  sanitizeVirtualWallet,
+  saveStudentRewardWallet,
+} from '../utils/roleHubLogic';
 import {
   loadPendingSubmissions,
   removePendingSubmission,
@@ -177,6 +184,10 @@ export function mapUserDoc(uid: string, data: Record<string, unknown>): UserAcco
     canAutoApproveClasses: role === 'superadmin' || role === 'teacher',
     canManageStudents: role === 'superadmin' || role === 'teacher',
     reminderSettings: DEFAULT_REMINDER_SETTINGS,
+    virtualWallet: data.virtualWallet ? sanitizeVirtualWallet(data.virtualWallet) : undefined,
+    parentReminderPref: data.parentReminderPref
+      ? sanitizeParentReminderPref(data.parentReminderPref)
+      : undefined,
   };
 }
 
@@ -549,6 +560,47 @@ export async function updateOwnUserProfile(
   }
 }
 
+export async function saveOwnVirtualWallet(
+  uid: string,
+  wallet: StudentVirtualWalletState
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const clean = sanitizeVirtualWallet(wallet);
+  saveStudentRewardWallet(uid, clean);
+  if (!uid) return { ok: true };
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      virtualWallet: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'lưu ví Xu & vật phẩm ảo'),
+    };
+  }
+}
+
+export async function saveOwnParentReminderPref(
+  uid: string,
+  pref: ParentReminderPref
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const clean = sanitizeParentReminderPref(pref);
+  if (!uid) return { ok: true };
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      parentReminderPref: clean,
+      updatedAt: serverTimestamp(),
+    });
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'lưu cài đặt nhắc học'),
+    };
+  }
+}
+
 export async function changeOwnPassword(
   currentPassword: string,
   newPassword: string
@@ -687,6 +739,7 @@ export interface CreateAccountInput {
   allowedSubjects?: CourseSubject[];
   preferredSubject?: CourseSubject;
   linkedStudentUid?: string;
+  linkedStudentUids?: string[];
   linkedStudentCode?: string;
   notes?: string;
 }
@@ -793,6 +846,8 @@ export async function updateUnifiedAccountClient(
     allowedSubjects?: CourseSubject[];
     preferredSubject?: CourseSubject;
     status?: 'active' | 'suspended';
+    linkedStudentUid?: string;
+    linkedStudentUids?: string[];
     notes?: string;
   }
 ): Promise<{ ok: true } | { ok: false; errorVi: string }> {

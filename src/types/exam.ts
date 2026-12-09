@@ -576,6 +576,19 @@ export interface ProvisionedStudentAccount {
   updatedAt: string;
 }
 
+export interface StudentVirtualWalletState {
+  ownedIds: string[];
+  equippedTitleId: string | null;
+  equippedFrameId: string | null;
+  spentXu: number;
+}
+
+export interface ParentReminderPref {
+  dailyStudyTime: string;
+  notifyOnMissedDay: boolean;
+  notifyBeforeDueExam: boolean;
+}
+
 export interface UserAccountDoc {
   uid: string;
   email: string;
@@ -607,6 +620,8 @@ export interface UserAccountDoc {
   lastActiveAt?: string;
   loginCount?: number;
   reminderSettings: ReminderSettings;
+  virtualWallet?: StudentVirtualWalletState;
+  parentReminderPref?: ParentReminderPref;
   // Legacy optional fields kept optional for compatibility
   unlockedSubjects?: CourseSubject[];
   subjectPasses?: SubjectPassMap;

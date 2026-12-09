@@ -3,9 +3,12 @@ import type {
   CourseSubject,
   ExamAttempt,
   ExamPaper,
+  ParentReminderPref,
   Question,
+  StudentVirtualWalletState,
   UserAccountDoc,
 } from '../types/exam';
+export type { ParentReminderPref, StudentVirtualWalletState };
 import { getTopicLabelForSubject } from '../types/exam';
 import type { SpacedReviewSummary } from './spacedReview';
 
@@ -166,11 +169,92 @@ export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
   },
 ];
 
-export interface StudentVirtualWalletState {
-  ownedIds: string[];
-  equippedTitleId: string | null;
-  equippedFrameId: string | null;
-  spentXu: number;
+export const EMPTY_VIRTUAL_WALLET: StudentVirtualWalletState = {
+  ownedIds: [],
+  equippedTitleId: null,
+  equippedFrameId: null,
+  spentXu: 0,
+};
+
+export const DEFAULT_PARENT_REMINDER_PREF: ParentReminderPref = {
+  dailyStudyTime: '19:30',
+  notifyOnMissedDay: true,
+  notifyBeforeDueExam: true,
+};
+
+export function sanitizeVirtualWallet(raw: unknown): StudentVirtualWalletState {
+  if (!raw || typeof raw !== 'object') return { ...EMPTY_VIRTUAL_WALLET, ownedIds: [] };
+  const parsed = raw as Partial<StudentVirtualWalletState>;
+  const ownedSet = new Set<string>();
+  if (Array.isArray(parsed.ownedIds)) {
+    for (const id of parsed.ownedIds) {
+      if (typeof id === 'string' && id.trim() && ownedSet.size < 30) {
+        ownedSet.add(id.trim().slice(0, 60));
+      }
+    }
+  }
+  const ownedIds = Array.from(ownedSet);
+  const equippedTitleId =
+    typeof parsed.equippedTitleId === 'string' && ownedSet.has(parsed.equippedTitleId)
+      ? parsed.equippedTitleId
+      : null;
+  const equippedFrameId =
+    typeof parsed.equippedFrameId === 'string' && ownedSet.has(parsed.equippedFrameId)
+      ? parsed.equippedFrameId
+      : null;
+  const spentXu =
+    typeof parsed.spentXu === 'number' && Number.isFinite(parsed.spentXu)
+      ? Math.min(100_000, Math.max(0, Math.round(parsed.spentXu)))
+      : 0;
+  return { ownedIds, equippedTitleId, equippedFrameId, spentXu };
+}
+
+export function sanitizeParentReminderPref(raw: unknown): ParentReminderPref {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_PARENT_REMINDER_PREF };
+  const p = raw as Partial<ParentReminderPref>;
+  const timeMatch =
+    typeof p.dailyStudyTime === 'string' && /^\d{2}:\d{2}$/.test(p.dailyStudyTime.trim())
+      ? p.dailyStudyTime.trim()
+      : DEFAULT_PARENT_REMINDER_PREF.dailyStudyTime;
+  return {
+    dailyStudyTime: timeMatch,
+    notifyOnMissedDay: p.notifyOnMissedDay !== false,
+    notifyBeforeDueExam: p.notifyBeforeDueExam !== false,
+  };
+}
+
+export function mergeStudentWallets(
+  cloud?: StudentVirtualWalletState | null,
+  local?: StudentVirtualWalletState | null
+): StudentVirtualWalletState {
+  const c = sanitizeVirtualWallet(cloud);
+  const l = sanitizeVirtualWallet(local);
+  if (c.ownedIds.length === 0 && c.spentXu === 0) return l;
+  if (l.ownedIds.length === 0 && l.spentXu === 0) return c;
+  const mergedOwned = Array.from(new Set([...c.ownedIds, ...l.ownedIds])).slice(0, 30);
+  const ownedSet = new Set(mergedOwned);
+  const equippedTitleId =
+    (c.equippedTitleId && ownedSet.has(c.equippedTitleId) ? c.equippedTitleId : null) ??
+    (l.equippedTitleId && ownedSet.has(l.equippedTitleId) ? l.equippedTitleId : null);
+  const equippedFrameId =
+    (c.equippedFrameId && ownedSet.has(c.equippedFrameId) ? c.equippedFrameId : null) ??
+    (l.equippedFrameId && ownedSet.has(l.equippedFrameId) ? l.equippedFrameId : null);
+  return {
+    ownedIds: mergedOwned,
+    equippedTitleId,
+    equippedFrameId,
+    spentXu: Math.max(c.spentXu, l.spentXu),
+  };
+}
+
+export function getEquippedFrameRingClass(frameId?: string | null): string {
+  if (frameId === 'frame_gold') {
+    return 'ring-2 ring-amber-400 ring-offset-2';
+  }
+  if (frameId === 'frame_cyber') {
+    return 'ring-2 ring-sky-400 ring-offset-2';
+  }
+  return '';
 }
 
 const REWARD_WALLET_PREFIX = 'hkico_virtual_rewards_v1_';
@@ -194,19 +278,11 @@ export function loadStudentRewardWallet(uid: string): StudentVirtualWalletState 
   try {
     const raw = localStorage.getItem(`${REWARD_WALLET_PREFIX}${uid || 'guest'}`);
     if (!raw) {
-      return { ownedIds: [], equippedTitleId: null, equippedFrameId: null, spentXu: 0 };
+      return { ...EMPTY_VIRTUAL_WALLET, ownedIds: [] };
     }
-    const parsed = JSON.parse(raw) as Partial<StudentVirtualWalletState>;
-    return {
-      ownedIds: Array.isArray(parsed.ownedIds)
-        ? parsed.ownedIds.filter((x): x is string => typeof x === 'string')
-        : [],
-      equippedTitleId: typeof parsed.equippedTitleId === 'string' ? parsed.equippedTitleId : null,
-      equippedFrameId: typeof parsed.equippedFrameId === 'string' ? parsed.equippedFrameId : null,
-      spentXu: typeof parsed.spentXu === 'number' && Number.isFinite(parsed.spentXu) ? Math.max(0, parsed.spentXu) : 0,
-    };
+    return sanitizeVirtualWallet(JSON.parse(raw));
   } catch {
-    return { ownedIds: [], equippedTitleId: null, equippedFrameId: null, spentXu: 0 };
+    return { ...EMPTY_VIRTUAL_WALLET, ownedIds: [] };
   }
 }
 

@@ -39,6 +39,8 @@ interface StudentAchievementsViewProps {
   questionsMap: Map<string, Question>;
   allowedSubjects: CourseSubject[];
   selectedSubject: CourseSubject;
+  wallet?: StudentVirtualWalletState;
+  onWalletChange?: (next: StudentVirtualWalletState) => Promise<void> | void;
   onInspectAttempt: (attempt: ExamAttempt) => void;
   onDeleteAttempt: (attemptId: string) => void;
   onDrillMistakes: (questionIds: string[], label: string) => void;
@@ -59,6 +61,8 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
   questionsMap,
   allowedSubjects,
   selectedSubject,
+  wallet: walletProp,
+  onWalletChange,
   onInspectAttempt,
   onDeleteAttempt,
   onDrillMistakes,
@@ -66,9 +70,10 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
   onAskChatbotAboutQuestion,
 }) => {
   const [subTab, setSubTab] = useState<AchievementsSubTab>('rewards');
-  const [wallet, setWallet] = useState<StudentVirtualWalletState>(() =>
-    loadStudentRewardWallet(currentUser.uid)
+  const [localWallet, setLocalWallet] = useState<StudentVirtualWalletState>(() =>
+    walletProp ?? loadStudentRewardWallet(currentUser.uid)
   );
+  const wallet = walletProp ?? localWallet;
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const streakSummary = useMemo(
@@ -95,6 +100,12 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
 
   const availableXu = Math.max(0, totalEarnedXu - wallet.spentXu);
 
+  const commitWallet = (next: StudentVirtualWalletState) => {
+    setLocalWallet(next);
+    saveStudentRewardWallet(currentUser.uid, next);
+    void onWalletChange?.(next);
+  };
+
   const handleRedeem = (itemId: string) => {
     const res = redeemStudentReward({
       wallet,
@@ -105,12 +116,11 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
       setFeedback({ type: 'err', text: res.errorVi });
       return;
     }
-    setWallet(res.wallet);
-    saveStudentRewardWallet(currentUser.uid, res.wallet);
+    commitWallet(res.wallet);
     const item = VIRTUAL_REWARD_ITEMS.find((i) => i.id === itemId);
     setFeedback({
       type: 'ok',
-      text: `Đã đổi thành công "${item?.name ?? 'vật phẩm'}" và trang bị cho hồ sơ của em!`,
+      text: `Đã đổi thành công "${item?.name ?? 'vật phẩm'}" và đồng bộ trang bị lên tài khoản!`,
     });
   };
 
@@ -131,9 +141,11 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
             : itemId
           : wallet.equippedFrameId,
     };
-    setWallet(next);
-    saveStudentRewardWallet(currentUser.uid, next);
-    setFeedback({ type: 'ok', text: 'Đã cập nhật trang bị hiển thị trên Trang chủ.' });
+    commitWallet(next);
+    setFeedback({
+      type: 'ok',
+      text: 'Đã lưu trang bị — hiển thị đồng bộ trên Trang chủ, Đấu trường và Hồ sơ.',
+    });
   };
 
   return (

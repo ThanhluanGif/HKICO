@@ -99,6 +99,7 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
     () => resolveWorkspaceTheme({ grade, subject: selectedSubject, role: 'student' }),
     [grade, selectedSubject]
   );
+  const isYoungLearner = theme.group === 'A';
 
   const masteredCount = journeyNodes.filter((n) => n.status === 'mastered').length;
   const progressPct =
@@ -229,7 +230,9 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
             <button
               type="button"
               onClick={onOpenSlidesForChapter}
-              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-sky-300 hover:bg-sky-50/50 p-3.5 text-left transition-colors cursor-pointer"
+              className={`flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-sky-300 hover:bg-sky-50/50 text-left transition-colors cursor-pointer ${
+                isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
+              }`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-bold text-sky-700">Bước 1 · Lý thuyết</div>
@@ -241,7 +244,9 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
             <button
               type="button"
               onClick={onOpenCodeLabForChapter}
-              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-emerald-300 hover:bg-emerald-50/50 p-3.5 text-left transition-colors cursor-pointer"
+              className={`flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-emerald-300 hover:bg-emerald-50/50 text-left transition-colors cursor-pointer ${
+                isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
+              }`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-bold text-emerald-700">Bước 2 · Thực hành</div>
@@ -262,7 +267,9 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
                 }
               }}
               disabled={(bundle.chapterQuestionsMap[activeChapter.id] ?? []).length === 0}
-              className="flex items-center justify-between gap-3 rounded-xl bg-[#0B2242] hover:bg-[#13427A] disabled:opacity-50 p-3.5 text-left text-white transition-colors cursor-pointer"
+              className={`flex items-center justify-between gap-3 rounded-xl bg-[#0B2242] hover:bg-[#13427A] disabled:opacity-50 text-left text-white transition-colors cursor-pointer ${
+                isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
+              }`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-bold text-sky-300">Bước 3 · Vượt mốc</div>

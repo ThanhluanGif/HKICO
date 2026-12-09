@@ -75,6 +75,8 @@ interface DashboardViewProps {
   streakAndBadgesEnabled?: boolean;
   anonymizeContestNames?: boolean;
   kudos?: StudentKudoDoc[];
+  /** Gọn hơn khi nhúng bên trong Đấu trường Học sinh (tránh lặp header/streak/kỹ năng) */
+  embeddedInArena?: boolean;
 }
 
 type DashboardSubTab = 'exams' | 'assigned' | 'skills';
@@ -106,6 +108,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   streakAndBadgesEnabled = true,
   anonymizeContestNames = false,
   kudos = [],
+  embeddedInArena = false,
 }) => {
   const [subTab, setSubTab] = useState<DashboardSubTab>('exams');
   const [showAllBadges, setShowAllBadges] = useState(false);
@@ -280,63 +283,114 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-5 space-y-5">
+    <div
+      className={`mx-auto ${
+        embeddedInArena ? 'max-w-6xl px-4 sm:px-6 pb-8 pt-1' : 'max-w-[1280px] px-4 sm:px-6 py-5'
+      } space-y-5`}
+    >
       {/* Compact 1-Line Top Workspace Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#0B2242]">
-            Làm đề HKICO
-          </h1>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-bold ${workspaceTheme.badgeClass}`}
-          >
-            <span className={`h-2 w-2 rounded-full ${workspaceTheme.accentDotClass}`} aria-hidden="true" />
-            {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel}
-          </span>
-          {myClass && (
-            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
-              Lớp {myClass.classCode}
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {visibleSubjects.length > 1 && (
-            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
-              {visibleSubjects.map((subId) => {
-                const info = SUBJECT_INFO[subId];
-                const active = selectedSubject === subId;
-                return (
-                  <button
-                    key={subId}
-                    type="button"
-                    onClick={() => onSelectSubject(subId)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#0B2242] text-white'
-                        : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
-                    }`}
-                  >
-                    {info.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {onRefreshData && (
-            <button
-              type="button"
-              onClick={onRefreshData}
-              title="Làm mới dữ liệu"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+      {!embeddedInArena ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#0B2242]">
+              Làm đề HKICO
+            </h1>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-bold ${workspaceTheme.badgeClass}`}
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Làm mới</span>
-            </button>
-          )}
+              <span className={`h-2 w-2 rounded-full ${workspaceTheme.accentDotClass}`} aria-hidden="true" />
+              {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel}
+            </span>
+            {myClass && (
+              <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                Lớp {myClass.classCode}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {visibleSubjects.length > 1 && (
+              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+                {visibleSubjects.map((subId) => {
+                  const info = SUBJECT_INFO[subId];
+                  const active = selectedSubject === subId;
+                  return (
+                    <button
+                      key={subId}
+                      type="button"
+                      onClick={() => onSelectSubject(subId)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0B2242] text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+                      }`}
+                    >
+                      {info.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {onRefreshData && (
+              <button
+                type="button"
+                onClick={onRefreshData}
+                title="Làm mới dữ liệu"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Làm mới</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        (visibleSubjects.length > 1 || activeSession || pendingSyncCount > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {visibleSubjects.length > 1 ? (
+              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+                {visibleSubjects.map((subId) => {
+                  const info = SUBJECT_INFO[subId];
+                  const active = selectedSubject === subId;
+                  return (
+                    <button
+                      key={subId}
+                      type="button"
+                      onClick={() => onSelectSubject(subId)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0B2242] text-white'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+                      }`}
+                    >
+                      {info.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {activeSession && (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs">
+                <Clock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                <span className="font-bold text-amber-900 truncate max-w-[200px]">
+                  Đang dở: {activeSession.examTitle}
+                </span>
+                <button
+                  type="button"
+                  onClick={onResumeSession}
+                  className="rounded-lg bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                >
+                  Làm tiếp
+                </button>
+              </div>
+            )}
+          </div>
+        )
+      )}
 
       {/* Main 2-Column Layout: Left/Center Focused Work + Right Quick Action Rail */}
       <div className="flex flex-col xl:flex-row items-start gap-6">
@@ -394,20 +448,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               )}
             </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={subTab === 'skills'}
-              onClick={() => setSubTab('skills')}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-                subTab === 'skills'
-                  ? 'bg-[#0B2242] text-white'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
-              }`}
-            >
-              <Compass className="h-4 w-4" aria-hidden="true" />
-              <span>Bản đồ kỹ năng</span>
-            </button>
+            {!embeddedInArena && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={subTab === 'skills'}
+                onClick={() => setSubTab('skills')}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  subTab === 'skills'
+                    ? 'bg-[#0B2242] text-white'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+                }`}
+              >
+                <Compass className="h-4 w-4" aria-hidden="true" />
+                <span>Bản đồ kỹ năng</span>
+              </button>
+            )}
           </div>
 
           {/* SUB-TAB 1: KHO ĐỀ THI (Visible immediately above the fold!) */}
@@ -733,10 +789,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* ================= RIGHT QUICK ACTION RAIL ================= */}
-        <aside
-          aria-label="Hành động nhanh và tiến độ cá nhân"
-          className="w-full xl:w-72 2xl:w-80 shrink-0 space-y-4 xl:sticky xl:top-5"
-        >
+        {!embeddedInArena && (
+          <aside
+            aria-label="Hành động nhanh và tiến độ cá nhân"
+            className="w-full xl:w-72 2xl:w-80 shrink-0 space-y-4 xl:sticky xl:top-5"
+          >
           {/* Active Session Resume */}
           {activeSession && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 space-y-2.5">
@@ -905,6 +962,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           )}
         </aside>
+        )}
       </div>
 
       {/* Contest Leaderboard Modal */}
