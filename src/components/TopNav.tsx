@@ -1,5 +1,7 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   GraduationCap,
   History,
   LayoutDashboard,
@@ -29,6 +31,8 @@ interface TopNavProps {
   accountCode?: string;
   avatarId?: AvatarId;
   workspaceTheme?: HkicoWorkspaceTheme;
+  spacedReviewDueCount?: number;
+  assignedCount?: number;
   onSignOut: () => void;
 }
 
@@ -49,19 +53,34 @@ export const TopNav: React.FC<TopNavProps> = ({
   accountCode,
   avatarId,
   workspaceTheme,
+  spacedReviewDueCount = 0,
+  assignedCount = 0,
   onSignOut,
 }) => {
+  const mobileNavRef = useRef<HTMLDivElement | null>(null);
   const roleBadge = ROLE_BADGES[role] ?? ROLE_BADGES.student;
 
   const navItems: Array<{
     id: AppTab;
     label: string;
+    hint: string;
+    badge?: number;
     icon: React.ComponentType<{ className?: string }>;
   }> =
     role === 'parent'
       ? [
-          { id: 'dashboard', label: 'Tiến độ của con', icon: LayoutDashboard },
-          { id: 'profile', label: 'Hồ sơ', icon: UserCircle2 },
+          {
+            id: 'dashboard',
+            label: 'Tiến độ của con',
+            hint: 'Báo cáo & Kỹ năng',
+            icon: LayoutDashboard,
+          },
+          {
+            id: 'profile',
+            label: 'Hồ sơ',
+            hint: 'Tài khoản & Mật khẩu',
+            icon: UserCircle2,
+          },
         ]
       : [
           ...(isAdmin
@@ -69,62 +88,277 @@ export const TopNav: React.FC<TopNavProps> = ({
                 {
                   id: 'admin' as AppTab,
                   label: role === 'teacher' ? 'Quản lý lớp' : 'Quản trị',
+                  hint: role === 'teacher' ? 'Lớp học & Giao đề' : 'Hệ thống & Học viên',
                   icon: ShieldCheck,
                 },
               ]
             : []),
           {
             id: 'dashboard',
-            label: isAdmin ? 'Kho đề' : 'Phòng học',
+            label: isAdmin ? 'Kho đề' : 'Làm đề',
+            hint: isAdmin ? '35 đề chuẩn HKICO' : 'Kho đề & Bài giao',
+            badge:
+              !isAdmin && (spacedReviewDueCount > 0 || assignedCount > 0)
+                ? spacedReviewDueCount + assignedCount
+                : undefined,
             icon: LayoutDashboard,
           },
-          { id: 'knowledge', label: 'Ôn tập', icon: GraduationCap },
+          {
+            id: 'knowledge',
+            label: 'Ôn tập',
+            hint: 'Giáo trình & Phản xạ',
+            icon: GraduationCap,
+          },
           ...(role === 'student'
-            ? [{ id: 'history' as AppTab, label: 'Lịch sử', icon: History }]
+            ? [
+                {
+                  id: 'history' as AppTab,
+                  label: 'Lịch sử',
+                  hint: 'Bài làm & Câu sai',
+                  icon: History,
+                },
+              ]
             : []),
-          { id: 'profile', label: 'Hồ sơ', icon: UserCircle2 },
+          {
+            id: 'profile',
+            label: 'Hồ sơ',
+            hint: 'Thông tin & Mật khẩu',
+            icon: UserCircle2,
+          },
         ];
 
-  return (
-    <header className="sticky top-0 z-40 border-b border-slate-200/90 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
-        {/* Brand Identity */}
-        <button
-          type="button"
-          onClick={() => !isInExam && onSelectTab(isAdmin ? 'admin' : 'dashboard')}
-          disabled={isInExam}
-          className="flex items-center gap-2.5 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-default cursor-pointer shrink-0"
-        >
-          <img
-            src={APP_VISUALS.brandLogo.src}
-            alt={APP_VISUALS.brandLogo.alt}
-            width={40}
-            height={32}
-            loading="eager"
-            className="h-8 w-auto rounded-lg object-contain bg-white"
-          />
-          <span className="hidden sm:block leading-tight">
-            <span className="block text-sm font-extrabold tracking-tight text-[#0B2242]">
-              SteamLab TL
-            </span>
-            <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-              <span>HKICO Arena</span>
-              {role === 'student' && workspaceTheme && (
-                <span
-                  className={`inline-flex items-center rounded border px-1.5 py-0 text-[10px] font-bold ${workspaceTheme.badgeClass}`}
-                >
-                  {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel}
-                </span>
-              )}
-            </span>
-          </span>
-        </button>
+  const scrollMobileTabs = (direction: -1 | 1) => {
+    mobileNavRef.current?.scrollBy({
+      left: direction * 180,
+      behavior: 'smooth',
+    });
+  };
 
-        {/* Primary Segmented Navigation */}
-        {!isInExam && (
+  // Distraction-free compact bar during an active exam
+  if (isInExam) {
+    return (
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <img
+              src={APP_VISUALS.brandLogo.src}
+              alt={APP_VISUALS.brandLogo.alt}
+              width={36}
+              height={28}
+              loading="eager"
+              className="h-7 w-auto rounded-md object-contain bg-white"
+            />
+            <span className="text-sm font-extrabold text-[#0B2242]">
+              SteamLab TL · Phòng thi HKICO
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            <StudentAvatar avatarId={avatarId} role={role} size="xs" />
+            <span className="font-semibold text-[#0B2242] max-w-[140px] truncate">
+              {userLabel}
+            </span>
+          </div>
+        </div>
+      </header>
+    );
+  }
+
+  return (
+    <>
+      {/* ================= DESKTOP LEFT SIDEBAR (>= lg) ================= */}
+      <aside
+        aria-label="Thanh điều hướng chính bên trái"
+        className="hidden lg:flex lg:flex-col lg:w-60 xl:w-64 shrink-0 border-r border-slate-200/90 bg-white sticky top-0 h-screen"
+      >
+        {/* Brand Block */}
+        <div className="border-b border-slate-100 px-4 py-4">
+          <button
+            type="button"
+            onClick={() => onSelectTab(isAdmin ? 'admin' : 'dashboard')}
+            className="flex items-center gap-2.5 text-left w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 cursor-pointer"
+          >
+            <img
+              src={APP_VISUALS.brandLogo.src}
+              alt={APP_VISUALS.brandLogo.alt}
+              width={40}
+              height={32}
+              loading="eager"
+              className="h-9 w-auto rounded-lg object-contain bg-white shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="block text-sm font-extrabold tracking-tight text-[#0B2242] truncate">
+                SteamLab TL
+              </span>
+              <span className="block text-[11px] font-medium text-slate-500">
+                HKICO Arena 2026
+              </span>
+            </div>
+          </button>
+
+          {role === 'student' && workspaceTheme && (
+            <div className="mt-3">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold w-full justify-center ${workspaceTheme.badgeClass}`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${workspaceTheme.accentDotClass}`}
+                  aria-hidden="true"
+                />
+                {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Navigation Links */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Danh mục chức năng">
+          <p className="px-3 pb-1.5 text-[11px] font-semibold text-slate-400">
+            Khu vực làm việc
+          </p>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className={`group flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[#0B2242] text-white shadow-xs'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-[#0B2242]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon
+                    className={`h-4.5 w-4.5 shrink-0 ${
+                      isActive ? 'text-sky-300' : 'text-slate-500 group-hover:text-[#0B2242]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <span className="block text-sm font-bold leading-tight truncate">
+                      {item.label}
+                    </span>
+                    <span
+                      className={`block text-[11px] leading-tight mt-0.5 truncate ${
+                        isActive ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
+                      {item.hint}
+                    </span>
+                  </div>
+                </div>
+                {typeof item.badge === 'number' && item.badge > 0 && (
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                      isActive
+                        ? 'bg-sky-400/20 text-sky-200'
+                        : 'bg-sky-50 text-sky-700 border border-sky-200'
+                    }`}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Profile + Sign Out */}
+        <div className="border-t border-slate-100 p-3 space-y-2 bg-slate-50/60">
+          <button
+            type="button"
+            onClick={() => onSelectTab('profile')}
+            className="flex w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left hover:border-slate-300 transition-colors cursor-pointer"
+          >
+            <StudentAvatar avatarId={avatarId} role={role} size="xs" />
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="text-xs font-bold text-[#0B2242] truncate">{userLabel}</div>
+              <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+                {accountCode && (
+                  <span className="font-mono font-semibold truncate">{accountCode}</span>
+                )}
+                <span className={`rounded border px-1 py-0 font-semibold shrink-0 ${roleBadge.badgeClass}`}>
+                  {roleBadge.label}
+                </span>
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            Đăng xuất
+          </button>
+        </div>
+      </aside>
+
+      {/* ================= MOBILE / TABLET TOP BAR + SCROLLABLE TABS (< lg) ================= */}
+      <header className="lg:hidden sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
+          <button
+            type="button"
+            onClick={() => onSelectTab(isAdmin ? 'admin' : 'dashboard')}
+            className="flex items-center gap-2 text-left cursor-pointer min-w-0"
+          >
+            <img
+              src={APP_VISUALS.brandLogo.src}
+              alt={APP_VISUALS.brandLogo.alt}
+              width={36}
+              height={28}
+              loading="eager"
+              className="h-7 w-auto rounded-md object-contain bg-white shrink-0"
+            />
+            <div className="min-w-0 leading-tight">
+              <span className="block text-sm font-extrabold text-[#0B2242] truncate">
+                SteamLab TL
+              </span>
+              <span className="block text-[10px] font-medium text-slate-500 truncate">
+                {accountCode ? `${accountCode} · ${roleBadge.label}` : roleBadge.label}
+              </span>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {role === 'student' && workspaceTheme && (
+              <span
+                className={`hidden sm:inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${workspaceTheme.badgeClass}`}
+              >
+                {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Đăng xuất"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Thoát</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile/Tablet Tab Strip with Left/Right Scroll Arrows */}
+        <div className="flex items-center gap-1 border-t border-slate-100 bg-slate-50/80 px-2 py-1.5">
+          <button
+            type="button"
+            onClick={() => scrollMobileTabs(-1)}
+            aria-label="Cuộn menu sang trái"
+            className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 cursor-pointer"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+
           <nav
-            className="flex items-center gap-1 overflow-x-auto rounded-xl bg-slate-100/90 p-1"
-            aria-label="Điều hướng chính"
+            ref={mobileNavRef}
+            aria-label="Điều hướng di động"
+            className="flex flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -135,55 +369,38 @@ export const TopNav: React.FC<TopNavProps> = ({
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs sm:text-[13px] font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-[#0B2242] text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-white/80 hover:text-[#0B2242]'
+                      ? 'bg-[#0B2242] text-white'
+                      : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{item.label}</span>
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span
+                      className={`rounded-full px-1.5 py-0 font-mono text-[10px] ${
+                        isActive ? 'bg-sky-400/25 text-sky-200' : 'bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
-        )}
 
-        {/* User Profile & Sign Out */}
-        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={isInExam}
-            onClick={() => onSelectTab('profile')}
-            className="hidden md:flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-left hover:border-slate-300 hover:bg-slate-50 disabled:opacity-70 transition-colors cursor-pointer"
+            onClick={() => scrollMobileTabs(1)}
+            aria-label="Cuộn menu sang phải"
+            className="flex h-8 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 cursor-pointer"
           >
-            <StudentAvatar avatarId={avatarId} role={role} size="xs" />
-            <div className="leading-tight">
-              <div className="text-xs font-bold text-[#0B2242] max-w-[140px] truncate">
-                {userLabel}
-              </div>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
-                {accountCode && <span className="font-mono font-semibold">{accountCode}</span>}
-                <span className={`rounded border px-1.5 py-0 font-semibold ${roleBadge.badgeClass}`}>
-                  {roleBadge.label}
-                </span>
-              </div>
-            </div>
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
-
-          {!isInExam && (
-            <button
-              type="button"
-              onClick={onSignOut}
-              title="Đăng xuất"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 transition-colors cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Đăng xuất</span>
-            </button>
-          )}
         </div>
-      </div>
-    </header>
+      </header>
+    </>
   );
 };

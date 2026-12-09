@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   FileText,
@@ -531,25 +532,29 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   };
 
   const roadmapBadgeCount = learningRoadmaps.length;
+  const trainingTabsRef = useRef<HTMLDivElement | null>(null);
+  const scrollTrainingTabs = (dir: -1 | 1) => {
+    trainingTabsRef.current?.scrollBy({ left: dir * 200, behavior: 'smooth' });
+  };
 
   return (
-    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-10 space-y-8">
-      {/* Studio Header + Subject Switcher + 5-Tab Segmented Switcher */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1 max-w-3xl">
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-700">
-              <Flame className="h-4 w-4" aria-hidden="true" />
-              <span>{subjectMeta.title} · {subjectMeta.gradeRange}</span>
-            </div>
+    <div className="mx-auto max-w-[1280px] px-4 sm:px-6 py-5 space-y-5">
+      {/* Compact Header + Subject Switcher + Scrollable 5-Tab Bar */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#0B2242]">
-              Ôn luyện Kiến thức &amp; Chuyên đề HKICO {subjectMeta.label}
+              Ôn tập {subjectMeta.label}
             </h1>
+            <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+              {subjectMeta.gradeRange}
+            </span>
           </div>
 
           {/* Multi-Subject Switcher (if user has access to > 1 subject) */}
           {allowedSubjects.length > 1 && (
-            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 shrink-0 self-start lg:self-auto">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 shrink-0">
               {allowedSubjects.map((subj) => {
                 const active = subj === selectedSubject;
                 return (
@@ -557,10 +562,10 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
                     key={subj}
                     type="button"
                     onClick={() => onSelectSubject(subj)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#0B2545] text-white shadow-xs'
-                        : 'text-slate-600 hover:bg-white hover:text-slate-900'
+                        ? 'bg-[#0B2242] text-white'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
                     }`}
                   >
                     {SUBJECT_INFO[subj].label}
@@ -571,92 +576,113 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           )}
         </div>
 
-        {/* Clean 5-Tab Segmented Switcher */}
-        <div
-          role="tablist"
-          aria-label="Chế độ ôn luyện kiến thức"
-          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 rounded-xl bg-slate-100/90 p-1.5 border border-slate-200/80"
-        >
+        {/* Clean 5-Tab Switcher with Left/Right Scroll Arrows */}
+        <div className="flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
           <button
             type="button"
-            role="tab"
-            aria-selected={subTab === 'curriculum'}
-            onClick={() => setSubTab('curriculum')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              subTab === 'curriculum'
-                ? 'bg-[#0B2545] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white hover:text-slate-950'
-            }`}
+            onClick={() => scrollTrainingTabs(-1)}
+            aria-label="Cuộn tab ôn tập sang trái"
+            className="flex lg:hidden h-9 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 cursor-pointer"
           >
-            <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Giáo trình ({bundle.chapters.length})
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
+
+          <div
+            ref={trainingTabsRef}
+            role="tablist"
+            aria-label="Chế độ ôn luyện kiến thức"
+            className="flex flex-1 items-center gap-1.5 overflow-x-auto"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'curriculum'}
+              onClick={() => setSubTab('curriculum')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'curriculum'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Giáo trình ({bundle.chapters.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'library'}
+              onClick={() => setSubTab('library')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'library'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Tài liệu ({bundle.studyPdfs.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'mixer'}
+              onClick={() => setSubTab('mixer')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'mixer'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Trộn đề
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'generator'}
+              onClick={() => setSubTab('generator')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'generator'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Phản xạ
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subTab === 'resources_roadmap'}
+              onClick={() => setSubTab('resources_roadmap')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'resources_roadmap'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <BookMarked className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {isStaff ? 'Kho & Lộ trình' : 'Lộ trình AI'}
+              {roadmapBadgeCount > 0 && (
+                <span
+                  className={`rounded-md px-1.5 py-0 font-mono text-[10px] font-bold tabular-nums ${
+                    subTab === 'resources_roadmap'
+                      ? 'bg-white/15 text-sky-200'
+                      : 'bg-sky-50 text-sky-800'
+                  }`}
+                >
+                  {roadmapBadgeCount}
+                </span>
+              )}
+            </button>
+          </div>
+
           <button
             type="button"
-            role="tab"
-            aria-selected={subTab === 'library'}
-            onClick={() => setSubTab('library')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              subTab === 'library'
-                ? 'bg-[#0B2545] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white hover:text-slate-950'
-            }`}
+            onClick={() => scrollTrainingTabs(1)}
+            aria-label="Cuộn tab ôn tập sang phải"
+            className="flex lg:hidden h-9 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 cursor-pointer"
           >
-            <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Tài liệu ({bundle.studyPdfs.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'mixer'}
-            onClick={() => setSubTab('mixer')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              subTab === 'mixer'
-                ? 'bg-[#0B2545] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white hover:text-slate-950'
-            }`}
-          >
-            <Shuffle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Trộn đề HKICO
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'generator'}
-            onClick={() => setSubTab('generator')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              subTab === 'generator'
-                ? 'bg-[#0B2545] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white hover:text-slate-950'
-            }`}
-          >
-            <Zap className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Sinh đề phản xạ
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subTab === 'resources_roadmap'}
-            onClick={() => setSubTab('resources_roadmap')}
-            className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs sm:text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
-              subTab === 'resources_roadmap'
-                ? 'bg-[#0B2545] text-white shadow-xs'
-                : 'text-slate-700 hover:bg-white hover:text-slate-950'
-            }`}
-          >
-            <BookMarked className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {isStaff ? 'Lộ trình & Kho GV' : 'Lộ trình AI'}
-            {roadmapBadgeCount > 0 && (
-              <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
-                  subTab === 'resources_roadmap'
-                    ? 'bg-blue-500/30 text-white'
-                    : 'bg-blue-100 text-blue-800'
-                }`}
-              >
-                {roadmapBadgeCount}
-              </span>
-            )}
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </section>

@@ -1035,7 +1035,9 @@ export function App() {
     <div
       data-hkico-group={workspaceTheme.group}
       data-hkico-density={workspaceTheme.density}
-      className="min-h-screen bg-[#F8FAFC] text-slate-900"
+      className={`min-h-screen bg-[#F8FAFC] text-slate-900 ${
+        isInExam ? 'flex flex-col' : 'flex flex-col lg:flex-row'
+      }`}
     >
       <TopNav
         activeTab={activeTab}
@@ -1047,28 +1049,33 @@ export function App() {
         accountCode={currentUser.accountCode}
         avatarId={currentUser.avatarId}
         workspaceTheme={workspaceTheme}
+        spacedReviewDueCount={
+          featureSettings.spacedReviewEnabled ? spacedReviewSummary.dueItems.length : 0
+        }
+        assignedCount={assignedExams.filter((a) => a.status === 'active').length}
         onSignOut={() => void handleSignOut()}
       />
 
-      {healthAlert && (
-        <div className="mx-auto max-w-6xl px-4 pt-3">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-            <span className="inline-flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-              {healthAlert.messageVi}
-            </span>
-            <button
-              type="button"
-              onClick={() => setHealthAlert(null)}
-              className="cursor-pointer opacity-70 hover:opacity-100"
-            >
-              <X className="h-4 w-4" />
-            </button>
+      <div className="flex-1 min-w-0 flex flex-col">
+        {healthAlert && (
+          <div className="mx-auto w-full max-w-6xl px-4 pt-3">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+              <span className="inline-flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                {healthAlert.messageVi}
+              </span>
+              <button
+                type="button"
+                onClick={() => setHealthAlert(null)}
+                className="cursor-pointer opacity-70 hover:opacity-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      <main className="pb-12">
+        <main className="flex-1 pb-12">
         {isInExam && activeSession && activeExamQuestions.length > 0 ? (
           <ExamWorkspace
             session={activeSession}
@@ -1320,7 +1327,8 @@ export function App() {
             onRefreshData={() => void loadRoleData(currentUser, true)}
           />
         )}
-      </main>
+        </main>
+      </div>
 
       <QuestionAiExplainModal
         isOpen={aiExplainOpen}
