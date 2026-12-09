@@ -20,22 +20,38 @@ service cloud.firestore {
         : request.auth.uid;
     }
 
-    function myUserExists() {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/users/$(myUid()));
+    function isActiveUserWithRole(ud, r) {
+      return 'role' in ud &&
+        ud.role == r &&
+        (!('status' in ud) || ud.status != 'suspended');
     }
 
-    function myUserData() {
-      return get(/databases/$(database)/documents/users/$(myUid())).data;
+    function isActiveUserWithAnyRole(ud, roles) {
+      return 'role' in ud &&
+        ud.role in roles &&
+        (!('status' in ud) || ud.status != 'suspended');
+    }
+
+    function hasRoleForUid(uid, r) {
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role == r) ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         isActiveUserWithRole(get(/databases/$(database)/documents/users/$(uid)).data, r))
+      );
+    }
+
+    function hasAnyRoleForUid(uid, roles) {
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role in roles) ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         isActiveUserWithAnyRole(get(/databases/$(database)/documents/users/$(uid)).data, roles))
+      );
     }
 
     function hasRole(r) {
       return isSignedIn() && (
         ('role' in request.auth.token && request.auth.token.role == r) ||
-        (myUserExists() &&
-         'role' in myUserData() &&
-         myUserData().role == r &&
-         (!('status' in myUserData()) || myUserData().status != 'suspended'))
+        hasRoleForUid(myUid(), r)
       );
     }
 
@@ -48,42 +64,69 @@ service cloud.firestore {
     }
 
     function isTeacherOrAdmin() {
-      return isSuperadmin() || isTeacher();
+      return isSignedIn() && (
+        ('role' in request.auth.token && request.auth.token.role in ['superadmin', 'teacher']) ||
+        hasAnyRoleForUid(myUid(), ['superadmin', 'teacher'])
+      );
+    }
+
+    function userHasLinkedStudent(ud, studentUid) {
+      return 'linkedStudentUid' in ud && ud.linkedStudentUid == studentUid;
+    }
+
+    function isParentOfForUid(uid, studentUid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        userHasLinkedStudent(get(/databases/$(database)/documents/users/$(uid)).data, studentUid);
     }
 
     function isParentOf(studentUid) {
       return isSignedIn() && (
         ('linkedStudentUid' in request.auth.token &&
          request.auth.token.linkedStudentUid == studentUid) ||
-        (myUserExists() &&
-         'linkedStudentUid' in myUserData() &&
-         myUserData().linkedStudentUid == studentUid)
+        isParentOfForUid(myUid(), studentUid)
       );
+    }
+
+    function userHasClassId(ud, classId) {
+      return 'classId' in ud && ud.classId == classId;
+    }
+
+    function isMyClassForUid(uid, classId) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        userHasClassId(get(/databases/$(database)/documents/users/$(uid)).data, classId);
     }
 
     function isMyClass(classId) {
       return isSignedIn() && classId is string && classId.size() > 0 && (
         ('classId' in request.auth.token &&
          request.auth.token.classId == classId) ||
-        (myUserExists() &&
-         'classId' in myUserData() &&
-         myUserData().classId == classId)
+        isMyClassForUid(myUid(), classId)
       );
     }
 
+    function studentOwnedBy(sd, uid) {
+      return ('teacherUid' in sd && sd.teacherUid == uid) ||
+        ('createdByUid' in sd && sd.createdByUid == uid);
+    }
+
     function ownsStudent(studentUid) {
-      return isTeacher() &&
+      let uid = myUid();
+      return hasRoleForUid(uid, 'teacher') &&
         exists(/databases/$(database)/documents/users/$(studentUid)) &&
-        (get(/databases/$(database)/documents/users/$(studentUid)).data.teacherUid == myUid() ||
-         get(/databases/$(database)/documents/users/$(studentUid)).data.createdByUid == myUid());
+        studentOwnedBy(get(/databases/$(database)/documents/users/$(studentUid)).data, uid);
+    }
+
+    function classOwnedBy(cd, uid) {
+      return ('teacherUid' in cd && cd.teacherUid == uid) ||
+        ('teacherId' in cd && cd.teacherId == uid) ||
+        ('createdByUid' in cd && cd.createdByUid == uid);
     }
 
     function ownsClass(classId) {
-      return isTeacher() &&
+      let uid = myUid();
+      return hasRoleForUid(uid, 'teacher') &&
         exists(/databases/$(database)/documents/classes/$(classId)) &&
-        (get(/databases/$(database)/documents/classes/$(classId)).data.teacherUid == myUid() ||
-         get(/databases/$(database)/documents/classes/$(classId)).data.teacherId == myUid() ||
-         get(/databases/$(database)/documents/classes/$(classId)).data.createdByUid == myUid());
+        classOwnedBy(get(/databases/$(database)/documents/classes/$(classId)).data, uid);
     }
 
     function isValidTimestampOrIsoString(val) {
@@ -557,6 +600,67 @@ service cloud.firestore {
         (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
     }
 
+    function userDocIsStudentOrParent(targetUid) {
+      let td = get(/databases/$(database)/documents/users/$(targetUid)).data;
+      return !('role' in td) || td.role in ['student', 'parent'];
+    }
+
+    function canTeacherCreateChatProfile(targetUid, claimedRole) {
+      return claimedRole in ['student', 'parent'] &&
+        (!exists(/databases/$(database)/documents/users/$(targetUid)) ||
+         userDocIsStudentOrParent(targetUid));
+    }
+
+    function canCreateChatProfileWithSelfDoc(selfUid, targetUid, claimedRole) {
+      let sd = get(/databases/$(database)/documents/users/$(selfUid)).data;
+      return (targetUid == selfUid && isActiveUserWithRole(sd, claimedRole)) ||
+        isActiveUserWithRole(sd, 'superadmin') ||
+        (isActiveUserWithRole(sd, 'teacher') &&
+         canTeacherCreateChatProfile(targetUid, claimedRole));
+    }
+
+    function canCreateChatProfile(targetUid) {
+      let selfUid = myUid();
+      let claimedRole = request.resource.data.role;
+      return (
+        'role' in request.auth.token && (
+          (targetUid == selfUid && request.auth.token.role == claimedRole) ||
+          request.auth.token.role == 'superadmin' ||
+          (request.auth.token.role == 'teacher' &&
+           canTeacherCreateChatProfile(targetUid, claimedRole))
+        )
+      ) || (
+        exists(/databases/$(database)/documents/users/$(selfUid)) &&
+        canCreateChatProfileWithSelfDoc(selfUid, targetUid, claimedRole)
+      );
+    }
+
+    function canUpdateChatProfileWithSelfDoc(selfUid, targetUid, claimedRole) {
+      let sd = get(/databases/$(database)/documents/users/$(selfUid)).data;
+      return (targetUid == selfUid && isActiveUserWithRole(sd, claimedRole)) ||
+        isActiveUserWithRole(sd, 'superadmin') ||
+        (isActiveUserWithRole(sd, 'teacher') &&
+         resource.data.role in ['student', 'parent'] &&
+         claimedRole in ['student', 'parent']);
+    }
+
+    function canUpdateChatProfile(targetUid) {
+      let selfUid = myUid();
+      let claimedRole = request.resource.data.role;
+      return (
+        'role' in request.auth.token && (
+          (targetUid == selfUid && request.auth.token.role == claimedRole) ||
+          request.auth.token.role == 'superadmin' ||
+          (request.auth.token.role == 'teacher' &&
+           resource.data.role in ['student', 'parent'] &&
+           claimedRole in ['student', 'parent'])
+        )
+      ) || (
+        exists(/databases/$(database)/documents/users/$(selfUid)) &&
+        canUpdateChatProfileWithSelfDoc(selfUid, targetUid, claimedRole)
+      );
+    }
+
     function userDocMatchesRole(targetUid, claimedRole) {
       let td = get(/databases/$(database)/documents/users/$(targetUid)).data;
       return ('role' in td) ? (td.role == claimedRole) : (claimedRole == 'student');
@@ -567,16 +671,16 @@ service cloud.firestore {
       return 'role' in pd && pd.role == claimedRole;
     }
 
-    function isTrustedParticipantRole(targetUid, claimedRole) {
-      return targetUid == myUid()
-        ? hasRole(claimedRole)
+    function isTrustedParticipantRoleWithSelf(selfUid, targetUid, claimedRole) {
+      return targetUid == selfUid
+        ? hasRoleForUid(selfUid, claimedRole)
         : (
             exists(/databases/$(database)/documents/users/$(targetUid))
               ? userDocMatchesRole(targetUid, claimedRole)
               : (
                   exists(/databases/$(database)/documents/chat_profiles/$(targetUid))
                     ? chatProfileMatchesRole(targetUid, claimedRole)
-                    : isSuperadmin()
+                    : hasRoleForUid(selfUid, 'superadmin')
                 )
           );
     }
@@ -653,8 +757,7 @@ service cloud.firestore {
         d.lastMessageSenderUid is string &&
         d.lastMessageSenderUid.size() <= 128 &&
         (d.lastMessageSenderUid == '' ||
-         d.lastMessageSenderUid in d.participantUids ||
-         isSuperadmin()) &&
+         d.lastMessageSenderUid in d.participantUids) &&
         (d.lastMessageAt == '' || isValidTimestampOrIsoString(d.lastMessageAt)) &&
         (!('lastReadAtBy' in d) || (
           d.lastReadAtBy is map &&
@@ -688,12 +791,13 @@ service cloud.firestore {
     }
 
     function isValidDirectThreadCreate(threadId) {
+      let uid = myUid();
       let d = request.resource.data;
       return isValidDirectThreadData(threadId) &&
-        myUid() in d.participantUids &&
-        isTrustedParticipantRole(d.participantUids[0], d.participantRoles[d.participantUids[0]]) &&
-        isTrustedParticipantRole(d.participantUids[1], d.participantRoles[d.participantUids[1]]) &&
-        (d.lastMessageSenderUid == '' || d.lastMessageSenderUid == myUid());
+        uid in d.participantUids &&
+        isTrustedParticipantRoleWithSelf(uid, d.participantUids[0], d.participantRoles[d.participantUids[0]]) &&
+        isTrustedParticipantRoleWithSelf(uid, d.participantUids[1], d.participantRoles[d.participantUids[1]]) &&
+        (d.lastMessageSenderUid == '' || d.lastMessageSenderUid == uid);
     }
 
     function isValidDirectThreadUpdate(threadId) {
@@ -708,18 +812,44 @@ service cloud.firestore {
         d.createdAt == resource.data.createdAt;
     }
 
-    function isDirectThreadParticipant(threadId) {
-      return isSignedIn() &&
-        exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
-        myUid() in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids;
-    }
-
-    function isMyCanonicalThreadId(threadId) {
+    function isCanonicalThreadIdForUid(threadId, uid) {
       return threadId is string &&
         threadId.size() <= 270 &&
         threadId.split('__').size() == 2 &&
-        (threadId.split('__')[0] == 'dm_' + myUid() ||
-         threadId.split('__')[1] == myUid());
+        (threadId.split('__')[0] == 'dm_' + uid ||
+         threadId.split('__')[1] == uid);
+    }
+
+    function canGetDirectThread(threadId) {
+      let uid = myUid();
+      return (resource != null && uid in resource.data.participantUids) ||
+        (resource == null && isCanonicalThreadIdForUid(threadId, uid)) ||
+        hasRoleForUid(uid, 'superadmin');
+    }
+
+    function canListDirectThreads() {
+      let uid = myUid();
+      return uid in resource.data.participantUids ||
+        hasRoleForUid(uid, 'superadmin');
+    }
+
+    function canUpdateDirectThread(threadId) {
+      let uid = myUid();
+      return (uid in resource.data.participantUids || hasRoleForUid(uid, 'superadmin')) &&
+        isValidDirectThreadUpdate(threadId);
+    }
+
+    function canReadDirectMessages(threadId) {
+      let uid = myUid();
+      return (
+        exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        uid in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
+      ) || hasRoleForUid(uid, 'superadmin');
+    }
+
+    function canDeleteDirectMessage() {
+      let uid = myUid();
+      return resource.data.senderUid == uid || hasRoleForUid(uid, 'superadmin');
     }
 
     function isValidDirectMessageMedia(d) {
@@ -757,8 +887,8 @@ service cloud.firestore {
            reactions[participantUids[1]].size() <= 16));
     }
 
-    function isValidDirectMessageCreateWithParticipants(threadId, messageId, d, pUids) {
-      return (isSuperadmin() || myUid() in pUids) &&
+    function isValidDirectMessageCreateWithParticipants(threadId, messageId, d, pUids, uid) {
+      return uid in pUids &&
         d.keys().hasOnly([
           'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text',
           'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaFileName',
@@ -777,12 +907,12 @@ service cloud.firestore {
         d.threadId.size() > 0 &&
         d.threadId.size() <= 270 &&
         d.senderUid is string &&
-        d.senderUid == myUid() &&
+        d.senderUid == uid &&
         d.senderName is string &&
         d.senderName.size() >= 1 &&
         d.senderName.size() <= 120 &&
         d.senderRole in ['student', 'parent', 'teacher', 'superadmin'] &&
-        hasRole(d.senderRole) &&
+        hasRoleForUid(uid, d.senderRole) &&
         d.text is string &&
         d.text.size() <= 1500 &&
         isValidDirectMessageMedia(d) &&
@@ -807,22 +937,34 @@ service cloud.firestore {
     }
 
     function isValidDirectMessageCreate(threadId, messageId) {
+      let uid = myUid();
       let d = request.resource.data;
       return exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
         isValidDirectMessageCreateWithParticipants(
           threadId,
           messageId,
           d,
-          get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
+          get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids,
+          uid
         );
     }
 
-    function isValidDirectMessageReactionUpdate(threadId) {
-      return exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+    function isValidDirectMessageReactionUpdateWithParticipants(pUids) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
         'reactions' in request.resource.data &&
-        isValidDirectMessageReactions(
-          request.resource.data.reactions,
+        isValidDirectMessageReactions(request.resource.data.reactions, pUids);
+    }
+
+    function canUpdateDirectMessageReactionWithParticipants(uid, pUids) {
+      return (uid in pUids || hasRoleForUid(uid, 'superadmin')) &&
+        isValidDirectMessageReactionUpdateWithParticipants(pUids);
+    }
+
+    function canUpdateDirectMessageReaction(threadId) {
+      let uid = myUid();
+      return exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        canUpdateDirectMessageReactionWithParticipants(
+          uid,
           get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
         );
     }
@@ -1192,58 +1334,31 @@ service cloud.firestore {
     match /chat_profiles/{uid} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() &&
-        isValidChatProfile(uid) && (
-          isSuperadmin() ||
-          (uid == myUid() && hasRole(request.resource.data.role)) ||
-          (isTeacher() &&
-           request.resource.data.role in ['student', 'parent'] &&
-           (!exists(/databases/$(database)/documents/users/$(uid)) ||
-            !('role' in get(/databases/$(database)/documents/users/$(uid)).data) ||
-            get(/databases/$(database)/documents/users/$(uid)).data.role in ['student', 'parent']))
-        );
+        isValidChatProfile(uid) &&
+        canCreateChatProfile(uid);
       allow update: if isSignedIn() &&
         isValidChatProfile(uid) &&
-        request.resource.data.uid == resource.data.uid && (
-          isSuperadmin() ||
-          (uid == myUid() && hasRole(request.resource.data.role)) ||
-          (isTeacher() &&
-           resource.data.role in ['student', 'parent'] &&
-           request.resource.data.role in ['student', 'parent'])
-        );
+        request.resource.data.uid == resource.data.uid &&
+        canUpdateChatProfile(uid);
       allow delete: if isSuperadmin();
     }
 
     // 16. Direct Messaging: Canonical 1-to-1 Threads & Messages (Immutable Content, Reaction Updates)
     // Document ID: dm_<uidA>__<uidB>
     match /direct_threads/{threadId} {
-      allow get: if isSignedIn() && (
-        isSuperadmin() ||
-        (resource != null && myUid() in resource.data.participantUids) ||
-        (resource == null && isMyCanonicalThreadId(threadId))
-      );
-      allow list: if isSignedIn() && (
-        myUid() in resource.data.participantUids ||
-        isSuperadmin()
-      );
+      allow get: if isSignedIn() && canGetDirectThread(threadId);
+      allow list: if isSignedIn() && canListDirectThreads();
       allow create: if isSignedIn() && isValidDirectThreadCreate(threadId);
-      allow update: if isSignedIn() &&
-        (myUid() in resource.data.participantUids || isSuperadmin()) &&
-        isValidDirectThreadUpdate(threadId);
+      allow update: if isSignedIn() && canUpdateDirectThread(threadId);
       allow delete: if isSuperadmin();
 
       match /messages/{messageId} {
-        allow read: if isSignedIn() && (
-          isSuperadmin() ||
-          isDirectThreadParticipant(threadId)
-        );
+        allow read: if isSignedIn() && canReadDirectMessages(threadId);
         allow create: if isSignedIn() &&
           isValidDirectMessageCreate(threadId, messageId);
         allow update: if isSignedIn() &&
-          (isSuperadmin() || isDirectThreadParticipant(threadId)) &&
-          isValidDirectMessageReactionUpdate(threadId);
-        allow delete: if isSuperadmin() || (
-          isSignedIn() && resource.data.senderUid == myUid()
-        );
+          canUpdateDirectMessageReaction(threadId);
+        allow delete: if isSignedIn() && canDeleteDirectMessage();
       }
     }
 
