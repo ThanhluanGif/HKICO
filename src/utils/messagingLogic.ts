@@ -26,6 +26,11 @@ export interface DirectThreadRecord {
   lastMessageSenderUid: string;
   lastMessageAt: string;
   lastReadAtBy?: Record<string, string>;
+  pinnedMessageId?: string;
+  pinnedMessageText?: string;
+  pinnedMessageSenderName?: string;
+  pinnedBy?: Record<string, boolean>;
+  archivedBy?: Record<string, boolean>;
   createdAt: string;
   updatedAt: string;
 }
@@ -43,6 +48,10 @@ export interface DirectMessageRecord {
   mediaFileName?: string;
   mediaDurationSec?: number;
   attachedQuestionId?: string;
+  replyToId?: string;
+  replyToSenderName?: string;
+  replyToPreview?: string;
+  reactions?: Record<string, string>;
   createdAt: string;
 }
 
@@ -297,8 +306,52 @@ export function isThreadUnreadForUser(thread: DirectThreadRecord, myUid: string)
 }
 
 export function countUnreadThreads(threads: DirectThreadRecord[], myUid: string): number {
-  return threads.reduce((acc, t) => acc + (isThreadUnreadForUser(t, myUid) ? 1 : 0), 0);
+  return threads.reduce(
+    (acc, t) =>
+      acc + (!t.archivedBy?.[myUid] && isThreadUnreadForUser(t, myUid) ? 1 : 0),
+    0
+  );
 }
+
+/**
+ * Checks whether the peer has seen our latest message in the thread.
+ */
+export function isLastMessageSeenByPeer(
+  thread: DirectThreadRecord | null,
+  myUid: string,
+  peerUid: string
+): boolean {
+  if (!thread || !thread.lastMessageAt) return false;
+  if (thread.lastMessageSenderUid !== myUid) return false;
+  const peerRead = thread.lastReadAtBy?.[peerUid];
+  if (!peerRead) return false;
+  return peerRead >= thread.lastMessageAt;
+}
+
+/**
+ * Formats a Vietnamese date divider label ("Hôm nay", "Hôm qua", or "dd/mm/yyyy").
+ */
+export function formatMessageDateDivider(iso: string, nowDate: Date = new Date()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const startOfDay = (dt: Date) =>
+    new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  const diffDays = Math.round((startOfDay(nowDate) - startOfDay(d)) / 86_400_000);
+  if (diffDays === 0) return 'Hôm nay';
+  if (diffDays === 1) return 'Hôm qua';
+  return d.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+}
+
+export const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '👏', '🔥'] as const;
+
+export const COMPOSER_EMOJI_SET = [
+  '😊', '👍', '❤️', '🎉', '🔥', '👏', '💡', '✅',
+  '🤔', '😅', '🙌', '⭐', '📚', '💻', '🏆', '🙏',
+] as const;
 
 /**
  * Role-specific quick reply templates so students, parents, teachers, and admins

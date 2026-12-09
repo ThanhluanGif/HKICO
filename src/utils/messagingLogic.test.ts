@@ -6,6 +6,8 @@ import {
   buildDirectThreadId,
   countUnreadThreads,
   evaluateMessagingPermission,
+  formatMessageDateDivider,
+  isLastMessageSeenByPeer,
   isRolePairAllowed,
   isThreadUnreadForUser,
   type ChatParticipantProfile,
@@ -192,4 +194,10 @@ test('Unread thread calculation tracks lastReadAtBy accurately', () => {
   };
   assert.equal(isThreadUnreadForUser(readThread, 'uid-hs-a'), false);
   assert.equal(countUnreadThreads([readThread], 'uid-hs-a'), 0);
+  assert.equal(isLastMessageSeenByPeer(readThread, 'uid-gv-a', 'uid-hs-a'), true);
+  assert.equal(isLastMessageSeenByPeer(thread, 'uid-gv-a', 'uid-hs-a'), false);
+
+  const now = new Date('2026-12-10T10:00:00Z');
+  assert.equal(formatMessageDateDivider('2026-12-10T01:00:00Z', now), 'Hôm nay');
+  assert.equal(formatMessageDateDivider('2026-12-09T01:00:00Z', now), 'Hôm qua');
 });

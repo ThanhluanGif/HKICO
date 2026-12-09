@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   limit,
@@ -37,7 +38,7 @@ function parseProfileDoc(id: string, data: Record<string, unknown>): ChatPartici
   return {
     uid: String(data.uid ?? id),
     fullName: String(data.fullName ?? 'Người dùng'),
-    role: (String(data.role ?? 'student') as UserRole),
+    role: String(data.role ?? 'student') as UserRole,
     accountCode: String(data.accountCode ?? ''),
     avatarId: typeof data.avatarId === 'string' ? (data.avatarId as AvatarId) : undefined,
     teacherUid: typeof data.teacherUid === 'string' ? data.teacherUid : undefined,
@@ -69,6 +70,13 @@ function parseThreadDoc(id: string, data: Record<string, unknown>): DirectThread
     lastMessageSenderUid: String(data.lastMessageSenderUid ?? ''),
     lastMessageAt: tsToIso(data.lastMessageAt),
     lastReadAtBy: (data.lastReadAtBy as Record<string, string>) ?? {},
+    pinnedMessageId: typeof data.pinnedMessageId === 'string' ? data.pinnedMessageId : undefined,
+    pinnedMessageText:
+      typeof data.pinnedMessageText === 'string' ? data.pinnedMessageText : undefined,
+    pinnedMessageSenderName:
+      typeof data.pinnedMessageSenderName === 'string' ? data.pinnedMessageSenderName : undefined,
+    pinnedBy: (data.pinnedBy as Record<string, boolean>) ?? {},
+    archivedBy: (data.archivedBy as Record<string, boolean>) ?? {},
     createdAt: tsToIso(data.createdAt),
     updatedAt: tsToIso(data.updatedAt),
   };
@@ -80,7 +88,7 @@ function parseMessageDoc(id: string, data: Record<string, unknown>): DirectMessa
     threadId: String(data.threadId ?? ''),
     senderUid: String(data.senderUid ?? ''),
     senderName: String(data.senderName ?? 'Người dùng'),
-    senderRole: (String(data.senderRole ?? 'student') as UserRole),
+    senderRole: String(data.senderRole ?? 'student') as UserRole,
     text: String(data.text ?? ''),
     mediaType:
       data.mediaType === 'image' || data.mediaType === 'audio' ? data.mediaType : '',
@@ -91,14 +99,20 @@ function parseMessageDoc(id: string, data: Record<string, unknown>): DirectMessa
       typeof data.mediaDurationSec === 'number' ? data.mediaDurationSec : undefined,
     attachedQuestionId:
       typeof data.attachedQuestionId === 'string' ? data.attachedQuestionId : undefined,
+    replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
+    replyToSenderName:
+      typeof data.replyToSenderName === 'string' ? data.replyToSenderName : undefined,
+    replyToPreview: typeof data.replyToPreview === 'string' ? data.replyToPreview : undefined,
+    reactions:
+      data.reactions && typeof data.reactions === 'object'
+        ? (data.reactions as Record<string, string>)
+        : {},
     createdAt: tsToIso(data.createdAt) || new Date().toISOString(),
   };
 }
 
 /**
- * Publishes the current user's non-PII messaging card into `chat_profiles/{uid}`
- * so authorized contacts (e.g., their students, parents, or teachers) can discover them
- * without exposing private emails or phone numbers.
+ * Publishes the current user's non-PII messaging card into `chat_profiles/{uid}`.
  */
 export async function syncChatProfile(profile: ChatParticipantProfile): Promise<void> {
   if (!profile.uid || !profile.fullName || !profile.accountCode) return;
@@ -155,7 +169,7 @@ export function subscribeMyDirectThreads(
   const q = query(
     collection(db, 'direct_threads'),
     where('participantUids', 'array-contains', myUid),
-    limit(80)
+    limit(100)
   );
   return onSnapshot(
     q,
@@ -184,7 +198,7 @@ export function subscribeThreadMessages(
   const q = query(
     collection(db, 'direct_threads', threadId, 'messages'),
     orderBy('createdAt', 'asc'),
-    limit(150)
+    limit(200)
   );
   return onSnapshot(
     q,
@@ -221,6 +235,114 @@ export async function markDirectThreadRead(threadId: string, myUid: string): Pro
   }
 }
 
+export async function toggleThreadPin(
+  threadId: string,
+  myUid: string,
+  nextPinned: boolean
+): Promise<void> {
+  if (!threadId || !myUid) return;
+  try {
+    const ref = doc(db, 'direct_threads', threadId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const prev = (snap.data().pinnedBy as Record<string, boolean> | undefined) ?? {};
+    await updateDoc(ref, {
+      pinnedBy: { ...prev, [myUid]: nextPinned },
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    reportSoftFirestoreReadError(err, `direct_threads:pin:${threadId}`);
+  }
+}
+
+export async function toggleThreadArchive(
+  threadId: string,
+  myUid: string,
+  nextArchived: boolean
+): Promise<void> {
+  if (!threadId || !myUid) return;
+  try {
+    const ref = doc(db, 'direct_threads', threadId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const prev = (snap.data().archivedBy as Record<string, boolean> | undefined) ?? {};
+    await updateDoc(ref, {
+      archivedBy: { ...prev, [myUid]: nextArchived },
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    reportSoftFirestoreReadError(err, `direct_threads:archive:${threadId}`);
+  }
+}
+
+export async function setPinnedMessageInThread(
+  threadId: string,
+  msg: DirectMessageRecord | null
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (!threadId) return { ok: false, errorVi: 'Thiếu mã hội thoại.' };
+  try {
+    const ref = doc(db, 'direct_threads', threadId);
+    const preview = msg
+      ? (msg.text ||
+          (msg.attachedQuestionId
+            ? '[Câu hỏi HKICO đính kèm]'
+            : msg.mediaType === 'image'
+            ? '[Hình ảnh]'
+            : msg.mediaType === 'audio'
+            ? '[Tin nhắn thoại]'
+            : 'Tin nhắn')).slice(0, 280)
+      : '';
+    await updateDoc(ref, {
+      pinnedMessageId: msg ? msg.id : '',
+      pinnedMessageText: preview,
+      pinnedMessageSenderName: msg ? msg.senderName.slice(0, 120) : '',
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err) };
+  }
+}
+
+export async function toggleMessageReaction(
+  threadId: string,
+  messageId: string,
+  myUid: string,
+  emoji: string,
+  currentReactions?: Record<string, string>
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (!threadId || !messageId || !myUid) {
+    return { ok: false, errorVi: 'Thiếu thông tin tin nhắn.' };
+  }
+  try {
+    const nextReactions: Record<string, string> = { ...(currentReactions ?? {}) };
+    if (nextReactions[myUid] === emoji) {
+      delete nextReactions[myUid];
+    } else {
+      nextReactions[myUid] = emoji.slice(0, 16);
+    }
+    await updateDoc(doc(db, 'direct_threads', threadId, 'messages', messageId), {
+      reactions: nextReactions,
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err) };
+  }
+}
+
+export async function deleteDirectMessage(
+  threadId: string,
+  messageId: string
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (!threadId || !messageId) return { ok: false, errorVi: 'Thiếu mã tin nhắn.' };
+  try {
+    await deleteDoc(doc(db, 'direct_threads', threadId, 'messages', messageId));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err) };
+  }
+}
+
 export async function sendDirectMessage(params: {
   actor: ChatParticipantProfile;
   target: ChatParticipantProfile;
@@ -230,6 +352,7 @@ export async function sendDirectMessage(params: {
   media?: Partial<ChatMediaPayload> | null;
   attachedQuestionId?: string;
   attachedQuestionLabel?: string;
+  replyTo?: { id: string; senderName: string; preview: string } | null;
 }): Promise<{ ok: true; threadId: string } | { ok: false; errorVi: string }> {
   const perm = evaluateMessagingPermission(
     params.actor,
@@ -253,7 +376,7 @@ export async function sendDirectMessage(params: {
   const attachedQId = String(params.attachedQuestionId ?? '').trim().slice(0, 160);
 
   if (!cleanText && !media.mediaType && !attachedQId) {
-    return { ok: false, errorVi: 'Vui lòng nhập nội dung hoặc đính kèm ảnh / câu hỏi.' };
+    return { ok: false, errorVi: 'Vui lòng nhập nội dung hoặc đính kèm ảnh / thoại / câu hỏi.' };
   }
 
   const threadId = buildDirectThreadId(params.actor.uid, params.target.uid);
@@ -282,6 +405,9 @@ export async function sendDirectMessage(params: {
     const existingSnap = await getDoc(threadRef);
     const prevReadMap = existingSnap.exists()
       ? ((existingSnap.data().lastReadAtBy as Record<string, string> | undefined) ?? {})
+      : {};
+    const prevArchivedMap = existingSnap.exists()
+      ? ((existingSnap.data().archivedBy as Record<string, boolean> | undefined) ?? {})
       : {};
 
     const participantAvatars: Record<string, string> = {};
@@ -317,6 +443,7 @@ export async function sendDirectMessage(params: {
         updatedAt: nowIso,
       });
     } else {
+      // Un-archive for both participants when a fresh message arrives
       await updateDoc(threadRef, {
         participantNames: {
           [params.actor.uid]: params.actor.fullName.slice(0, 120),
@@ -333,6 +460,11 @@ export async function sendDirectMessage(params: {
         lastReadAtBy: {
           ...prevReadMap,
           [params.actor.uid]: nowIso,
+        },
+        archivedBy: {
+          ...prevArchivedMap,
+          [params.actor.uid]: false,
+          [params.target.uid]: false,
         },
         updatedAt: nowIso,
       });
@@ -356,6 +488,11 @@ export async function sendDirectMessage(params: {
     }
     if (attachedQId) {
       msgPayload.attachedQuestionId = attachedQId;
+    }
+    if (params.replyTo?.id) {
+      msgPayload.replyToId = params.replyTo.id.slice(0, 160);
+      msgPayload.replyToSenderName = params.replyTo.senderName.slice(0, 120);
+      msgPayload.replyToPreview = params.replyTo.preview.slice(0, 200);
     }
 
     await setDoc(doc(db, 'direct_threads', threadId, 'messages', msgId), msgPayload);

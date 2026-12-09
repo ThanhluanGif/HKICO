@@ -504,16 +504,20 @@ service cloud.firestore {
     //             participantNames (map[2]), participantCodes (map[2]),
     //             lastMessageText (<=400), lastMessageSenderUid (<=128),
     //             lastMessageAt (''|timestamp|ISO<=64), createdAt (immutable), updatedAt
-    //   Optional: participantAvatars (map[<=2]), contextLabel (<=160), lastReadAtBy (map[<=2])
+    //   Optional: participantAvatars (map[<=2]), contextLabel (<=160), lastReadAtBy (map[<=2]),
+    //             pinnedMessageId (<=160), pinnedMessageText (<=300),
+    //             pinnedMessageSenderName (<=120), pinnedBy (map[<=2] bool),
+    //             archivedBy (map[<=2] bool)
     //
     // Subcollection: direct_threads/{threadId}/messages/{messageId}
-    //   Immutable chat message inside an existing thread.
+    //   Chat message inside an existing thread (content fields immutable; reactions updatable by participants).
     //   Required: id (== {messageId}), threadId (== {threadId}), senderUid (== myUid()),
     //             senderName (1..120), senderRole (verified via hasRole),
     //             text (<=1500), createdAt (timestamp|ISO<=64)
     //   Optional: mediaType (''|image|audio), mediaDataUrl (<=450000, image/audio data URL),
     //             mediaMimeType (<=80), mediaFileName (<=120), mediaDurationSec (0..120),
-    //             attachedQuestionId (<=160)
+    //             attachedQuestionId (<=160), replyToId (<=160), replyToSenderName (<=120),
+    //             replyToPreview (<=200), reactions (map[<=2] string<=16)
     //   Constraint: non-empty text OR non-empty mediaType OR non-empty attachedQuestionId.
 
     function isValidChatProfile(uid) {
@@ -563,7 +567,9 @@ service cloud.firestore {
           'id', 'participantUids', 'participantRoles', 'participantNames',
           'participantCodes', 'participantAvatars', 'contextLabel',
           'lastMessageText', 'lastMessageSenderUid', 'lastMessageAt',
-          'lastReadAtBy', 'createdAt', 'updatedAt'
+          'lastReadAtBy', 'pinnedMessageId', 'pinnedMessageText',
+          'pinnedMessageSenderName', 'pinnedBy', 'archivedBy',
+          'createdAt', 'updatedAt'
         ]) &&
         d.keys().hasAll([
           'id', 'participantUids', 'participantRoles', 'participantNames',
@@ -639,6 +645,25 @@ service cloud.firestore {
           (!(d.participantUids[1] in d.lastReadAtBy) ||
             isValidTimestampOrIsoString(d.lastReadAtBy[d.participantUids[1]]))
         )) &&
+        (!('pinnedMessageId' in d) || (d.pinnedMessageId is string && d.pinnedMessageId.size() <= 160)) &&
+        (!('pinnedMessageText' in d) || (d.pinnedMessageText is string && d.pinnedMessageText.size() <= 300)) &&
+        (!('pinnedMessageSenderName' in d) || (d.pinnedMessageSenderName is string && d.pinnedMessageSenderName.size() <= 120)) &&
+        (!('pinnedBy' in d) || (
+          d.pinnedBy is map &&
+          d.pinnedBy.keys().hasOnly(d.participantUids) &&
+          (!(d.participantUids[0] in d.pinnedBy) ||
+            d.pinnedBy[d.participantUids[0]] is bool) &&
+          (!(d.participantUids[1] in d.pinnedBy) ||
+            d.pinnedBy[d.participantUids[1]] is bool)
+        )) &&
+        (!('archivedBy' in d) || (
+          d.archivedBy is map &&
+          d.archivedBy.keys().hasOnly(d.participantUids) &&
+          (!(d.participantUids[0] in d.archivedBy) ||
+            d.archivedBy[d.participantUids[0]] is bool) &&
+          (!(d.participantUids[1] in d.archivedBy) ||
+            d.archivedBy[d.participantUids[1]] is bool)
+        )) &&
         isValidTimestampOrIsoString(d.createdAt) &&
         isValidTimestampOrIsoString(d.updatedAt);
     }
@@ -700,15 +725,26 @@ service cloud.firestore {
         (!('mediaDurationSec' in d) || (d.mediaDurationSec is number && d.mediaDurationSec >= 0 && d.mediaDurationSec <= 120));
     }
 
-    function isValidDirectMessageCreate(threadId, messageId) {
-      let d = request.resource.data;
-      return existsAfter(/databases/$(database)/documents/direct_threads/$(threadId)) &&
-        (isSuperadmin() ||
-         myUid() in getAfter(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids) &&
+    function isValidDirectMessageReactions(reactions, participantUids) {
+      return reactions is map &&
+        participantUids is list &&
+        participantUids.size() == 2 &&
+        reactions.keys().hasOnly(participantUids) &&
+        (!(participantUids[0] in reactions) ||
+          (reactions[participantUids[0]] is string &&
+           reactions[participantUids[0]].size() <= 16)) &&
+        (!(participantUids[1] in reactions) ||
+          (reactions[participantUids[1]] is string &&
+           reactions[participantUids[1]].size() <= 16));
+    }
+
+    function isValidDirectMessageCreateWithParticipants(threadId, messageId, d, pUids) {
+      return (isSuperadmin() || myUid() in pUids) &&
         d.keys().hasOnly([
           'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text',
           'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaFileName',
-          'mediaDurationSec', 'attachedQuestionId', 'createdAt'
+          'mediaDurationSec', 'attachedQuestionId', 'replyToId',
+          'replyToSenderName', 'replyToPreview', 'reactions', 'createdAt'
         ]) &&
         d.keys().hasAll([
           'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
@@ -733,6 +769,14 @@ service cloud.firestore {
         isValidDirectMessageMedia(d) &&
         (!('attachedQuestionId' in d) ||
           (d.attachedQuestionId is string && d.attachedQuestionId.size() <= 160)) &&
+        (!('replyToId' in d) ||
+          (d.replyToId is string && d.replyToId.size() <= 160)) &&
+        (!('replyToSenderName' in d) ||
+          (d.replyToSenderName is string && d.replyToSenderName.size() <= 120)) &&
+        (!('replyToPreview' in d) ||
+          (d.replyToPreview is string && d.replyToPreview.size() <= 200)) &&
+        (!('reactions' in d) ||
+          isValidDirectMessageReactions(d.reactions, pUids)) &&
         (
           d.text.size() > 0 ||
           ('mediaType' in d && d.mediaType in ['image', 'audio']) ||
@@ -741,6 +785,27 @@ service cloud.firestore {
            d.attachedQuestionId.size() > 0)
         ) &&
         isValidTimestampOrIsoString(d.createdAt);
+    }
+
+    function isValidDirectMessageCreate(threadId, messageId) {
+      let d = request.resource.data;
+      return existsAfter(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        isValidDirectMessageCreateWithParticipants(
+          threadId,
+          messageId,
+          d,
+          getAfter(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
+        );
+    }
+
+    function isValidDirectMessageReactionUpdate(threadId) {
+      return exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
+        'reactions' in request.resource.data &&
+        isValidDirectMessageReactions(
+          request.resource.data.reactions,
+          get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
+        );
     }
 
     // 0. One-time ADMIN bootstrap guard
@@ -1128,7 +1193,7 @@ service cloud.firestore {
       allow delete: if isSuperadmin();
     }
 
-    // 16. Direct Messaging: Canonical 1-to-1 Threads & Immutable Messages
+    // 16. Direct Messaging: Canonical 1-to-1 Threads & Messages (Immutable Content, Reaction Updates)
     // Document ID: dm_<uidA>__<uidB>
     match /direct_threads/{threadId} {
       allow get: if isSignedIn() && (
@@ -1153,7 +1218,9 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() &&
           isValidDirectMessageCreate(threadId, messageId);
-        allow update: if false;
+        allow update: if isSignedIn() &&
+          (isSuperadmin() || isDirectThreadParticipant(threadId)) &&
+          isValidDirectMessageReactionUpdate(threadId);
         allow delete: if isSuperadmin() || (
           isSignedIn() && resource.data.senderUid == myUid()
         );

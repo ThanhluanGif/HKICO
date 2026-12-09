@@ -1192,7 +1192,7 @@ export function App() {
           </div>
         )}
 
-        <main className="flex-1 pb-12">
+        <main className={`flex-1 ${activeTab === 'messages' ? 'pb-2' : 'pb-12'}`}>
         {isInExam && activeSession && activeExamQuestions.length > 0 ? (
           <ExamWorkspace
             session={activeSession}
@@ -1332,7 +1332,7 @@ export function App() {
             }}
           />
         ) : activeTab === 'messages' ? (
-          <div className="px-4 py-6 sm:px-6">
+          <div className="px-3 py-3 sm:px-5 sm:py-3.5">
             <MessagesCenterView
               actor={{
                 uid: currentUser.uid,
