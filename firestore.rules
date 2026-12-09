@@ -373,6 +373,117 @@ service cloud.firestore {
         (!('lastReviewedAt' in d) || isValidTimestampOrIsoString(d.lastReviewedAt));
     }
 
+    // ===============================================================
+    // Self-Registration Validators (Zero-Key Web API Mode: student/parent ONLY)
+    // ===============================================================
+
+    function isValidSelfRegisterLoginLookupCreate(code) {
+      let d = request.resource.data;
+      return isSignedIn() &&
+        (!exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountCode == code) &&
+        d.keys().hasOnly(['authEmail', 'suspended', 'role', 'ownerUid']) &&
+        d.keys().hasAll(['authEmail', 'suspended', 'role', 'ownerUid']) &&
+        d.role in ['student', 'parent'] &&
+        d.suspended is bool &&
+        d.suspended == false &&
+        d.ownerUid is string &&
+        d.ownerUid == request.auth.uid &&
+        d.authEmail is string &&
+        d.authEmail.size() >= 5 &&
+        d.authEmail.size() <= 160 &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        d.authEmail == request.auth.token.email &&
+        code.matches('^(HS|PH)-[A-Z0-9]{4,16}$') &&
+        ((d.role == 'student' && code.matches('^HS-[A-Z0-9]{4,16}$')) ||
+         (d.role == 'parent' && code.matches('^PH-[A-Z0-9]{4,16}$')));
+    }
+
+    function isValidSelfRegisterParentLink(d) {
+      return d.accountCode.matches('^PH-[A-Z0-9]{4,16}$') &&
+        d.linkedStudentCode is string &&
+        d.linkedStudentCode.size() >= 3 &&
+        d.linkedStudentCode.size() <= 32 &&
+        d.linkedStudentCode.matches('^[A-Z0-9][A-Z0-9_-]{2,31}$') &&
+        d.linkedStudentUid is string &&
+        d.linkedStudentUid.size() > 0 &&
+        d.linkedStudentUid.size() <= 128 &&
+        exists(/databases/$(database)/documents/account_login_lookup/$(d.linkedStudentCode)) &&
+        get(/databases/$(database)/documents/account_login_lookup/$(d.linkedStudentCode)).data.role == 'student' &&
+        'ownerUid' in get(/databases/$(database)/documents/account_login_lookup/$(d.linkedStudentCode)).data &&
+        get(/databases/$(database)/documents/account_login_lookup/$(d.linkedStudentCode)).data.ownerUid is string &&
+        get(/databases/$(database)/documents/account_login_lookup/$(d.linkedStudentCode)).data.ownerUid.size() > 0 &&
+        d.linkedStudentUid == get(/databases/$(database)/documents/account_login_lookup/$(d.linkedStudentCode)).data.ownerUid;
+    }
+
+    function isValidSelfRegisterUserCreate(uid) {
+      let d = request.resource.data;
+      return isSignedIn() &&
+        uid == request.auth.uid &&
+        d.keys().hasOnly([
+          'uid', 'role', 'accountCode', 'studentCode', 'authEmail', 'email',
+          'authVersion', 'contactEmail', 'fullName', 'phone', 'school',
+          'grade', 'gradeBaseYear', 'classId', 'classCode', 'teacherUid',
+          'allowedSubjects', 'preferredSubject', 'linkedStudentUid',
+          'linkedStudentCode', 'notes', 'avatarId', 'status',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'uid', 'role', 'accountCode', 'studentCode', 'authEmail', 'email',
+          'fullName', 'classId', 'classCode', 'teacherUid',
+          'allowedSubjects', 'preferredSubject', 'linkedStudentUid',
+          'linkedStudentCode', 'status', 'createdByUid'
+        ]) &&
+        d.uid is string &&
+        d.uid == request.auth.uid &&
+        d.role in ['student', 'parent'] &&
+        d.status == 'active' &&
+        d.createdByUid == 'self_register' &&
+        d.teacherUid == '' &&
+        d.classId == '' &&
+        d.classCode == '' &&
+        d.accountCode is string &&
+        d.accountCode.matches('^(HS|PH)-[A-Z0-9]{4,16}$') &&
+        d.studentCode is string &&
+        d.studentCode == d.accountCode &&
+        d.authEmail is string &&
+        d.authEmail.size() >= 5 &&
+        d.authEmail.size() <= 160 &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        d.authEmail == request.auth.token.email &&
+        d.email is string &&
+        d.email == d.authEmail &&
+        (!('authVersion' in d) || (d.authVersion is int && d.authVersion >= 1)) &&
+        (!('contactEmail' in d) || (d.contactEmail is string && d.contactEmail.size() <= 200)) &&
+        d.fullName is string &&
+        d.fullName.size() >= 2 &&
+        d.fullName.size() <= 120 &&
+        (!('phone' in d) || (d.phone is string && d.phone.size() <= 32)) &&
+        (!('school' in d) || (d.school is string && d.school.size() <= 160)) &&
+        (!('grade' in d) || (d.grade is string && d.grade.size() <= 40)) &&
+        (!('gradeBaseYear' in d) || (d.gradeBaseYear is int && d.gradeBaseYear >= 2020 && d.gradeBaseYear <= 2100)) &&
+        d.allowedSubjects is list &&
+        d.allowedSubjects.size() >= 1 &&
+        d.allowedSubjects.size() <= 3 &&
+        d.allowedSubjects.hasOnly(['scratch', 'blockly', 'python']) &&
+        d.preferredSubject in ['scratch', 'blockly', 'python'] &&
+        d.preferredSubject in d.allowedSubjects &&
+        (!('notes' in d) || (d.notes is string && d.notes.size() <= 300)) &&
+        (!('avatarId' in d) || (d.avatarId is string && d.avatarId.size() <= 64)) &&
+        (!('createdAt' in d) || isValidTimestampOrIsoString(d.createdAt)) &&
+        (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt)) &&
+        (
+          (d.role == 'student' &&
+           d.accountCode.matches('^HS-[A-Z0-9]{4,16}$') &&
+           d.linkedStudentUid == '' &&
+           d.linkedStudentCode == '') ||
+          (d.role == 'parent' &&
+           isValidSelfRegisterParentLink(d))
+        );
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -385,10 +496,18 @@ service cloud.firestore {
     match /account_login_lookup/{code} {
       allow get: if true;
       allow list: if false;
-      allow create, update: if isSignedIn() && (
+      allow create: if isSignedIn() && (
         !exists(/databases/$(database)/documents/system_meta/bootstrap) ||
         isSuperadmin() ||
-        (isTeacher() && request.resource.data.role in ['student', 'parent'])
+        (isTeacher() && request.resource.data.role in ['student', 'parent']) ||
+        isValidSelfRegisterLoginLookupCreate(code)
+      );
+      allow update: if isSignedIn() && (
+        !exists(/databases/$(database)/documents/system_meta/bootstrap) ||
+        isSuperadmin() ||
+        (isTeacher() &&
+         request.resource.data.role in ['student', 'parent'] &&
+         (!('role' in resource.data) || resource.data.role in ['student', 'parent']))
       );
       allow delete: if isSuperadmin() || isTeacher();
     }
@@ -428,7 +547,8 @@ service cloud.firestore {
         (isTeacher() &&
          request.resource.data.role in ['student', 'parent'] &&
          (request.resource.data.teacherUid == myUid() ||
-          request.resource.data.createdByUid == myUid()))
+          request.resource.data.createdByUid == myUid())) ||
+        isValidSelfRegisterUserCreate(uid)
       );
 
       allow update: if isSignedIn() && (

@@ -24,6 +24,7 @@ import {
   createUnifiedAccount,
   deleteUnifiedAccount,
   getWorkerBackendStatus,
+  registerSelfAccount,
   resetUnifiedAccountPassword,
   resolveActorFromAuthHeader,
   resolveLoginCodeStatus,
@@ -536,6 +537,31 @@ async function handleApiRequest(
   if (method === 'POST' && path === '/api/auth/bootstrap-admin') {
     const res = await bootstrapDefaultAdminIfEmpty(runtimeEnv);
     return jsonResponse(res, res.ok ? 200 : 503);
+  }
+
+  if (method === 'POST' && path === '/api/auth/register') {
+    const payload = await readJsonBody<{
+      role?: string;
+      fullName?: string;
+      password?: string;
+      grade?: string;
+      school?: string;
+      phone?: string;
+      linkedStudentCode?: string;
+    }>(request);
+    if (!payload) {
+      return jsonResponse({ ok: false, errorVi: 'Dữ liệu đăng ký không hợp lệ.' }, 400);
+    }
+    const res = await registerSelfAccount(runtimeEnv, {
+      role: String(payload.role ?? ''),
+      fullName: String(payload.fullName ?? ''),
+      password: String(payload.password ?? ''),
+      grade: payload.grade,
+      school: payload.school,
+      phone: payload.phone,
+      linkedStudentCode: payload.linkedStudentCode,
+    });
+    return jsonResponse(res, res.ok ? 200 : res.status);
   }
 
   if (method === 'GET' && path === '/api/auth/me') {

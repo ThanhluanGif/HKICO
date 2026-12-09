@@ -633,6 +633,42 @@ export async function bootstrapDefaultAdmin(): Promise<{
   }
 }
 
+export interface SelfRegisterClientInput {
+  role: 'student' | 'parent';
+  fullName: string;
+  password: string;
+  grade?: string;
+  school?: string;
+  phone?: string;
+  linkedStudentCode?: string;
+}
+
+export interface SelfRegisterClientResult {
+  ok: boolean;
+  uid?: string;
+  accountCode?: string;
+  role?: 'student' | 'parent';
+  hkicoGroup?: 'A' | 'B' | 'C' | null;
+  preferredSubject?: CourseSubject;
+  linkedStudentCode?: string;
+  errorVi?: string;
+}
+
+export async function registerSelfAccountClient(
+  payload: SelfRegisterClientInput
+): Promise<SelfRegisterClientResult> {
+  try {
+    const resp = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return (await resp.json()) as SelfRegisterClientResult;
+  } catch {
+    return { ok: false, errorVi: 'Không thể kết nối máy chủ đăng ký. Vui lòng thử lại.' };
+  }
+}
+
 export interface CreateAccountInput {
   role: UserRole;
   accountCode: string;

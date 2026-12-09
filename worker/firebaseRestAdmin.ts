@@ -1,4 +1,5 @@
 import { CourseSubject, SUBJECT_ORDER, UserRole } from '../src/types/exam';
+import type { HkicoGroup } from '../src/types/knowledgeGraph';
 import {
   BLUEPRINT_LIMITS,
   DEFAULT_STUDENT_PASSWORD,
@@ -9,6 +10,11 @@ import {
   normalizeStudentCode,
   pickDefaultAvatarId,
 } from '../src/utils/accountValidation';
+import {
+  generateSelfRegistrationCode,
+  type SelfRegistrationInput,
+  validateSelfRegistrationInput,
+} from '../src/utils/selfRegistration';
 
 export interface WorkerRuntimeEnv {
   FIREBASE_PROJECT_ID: string;
@@ -1481,7 +1487,12 @@ export async function createUnifiedAccount(
       {
         type: 'set',
         docPath: `account_login_lookup/${accountCode}`,
-        data: { authEmail: effectiveAuthEmail, suspended: false, role: targetRole },
+        data: {
+          authEmail: effectiveAuthEmail,
+          suspended: false,
+          role: targetRole,
+          ownerUid: createdUid,
+        },
       },
       {
         type: 'set',
@@ -1966,4 +1977,259 @@ export async function deleteUnifiedAccount(
     await authDeleteUser(authCtx, targetUid);
   }
   return { ok: true };
+}
+
+export async function registerSelfAccount(
+  env: WorkerRuntimeEnv,
+  raw: SelfRegistrationInput
+): Promise<
+  | {
+      ok: true;
+      uid: string;
+      accountCode: string;
+      role: 'student' | 'parent';
+      hkicoGroup: HkicoGroup | null;
+      preferredSubject: CourseSubject;
+      linkedStudentCode?: string;
+    }
+  | { ok: false; status: number; errorVi: string }
+> {
+  const validated = validateSelfRegistrationInput(raw);
+  if (!validated.ok) {
+    return { ok: false, status: 400, errorVi: validated.errorVi };
+  }
+  const input = validated.data;
+  const projectId = env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID;
+  const databaseId = env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID;
+  const webApiKey = env.FIREBASE_WEB_API_KEY?.trim() || '';
+  const parsedSa = parseServiceAccount(env);
+
+  let serviceCtx: AuthExecutionContext | null = null;
+  if (parsedSa.ok) {
+    try {
+      serviceCtx = await getGoogleAccessToken(env);
+    } catch (err) {
+      return {
+        ok: false,
+        status: 503,
+        errorVi:
+          err instanceof Error
+            ? `Không thể kết nối dịch vụ tài khoản: ${err.message}`
+            : 'Không thể kết nối dịch vụ tài khoản.',
+      };
+    }
+  } else if (!webApiKey) {
+    return { ok: false, status: 503, errorVi: parsedSa.errorVi };
+  }
+
+  // Kiểm tra liên kết con nếu là Phụ huynh
+  let linkedStudentUid = '';
+  let linkedStudentCode = input.linkedStudentCode;
+  let parentGrade = '';
+  let parentAllowedSubjects: CourseSubject[] = ['blockly'];
+
+  if (input.role === 'parent') {
+    if (serviceCtx) {
+      const found = await fsQueryEqual(
+        serviceCtx,
+        'users',
+        [
+          { field: 'accountCode', value: linkedStudentCode },
+          { field: 'role', value: 'student' },
+        ],
+        1
+      );
+      if (found.length === 0) {
+        return {
+          ok: false,
+          status: 404,
+          errorVi: `Không tìm thấy tài khoản Học sinh với mã "${linkedStudentCode}". Vui lòng kiểm tra lại mã của con.`,
+        };
+      }
+      const st = found[0];
+      linkedStudentUid = st.id;
+      linkedStudentCode = normalizeStudentCode(
+        String(st.data.accountCode ?? st.data.studentCode ?? linkedStudentCode)
+      );
+      parentGrade = String(st.data.grade ?? '');
+      if (Array.isArray(st.data.allowedSubjects)) {
+        parentAllowedSubjects = sanitizeSubjects(st.data.allowedSubjects);
+      }
+    } else {
+      const lookup = await fsGetPublicDoc(
+        projectId,
+        databaseId,
+        webApiKey,
+        `account_login_lookup/${linkedStudentCode}`
+      ).catch(() => ({ exists: false, data: {} as Record<string, unknown> }));
+
+      const ownerUid = String(lookup.data?.ownerUid ?? '').trim();
+      if (!lookup.exists || lookup.data?.role !== 'student' || !ownerUid) {
+        return {
+          ok: false,
+          status: 404,
+          errorVi: `Không tìm thấy mã Học sinh "${linkedStudentCode}" sẵn sàng để liên kết. Hãy kiểm tra lại mã HS của con hoặc liên hệ Giáo viên phụ trách.`,
+        };
+      }
+      linkedStudentUid = ownerUid;
+      parentAllowedSubjects = [...SUBJECT_ORDER];
+    }
+  }
+
+  // Sinh mã tài khoản không trùng lặp (tối đa 6 lần thử)
+  let accountCode = '';
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const candidate = generateSelfRegistrationCode(input.role);
+    let taken = false;
+    if (serviceCtx) {
+      const existing = await fsGetDoc(
+        serviceCtx,
+        `account_login_lookup/${candidate}`
+      ).catch(() => ({ exists: false, id: '', data: {} as Record<string, unknown> }));
+      taken = existing.exists;
+    } else {
+      const existing = await fsGetPublicDoc(
+        projectId,
+        databaseId,
+        webApiKey,
+        `account_login_lookup/${candidate}`
+      ).catch(() => ({ exists: false, data: {} as Record<string, unknown> }));
+      taken = existing.exists;
+    }
+    if (!taken) {
+      accountCode = candidate;
+      break;
+    }
+  }
+
+  if (!accountCode) {
+    return {
+      ok: false,
+      status: 503,
+      errorVi: 'Hệ thống đang bận cấp mã tài khoản mới. Vui lòng thử lại sau ít giây.',
+    };
+  }
+
+  const authEmail = accountCodeToAuthEmail(accountCode);
+  const allowedSubjects: CourseSubject[] =
+    input.role === 'parent'
+      ? parentAllowedSubjects
+      : input.subject
+      ? [input.subject]
+      : ['blockly'];
+  const preferredSubject: CourseSubject = allowedSubjects[0] ?? 'blockly';
+  const avatarId = pickDefaultAvatarId(accountCode);
+  const gradeBaseYear = getSchoolYearStartYear();
+  const now = new Date();
+
+  let createdUid = '';
+  let createdIdToken = '';
+  try {
+    if (serviceCtx) {
+      createdUid = await authCreateUser(serviceCtx, {
+        email: authEmail,
+        password: input.password,
+        displayName: input.fullName,
+      });
+      await authUpdateUser(serviceCtx, {
+        uid: createdUid,
+        customClaims: {
+          role: input.role,
+          accountCode,
+          classId: '',
+          linkedStudentUid: input.role === 'parent' ? linkedStudentUid : '',
+        },
+      });
+    } else {
+      const signed = await webAuthSignUp(
+        webApiKey,
+        authEmail,
+        input.password,
+        input.fullName
+      );
+      createdUid = signed.uid;
+      createdIdToken = signed.idToken;
+    }
+
+    const writeCtx: AuthExecutionContext = serviceCtx ?? {
+      token: createdIdToken,
+      projectId,
+      databaseId,
+      isServiceAccount: false,
+      webApiKey,
+    };
+
+    const ops: FsWriteOp[] = [
+      {
+        type: 'set',
+        docPath: `account_login_lookup/${accountCode}`,
+        data: {
+          authEmail,
+          suspended: false,
+          role: input.role,
+          ownerUid: createdUid,
+        },
+      },
+      {
+        type: 'set',
+        docPath: `users/${createdUid}`,
+        data: {
+          uid: createdUid,
+          role: input.role,
+          accountCode,
+          studentCode: accountCode,
+          authEmail,
+          email: authEmail,
+          authVersion: 1,
+          contactEmail: '',
+          fullName: input.fullName,
+          phone: input.phone,
+          school: input.school,
+          grade: input.role === 'parent' ? parentGrade : input.grade,
+          gradeBaseYear,
+          classId: '',
+          classCode: '',
+          teacherUid: '',
+          allowedSubjects,
+          preferredSubject,
+          linkedStudentUid: input.role === 'parent' ? linkedStudentUid : '',
+          linkedStudentCode: input.role === 'parent' ? linkedStudentCode : '',
+          notes: '',
+          avatarId,
+          status: 'active',
+          createdByUid: 'self_register',
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+    ];
+
+    await fsCommit(writeCtx, ops);
+
+    return {
+      ok: true,
+      uid: createdUid,
+      accountCode,
+      role: input.role,
+      hkicoGroup: input.hkicoGroup,
+      preferredSubject,
+      ...(input.role === 'parent' ? { linkedStudentCode } : {}),
+    };
+  } catch (error) {
+    if (createdUid) {
+      if (serviceCtx) {
+        await authDeleteUser(serviceCtx, createdUid).catch(() => {});
+      } else if (createdIdToken) {
+        await webAuthDeleteSelf(webApiKey, createdIdToken).catch(() => {});
+      }
+    }
+    const msg = error instanceof Error ? error.message : '';
+    return {
+      ok: false,
+      status: 500,
+      errorVi: msg
+        ? `Không thể hoàn tất đăng ký tài khoản lúc này (${msg.slice(0, 120)}).`
+        : 'Không thể hoàn tất đăng ký tài khoản lúc này. Vui lòng thử lại.',
+    };
+  }
 }
