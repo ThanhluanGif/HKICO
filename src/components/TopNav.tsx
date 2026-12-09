@@ -26,26 +26,15 @@ import { AvatarId, UserRole } from '../types/exam';
 import type { HkicoWorkspaceTheme } from '../utils/hkicoTheme';
 import { APP_VISUALS } from '../utils/visualAssets';
 import { getEquippedFrameRingClass } from '../utils/roleHubLogic';
+import {
+  type AppTab,
+  getDefaultTabForRole,
+  getRoleMenuBlueprint,
+} from '../utils/roleMenuConfig';
 import { StudentAvatar } from './StudentAvatar';
 
-export type AppTab =
-  | 'home'
-  | 'journey'
-  | 'arena'
-  | 'achievements'
-  | 'dashboard'
-  | 'knowledge'
-  | 'messages'
-  | 'history'
-  | 'profile'
-  | 'admin'
-  | 'teacher_classes'
-  | 'teacher_assignments'
-  | 'teacher_grading'
-  | 'teacher_reports'
-  | 'parent_overview'
-  | 'parent_results'
-  | 'parent_schedule';
+export type { AppTab };
+export { getDefaultTabForRole };
 
 interface TopNavProps {
   activeTab: AppTab;
@@ -80,19 +69,25 @@ const ROLE_BADGES: Record<UserRole, { label: string; badgeClass: string }> = {
   superadmin: { label: 'Quản trị', badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
 };
 
-export function getDefaultTabForRole(role: UserRole): AppTab {
-  switch (role) {
-    case 'superadmin':
-      return 'admin';
-    case 'teacher':
-      return 'teacher_classes';
-    case 'parent':
-      return 'parent_overview';
-    case 'student':
-    default:
-      return 'home';
-  }
-}
+const TAB_ICON_MAP: Record<AppTab, React.ComponentType<{ className?: string }>> = {
+  home: Home,
+  journey: Compass,
+  arena: Swords,
+  achievements: Award,
+  dashboard: BookOpen,
+  knowledge: GraduationCap,
+  messages: MessageSquare,
+  history: Award,
+  profile: UserCircle2,
+  admin: ShieldCheck,
+  teacher_classes: Users,
+  teacher_assignments: ClipboardCheck,
+  teacher_grading: PenLine,
+  teacher_reports: BarChart3,
+  parent_overview: LayoutDashboard,
+  parent_results: TrendingUp,
+  parent_schedule: CalendarClock,
+};
 
 export const TopNav: React.FC<TopNavProps> = ({
   activeTab,
@@ -111,172 +106,38 @@ export const TopNav: React.FC<TopNavProps> = ({
   onSignOut,
 }) => {
   const frameRingClass = getEquippedFrameRingClass(equippedFrameId);
-  const useMobileBottomBar = role === 'student' || role === 'parent';
+  const blueprint = getRoleMenuBlueprint(role);
+  const useMobileBottomBar = blueprint.useMobileBottomBar;
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
   const [showRolePreview, setShowRolePreview] = useState(
     () => activeTab === 'dashboard' || activeTab === 'knowledge'
   );
   const roleBadge = ROLE_BADGES[role] ?? ROLE_BADGES.student;
-  const homeTab = getDefaultTabForRole(role);
+  const homeTab = blueprint.defaultTab;
 
-  const navItems: NavMenuItem[] =
-    role === 'student'
-      ? [
-          {
-            id: 'home',
-            label: 'Trang chủ',
-            hint: 'Hôm nay học gì',
-            badge: assignedCount > 0 ? assignedCount : undefined,
-            icon: Home,
-          },
-          {
-            id: 'journey',
-            label: 'Hành trình',
-            hint: 'Lộ trình theo chặng',
-            icon: Compass,
-          },
-          {
-            id: 'knowledge',
-            label: 'Ôn tập',
-            hint: 'Bài giảng, Code & Câu sai',
-            badge: spacedReviewDueCount > 0 ? spacedReviewDueCount : undefined,
-            icon: GraduationCap,
-          },
-          {
-            id: 'arena',
-            label: 'Đấu trường',
-            hint: 'Thi thử, Xếp hạng & Đội',
-            icon: Swords,
-          },
-          {
-            id: 'achievements',
-            label: 'Thành tích',
-            hint: 'Huy hiệu, Xu & Lịch sử',
-            icon: Award,
-          },
-          {
-            id: 'profile',
-            label: 'Hồ sơ',
-            hint: 'Thông tin & Mật khẩu',
-            icon: UserCircle2,
-          },
-        ]
-      : role === 'teacher'
-      ? [
-          {
-            id: 'teacher_classes',
-            label: 'Lớp học',
-            hint: 'Lớp, học sinh & tiến độ',
-            icon: Users,
-          },
-          {
-            id: 'teacher_assignments',
-            label: 'Giao bài',
-            hint: 'Chọn đề, đặt hạn & nộp',
-            icon: ClipboardCheck,
-          },
-          {
-            id: 'dashboard',
-            label: 'Kho đề',
-            hint: '35 đề chuẩn HKICO',
-            icon: BookOpen,
-          },
-          {
-            id: 'teacher_grading',
-            label: 'Chấm & Nhận xét',
-            hint: 'Bài nộp & gửi phụ huynh',
-            icon: PenLine,
-          },
-          {
-            id: 'teacher_reports',
-            label: 'Báo cáo',
-            hint: 'Thống kê & câu nhiều sai',
-            icon: BarChart3,
-          },
-          {
-            id: 'profile',
-            label: 'Hồ sơ',
-            hint: 'Thông tin & Mật khẩu',
-            icon: UserCircle2,
-          },
-        ]
-      : role === 'parent'
-      ? [
-          {
-            id: 'parent_overview',
-            label: 'Tổng quan con',
-            hint: 'Tiến độ, chuỗi & kỹ năng',
-            icon: LayoutDashboard,
-          },
-          {
-            id: 'parent_results',
-            label: 'Kết quả',
-            hint: 'Điểm thi & so sánh',
-            icon: TrendingUp,
-          },
-          {
-            id: 'parent_schedule',
-            label: 'Lịch & Thông báo',
-            hint: 'Bài giao, lịch thi & nhắc học',
-            badge: assignedCount > 0 ? assignedCount : undefined,
-            icon: CalendarClock,
-          },
-          {
-            id: 'profile',
-            label: 'Hồ sơ',
-            hint: 'Tài khoản & Mật khẩu',
-            icon: UserCircle2,
-          },
-        ]
-      : [
-          {
-            id: 'admin',
-            label: 'Quản trị',
-            hint: 'Học viên, Lớp, Nội dung & Cấu hình',
-            icon: ShieldCheck,
-          },
-          {
-            id: 'profile',
-            label: 'Hồ sơ',
-            hint: 'Thông tin & Mật khẩu',
-            icon: UserCircle2,
-          },
-        ];
+  const resolveBadgeForTab = (tabId: AppTab): number | undefined => {
+    if (tabId === 'home' && assignedCount > 0) return assignedCount;
+    if (tabId === 'knowledge' && role === 'student' && spacedReviewDueCount > 0) {
+      return spacedReviewDueCount;
+    }
+    if (tabId === 'parent_schedule' && assignedCount > 0) return assignedCount;
+    return undefined;
+  };
 
-  // Secondary "Xem như vai trò khác" group for Admin (and quick slide/Code Lab preview for Teacher)
-  const mobileBottomItems: NavMenuItem[] =
-    role === 'student'
-      ? navItems.filter((item) => item.id !== 'profile').slice(0, 5)
-      : role === 'parent'
-      ? navItems.slice(0, 4)
-      : [];
+  const navItems: NavMenuItem[] = blueprint.primaryItems.map((spec) => ({
+    ...spec,
+    badge: resolveBadgeForTab(spec.id),
+    icon: TAB_ICON_MAP[spec.id] ?? LayoutDashboard,
+  }));
 
-  const previewRoleItems: NavMenuItem[] =
-    role === 'superadmin'
-      ? [
-          {
-            id: 'dashboard',
-            label: 'Kho đề',
-            hint: '35 đề chuẩn HKICO',
-            icon: BookOpen,
-          },
-          {
-            id: 'knowledge',
-            label: 'Ôn tập',
-            hint: 'Bài giảng & Code Lab',
-            icon: GraduationCap,
-          },
-        ]
-      : role === 'teacher'
-      ? [
-          {
-            id: 'knowledge',
-            label: 'Bài giảng & Code Lab',
-            hint: 'Xem góc học sinh & học liệu',
-            icon: GraduationCap,
-          },
-        ]
-      : [];
+  const mobileBottomItems: NavMenuItem[] = blueprint.mobileBottomItemIds
+    .map((id) => navItems.find((item) => item.id === id))
+    .filter((item): item is NavMenuItem => Boolean(item));
+
+  const previewRoleItems: NavMenuItem[] = blueprint.previewItems.map((spec) => ({
+    ...spec,
+    icon: TAB_ICON_MAP[spec.id] ?? BookOpen,
+  }));
 
   const scrollMobileTabs = (direction: -1 | 1) => {
     mobileNavRef.current?.scrollBy({
@@ -392,13 +253,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Danh mục chức năng">
           <p className="px-3 pb-1.5 text-[11px] font-semibold text-slate-400">
-            {role === 'student'
-              ? 'Góc học tập của em'
-              : role === 'teacher'
-              ? 'Không gian giảng dạy'
-              : role === 'parent'
-              ? 'Đồng hành cùng con'
-              : 'Quản trị hệ thống'}
+            {blueprint.sectionLabel}
           </p>
           {navItems.map((item) => {
             const Icon = item.icon;

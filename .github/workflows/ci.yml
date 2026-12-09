@@ -1,0 +1,45 @@
+name: HKICO Arena Quality Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Tests (Utils + Data + UI), Rules Lint & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Unit & Contract tests (src/utils)
+        run: npm run test:utils
+
+      - name: Exam Bank & Media Manifest integrity tests (src/data)
+        run: npm run test:data
+
+      - name: Component integration tests (Vitest + RTL)
+        run: npm run test:ui
+
+      - name: Firestore Security Rules lint
+        run: npm run lint:rules
+
+      - name: Production Vite build & bundle size check
+        run: |
+          npm run build
+          ls -lh dist/assets/*.js | head -n 30

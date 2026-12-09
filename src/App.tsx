@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { AlertTriangle, X } from 'lucide-react';
 import {
@@ -100,25 +100,82 @@ import {
   evaluateCommonStudyDocAccess,
   StudyDocAccessDecision,
 } from './utils/studyDocAccess';
-import { AdminView } from './components/AdminView';
 import { AuthGateView } from './components/AuthGateView';
-import { V2StyleguideView } from './components/V2StyleguideView';
 import { resolveWorkspaceTheme } from './utils/hkicoTheme';
-import { DashboardView } from './components/DashboardView';
-import { ExamWorkspace } from './components/ExamWorkspace';
-import {
+import type {
   CustomExamLaunchPayload,
   KnowledgeSubTab,
-  KnowledgeTrainingView,
 } from './components/KnowledgeTrainingView';
-import { MessagesCenterView } from './components/MessagesCenterView';
-import { ParentDashboardView, ParentHubSection } from './components/ParentDashboardView';
-import { StudentAchievementsView } from './components/StudentAchievementsView';
-import { StudentArenaView } from './components/StudentArenaView';
+import type { ParentHubSection } from './components/ParentDashboardView';
+import type { QuestionExplainContext } from './components/QuestionAiExplainModal';
 import { StudentHomeView } from './components/StudentHomeView';
-import { StudentJourneyView } from './components/StudentJourneyView';
-import { TeacherGradingPanel } from './components/TeacherGradingPanel';
-import { TeacherReportsPanel } from './components/TeacherReportsPanel';
+import { AppTab, getDefaultTabForRole, TopNav } from './components/TopNav';
+
+// Role-scoped lazy views (Code-Splitting: Students don't download Admin/Excel/Teacher; Parents don't download Blockly/ExamWorkspace)
+const AdminView = lazy(() =>
+  import('./components/AdminView').then((m) => ({ default: m.AdminView }))
+);
+const V2StyleguideView = lazy(() =>
+  import('./components/V2StyleguideView').then((m) => ({ default: m.V2StyleguideView }))
+);
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const ExamWorkspace = lazy(() =>
+  import('./components/ExamWorkspace').then((m) => ({ default: m.ExamWorkspace }))
+);
+const KnowledgeTrainingView = lazy(() =>
+  import('./components/KnowledgeTrainingView').then((m) => ({
+    default: m.KnowledgeTrainingView,
+  }))
+);
+const MessagesCenterView = lazy(() =>
+  import('./components/MessagesCenterView').then((m) => ({ default: m.MessagesCenterView }))
+);
+const ParentDashboardView = lazy(() =>
+  import('./components/ParentDashboardView').then((m) => ({ default: m.ParentDashboardView }))
+);
+const StudentAchievementsView = lazy(() =>
+  import('./components/StudentAchievementsView').then((m) => ({
+    default: m.StudentAchievementsView,
+  }))
+);
+const StudentArenaView = lazy(() =>
+  import('./components/StudentArenaView').then((m) => ({ default: m.StudentArenaView }))
+);
+const StudentJourneyView = lazy(() =>
+  import('./components/StudentJourneyView').then((m) => ({ default: m.StudentJourneyView }))
+);
+const TeacherGradingPanel = lazy(() =>
+  import('./components/TeacherGradingPanel').then((m) => ({ default: m.TeacherGradingPanel }))
+);
+const TeacherReportsPanel = lazy(() =>
+  import('./components/TeacherReportsPanel').then((m) => ({ default: m.TeacherReportsPanel }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const QuestionAiExplainModal = lazy(() =>
+  import('./components/QuestionAiExplainModal').then((m) => ({
+    default: m.QuestionAiExplainModal,
+  }))
+);
+const ResultAnalysisView = lazy(() =>
+  import('./components/ResultAnalysisView').then((m) => ({ default: m.ResultAnalysisView }))
+);
+const StudyDocViewerModal = lazy(() =>
+  import('./components/StudyDocViewerModal').then((m) => ({ default: m.StudyDocViewerModal }))
+);
+
+const LazyViewFallback: React.FC = () => (
+  <div className="mx-auto max-w-5xl px-4 sm:px-6 py-10">
+    <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center space-y-2.5">
+      <div className="mx-auto h-7 w-7 rounded-full border-2 border-sky-600 border-t-transparent animate-spin" />
+      <p className="text-sm font-bold text-[#0B2242]">Đang tải khu vực làm việc...</p>
+    </div>
+  </div>
+);
+
 import {
   DEFAULT_PARENT_REMINDER_PREF,
   EMPTY_VIRTUAL_WALLET,
@@ -140,14 +197,6 @@ import {
   countUnreadThreads,
   type DirectThreadRecord,
 } from './utils/messagingLogic';
-import { ProfileView } from './components/ProfileView';
-import {
-  QuestionAiExplainModal,
-  QuestionExplainContext,
-} from './components/QuestionAiExplainModal';
-import { ResultAnalysisView } from './components/ResultAnalysisView';
-import { StudyDocViewerModal } from './components/StudyDocViewerModal';
-import { AppTab, getDefaultTabForRole, TopNav } from './components/TopNav';
 
 const LOCAL_SESSION_PREFIX = 'hkico_active_session_v2_';
 
@@ -1185,12 +1234,14 @@ export function App() {
     normalizePathname(window.location.pathname) === '/v2/styleguide'
   ) {
     return (
-      <V2StyleguideView
-        onBack={() => {
-          window.history.replaceState({}, '', '/');
-          window.location.reload();
-        }}
-      />
+      <Suspense fallback={<LazyViewFallback />}>
+        <V2StyleguideView
+          onBack={() => {
+            window.history.replaceState({}, '', '/');
+            window.location.reload();
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -1303,6 +1354,7 @@ export function App() {
               : 'pb-12'
           }`}
         >
+        <Suspense fallback={<LazyViewFallback />}>
         {isInExam && activeSession && activeExamQuestions.length > 0 ? (
           <ExamWorkspace
             session={activeSession}
@@ -1745,10 +1797,13 @@ export function App() {
             onRefreshData={() => void loadRoleData(currentUser, true)}
           />
         )}
+        </Suspense>
         </main>
       </div>
 
-      <QuestionAiExplainModal
+      {aiExplainOpen && (
+        <Suspense fallback={null}>
+          <QuestionAiExplainModal
         isOpen={aiExplainOpen}
         onClose={() => setAiExplainOpen(false)}
         context={aiExplainContext}
@@ -1786,8 +1841,12 @@ export function App() {
             : undefined
         }
       />
+        </Suspense>
+      )}
 
-      <StudyDocViewerModal
+      {studyDocModal && (
+        <Suspense fallback={null}>
+          <StudyDocViewerModal
         isOpen={Boolean(studyDocModal)}
         pdfUrl={studyDocModal?.url ?? ''}
         title={studyDocModal?.title ?? 'Tài liệu ôn thi HKICO Arena'}
@@ -1807,6 +1866,8 @@ export function App() {
         }}
         onClose={() => setStudyDocModal(null)}
       />
+        </Suspense>
+      )}
     </div>
   );
 }

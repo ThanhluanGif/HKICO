@@ -33,6 +33,32 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-firebase',
+                test: /node_modules\/(firebase|@firebase)\//,
+              },
+              {
+                name: 'vendor-recharts',
+                test: /node_modules\/(recharts|d3-|victory-vendor)/,
+              },
+              {
+                name: 'vendor-excel',
+                test: /node_modules\/(read-excel-file|write-excel-file|jszip)/,
+              },
+              {
+                name: 'exam-bank',
+                test: /src\/data\/(exams|scratchExams|pythonExams|blocklyExams|blocklyCurriculum|curriculumLibrary|examFigureManifest)/,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
