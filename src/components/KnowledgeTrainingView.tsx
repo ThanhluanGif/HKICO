@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
@@ -66,7 +66,7 @@ import {
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
 import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
-import { CodingPracticeLab } from './CodingPracticeLab';
+const CodingPracticeLab = lazy(() => import('./CodingPracticeLab'));
 import { LessonSlideStudio } from './LessonSlideStudio';
 import { ResilientImage } from './ResilientImage';
 import {
@@ -731,11 +731,23 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           TAB 1: INTERACTIVE STEP-BY-STEP CODING LAB (SCRATCH / BLOCKLY / PYTHON)
           ===================================================================== */}
       {subTab === 'code_lab' && (
-        <CodingPracticeLab
-          subject={selectedSubject}
-          userScope={currentUid || actorId || 'guest'}
-          initialChapterId={labChapterId}
-        />
+        <Suspense
+          fallback={
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center space-y-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+              <div className="mx-auto h-8 w-8 rounded-full border-2 border-sky-600 border-t-transparent animate-spin" />
+              <p className="text-sm font-bold text-[#0B2242]">
+                Đang tải không gian khối Blockly & trình thực hành...
+              </p>
+              <p className="text-xs text-slate-500">Chỉ mất một giây ở lần mở đầu tiên.</p>
+            </div>
+          }
+        >
+          <CodingPracticeLab
+            subject={selectedSubject}
+            userScope={currentUid || actorId || 'guest'}
+            initialChapterId={labChapterId}
+          />
+        </Suspense>
       )}
 
       {/* =====================================================================
