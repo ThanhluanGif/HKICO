@@ -396,15 +396,26 @@ export async function audioBlobToMediaPayload(params: {
   durationSec: number;
   fileName?: string;
 }): Promise<{ ok: true; media: ChatMediaPayload } | { ok: false; errorVi: string }> {
-  const rawMime = (params.blob.type || 'audio/webm').replace(/\s+/g, '').toLowerCase();
-  const mimeBase = rawMime.split(';')[0];
-  if (!mimeBase.startsWith('audio/')) {
-    return { ok: false, errorVi: 'Tệp âm thanh không hợp lệ.' };
+  if (!params.blob || params.blob.size === 0) {
+    return {
+      ok: false,
+      errorVi: 'Bản ghi âm bị trống. Vui lòng nói gần micro ít nhất 1 giây rồi bấm Dừng.',
+    };
   }
-  const normalizedBlob =
-    params.blob.type === rawMime
-      ? params.blob
-      : new Blob([params.blob], { type: rawMime });
+
+  const rawMime = (params.blob.type || 'audio/webm').replace(/\s+/g, '').toLowerCase();
+  let mimeBase = rawMime.split(';')[0] || 'audio/webm';
+  // Safari / WebKit MediaRecorder sometimes tags audio-only streams as video/mp4 or video/webm
+  if (mimeBase === 'video/mp4') mimeBase = 'audio/mp4';
+  if (mimeBase === 'video/webm') mimeBase = 'audio/webm';
+  if (mimeBase === 'application/octet-stream' || !mimeBase) mimeBase = 'audio/webm';
+
+  if (!mimeBase.startsWith('audio/')) {
+    return { ok: false, errorVi: `Định dạng ghi âm không hỗ trợ (${mimeBase}).` };
+  }
+
+  // Strip ;codecs=... parameters so FileReader emits a clean, universally accepted Data URL
+  const normalizedBlob = new Blob([params.blob], { type: mimeBase });
 
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -416,7 +427,7 @@ export async function audioBlobToMediaPayload(params: {
   const check = validateChatMediaPayload({
     mediaType: 'audio',
     mediaDataUrl: dataUrl,
-    mediaMimeType: rawMime,
+    mediaMimeType: mimeBase,
     mediaDurationSec: params.durationSec,
     mediaFileName: params.fileName ?? 'tin-nhan-thoai.webm',
   });

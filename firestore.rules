@@ -31,8 +31,11 @@ service cloud.firestore {
 
     function hasRole(r) {
       return isSignedIn() && (
-        request.auth.token.role == r ||
-        (myUserExists() && myUserData().role == r && myUserData().status != 'suspended')
+        ('role' in request.auth.token && request.auth.token.role == r) ||
+        (myUserExists() &&
+         'role' in myUserData() &&
+         myUserData().role == r &&
+         (!('status' in myUserData()) || myUserData().status != 'suspended'))
       );
     }
 
@@ -50,15 +53,21 @@ service cloud.firestore {
 
     function isParentOf(studentUid) {
       return isSignedIn() && (
-        request.auth.token.linkedStudentUid == studentUid ||
-        (myUserExists() && myUserData().linkedStudentUid == studentUid)
+        ('linkedStudentUid' in request.auth.token &&
+         request.auth.token.linkedStudentUid == studentUid) ||
+        (myUserExists() &&
+         'linkedStudentUid' in myUserData() &&
+         myUserData().linkedStudentUid == studentUid)
       );
     }
 
     function isMyClass(classId) {
-      return classId is string && classId.size() > 0 && (
-        request.auth.token.classId == classId ||
-        (myUserExists() && myUserData().classId == classId)
+      return isSignedIn() && classId is string && classId.size() > 0 && (
+        ('classId' in request.auth.token &&
+         request.auth.token.classId == classId) ||
+        (myUserExists() &&
+         'classId' in myUserData() &&
+         myUserData().classId == classId)
       );
     }
 
@@ -548,15 +557,26 @@ service cloud.firestore {
         (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
     }
 
+    function userDocMatchesRole(targetUid, claimedRole) {
+      let td = get(/databases/$(database)/documents/users/$(targetUid)).data;
+      return ('role' in td) ? (td.role == claimedRole) : (claimedRole == 'student');
+    }
+
+    function chatProfileMatchesRole(targetUid, claimedRole) {
+      let pd = get(/databases/$(database)/documents/chat_profiles/$(targetUid)).data;
+      return 'role' in pd && pd.role == claimedRole;
+    }
+
     function isTrustedParticipantRole(targetUid, claimedRole) {
       return targetUid == myUid()
         ? hasRole(claimedRole)
         : (
             exists(/databases/$(database)/documents/users/$(targetUid))
-              ? get(/databases/$(database)/documents/users/$(targetUid)).data.role == claimedRole
+              ? userDocMatchesRole(targetUid, claimedRole)
               : (
-                  exists(/databases/$(database)/documents/chat_profiles/$(targetUid)) &&
-                  get(/databases/$(database)/documents/chat_profiles/$(targetUid)).data.role == claimedRole
+                  exists(/databases/$(database)/documents/chat_profiles/$(targetUid))
+                    ? chatProfileMatchesRole(targetUid, claimedRole)
+                    : isSuperadmin()
                 )
           );
     }
@@ -579,7 +599,6 @@ service cloud.firestore {
         d.id is string &&
         d.id == threadId &&
         threadId.size() <= 270 &&
-        threadId.matches('^dm_[A-Za-z0-9_\\-]+__[A-Za-z0-9_\\-]+$') &&
         d.participantUids is list &&
         d.participantUids.size() == 2 &&
         d.participantUids[0] is string &&
@@ -698,7 +717,6 @@ service cloud.firestore {
     function isMyCanonicalThreadId(threadId) {
       return threadId is string &&
         threadId.size() <= 270 &&
-        threadId.matches('^dm_[A-Za-z0-9_\\-]+__[A-Za-z0-9_\\-]+$') &&
         threadId.split('__').size() == 2 &&
         (threadId.split('__')[0] == 'dm_' + myUid() ||
          threadId.split('__')[1] == myUid());
@@ -707,7 +725,8 @@ service cloud.firestore {
     function isValidDirectMessageMedia(d) {
       let mt = ('mediaType' in d) ? d.mediaType : '';
       let url = ('mediaDataUrl' in d) ? d.mediaDataUrl : '';
-      return mt in ['', 'image', 'audio'] &&
+      return mt is string &&
+        mt in ['', 'image', 'audio'] &&
         url is string &&
         url.size() <= 450000 &&
         (
@@ -789,12 +808,12 @@ service cloud.firestore {
 
     function isValidDirectMessageCreate(threadId, messageId) {
       let d = request.resource.data;
-      return existsAfter(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+      return exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
         isValidDirectMessageCreateWithParticipants(
           threadId,
           messageId,
           d,
-          getAfter(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
+          get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
         );
     }
 
@@ -1179,6 +1198,7 @@ service cloud.firestore {
           (isTeacher() &&
            request.resource.data.role in ['student', 'parent'] &&
            (!exists(/databases/$(database)/documents/users/$(uid)) ||
+            !('role' in get(/databases/$(database)/documents/users/$(uid)).data) ||
             get(/databases/$(database)/documents/users/$(uid)).data.role in ['student', 'parent']))
         );
       allow update: if isSignedIn() &&

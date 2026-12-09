@@ -499,6 +499,7 @@ export async function sendDirectMessage(params: {
 
     return { ok: true, threadId };
   } catch (err) {
-    return { ok: false, errorVi: formatFriendlyFirestoreError(err) };
+    console.error('[messaging] sendDirectMessage failed:', { threadId, actorUid: params.actor.uid, targetUid: params.target.uid }, err);
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'gửi tin nhắn') };
   }
 }

@@ -408,29 +408,70 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     }
   };
 
-  // Voice Note Recording
+  // Voice Note Recording (with compact 24kbps speech bitrate + cross-browser MIME fallback)
   const startVoiceRecording = async () => {
     setSendError(null);
+    if (!window.isSecureContext) {
+      setSendError('Ghi âm yêu cầu kết nối HTTPS an toàn.');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setSendError('Trình duyệt hiện tại chưa hỗ trợ ghi âm trực tiếp.');
       return;
     }
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setSendError(
+          'Trình duyệt đang chặn quyền Micro. Hãy bấm biểu tượng ổ khóa trên thanh địa chỉ → Cho phép Micro rồi thử lại.'
+        );
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setSendError('Không tìm thấy thiết bị Micro trên máy của bạn.');
+      } else {
+        setSendError('Không thể mở Micro. Vui lòng kiểm tra quyền Micro của trình duyệt.');
+      }
+      return;
+    }
+
+    try {
       const mimeType = pickSupportedAudioRecorderMime();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+      let recorder: MediaRecorder;
+      try {
+        recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24_000 })
+          : new MediaRecorder(stream, { audioBitsPerSecond: 24_000 });
+      } catch {
+        try {
+          recorder = mimeType
+            ? new MediaRecorder(stream, { mimeType })
+            : new MediaRecorder(stream);
+        } catch {
+          recorder = new MediaRecorder(stream);
+        }
+      }
+
       recordChunksRef.current = [];
       recordStartRef.current = Date.now();
       setRecordSeconds(0);
       setIsRecording(true);
 
       recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) recordChunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
+      };
+      recorder.onerror = () => {
+        stream?.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setIsRecording(false);
+        setSendError('Ghi âm gặp sự cố trên trình duyệt. Vui lòng thử lại.');
       };
       recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
+        stream?.getTracks().forEach((t) => t.stop());
         if (recordTimerRef.current) {
           window.clearInterval(recordTimerRef.current);
           recordTimerRef.current = null;
@@ -438,13 +479,19 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
         setIsRecording(false);
         const durationSec = Math.max(1, Math.round((Date.now() - recordStartRef.current) / 1000));
         if (recordChunksRef.current.length === 0) return;
-        const blob = new Blob(recordChunksRef.current, {
-          type: recorder.mimeType || mimeType || 'audio/webm',
-        });
+        const resolvedMime = (recorder.mimeType || mimeType || 'audio/webm')
+          .split(';')[0]
+          .trim() || 'audio/webm';
+        const blob = new Blob(recordChunksRef.current, { type: resolvedMime });
+        const ext = resolvedMime.includes('mp4')
+          ? 'm4a'
+          : resolvedMime.includes('ogg')
+          ? 'ogg'
+          : 'webm';
         const res = await audioBlobToMediaPayload({
           blob,
           durationSec,
-          fileName: `voice_${Date.now()}.webm`,
+          fileName: `thoai_${Date.now()}.${ext}`,
         });
         if (!res.ok) {
           setSendError(res.errorVi);
@@ -454,7 +501,7 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
       };
 
       mediaRecorderRef.current = recorder;
-      recorder.start();
+      recorder.start(250);
       recordTimerRef.current = window.setInterval(() => {
         const sec = Math.floor((Date.now() - recordStartRef.current) / 1000);
         setRecordSeconds(sec);
@@ -463,7 +510,9 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
         }
       }, 300);
     } catch {
-      setSendError('Không thể truy cập micro. Vui lòng cấp quyền micro cho trình duyệt.');
+      stream.getTracks().forEach((t) => t.stop());
+      setIsRecording(false);
+      setSendError('Trình duyệt không hỗ trợ định dạng ghi âm hiện tại. Vui lòng thử trình duyệt Chrome/Edge mới nhất.');
     }
   };
 
@@ -1327,10 +1376,11 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                       </div>
                     )}
                     {draftMedia?.mediaType === 'audio' && (
-                      <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-900">
-                        <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
-                          Tin nhắn thoại ({formatAudioDuration(draftMedia.mediaDurationSec)})
+                      <div className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-900">
+                        <Volume2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <audio controls src={draftMedia.mediaDataUrl} className="h-7 w-40" />
+                        <span className="font-mono text-[11px] tabular-nums">
+                          {formatAudioDuration(draftMedia.mediaDurationSec)}
                         </span>
                         <button
                           type="button"
