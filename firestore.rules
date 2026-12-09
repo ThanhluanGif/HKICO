@@ -71,7 +71,10 @@ service cloud.firestore {
     }
 
     function userHasLinkedStudent(ud, studentUid) {
-      return 'linkedStudentUid' in ud && ud.linkedStudentUid == studentUid;
+      return ('linkedStudentUid' in ud && ud.linkedStudentUid == studentUid) ||
+        ('linkedStudentUids' in ud &&
+         ud.linkedStudentUids is list &&
+         studentUid in ud.linkedStudentUids);
     }
 
     function isParentOfForUid(uid, studentUid) {
@@ -80,7 +83,7 @@ service cloud.firestore {
     }
 
     function isParentOf(studentUid) {
-      return isSignedIn() && (
+      return isSignedIn() && studentUid is string && studentUid.size() > 0 && (
         ('linkedStudentUid' in request.auth.token &&
          request.auth.token.linkedStudentUid == studentUid) ||
         isParentOfForUid(myUid(), studentUid)

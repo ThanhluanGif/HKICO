@@ -1,14 +1,26 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  Award,
+  BarChart3,
+  BookOpen,
+  CalendarClock,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
+  Compass,
+  Eye,
   GraduationCap,
-  History,
+  Home,
   LayoutDashboard,
   LogOut,
   MessageSquare,
+  PenLine,
   ShieldCheck,
+  Swords,
+  TrendingUp,
   UserCircle2,
+  Users,
 } from 'lucide-react';
 import { AvatarId, UserRole } from '../types/exam';
 import type { HkicoWorkspaceTheme } from '../utils/hkicoTheme';
@@ -16,12 +28,23 @@ import { APP_VISUALS } from '../utils/visualAssets';
 import { StudentAvatar } from './StudentAvatar';
 
 export type AppTab =
+  | 'home'
+  | 'journey'
+  | 'arena'
+  | 'achievements'
   | 'dashboard'
   | 'knowledge'
   | 'messages'
   | 'history'
   | 'profile'
-  | 'admin';
+  | 'admin'
+  | 'teacher_classes'
+  | 'teacher_assignments'
+  | 'teacher_grading'
+  | 'teacher_reports'
+  | 'parent_overview'
+  | 'parent_results'
+  | 'parent_schedule';
 
 interface TopNavProps {
   activeTab: AppTab;
@@ -39,6 +62,14 @@ interface TopNavProps {
   onSignOut: () => void;
 }
 
+interface NavMenuItem {
+  id: AppTab;
+  label: string;
+  hint: string;
+  badge?: number;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
 const ROLE_BADGES: Record<UserRole, { label: string; badgeClass: string }> = {
   student: { label: 'Học sinh', badgeClass: 'bg-sky-50 text-sky-800 border-sky-200' },
   parent: { label: 'Phụ huynh', badgeClass: 'bg-teal-50 text-teal-800 border-teal-200' },
@@ -46,11 +77,24 @@ const ROLE_BADGES: Record<UserRole, { label: string; badgeClass: string }> = {
   superadmin: { label: 'Quản trị', badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
 };
 
+export function getDefaultTabForRole(role: UserRole): AppTab {
+  switch (role) {
+    case 'superadmin':
+      return 'admin';
+    case 'teacher':
+      return 'teacher_classes';
+    case 'parent':
+      return 'parent_overview';
+    case 'student':
+    default:
+      return 'home';
+  }
+}
+
 export const TopNav: React.FC<TopNavProps> = ({
   activeTab,
   onSelectTab,
   isInExam,
-  isAdmin,
   role,
   userLabel,
   accountCode,
@@ -62,38 +106,113 @@ export const TopNav: React.FC<TopNavProps> = ({
   onSignOut,
 }) => {
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
+  const [showRolePreview, setShowRolePreview] = useState(
+    () => activeTab === 'dashboard' || activeTab === 'knowledge'
+  );
   const roleBadge = ROLE_BADGES[role] ?? ROLE_BADGES.student;
+  const homeTab = getDefaultTabForRole(role);
 
-  const messagesHint =
-    role === 'parent'
-      ? 'Giáo viên & Con'
-      : role === 'teacher'
-      ? 'Học sinh & Phụ huynh'
-      : role === 'superadmin'
-      ? 'Hỗ trợ các vai trò'
-      : 'Giáo viên & Gia đình';
-
-  const navItems: Array<{
-    id: AppTab;
-    label: string;
-    hint: string;
-    badge?: number;
-    icon: React.ComponentType<{ className?: string }>;
-  }> =
-    role === 'parent'
+  const navItems: NavMenuItem[] =
+    role === 'student'
       ? [
           {
+            id: 'home',
+            label: 'Trang chủ',
+            hint: 'Hôm nay học gì',
+            badge: assignedCount > 0 ? assignedCount : undefined,
+            icon: Home,
+          },
+          {
+            id: 'journey',
+            label: 'Hành trình',
+            hint: 'Lộ trình theo chặng',
+            icon: Compass,
+          },
+          {
+            id: 'knowledge',
+            label: 'Ôn tập',
+            hint: 'Bài giảng, Code & Câu sai',
+            badge: spacedReviewDueCount > 0 ? spacedReviewDueCount : undefined,
+            icon: GraduationCap,
+          },
+          {
+            id: 'arena',
+            label: 'Đấu trường',
+            hint: 'Thi thử, Xếp hạng & Đội',
+            icon: Swords,
+          },
+          {
+            id: 'achievements',
+            label: 'Thành tích',
+            hint: 'Huy hiệu, Xu & Lịch sử',
+            icon: Award,
+          },
+          {
+            id: 'profile',
+            label: 'Hồ sơ',
+            hint: 'Thông tin & Mật khẩu',
+            icon: UserCircle2,
+          },
+        ]
+      : role === 'teacher'
+      ? [
+          {
+            id: 'teacher_classes',
+            label: 'Lớp học',
+            hint: 'Lớp, học sinh & tiến độ',
+            icon: Users,
+          },
+          {
+            id: 'teacher_assignments',
+            label: 'Giao bài',
+            hint: 'Chọn đề, đặt hạn & nộp',
+            icon: ClipboardCheck,
+          },
+          {
             id: 'dashboard',
-            label: 'Tiến độ của con',
-            hint: 'Báo cáo & Kỹ năng',
+            label: 'Kho đề',
+            hint: '35 đề chuẩn HKICO',
+            icon: BookOpen,
+          },
+          {
+            id: 'teacher_grading',
+            label: 'Chấm & Nhận xét',
+            hint: 'Bài nộp & gửi phụ huynh',
+            icon: PenLine,
+          },
+          {
+            id: 'teacher_reports',
+            label: 'Báo cáo',
+            hint: 'Thống kê & câu nhiều sai',
+            icon: BarChart3,
+          },
+          {
+            id: 'profile',
+            label: 'Hồ sơ',
+            hint: 'Thông tin & Mật khẩu',
+            icon: UserCircle2,
+          },
+        ]
+      : role === 'parent'
+      ? [
+          {
+            id: 'parent_overview',
+            label: 'Tổng quan con',
+            hint: 'Tiến độ, chuỗi & kỹ năng',
             icon: LayoutDashboard,
           },
           {
-            id: 'messages',
-            label: 'Tin nhắn',
-            hint: messagesHint,
-            badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
-            icon: MessageSquare,
+            id: 'parent_results',
+            label: 'Kết quả',
+            hint: 'Điểm thi & so sánh',
+            icon: TrendingUp,
+          },
+          {
+            id: 'parent_schedule',
+            label: 'Lịch & Thông báo',
+            hint: 'Bài giao, lịch thi & nhắc học',
+            badge: assignedCount > 0 ? assignedCount : undefined,
+            icon: CalendarClock,
           },
           {
             id: 'profile',
@@ -103,49 +222,12 @@ export const TopNav: React.FC<TopNavProps> = ({
           },
         ]
       : [
-          ...(isAdmin
-            ? [
-                {
-                  id: 'admin' as AppTab,
-                  label: role === 'teacher' ? 'Quản lý lớp' : 'Quản trị',
-                  hint: role === 'teacher' ? 'Lớp học & Giao đề' : 'Hệ thống & Học viên',
-                  icon: ShieldCheck,
-                },
-              ]
-            : []),
           {
-            id: 'dashboard',
-            label: isAdmin ? 'Kho đề' : 'Làm đề',
-            hint: isAdmin ? '35 đề chuẩn HKICO' : 'Kho đề & Bài giao',
-            badge:
-              !isAdmin && (spacedReviewDueCount > 0 || assignedCount > 0)
-                ? spacedReviewDueCount + assignedCount
-                : undefined,
-            icon: LayoutDashboard,
+            id: 'admin',
+            label: 'Quản trị',
+            hint: 'Học viên, Lớp, Nội dung & Cấu hình',
+            icon: ShieldCheck,
           },
-          {
-            id: 'knowledge',
-            label: 'Ôn tập',
-            hint: 'Bài giảng & Code Lab',
-            icon: GraduationCap,
-          },
-          {
-            id: 'messages',
-            label: 'Tin nhắn',
-            hint: messagesHint,
-            badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
-            icon: MessageSquare,
-          },
-          ...(role === 'student'
-            ? [
-                {
-                  id: 'history' as AppTab,
-                  label: 'Lịch sử',
-                  hint: 'Bài làm & Câu sai',
-                  icon: History,
-                },
-              ]
-            : []),
           {
             id: 'profile',
             label: 'Hồ sơ',
@@ -153,6 +235,34 @@ export const TopNav: React.FC<TopNavProps> = ({
             icon: UserCircle2,
           },
         ];
+
+  // Secondary "Xem như vai trò khác" group for Admin (and quick slide/Code Lab preview for Teacher)
+  const previewRoleItems: NavMenuItem[] =
+    role === 'superadmin'
+      ? [
+          {
+            id: 'dashboard',
+            label: 'Kho đề',
+            hint: '35 đề chuẩn HKICO',
+            icon: BookOpen,
+          },
+          {
+            id: 'knowledge',
+            label: 'Ôn tập',
+            hint: 'Bài giảng & Code Lab',
+            icon: GraduationCap,
+          },
+        ]
+      : role === 'teacher'
+      ? [
+          {
+            id: 'knowledge',
+            label: 'Bài giảng & Code Lab',
+            hint: 'Xem góc học sinh & học liệu',
+            icon: GraduationCap,
+          },
+        ]
+      : [];
 
   const scrollMobileTabs = (direction: -1 | 1) => {
     mobileNavRef.current?.scrollBy({
@@ -190,37 +300,65 @@ export const TopNav: React.FC<TopNavProps> = ({
     );
   }
 
+  const isMessagesActive = activeTab === 'messages';
+  const messagesAriaLabel =
+    unreadMessagesCount > 0
+      ? `Tin nhắn (${unreadMessagesCount} hội thoại chưa đọc)`
+      : 'Mở hộp thư Tin nhắn';
+
   return (
     <>
       {/* ================= DESKTOP LEFT SIDEBAR (>= lg) ================= */}
       <aside
         aria-label="Thanh điều hướng chính bên trái"
-        className="hidden lg:flex lg:flex-col lg:w-60 xl:w-64 shrink-0 border-r border-slate-200/90 bg-white sticky top-0 h-screen"
+        className="hidden lg:flex lg:flex-col lg:w-64 shrink-0 border-r border-slate-200/90 bg-white sticky top-0 h-screen"
       >
-        {/* Brand Block */}
+        {/* Brand Block + Compact Corner Messages Button */}
         <div className="border-b border-slate-100 px-4 py-4">
-          <button
-            type="button"
-            onClick={() => onSelectTab(isAdmin ? 'admin' : 'dashboard')}
-            className="flex items-center gap-2.5 text-left w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 cursor-pointer"
-          >
-            <img
-              src={APP_VISUALS.brandLogo.src}
-              alt={APP_VISUALS.brandLogo.alt}
-              width={40}
-              height={32}
-              loading="eager"
-              className="h-9 w-auto rounded-lg object-contain bg-white shrink-0"
-            />
-            <div className="min-w-0">
-              <span className="block text-sm font-extrabold tracking-tight text-[#0B2242] truncate">
-                SteamLab TL
-              </span>
-              <span className="block text-[11px] font-medium text-slate-500">
-                HKICO Arena 2026
-              </span>
-            </div>
-          </button>
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => onSelectTab(homeTab)}
+              className="flex items-center gap-2.5 text-left min-w-0 flex-1 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 cursor-pointer"
+            >
+              <img
+                src={APP_VISUALS.brandLogo.src}
+                alt={APP_VISUALS.brandLogo.alt}
+                width={40}
+                height={32}
+                loading="eager"
+                className="h-9 w-auto rounded-lg object-contain bg-white shrink-0"
+              />
+              <div className="min-w-0">
+                <span className="block text-sm font-extrabold tracking-tight text-[#0B2242] truncate">
+                  SteamLab TL
+                </span>
+                <span className="block text-[11px] font-medium text-slate-500">
+                  HKICO Arena 2026
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSelectTab('messages')}
+              aria-label={messagesAriaLabel}
+              aria-current={isMessagesActive ? 'page' : undefined}
+              title="Tin nhắn trao đổi"
+              className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
+                isMessagesActive
+                  ? 'border-[#0B2242] bg-[#0B2242] text-sky-200'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700'
+              }`}
+            >
+              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+              {unreadMessagesCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4.5 min-w-[18px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums ring-2 ring-white">
+                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                </span>
+              )}
+            </button>
+          </div>
 
           {role === 'student' && workspaceTheme && (
             <div className="mt-3">
@@ -240,11 +378,20 @@ export const TopNav: React.FC<TopNavProps> = ({
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1" aria-label="Danh mục chức năng">
           <p className="px-3 pb-1.5 text-[11px] font-semibold text-slate-400">
-            Khu vực làm việc
+            {role === 'student'
+              ? 'Góc học tập của em'
+              : role === 'teacher'
+              ? 'Không gian giảng dạy'
+              : role === 'parent'
+              ? 'Đồng hành cùng con'
+              : 'Quản trị hệ thống'}
           </p>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const isActive =
+              activeTab === item.id ||
+              (item.id === 'achievements' && activeTab === 'history') ||
+              (item.id === 'arena' && activeTab === 'dashboard' && role === 'student');
             return (
               <button
                 key={item.id}
@@ -291,28 +438,89 @@ export const TopNav: React.FC<TopNavProps> = ({
               </button>
             );
           })}
+
+          {/* Secondary collapsible group: "Xem như vai trò khác" for Admin & quick preview for Teacher */}
+          {previewRoleItems.length > 0 && (
+            <div className="pt-4 mt-4 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowRolePreview((p) => !p)}
+                aria-expanded={showRolePreview}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-[11px] font-bold text-slate-500 hover:text-[#0B2242] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  Xem như vai trò khác
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${showRolePreview ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+              {showRolePreview && (
+                <div className="mt-1 space-y-1">
+                  {previewRoleItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onSelectTab(item.id)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-sky-50 text-[#0B2242] border border-sky-200'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+                        }`}
+                      >
+                        <Icon
+                          className={`h-4 w-4 shrink-0 ${
+                            isActive ? 'text-sky-600' : 'text-slate-400 group-hover:text-[#0B2242]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-bold leading-tight truncate">
+                            {item.label}
+                          </span>
+                          <span className="block text-[10px] text-slate-500 leading-tight mt-0.5 truncate">
+                            {item.hint}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </nav>
 
-        {/* Bottom Profile + Sign Out */}
+        {/* Bottom Profile + Compact Message Shortcut + Sign Out */}
         <div className="border-t border-slate-100 p-3 space-y-2 bg-slate-50/60">
-          <button
-            type="button"
-            onClick={() => onSelectTab('profile')}
-            className="flex w-full items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left hover:border-slate-300 transition-colors cursor-pointer"
-          >
-            <StudentAvatar avatarId={avatarId} role={role} size="xs" />
-            <div className="min-w-0 flex-1 leading-tight">
-              <div className="text-xs font-bold text-[#0B2242] truncate">{userLabel}</div>
-              <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
-                {accountCode && (
-                  <span className="font-mono font-semibold truncate">{accountCode}</span>
-                )}
-                <span className={`rounded border px-1 py-0 font-semibold shrink-0 ${roleBadge.badgeClass}`}>
-                  {roleBadge.label}
-                </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onSelectTab('profile')}
+              className="flex flex-1 min-w-0 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-left hover:border-slate-300 transition-colors cursor-pointer"
+            >
+              <StudentAvatar avatarId={avatarId} role={role} size="xs" />
+              <div className="min-w-0 flex-1 leading-tight">
+                <div className="text-xs font-bold text-[#0B2242] truncate">{userLabel}</div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-500">
+                  {accountCode && (
+                    <span className="font-mono font-semibold truncate">{accountCode}</span>
+                  )}
+                  <span
+                    className={`rounded border px-1 py-0 font-semibold shrink-0 ${roleBadge.badgeClass}`}
+                  >
+                    {roleBadge.label}
+                  </span>
+                </div>
               </div>
-            </div>
-          </button>
+            </button>
+          </div>
 
           <button
             type="button"
@@ -330,7 +538,7 @@ export const TopNav: React.FC<TopNavProps> = ({
         <div className="flex items-center justify-between gap-2 px-3 py-2.5 sm:px-5">
           <button
             type="button"
-            onClick={() => onSelectTab(isAdmin ? 'admin' : 'dashboard')}
+            onClick={() => onSelectTab(homeTab)}
             className="flex items-center gap-2 text-left cursor-pointer min-w-0"
           >
             <img
@@ -359,6 +567,27 @@ export const TopNav: React.FC<TopNavProps> = ({
                 {workspaceTheme.groupLabel} · {workspaceTheme.languageLabel}
               </span>
             )}
+
+            {/* Compact Messages Icon Button in Top-Right Corner */}
+            <button
+              type="button"
+              onClick={() => onSelectTab('messages')}
+              aria-label={messagesAriaLabel}
+              aria-current={isMessagesActive ? 'page' : undefined}
+              className={`relative inline-flex h-8.5 w-8.5 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                isMessagesActive
+                  ? 'border-[#0B2242] bg-[#0B2242] text-sky-200'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-sky-50 hover:text-sky-700'
+              }`}
+            >
+              <MessageSquare className="h-4 w-4" aria-hidden="true" />
+              {unreadMessagesCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums ring-2 ring-white">
+                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={onSignOut}
@@ -387,9 +616,11 @@ export const TopNav: React.FC<TopNavProps> = ({
             aria-label="Điều hướng di động"
             className="flex flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none"
           >
-            {navItems.map((item) => {
+            {[...navItems, ...previewRoleItems].map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive =
+                activeTab === item.id ||
+                (item.id === 'achievements' && activeTab === 'history');
               return (
                 <button
                   key={item.id}

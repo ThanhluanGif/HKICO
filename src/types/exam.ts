@@ -524,6 +524,7 @@ export interface StudentProfile {
   role?: UserRole;
   status?: AccountStatus;
   linkedStudentUid?: string;
+  linkedStudentUids?: string[];
   linkedStudentAccountId?: string;
   linkedStudentCode?: string;
   linkedStudentName?: string;
@@ -598,6 +599,7 @@ export interface UserAccountDoc {
   role: UserRole;
   status: AccountStatus;
   linkedStudentUid?: string;
+  linkedStudentUids?: string[];
   linkedStudentAccountId?: string;
   linkedStudentCode?: string;
   linkedStudentName?: string;

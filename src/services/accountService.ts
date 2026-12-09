@@ -159,6 +159,11 @@ export function mapUserDoc(uid: string, data: Record<string, unknown>): UserAcco
     role,
     status: data.status === 'suspended' ? 'suspended' : 'active',
     linkedStudentUid: String(data.linkedStudentUid ?? data.linkedStudentAccountId ?? ''),
+    linkedStudentUids: Array.isArray(data.linkedStudentUids)
+      ? data.linkedStudentUids
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean)
+      : undefined,
     linkedStudentAccountId: String(data.linkedStudentUid ?? data.linkedStudentAccountId ?? ''),
     linkedStudentCode: String(data.linkedStudentCode ?? ''),
     linkedStudentName: String(data.linkedStudentName ?? ''),
@@ -900,6 +905,17 @@ export async function fetchLinkedStudentForParent(
     reportSoftFirestoreReadError(error, `users/${linkedStudentUid}`);
     return null;
   }
+}
+
+export async function fetchLinkedStudentsForParent(
+  linkedStudentUids: string[]
+): Promise<UserAccountDoc[]> {
+  const uniqueUids = Array.from(
+    new Set(linkedStudentUids.map((u) => u.trim()).filter(Boolean))
+  );
+  if (uniqueUids.length === 0) return [];
+  const results = await Promise.all(uniqueUids.map((uid) => fetchLinkedStudentForParent(uid)));
+  return results.filter((docItem): docItem is UserAccountDoc => docItem !== null);
 }
 
 export async function fetchClassesForActor(params: {

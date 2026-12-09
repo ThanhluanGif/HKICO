@@ -18,6 +18,7 @@ import {
   Play,
   Presentation,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
   Shuffle,
@@ -64,6 +65,7 @@ import {
   ReflexSourceMode,
 } from '../utils/subjectReflexGenerators';
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
+import { buildSpacedReviewSummary } from '../utils/spacedReview';
 import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
 const CodingPracticeLab = lazy(() => import('./CodingPracticeLab'));
@@ -77,6 +79,7 @@ import {
 export type KnowledgeSubTab =
   | 'slides'
   | 'code_lab'
+  | 'mistakes'
   | 'curriculum'
   | 'library'
   | 'mixer'
@@ -108,6 +111,8 @@ interface KnowledgeTrainingViewProps {
   onClearRoadmapLaunchTarget?: () => void;
   onSelectSubject: (subject: CourseSubject) => void;
   onStartCustomExam: (payload: CustomExamLaunchPayload) => void;
+  onDrillMistakes?: (questionIds: string[], label: string) => void;
+  questionsMap?: Map<string, Question>;
   initialSubTab?: KnowledgeSubTab;
   isGuest?: boolean;
   guestLessonsRemaining?: number;
@@ -153,6 +158,8 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onClearRoadmapLaunchTarget,
   onSelectSubject,
   onStartCustomExam,
+  onDrillMistakes,
+  questionsMap,
   initialSubTab = 'slides',
   isGuest = false,
   onOpenCurriculumLesson,
@@ -169,12 +176,47 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   const [subTab, setSubTab] = useState<KnowledgeSubTab>(initialSubTab);
   const [labChapterId, setLabChapterId] = useState<string | null>(null);
 
-  // Sync subTab when launched externally (e.g. "Lộ trình AI" button in AdminView)
+  // Sync subTab when launched externally (e.g. "Lộ trình AI" button in AdminView or Home quick link)
   useEffect(() => {
     if (roadmapLaunchTarget) {
       setSubTab('resources_roadmap');
     }
   }, [roadmapLaunchTarget]);
+
+  useEffect(() => {
+    if (initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  const spacedReview = useMemo(
+    () =>
+      buildSpacedReviewSummary({
+        attempts: filterAttemptsBySubject(attempts, selectedSubject),
+      }),
+    [attempts, selectedSubject]
+  );
+
+  const wrongQuestionEntries = useMemo(() => {
+    const subjectAttempts = filterAttemptsBySubject(attempts, selectedSubject);
+    const map = new Map<
+      string,
+      { questionId: string; wrongCount: number; lastAnsweredAt: string }
+    >();
+    for (const att of subjectAttempts) {
+      for (const ans of att.answers ?? []) {
+        if (ans.isCorrect || ans.isSkipped || !ans.questionId) continue;
+        const prev = map.get(ans.questionId);
+        map.set(ans.questionId, {
+          questionId: ans.questionId,
+          wrongCount: (prev?.wrongCount ?? 0) + 1,
+          lastAnsweredAt:
+            !prev || att.completedAt > prev.lastAnsweredAt ? att.completedAt : prev.lastAnsweredAt,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.wrongCount - a.wrongCount);
+  }, [attempts, selectedSubject]);
 
   // ---------------- Tab 1: Unified Multi-Subject Curriculum ----------------
   const [activeChapterId, setActiveChapterId] = useState<string>(
@@ -631,6 +673,33 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={subTab === 'mistakes'}
+              onClick={() => setSubTab('mistakes')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'mistakes'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <RotateCcw className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Ôn câu sai
+              {(spacedReview.dueItems.length > 0 || wrongQuestionEntries.length > 0) && (
+                <span
+                  className={`rounded-md px-1.5 py-0 font-mono text-[10px] font-bold tabular-nums ${
+                    subTab === 'mistakes'
+                      ? 'bg-amber-400/25 text-amber-200'
+                      : 'bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {spacedReview.dueItems.length > 0
+                    ? spacedReview.dueItems.length
+                    : wrongQuestionEntries.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={subTab === 'library'}
               onClick={() => setSubTab('library')}
               className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
@@ -748,6 +817,134 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             initialChapterId={labChapterId}
           />
         </Suspense>
+      )}
+
+      {/* =====================================================================
+          TAB 2: MISTAKES REVIEW & SPACED REPETITION (1-3-7 DAYS)
+          ===================================================================== */}
+      {subTab === 'mistakes' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-3 py-0.5 text-xs font-bold text-amber-800">
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                Lịch ôn lặp ngắt quãng 1 – 3 – 7 ngày
+              </div>
+              <h2 className="text-lg font-extrabold text-[#0B2242]">
+                Ôn lại câu sai môn {subjectMeta.label}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Hệ thống tự lọc những câu em từng nhầm để luyện lại ngay — làm đúng đủ 3 mốc sẽ đánh dấu đã làm chủ.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {spacedReview.dueItems.length > 0 && onDrillMistakes && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDrillMistakes(
+                      spacedReview.dueItems.slice(0, 12).map((i) => i.questionId),
+                      `Ôn câu sai đến hạn (${subjectMeta.label})`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-4 py-2.5 text-xs sm:text-sm font-bold text-white transition-colors cursor-pointer"
+                >
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                  Ôn ngay {Math.min(12, spacedReview.dueItems.length)} câu đến hạn
+                </button>
+              )}
+              {wrongQuestionEntries.length > 0 && onDrillMistakes && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDrillMistakes(
+                      wrongQuestionEntries.slice(0, 15).map((e) => e.questionId),
+                      `Luyện lại toàn bộ câu từng sai (${subjectMeta.label})`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-[#0B2242] transition-colors cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Luyện top {Math.min(15, wrongQuestionEntries.length)} câu sai nhiều nhất
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 3 Compact Counters */}
+          <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+              <div className="font-mono text-2xl font-extrabold text-amber-800 tabular-nums">
+                {spacedReview.dueItems.length}
+              </div>
+              <div className="text-[11px] font-semibold text-amber-900">Đến hạn hôm nay</div>
+            </div>
+            <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3">
+              <div className="font-mono text-2xl font-extrabold text-sky-800 tabular-nums">
+                {spacedReview.upcomingItems.length}
+              </div>
+              <div className="text-[11px] font-semibold text-sky-900">Sắp tới lịch ôn</div>
+            </div>
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+              <div className="font-mono text-2xl font-extrabold text-emerald-800 tabular-nums">
+                {spacedReview.masteredCount}
+              </div>
+              <div className="text-[11px] font-semibold text-emerald-900">Đã làm chủ</div>
+            </div>
+          </div>
+
+          {wrongQuestionEntries.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 p-8 text-center space-y-2">
+              <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-600" aria-hidden="true" />
+              <p className="text-sm font-bold text-[#0B2242]">
+                Tuyệt vời! Chưa có câu sai nào cần ôn ở môn {subjectMeta.label}.
+              </p>
+              <p className="text-xs text-slate-500">
+                Khi em làm đề thi thử hoặc luyện chuyên đề, những câu làm nhầm sẽ tự động xuất hiện ở đây theo lịch 1–3–7 ngày.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {wrongQuestionEntries.slice(0, 20).map((entry) => {
+                const q = questionsMap?.get(entry.questionId);
+                return (
+                  <div
+                    key={entry.questionId}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 font-mono text-[11px] font-bold text-rose-800 tabular-nums">
+                          Sai {entry.wrongCount} lần
+                        </span>
+                        {q && (
+                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                            {getTopicLabelForSubject(q.topic, selectedSubject)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs sm:text-sm font-semibold text-[#0B2242] line-clamp-2">
+                        {q?.prompt ?? `Câu hỏi ${entry.questionId}`}
+                      </p>
+                    </div>
+                    {onDrillMistakes && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDrillMistakes([entry.questionId], `Ôn lại câu ${entry.questionId}`)
+                        }
+                        className="shrink-0 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 text-xs font-bold text-sky-800 transition-colors cursor-pointer"
+                      >
+                        Làm lại câu này
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
 
       {/* =====================================================================

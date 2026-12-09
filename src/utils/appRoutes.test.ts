@@ -49,5 +49,27 @@ test('getPathForAppView returns canonical path by view and role', () => {
   assert.equal(getPathForAppView('admin', 'superadmin'), '/admin');
   assert.equal(VALID_SPA_PATHS.has('/exams'), true);
   assert.equal(VALID_SPA_PATHS.has('/messages'), true);
+  assert.equal(VALID_SPA_PATHS.has('/home'), true);
+  assert.equal(VALID_SPA_PATHS.has('/journey'), true);
+  assert.equal(VALID_SPA_PATHS.has('/arena'), true);
+  assert.equal(VALID_SPA_PATHS.has('/achievements'), true);
+  assert.equal(VALID_SPA_PATHS.has('/teacher/grading'), true);
+  assert.equal(VALID_SPA_PATHS.has('/teacher/reports'), true);
+  assert.equal(VALID_SPA_PATHS.has('/parent/results'), true);
+  assert.equal(VALID_SPA_PATHS.has('/parent/schedule'), true);
   assert.equal(VALID_SPA_PATHS.has('/non-existent-path'), false);
+});
+
+test('resolveAuthorizedViewFromPath maps new role-specific paths and guards teacher routes', () => {
+  assert.equal(resolveAuthorizedViewFromPath('/home', false).tab, 'home');
+  assert.equal(resolveAuthorizedViewFromPath('/journey', false).tab, 'journey');
+  assert.equal(resolveAuthorizedViewFromPath('/arena', false).tab, 'arena');
+  assert.equal(resolveAuthorizedViewFromPath('/achievements', false).tab, 'achievements');
+  assert.equal(resolveAuthorizedViewFromPath('/parent/results', false).tab, 'parent_results');
+  assert.equal(resolveAuthorizedViewFromPath('/parent/schedule', false).tab, 'parent_schedule');
+
+  const blockedGrading = resolveAuthorizedViewFromPath('/teacher/grading', false);
+  assert.equal(blockedGrading.blockedAdminAccess, true);
+  assert.equal(resolveAuthorizedViewFromPath('/teacher/grading', true).tab, 'teacher_grading');
+  assert.equal(resolveAuthorizedViewFromPath('/teacher/reports', true).tab, 'teacher_reports');
 });

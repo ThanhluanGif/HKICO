@@ -1,0 +1,507 @@
+import React, { useMemo } from 'react';
+import {
+  ArrowRight,
+  Award,
+  BookOpen,
+  ClipboardCheck,
+  Code2,
+  Coins,
+  Compass,
+  Flame,
+  Heart,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Swords,
+  Trash2,
+} from 'lucide-react';
+import {
+  ActiveExamSession,
+  AssignedExamRecord,
+  ClassGroup,
+  CourseSubject,
+  ExamAttempt,
+  ExamMode,
+  ExamPaper,
+  StudentKudoDoc,
+  SUBJECT_INFO,
+  UserAccountDoc,
+} from '../types/exam';
+import { loadCompletedLabIds } from '../utils/codingLabEngine';
+import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
+import {
+  computeEarnedStudentXu,
+  loadStudentRewardWallet,
+  resolveStudentNextAction,
+  VIRTUAL_REWARD_ITEMS,
+} from '../utils/roleHubLogic';
+import { filterAttemptsBySubject } from '../utils/scoring';
+import type { SpacedReviewSummary } from '../utils/spacedReview';
+import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
+import { evaluateMascotTier } from '../utils/studentJourney';
+import { StudentAvatar } from './StudentAvatar';
+import { SttlMascot } from './SttlMascot';
+
+interface StudentHomeViewProps {
+  currentUser: UserAccountDoc;
+  selectedSubject: CourseSubject;
+  allowedSubjects: CourseSubject[];
+  onSelectSubject: (subject: CourseSubject) => void;
+  exams: ExamPaper[];
+  attempts: ExamAttempt[];
+  activeSession: ActiveExamSession | null;
+  myClass: ClassGroup | null;
+  assignedExams: AssignedExamRecord[];
+  spacedReview: SpacedReviewSummary;
+  kudos: StudentKudoDoc[];
+  onResumeSession: () => void;
+  onDiscardSession: () => void;
+  onStartExam: (examId: number, mode: ExamMode) => void;
+  onStartAssignedExam: (assignment: AssignedExamRecord, mode: ExamMode) => void;
+  onStartSpacedReview: () => void;
+  onNavigateTab: (
+    tab: 'journey' | 'knowledge' | 'arena' | 'achievements' | 'messages',
+    subHint?: 'slides' | 'code_lab' | 'mistakes'
+  ) => void;
+}
+
+export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
+  currentUser,
+  selectedSubject,
+  allowedSubjects,
+  onSelectSubject,
+  exams,
+  attempts,
+  activeSession,
+  myClass,
+  assignedExams,
+  spacedReview,
+  kudos,
+  onResumeSession,
+  onDiscardSession,
+  onStartExam,
+  onStartAssignedExam,
+  onStartSpacedReview,
+  onNavigateTab,
+}) => {
+  const workspaceTheme = useMemo(
+    () =>
+      resolveWorkspaceTheme({
+        grade: currentUser.grade,
+        subject: selectedSubject,
+        role: 'student',
+      }),
+    [currentUser.grade, selectedSubject]
+  );
+
+  const subjectExams = useMemo(
+    () => exams.filter((e) => e.subject === selectedSubject),
+    [exams, selectedSubject]
+  );
+
+  const subjectAttempts = useMemo(
+    () => filterAttemptsBySubject(attempts, selectedSubject),
+    [attempts, selectedSubject]
+  );
+
+  const streakSummary = useMemo(
+    () => evaluateStudentStreakAndBadges(attempts),
+    [attempts]
+  );
+
+  const mascotTier = useMemo(() => evaluateMascotTier(attempts), [attempts]);
+
+  const completedLabCount = useMemo(
+    () => loadCompletedLabIds(currentUser.uid).length,
+    [currentUser.uid]
+  );
+
+  const wallet = useMemo(
+    () => loadStudentRewardWallet(currentUser.uid),
+    [currentUser.uid]
+  );
+
+  const totalEarnedXu = useMemo(
+    () =>
+      computeEarnedStudentXu({
+        attempts,
+        streakDays: streakSummary.currentStreakDays,
+        completedLabCount,
+      }),
+    [attempts, streakSummary.currentStreakDays, completedLabCount]
+  );
+
+  const availableXu = Math.max(0, totalEarnedXu - wallet.spentXu);
+
+  const equippedTitle = useMemo(
+    () => VIRTUAL_REWARD_ITEMS.find((i) => i.id === wallet.equippedTitleId) ?? null,
+    [wallet.equippedTitleId]
+  );
+
+  const activeAssignments = useMemo(() => {
+    const completedTitles = new Set(
+      attempts.map((a) => a.examTitle.trim().toLowerCase())
+    );
+    return assignedExams.filter((a) => {
+      if (a.status !== 'active') return false;
+      if (a.targetStudentUids && a.targetStudentUids.length > 0) {
+        if (!a.targetStudentUids.includes(currentUser.uid)) return false;
+      }
+      return !completedTitles.has(a.title.trim().toLowerCase());
+    });
+  }, [assignedExams, attempts, currentUser.uid]);
+
+  const nextAction = useMemo(
+    () =>
+      resolveStudentNextAction({
+        hasActiveSession: Boolean(activeSession),
+        activeSessionTitle: activeSession?.examTitle,
+        activeAssignments,
+        spacedReview,
+        attempts: subjectAttempts,
+        subjectExams,
+        subject: selectedSubject,
+      }),
+    [activeSession, activeAssignments, spacedReview, subjectAttempts, subjectExams, selectedSubject]
+  );
+
+  const handleTriggerPrimaryCta = () => {
+    if (nextAction.kind === 'resume_exam') {
+      onResumeSession();
+      return;
+    }
+    if (nextAction.kind === 'assigned_exam' && activeAssignments[0]) {
+      onStartAssignedExam(activeAssignments[0], 'mock');
+      return;
+    }
+    if (nextAction.kind === 'spaced_review') {
+      onStartSpacedReview();
+      return;
+    }
+    if (nextAction.kind === 'start_exam' && typeof nextAction.examId === 'number') {
+      onStartExam(nextAction.examId, 'practice');
+      return;
+    }
+    onNavigateTab('knowledge', 'code_lab');
+  };
+
+  const frameRingClass =
+    wallet.equippedFrameId === 'frame_gold'
+      ? 'ring-2 ring-amber-400 ring-offset-2'
+      : wallet.equippedFrameId === 'frame_cyber'
+      ? 'ring-2 ring-sky-400 ring-offset-2'
+      : '';
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-6">
+      {/* HERO: "HÔM NAY HỌC GÌ?" + 1-CLICK CONTINUE CTA */}
+      <section className="rounded-3xl bg-gradient-to-br from-[#0B2242] via-[#0F315E] to-[#13427A] p-5 sm:p-7 text-white shadow-[0_12px_36px_-12px_rgba(11,34,66,0.28)]">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="space-y-4 min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className={`rounded-full ${frameRingClass}`}>
+                <StudentAvatar avatarId={currentUser.avatarId} role="student" size="sm" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold text-sky-200">
+                    Chào {currentUser.displayName}!
+                  </span>
+                  {equippedTitle && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 border border-amber-300/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                      <span>{equippedTitle.icon}</span>
+                      {equippedTitle.name}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  {workspaceTheme.groupLabel} · {SUBJECT_INFO[selectedSubject].label}
+                  {myClass ? ` · Lớp ${myClass.classCode}` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 border border-white/15 px-3 py-1 text-xs font-bold text-sky-200">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                {nextAction.badge}
+              </span>
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white text-balance">
+                {nextAction.title}
+              </h1>
+              <p className="text-sm text-slate-200 max-w-2xl leading-relaxed">
+                {nextAction.subtitle}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handleTriggerPrimaryCta}
+                className="inline-flex items-center gap-2 rounded-xl bg-sky-400 hover:bg-sky-300 active:scale-[0.98] px-5 py-3 text-sm font-extrabold text-[#0B2242] transition-colors cursor-pointer"
+              >
+                <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                {nextAction.ctaLabel}
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+
+              {activeSession && (
+                <button
+                  type="button"
+                  onClick={onDiscardSession}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 hover:bg-rose-500/25 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Hủy bài đang dở
+                </button>
+              )}
+
+              {allowedSubjects.length > 1 && (
+                <div className="flex items-center gap-1 rounded-xl bg-white/10 p-1">
+                  {allowedSubjects.map((subj) => (
+                    <button
+                      key={subj}
+                      type="button"
+                      onClick={() => onSelectSubject(subj)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                        selectedSubject === subj
+                          ? 'bg-white text-[#0B2242]'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {SUBJECT_INFO[subj].label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Mascot & 3 Compact Motivation Counters */}
+          <div className="flex sm:flex-row lg:flex-col items-center gap-4 rounded-2xl border border-white/15 bg-white/10 p-4 backdrop-blur-xs shrink-0">
+            <div className="flex items-center gap-3">
+              <SttlMascot variant={mascotTier.variant} size="md" animate={false} />
+              <div className="text-left">
+                <div className="text-[11px] font-semibold text-sky-200">
+                  Cấp {mascotTier.tier}/5
+                </div>
+                <div className="text-sm font-extrabold text-white">{mascotTier.title}</div>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('achievements')}
+                  className="mt-1 text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                >
+                  Đổi quà ảo ({availableXu} Xu) →
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 w-full">
+              <div className="rounded-xl bg-[#0B2242]/55 px-2.5 py-2 text-center">
+                <div className="flex items-center justify-center gap-1 text-amber-300 font-mono text-base font-extrabold tabular-nums">
+                  <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                  {streakSummary.currentStreakDays}
+                </div>
+                <div className="text-[10px] text-slate-300">Ngày liên tiếp</div>
+              </div>
+              <div className="rounded-xl bg-[#0B2242]/55 px-2.5 py-2 text-center">
+                <div className="flex items-center justify-center gap-1 text-sky-300 font-mono text-base font-extrabold tabular-nums">
+                  <Coins className="h-3.5 w-3.5" aria-hidden="true" />
+                  {availableXu}
+                </div>
+                <div className="text-[10px] text-slate-300">Xu hiện có</div>
+              </div>
+              <div className="rounded-xl bg-[#0B2242]/55 px-2.5 py-2 text-center">
+                <div className="flex items-center justify-center gap-1 text-emerald-300 font-mono text-base font-extrabold tabular-nums">
+                  <Award className="h-3.5 w-3.5" aria-hidden="true" />
+                  {streakSummary.earnedCount}/8
+                </div>
+                <div className="text-[10px] text-slate-300">Huy hiệu</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4 QUICK PATHWAYS MATCHING ROLE MENU */}
+      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          onClick={() => onNavigateTab('journey')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left hover:border-sky-300 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-50 text-sky-700 border border-sky-200">
+              <Compass className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <ArrowRight className="h-4 w-4 text-slate-400 group-hover:text-sky-600 transition-colors" />
+          </div>
+          <div className="mt-3">
+            <h2 className="text-sm font-extrabold text-[#0B2242]">Hành trình học tập</h2>
+            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+              Đi từng chặng {SUBJECT_INFO[selectedSubject].label}, mở khóa mốc kiến thức chuẩn HKICO.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('knowledge', 'code_lab')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left hover:border-emerald-300 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200">
+              <Code2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-800 tabular-nums">
+              {completedLabCount} bài xong
+            </span>
+          </div>
+          <div className="mt-3">
+            <h2 className="text-sm font-extrabold text-[#0B2242]">Bài giảng &amp; Code Lab</h2>
+            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+              Học slide ngắn gọn rồi kéo khối / chạy Python thực hành step-by-step.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('knowledge', 'mistakes')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left hover:border-amber-300 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700 border border-amber-200">
+              <RotateCcw className="h-5 w-5" aria-hidden="true" />
+            </span>
+            {spacedReview.dueItems.length > 0 && (
+              <span className="rounded-full bg-amber-100 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-900 tabular-nums">
+                {spacedReview.dueItems.length} câu đến hạn
+              </span>
+            )}
+          </div>
+          <div className="mt-3">
+            <h2 className="text-sm font-extrabold text-[#0B2242]">Ôn lại câu sai</h2>
+            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+              Lịch ôn ngắt quãng 1–3–7 ngày · Đã làm chủ {spacedReview.masteredCount} câu.
+            </p>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('arena')}
+          className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 text-left hover:border-indigo-300 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200">
+              <Swords className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-800 tabular-nums">
+              {subjectExams.length} đề
+            </span>
+          </div>
+          <div className="mt-3">
+            <h2 className="text-sm font-extrabold text-[#0B2242]">Đấu trường HKICO</h2>
+            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+              Thi thử tính giờ, đua tiến bộ mùa giải và thi đấu theo đội lớp.
+            </p>
+          </div>
+        </button>
+      </section>
+
+      {/* ACTIVE ASSIGNMENTS + PARENT/TEACHER KUDOS */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <section className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4.5 w-4.5 text-sky-600" aria-hidden="true" />
+              <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                Bài thầy cô giao cần làm
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('arena')}
+              className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+            >
+              Xem tất cả đề →
+            </button>
+          </div>
+
+          {activeAssignments.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-6 text-center space-y-2">
+              <BookOpen className="mx-auto h-6 w-6 text-slate-400" aria-hidden="true" />
+              <p className="text-sm font-semibold text-slate-700">
+                Hiện không còn bài giao nào chưa làm.
+              </p>
+              <p className="text-xs text-slate-500">
+                Em có thể vào Hành trình hoặc Đấu trường để tích thêm Xu và giữ chuỗi ngày học!
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {activeAssignments.slice(0, 4).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-[#0B2242]">{item.title}</div>
+                    <div className="mt-0.5 text-xs text-slate-500">
+                      {SUBJECT_INFO[item.subject].label}
+                      {item.dueDate ? ` · Hạn: ${item.dueDate}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onStartAssignedExam(item, 'mock')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-3.5 py-2 text-xs font-bold text-white transition-colors cursor-pointer"
+                  >
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    Làm ngay
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Recent Kudos / Encouragement */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <Heart className="h-4.5 w-4.5 text-rose-500" aria-hidden="true" />
+            <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+              Lời khen mới nhất
+            </h2>
+          </div>
+
+          {kudos.length === 0 ? (
+            <p className="rounded-xl bg-slate-50 p-4 text-xs text-slate-600 leading-relaxed">
+              Hoàn thành bài tập đều đặn mỗi ngày để nhận lời khen động viên từ Ba Mẹ và Thầy Cô ngay tại đây nhé!
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {kudos.slice(0, 3).map((k) => (
+                <div
+                  key={k.id}
+                  className="rounded-xl border border-rose-100 bg-rose-50/50 p-3 text-xs space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2 font-bold text-rose-900">
+                    <span>
+                      {k.emoji || '🌟'} {k.senderName}
+                    </span>
+                    <span className="text-[10px] font-medium text-rose-700">
+                      {k.senderRole === 'teacher' ? 'Giáo viên' : 'Phụ huynh'}
+                    </span>
+                  </div>
+                  <p className="text-slate-700 leading-relaxed">{k.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

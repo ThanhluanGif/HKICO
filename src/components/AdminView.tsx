@@ -86,7 +86,7 @@ import { formatDuration } from '../utils/scoring';
 import { RetentionAndClanPanel } from './RetentionAndClanPanel';
 import { TeacherExamAssignmentPanel } from './TeacherExamAssignmentPanel';
 
-type AdminTabId = 'classes' | 'students' | 'assignments' | 'teachers';
+type AdminTabId = 'classes' | 'students' | 'assignments' | 'reports' | 'settings';
 
 interface AdminViewProps {
   currentUser: UserAccountDoc;
@@ -103,6 +103,7 @@ interface AdminViewProps {
   onCurrentUserUpdated?: (updated: UserAccountDoc) => void;
   onRefreshAll: () => Promise<void>;
   refreshing?: boolean;
+  forcedSection?: 'classes_hub' | 'assignments_only';
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({
@@ -120,9 +121,25 @@ export const AdminView: React.FC<AdminViewProps> = ({
   onCurrentUserUpdated,
   onRefreshAll,
   refreshing = false,
+  forcedSection,
 }) => {
   const isSuperadmin = currentUser.role === 'superadmin';
-  const [activeTab, setActiveTab] = useState<AdminTabId>('students');
+  const [activeTab, setActiveTab] = useState<AdminTabId>(() =>
+    forcedSection === 'assignments_only'
+      ? 'assignments'
+      : forcedSection === 'classes_hub'
+      ? 'classes'
+      : 'students'
+  );
+  const [peopleSubTab, setPeopleSubTab] = useState<'students' | 'teachers'>('students');
+
+  useEffect(() => {
+    if (forcedSection === 'assignments_only') {
+      setActiveTab('assignments');
+    } else if (forcedSection === 'classes_hub') {
+      setActiveTab((prev) => (prev === 'students' ? 'students' : 'classes'));
+    }
+  }, [forcedSection]);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
@@ -832,7 +849,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   };
 
   useEffect(() => {
-    if (activeTab === 'assignments' && scoreClassId) {
+    if ((activeTab === 'assignments' || activeTab === 'reports') && scoreClassId) {
       void handleLoadClassScores(scoreClassId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1108,14 +1125,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
     id: AdminTabId;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    { id: 'students', label: `Học sinh (${students.length})`, icon: Users },
-    { id: 'classes', label: `Lớp học (${classes.length})`, icon: BookOpen },
-    { id: 'assignments', label: 'Giao đề & Điểm lớp', icon: ClipboardCheck },
-    ...(isSuperadmin
-      ? [{ id: 'teachers' as AdminTabId, label: `Giáo viên (${teachers.length})`, icon: ShieldCheck }]
-      : []),
-  ];
+  }> = isSuperadmin
+    ? [
+        { id: 'students', label: `Học viên (${students.length + teachers.length})`, icon: Users },
+        { id: 'classes', label: `Lớp (${classes.length})`, icon: BookOpen },
+        { id: 'assignments', label: 'Đề & Nội dung', icon: ClipboardCheck },
+        { id: 'reports', label: 'Báo cáo hệ thống', icon: BarChart3 },
+        { id: 'settings', label: 'Cấu hình', icon: Sliders },
+      ]
+    : forcedSection === 'assignments_only'
+    ? [{ id: 'assignments', label: 'Giao bài & Theo dõi nộp', icon: ClipboardCheck }]
+    : forcedSection === 'classes_hub'
+    ? [
+        { id: 'classes', label: `Danh sách lớp (${classes.length})`, icon: BookOpen },
+        { id: 'students', label: `Học sinh & Phụ huynh (${students.length})`, icon: Users },
+      ]
+    : [
+        { id: 'students', label: `Học sinh (${students.length})`, icon: Users },
+        { id: 'classes', label: `Lớp học (${classes.length})`, icon: BookOpen },
+        { id: 'assignments', label: 'Giao đề & Điểm lớp', icon: ClipboardCheck },
+      ];
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-5">
@@ -1130,14 +1159,22 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   : 'border-amber-200 bg-amber-50 text-amber-800'
               }`}
             >
-              {isSuperadmin ? 'SuperAdmin · Toàn hệ thống' : 'Giáo viên · Quản lý lớp phụ trách'}
+              {isSuperadmin
+                ? 'SuperAdmin · Toàn hệ thống'
+                : forcedSection === 'assignments_only'
+                ? 'Giáo viên · Giao bài & Hạn nộp'
+                : 'Giáo viên · Quản lý lớp phụ trách'}
             </span>
             <span className="font-mono text-xs font-semibold text-slate-500">
               {currentUser.accountCode}
             </span>
           </div>
           <h1 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-[#0B2242]">
-            {isSuperadmin ? 'Trung tâm Quản trị HKICO Arena' : 'Không gian Giáo viên & Lớp học'}
+            {isSuperadmin
+              ? 'Trung tâm Quản trị HKICO Arena'
+              : forcedSection === 'assignments_only'
+              ? 'Giao bài & Theo dõi nộp bài'
+              : 'Lớp học & Danh sách học sinh'}
           </h1>
           <p className="text-xs text-slate-600 mt-0.5">
             {currentUser.displayName} · SteamLab TL
@@ -1145,22 +1182,6 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <a
-            href="/v2/styleguide"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-[#0B2242] hover:bg-slate-100 transition-colors"
-          >
-            Styleguide A/B/C
-          </a>
-          {isSuperadmin && (
-            <button
-              type="button"
-              onClick={() => openEditAccountModal(currentUser)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <Sliders className="h-4 w-4 text-sky-700" />
-              Cài đặt Admin
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setShowReportsModal(true)}
@@ -1185,94 +1206,60 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       </div>
 
-      {/* App Access Analytics Bar (Superadmin) */}
-      {isSuperadmin && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Truy cập hôm nay</span>
-              <Activity className="h-4 w-4 text-blue-600" />
-            </div>
-            <div className="mt-1 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
-              {visitMetrics.todayVisits}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500 truncate">
-              {visitMetrics.todayBreakdown}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Lượt truy cập 7 ngày</span>
-              <BarChart3 className="h-4 w-4 text-emerald-600" />
-            </div>
-            <div className="mt-1 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
-              {visitMetrics.weekVisits}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              Tổng cộng: {visitMetrics.totalVisits} lượt
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between text-xs text-slate-500">
-              <span>Hoạt động 24h qua</span>
-              <Users className="h-4 w-4 text-indigo-600" />
-            </div>
-            <div className="mt-1 font-mono text-xl font-extrabold text-slate-900 tabular-nums">
-              {visitMetrics.activeUsers24h}
-            </div>
-            <div className="mt-0.5 text-[11px] text-slate-500">
-              Đã từng đăng nhập: {visitMetrics.totalTrackedUsers} TK
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowVisitsModal(true)}
-            className="rounded-2xl border border-blue-200 bg-blue-50/50 p-3.5 text-left hover:bg-blue-50 transition-colors cursor-pointer flex flex-col justify-between"
-          >
-            <div className="flex items-center justify-between text-xs font-semibold text-blue-800">
-              <span>Thống kê truy cập</span>
-              <BarChart3 className="h-4 w-4" />
-            </div>
-            <div className="mt-1 text-xs font-bold text-blue-700">
-              Xem chi tiết theo ngày &amp; tài khoản →
-            </div>
-          </button>
+      {/* Segmented Admin/Teacher Tabs (hide bar when single focused teacher section) */}
+      {tabs.length > 1 && (
+        <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#0B2242] text-white shadow-xs'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {isSuperadmin && onFeatureSettingsChange && (
-        <SystemGovernancePanel
-          currentUser={currentUser}
-          featureSettings={featureSettings}
-          onFeatureSettingsChange={onFeatureSettingsChange}
-        />
+      {/* Superadmin sub-switch inside "Học viên" tab: Học sinh & Phụ huynh vs Giáo viên */}
+      {isSuperadmin && activeTab === 'students' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setPeopleSubTab('students')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              peopleSubTab === 'students'
+                ? 'border-[#0B2242] bg-[#0B2242] text-white'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            Học sinh &amp; Phụ huynh ({students.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setPeopleSubTab('teachers')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+              peopleSubTab === 'teachers'
+                ? 'border-[#0B2242] bg-[#0B2242] text-white'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            Giáo viên ({teachers.length})
+          </button>
+        </div>
       )}
-
-      {/* Segmented Admin/Teacher Tabs */}
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
-                active
-                  ? 'bg-[#0B2242] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
-              }`}
-            >
-              <Icon className="h-4 w-4" aria-hidden="true" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
 
       {notice && (
         <div
@@ -1294,7 +1281,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
       )}
 
       {/* TAB 1: STUDENTS & PARENTS */}
-      {activeTab === 'students' && (
+      {activeTab === 'students' && (!isSuperadmin || peopleSubTab === 'students') && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -2193,8 +2180,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
         </div>
       )}
 
-      {/* TAB 4: TEACHERS (SUPERADMIN ONLY) */}
-      {activeTab === 'teachers' && isSuperadmin && (
+      {/* TAB 1B: TEACHERS (SUPERADMIN ONLY, inside Học viên tab) */}
+      {activeTab === 'students' && isSuperadmin && peopleSubTab === 'teachers' && (
         <div className="grid gap-6 lg:grid-cols-3">
           <form
             onSubmit={handleCreateTeacher}
@@ -2425,6 +2412,169 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: SYSTEM REPORTS (SUPERADMIN ONLY) */}
+      {activeTab === 'reports' && isSuperadmin && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Truy cập hôm nay</span>
+                <Activity className="h-4 w-4 text-blue-600" />
+              </div>
+              <div className="mt-1 font-mono text-2xl font-extrabold text-[#0B2242] tabular-nums">
+                {visitMetrics.todayVisits}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500 truncate">
+                {visitMetrics.todayBreakdown}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Lượt truy cập 7 ngày</span>
+                <BarChart3 className="h-4 w-4 text-emerald-600" />
+              </div>
+              <div className="mt-1 font-mono text-2xl font-extrabold text-[#0B2242] tabular-nums">
+                {visitMetrics.weekVisits}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                Tổng cộng: {visitMetrics.totalVisits} lượt
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Hoạt động 24h qua</span>
+                <Users className="h-4 w-4 text-indigo-600" />
+              </div>
+              <div className="mt-1 font-mono text-2xl font-extrabold text-[#0B2242] tabular-nums">
+                {visitMetrics.activeUsers24h}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500">
+                Đã từng đăng nhập: {visitMetrics.totalTrackedUsers} TK
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowVisitsModal(true)}
+              className="rounded-2xl border border-sky-200 bg-sky-50/70 p-4 text-left hover:bg-sky-50 transition-colors cursor-pointer flex flex-col justify-between"
+            >
+              <div className="flex items-center justify-between text-xs font-bold text-sky-800">
+                <span>Nhật ký truy cập chi tiết</span>
+                <BarChart3 className="h-4 w-4" />
+              </div>
+              <div className="mt-1 text-xs font-bold text-sky-700">
+                Mở bảng theo ngày &amp; tài khoản →
+              </div>
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                  Tổng quan tài khoản &amp; Đề thi toàn hệ thống
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Chọn lớp bên dưới để xem BXH tiến bộ, Đội/Clan và chỉ số giữ chân 7 ngày.
+                </p>
+              </div>
+              <select
+                value={scoreClassId}
+                onChange={(e) => setScoreClassId(e.target.value)}
+                aria-label="Chọn lớp xem chỉ số giữ chân"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-[#0B2242]"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.classCode} — {c.className}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center text-xs">
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="font-mono text-xl font-extrabold text-[#0B2242] tabular-nums">
+                  {students.length}
+                </div>
+                <div className="text-slate-600 font-semibold">Học sinh</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="font-mono text-xl font-extrabold text-teal-700 tabular-nums">
+                  {parents.length}
+                </div>
+                <div className="text-slate-600 font-semibold">Phụ huynh</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="font-mono text-xl font-extrabold text-amber-700 tabular-nums">
+                  {teachers.length}
+                </div>
+                <div className="text-slate-600 font-semibold">Giáo viên</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                <div className="font-mono text-xl font-extrabold text-sky-700 tabular-nums">
+                  {exams.length} đề
+                </div>
+                <div className="text-slate-600 font-semibold">Ngân hàng HKICO</div>
+              </div>
+            </div>
+          </div>
+
+          {scoreClassId && (
+            <RetentionAndClanPanel
+              classes={classes}
+              selectedClassId={scoreClassId}
+              allStudents={students}
+              attemptsMap={classScoresMap}
+              openReportsCount={openReportsCount}
+              anonymizeNames={featureSettings.anonymizeContestNames}
+            />
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: SYSTEM SETTINGS & GOVERNANCE (SUPERADMIN ONLY) */}
+      {activeTab === 'settings' && isSuperadmin && (
+        <div className="space-y-5">
+          {onFeatureSettingsChange && (
+            <SystemGovernancePanel
+              currentUser={currentUser}
+              featureSettings={featureSettings}
+              onFeatureSettingsChange={onFeatureSettingsChange}
+            />
+          )}
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                Cài đặt tài khoản Quản trị &amp; Giao diện
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Cập nhật thông tin tài khoản Admin chính hoặc xem bảng màu thiết kế Styleguide A/B/C.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openEditAccountModal(currentUser)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-[#0B2242] hover:bg-slate-50 cursor-pointer"
+              >
+                <Sliders className="h-4 w-4 text-sky-700" />
+                Cài đặt tài khoản Admin
+              </button>
+              <a
+                href="/v2/styleguide"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-bold text-[#0B2242] hover:bg-slate-100"
+              >
+                Styleguide A/B/C
+              </a>
+            </div>
           </div>
         </div>
       )}

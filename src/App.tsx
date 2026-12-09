@@ -39,7 +39,7 @@ import {
   deleteStudentAttempt,
   fetchAppDailyStats,
   fetchClassesForActor,
-  fetchLinkedStudentForParent,
+  fetchLinkedStudentsForParent,
   fetchStudentAttempts,
   fetchUsersForActor,
   loadActiveExamSessionFromCloud,
@@ -104,13 +104,20 @@ import { V2StyleguideView } from './components/V2StyleguideView';
 import { resolveWorkspaceTheme } from './utils/hkicoTheme';
 import { DashboardView } from './components/DashboardView';
 import { ExamWorkspace } from './components/ExamWorkspace';
-import { HistoryView } from './components/HistoryView';
 import {
   CustomExamLaunchPayload,
+  KnowledgeSubTab,
   KnowledgeTrainingView,
 } from './components/KnowledgeTrainingView';
 import { MessagesCenterView } from './components/MessagesCenterView';
-import { ParentDashboardView } from './components/ParentDashboardView';
+import { ParentDashboardView, ParentHubSection } from './components/ParentDashboardView';
+import { StudentAchievementsView } from './components/StudentAchievementsView';
+import { StudentArenaView } from './components/StudentArenaView';
+import { StudentHomeView } from './components/StudentHomeView';
+import { StudentJourneyView } from './components/StudentJourneyView';
+import { TeacherGradingPanel } from './components/TeacherGradingPanel';
+import { TeacherReportsPanel } from './components/TeacherReportsPanel';
+import { resolveLinkedStudentUids } from './utils/roleHubLogic';
 import {
   subscribeChatDirectory,
   subscribeMyDirectThreads,
@@ -128,7 +135,7 @@ import {
 } from './components/QuestionAiExplainModal';
 import { ResultAnalysisView } from './components/ResultAnalysisView';
 import { StudyDocViewerModal } from './components/StudyDocViewerModal';
-import { AppTab, TopNav } from './components/TopNav';
+import { AppTab, getDefaultTabForRole, TopNav } from './components/TopNav';
 
 const LOCAL_SESSION_PREFIX = 'hkico_active_session_v2_';
 
@@ -170,6 +177,8 @@ export function App() {
   const [questionReports, setQuestionReports] = useState<QuestionReportDoc[]>([]);
   const [studentKudos, setStudentKudos] = useState<StudentKudoDoc[]>([]);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
+  const [linkedChildren, setLinkedChildren] = useState<UserAccountDoc[]>([]);
+  const [knowledgeSubTabHint, setKnowledgeSubTabHint] = useState<KnowledgeSubTab>('slides');
   const [chatDirectory, setChatDirectory] = useState<ChatParticipantProfile[]>([]);
   const [directThreads, setDirectThreads] = useState<DirectThreadRecord[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -354,11 +363,12 @@ export function App() {
       try {
         void fetchAppFeatureSettings(forceRefresh).then(setFeatureSettings);
         if (user.role === 'parent') {
-          const child = user.linkedStudentUid
-            ? await fetchLinkedStudentForParent(user.linkedStudentUid)
-            : null;
-          setLinkedChild(child);
-          const targetClassId = child?.classId || user.classId;
+          const childUids = resolveLinkedStudentUids(user);
+          const children = await fetchLinkedStudentsForParent(childUids);
+          setLinkedChildren(children);
+          const activeChild = children[0] ?? null;
+          setLinkedChild(activeChild);
+          const targetClassId = activeChild?.classId || user.classId;
           const [cls, childAttempts, childKudos] = await Promise.all([
             fetchClassesForActor({
               role: 'parent',
@@ -366,11 +376,11 @@ export function App() {
               studentClassId: targetClassId,
               forceRefresh,
             }),
-            child
-              ? fetchStudentAttempts(child.uid, forceRefresh)
+            activeChild
+              ? fetchStudentAttempts(activeChild.uid, forceRefresh)
               : Promise.resolve([]),
-            child
-              ? fetchStudentKudos(child.uid, forceRefresh)
+            activeChild
+              ? fetchStudentKudos(activeChild.uid, forceRefresh)
               : Promise.resolve([]),
           ]);
           setClassesList(cls);
@@ -552,9 +562,22 @@ export function App() {
       setSelectedSubject(profile.preferredSubject ?? profile.allowedSubjects?.[0] ?? 'blockly');
 
       const canAdmin = profile.role === 'superadmin' || profile.role === 'teacher';
-      const resolved = resolveAuthorizedViewFromPath(window.location.pathname, canAdmin);
-      const initialTab: AppTab =
-        window.location.pathname === '/' && canAdmin ? 'admin' : resolved.tab;
+      const normalizedPath = normalizePathname(window.location.pathname);
+      const resolved = resolveAuthorizedViewFromPath(normalizedPath, canAdmin);
+      const isRootOrAuthPath =
+        normalizedPath === '/' || normalizedPath === '/login' || normalizedPath === '/register';
+      let initialTab: AppTab = isRootOrAuthPath
+        ? getDefaultTabForRole(profile.role)
+        : resolved.tab;
+      if (profile.role === 'teacher' && initialTab === 'admin') {
+        initialTab = 'teacher_classes';
+      }
+      if (profile.role === 'parent' && initialTab === 'dashboard') {
+        initialTab = 'parent_overview';
+      }
+      if (profile.role === 'student' && initialTab === 'dashboard') {
+        initialTab = 'home';
+      }
       setActiveTab(initialTab);
       syncRoute(initialTab, profile.role);
 
@@ -643,6 +666,31 @@ export function App() {
     } finally {
       isSigningInRef.current = false;
       setAuthBusy(false);
+    }
+  };
+
+  const handleSelectChildForParent = async (childUid: string) => {
+    if (!currentUser || currentUser.role !== 'parent') return;
+    const nextChild = linkedChildren.find((c) => c.uid === childUid) ?? null;
+    if (!nextChild) return;
+    setLinkedChild(nextChild);
+    setRefreshing(true);
+    try {
+      const [cls, childAttempts, childKudos] = await Promise.all([
+        fetchClassesForActor({
+          role: 'parent',
+          actorUid: currentUser.uid,
+          studentClassId: nextChild.classId || currentUser.classId,
+          forceRefresh: false,
+        }),
+        fetchStudentAttempts(nextChild.uid, false),
+        fetchStudentKudos(nextChild.uid, false),
+      ]);
+      setClassesList(cls);
+      setAttempts(childAttempts);
+      setStudentKudos(childKudos);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -1205,8 +1253,9 @@ export function App() {
             onSubmitExam={handleSubmitExam}
             onExitToDashboard={() => {
               setIsInExam(false);
-              setActiveTab('dashboard');
-              syncRoute('dashboard', currentUser.role);
+              const fallbackTab = getDefaultTabForRole(currentUser.role);
+              setActiveTab(fallbackTab);
+              syncRoute(fallbackTab, currentUser.role);
             }}
             onAskChatbotAboutQuestion={openAiExplainForQuestion}
           />
@@ -1269,7 +1318,10 @@ export function App() {
               }
             }}
           />
-        ) : activeTab === 'admin' && isStaff ? (
+        ) : (activeTab === 'admin' ||
+            activeTab === 'teacher_classes' ||
+            activeTab === 'teacher_assignments') &&
+          isStaff ? (
           <AdminView
             currentUser={currentUser}
             users={usersList}
@@ -1281,6 +1333,13 @@ export function App() {
             featureSettings={featureSettings}
             onFeatureSettingsChange={setFeatureSettings}
             questionReports={questionReports}
+            forcedSection={
+              currentUser.role === 'teacher'
+                ? activeTab === 'teacher_assignments'
+                  ? 'assignments_only'
+                  : 'classes_hub'
+                : undefined
+            }
             onRefreshReports={async () => {
               const rows = await fetchQuestionReports({
                 role: currentUser.role,
@@ -1304,6 +1363,29 @@ export function App() {
             }}
             refreshing={refreshing}
           />
+        ) : activeTab === 'teacher_grading' && isStaff ? (
+          <TeacherGradingPanel
+            currentUser={currentUser}
+            users={usersList}
+            classes={classesList}
+            chatDirectory={mergedChatDirectory}
+            onInspectAttempt={(att) => {
+              setInspectedAttempt(att);
+              syncRoute('result', currentUser.role);
+            }}
+            onOpenMessages={() => handleSelectTab('messages')}
+          />
+        ) : activeTab === 'teacher_reports' && isStaff ? (
+          <TeacherReportsPanel
+            users={usersList}
+            classes={classesList}
+            exams={EXAMS}
+            questionsMap={allQuestionsMap}
+            allowedSubjects={allowedSubjects}
+            openReportsCount={questionReports.filter((r) => r.status === 'open').length}
+            anonymizeNames={featureSettings.anonymizeContestNames}
+            onOpenMessages={() => handleSelectTab('messages')}
+          />
         ) : activeTab === 'knowledge' ? (
           <KnowledgeTrainingView
             role={currentUser.role}
@@ -1322,6 +1404,9 @@ export function App() {
             learningRoadmaps={learningRoadmaps}
             onSelectSubject={setSelectedSubject}
             onStartCustomExam={handleStartCustomExam}
+            onDrillMistakes={handleDrillMistakes}
+            questionsMap={allQuestionsMap}
+            initialSubTab={knowledgeSubTabHint}
             onOpenStudyDoc={handleOpenStudyDoc}
             getCommonDocAccess={getCommonDocAccess}
             onRefreshData={() => void loadRoleData(currentUser, true)}
@@ -1353,13 +1438,15 @@ export function App() {
               studentAttempts={attempts}
             />
           </div>
-        ) : activeTab === 'history' && currentUser.role === 'student' ? (
-          <HistoryView
+        ) : (activeTab === 'achievements' || activeTab === 'history') &&
+          currentUser.role === 'student' ? (
+          <StudentAchievementsView
+            currentUser={currentUser}
             attempts={attempts}
             exams={EXAMS}
             questionsMap={allQuestionsMap}
             allowedSubjects={allowedSubjects}
-            initialSubject={selectedSubject}
+            selectedSubject={selectedSubject}
             onInspectAttempt={(att) => {
               setInspectedAttempt(att);
               syncRoute('result', currentUser.role);
@@ -1369,8 +1456,72 @@ export function App() {
               void deleteStudentAttempt(currentUser.uid, attId);
             }}
             onDrillMistakes={handleDrillMistakes}
-            onGoToExams={() => handleSelectTab('dashboard')}
+            onGoToArena={() => handleSelectTab('arena')}
             onAskChatbotAboutQuestion={openAiExplainForQuestion}
+          />
+        ) : activeTab === 'journey' && currentUser.role === 'student' ? (
+          <StudentJourneyView
+            selectedSubject={selectedSubject}
+            allowedSubjects={allowedSubjects}
+            onSelectSubject={setSelectedSubject}
+            grade={currentUser.grade}
+            exams={EXAMS}
+            attempts={attempts}
+            onOpenSlidesForChapter={() => {
+              setKnowledgeSubTabHint('slides');
+              handleSelectTab('knowledge');
+            }}
+            onOpenCodeLabForChapter={() => {
+              setKnowledgeSubTabHint('code_lab');
+              handleSelectTab('knowledge');
+            }}
+            onStartChapterDrill={(questions, title) => {
+              handleStartCustomExam({
+                title,
+                mode: 'practice',
+                questions,
+                scoringConfig: {
+                  basePoints: 0,
+                  correctPoints: 2,
+                  wrongPenalty: 0,
+                  roundType: 'preliminary',
+                  maxScore: questions.length * 2,
+                  durationMinutes: Math.max(15, questions.length * 2),
+                },
+              });
+            }}
+            onStartExam={(examId) => handleStartExam(examId, 'practice')}
+          />
+        ) : activeTab === 'home' && currentUser.role === 'student' ? (
+          <StudentHomeView
+            currentUser={currentUser}
+            selectedSubject={selectedSubject}
+            allowedSubjects={allowedSubjects}
+            onSelectSubject={setSelectedSubject}
+            exams={EXAMS}
+            attempts={attempts}
+            activeSession={activeSession}
+            myClass={myClass}
+            assignedExams={assignedExams}
+            spacedReview={spacedReviewSummary}
+            kudos={studentKudos}
+            onResumeSession={() => {
+              if (activeSession) {
+                setIsInExam(true);
+                syncRoute('exam', currentUser.role);
+              }
+            }}
+            onDiscardSession={() => {
+              setActiveSession(null);
+              persistSession(null);
+            }}
+            onStartExam={handleStartExam}
+            onStartAssignedExam={handleStartAssignedExam}
+            onStartSpacedReview={handleStartSpacedReview}
+            onNavigateTab={(tab, subHint) => {
+              if (subHint) setKnowledgeSubTabHint(subHint);
+              handleSelectTab(tab);
+            }}
           />
         ) : activeTab === 'profile' ? (
           <ProfileView
@@ -1408,9 +1559,18 @@ export function App() {
           />
         ) : currentUser.role === 'parent' ? (
           <ParentDashboardView
+            section={
+              (activeTab === 'parent_results'
+                ? 'results'
+                : activeTab === 'parent_schedule'
+                ? 'schedule'
+                : 'overview') as ParentHubSection
+            }
             parentUid={currentUser.uid}
             parentName={currentUser.displayName}
             linkedStudent={linkedChild}
+            linkedChildren={linkedChildren}
+            onSelectChild={(uid) => void handleSelectChildForParent(uid)}
             studentClass={myClass}
             attempts={attempts}
             assignedExams={assignedExams}
@@ -1419,10 +1579,52 @@ export function App() {
             onKudoSent={(created) =>
               setStudentKudos((prev) => [created, ...prev])
             }
+            onOpenMessages={() => handleSelectTab('messages')}
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             weeklyReportZaloEnabled={featureSettings.weeklyReportZaloEnabled}
             onRefresh={() => void loadRoleData(currentUser, true)}
             loading={refreshing}
+          />
+        ) : currentUser.role === 'student' ? (
+          <StudentArenaView
+            exams={EXAMS}
+            attempts={attempts}
+            activeSession={activeSession}
+            profile={profileObj}
+            selectedSubject={selectedSubject}
+            allowedSubjects={allowedSubjects}
+            onSelectSubject={setSelectedSubject}
+            myClass={myClass}
+            assignedExams={assignedExams}
+            studentUid={currentUser.uid}
+            pendingSyncCount={pendingSyncCount}
+            onSyncPending={() => syncOfflineQueueForUser(currentUser.uid)}
+            spacedReviewDueCount={
+              featureSettings.spacedReviewEnabled ? spacedReviewSummary.dueItems.length : 0
+            }
+            spacedReviewTotalPending={spacedReviewSummary.totalPendingCount}
+            spacedReviewMasteredCount={spacedReviewSummary.masteredCount}
+            onStartSpacedReview={
+              featureSettings.spacedReviewEnabled ? handleStartSpacedReview : undefined
+            }
+            streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
+            anonymizeContestNames={featureSettings.anonymizeContestNames}
+            kudos={studentKudos}
+            onStartExam={handleStartExam}
+            onStartAssignedExam={handleStartAssignedExam}
+            onResumeSession={() => {
+              if (activeSession) {
+                setIsInExam(true);
+                syncRoute('exam', currentUser.role);
+              }
+            }}
+            onDiscardSession={() => {
+              setActiveSession(null);
+              persistSession(null);
+            }}
+            onStartWeakDrill={handleStartWeakDrill}
+            onOpenKnowledge={() => handleSelectTab('knowledge')}
+            onRefreshData={() => void loadRoleData(currentUser, true)}
           />
         ) : (
           <DashboardView

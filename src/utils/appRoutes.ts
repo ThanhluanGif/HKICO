@@ -10,6 +10,10 @@ interface RouteMatch {
 
 export const VALID_SPA_PATHS = new Set<string>([
   '/',
+  '/home',
+  '/journey',
+  '/arena',
+  '/achievements',
   '/exams',
   '/practice',
   '/knowledge',
@@ -18,6 +22,13 @@ export const VALID_SPA_PATHS = new Set<string>([
   '/profile',
   '/admin',
   '/teacher',
+  '/teacher/classes',
+  '/teacher/assignments',
+  '/teacher/grading',
+  '/teacher/reports',
+  '/parent/overview',
+  '/parent/results',
+  '/parent/schedule',
   '/login',
   '/register',
   '/v2/styleguide',
@@ -25,6 +36,10 @@ export const VALID_SPA_PATHS = new Set<string>([
 
 const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/': { tab: 'dashboard', requiresAdmin: false },
+  '/home': { tab: 'home', requiresAdmin: false },
+  '/journey': { tab: 'journey', requiresAdmin: false },
+  '/arena': { tab: 'arena', requiresAdmin: false },
+  '/achievements': { tab: 'achievements', requiresAdmin: false },
   '/exams': { tab: 'dashboard', requiresAdmin: false },
   '/practice': { tab: 'knowledge', requiresAdmin: false },
   '/knowledge': { tab: 'knowledge', requiresAdmin: false },
@@ -33,6 +48,13 @@ const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/profile': { tab: 'profile', requiresAdmin: false },
   '/admin': { tab: 'admin', requiresAdmin: true },
   '/teacher': { tab: 'admin', requiresAdmin: true },
+  '/teacher/classes': { tab: 'teacher_classes', requiresAdmin: true },
+  '/teacher/assignments': { tab: 'teacher_assignments', requiresAdmin: true },
+  '/teacher/grading': { tab: 'teacher_grading', requiresAdmin: true },
+  '/teacher/reports': { tab: 'teacher_reports', requiresAdmin: true },
+  '/parent/overview': { tab: 'parent_overview', requiresAdmin: false },
+  '/parent/results': { tab: 'parent_results', requiresAdmin: false },
+  '/parent/schedule': { tab: 'parent_schedule', requiresAdmin: false },
   '/login': { tab: 'dashboard', requiresAdmin: false },
   '/register': { tab: 'dashboard', requiresAdmin: false },
   '/v2/styleguide': { tab: 'dashboard', requiresAdmin: false },
@@ -81,6 +103,14 @@ export function getPathForAppView(
   role?: UserRole | null
 ): string {
   switch (view) {
+    case 'home':
+      return '/home';
+    case 'journey':
+      return '/journey';
+    case 'arena':
+      return '/arena';
+    case 'achievements':
+      return '/achievements';
     case 'knowledge':
       return '/practice';
     case 'messages':
@@ -92,10 +122,24 @@ export function getPathForAppView(
       return '/profile';
     case 'admin':
       return role === 'teacher' ? '/teacher' : '/admin';
+    case 'teacher_classes':
+      return '/teacher/classes';
+    case 'teacher_assignments':
+      return '/teacher/assignments';
+    case 'teacher_grading':
+      return '/teacher/grading';
+    case 'teacher_reports':
+      return '/teacher/reports';
+    case 'parent_overview':
+      return '/parent/overview';
+    case 'parent_results':
+      return '/parent/results';
+    case 'parent_schedule':
+      return '/parent/schedule';
     case 'exam':
       return '/exams';
     case 'dashboard':
     default:
-      return '/';
+      return role === 'teacher' || role === 'superadmin' ? '/exams' : '/';
   }
 }

@@ -1,0 +1,379 @@
+import type {
+  AssignedExamRecord,
+  CourseSubject,
+  ExamAttempt,
+  ExamPaper,
+  Question,
+  UserAccountDoc,
+} from '../types/exam';
+import { getTopicLabelForSubject } from '../types/exam';
+import type { SpacedReviewSummary } from './spacedReview';
+
+/* ============================================================================
+   1. STUDENT HOME: SMART 1-CLICK "CONTINUE" RESOLVER
+   ============================================================================ */
+
+export interface StudentNextAction {
+  kind: 'resume_exam' | 'assigned_exam' | 'spaced_review' | 'coding_lab' | 'start_exam';
+  badge: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  examId?: number;
+  questionIds?: string[];
+}
+
+export function resolveStudentNextAction(params: {
+  hasActiveSession: boolean;
+  activeSessionTitle?: string;
+  activeAssignments: AssignedExamRecord[];
+  spacedReview: SpacedReviewSummary;
+  attempts: ExamAttempt[];
+  subjectExams: ExamPaper[];
+  subject: CourseSubject;
+}): StudentNextAction {
+  if (params.hasActiveSession) {
+    return {
+      kind: 'resume_exam',
+      badge: 'Đang làm dở',
+      title: params.activeSessionTitle || 'Tiếp tục bài thi đang làm dở',
+      subtitle: 'Bài làm của bạn đã được lưu tự động. Bấm để quay lại làm tiếp ngay.',
+      ctaLabel: 'Tiếp tục bài thi',
+    };
+  }
+
+  const urgentAssignment = [...params.activeAssignments].sort((a, b) =>
+    (a.dueDate || '9999').localeCompare(b.dueDate || '9999')
+  )[0];
+  if (urgentAssignment) {
+    return {
+      kind: 'assigned_exam',
+      badge: 'Bài giáo viên giao',
+      title: urgentAssignment.title || 'Bài tập giáo viên giao',
+      subtitle: urgentAssignment.dueDate
+        ? `Hạn nộp: ${urgentAssignment.dueDate}`
+        : 'Hoàn thành bài giao từ giáo viên để giữ chuỗi học tốt.',
+      ctaLabel: 'Làm bài giao ngay',
+      examId: typeof urgentAssignment.examId === 'number' ? urgentAssignment.examId : undefined,
+    };
+  }
+
+  if (params.spacedReview.dueItems.length > 0) {
+    const dueIds = params.spacedReview.dueItems.slice(0, 10).map((item) => item.questionId);
+    return {
+      kind: 'spaced_review',
+      badge: `Ôn câu sai (${dueIds.length} câu)`,
+      title: `Ôn lại ${dueIds.length} câu từng nhầm đến hạn hôm nay`,
+      subtitle: 'Hệ thống lặp ngắt quãng 1–3–7 ngày giúp nhớ sâu, không lặp lại lỗi cũ.',
+      ctaLabel: 'Ôn ngay câu sai',
+      questionIds: dueIds,
+    };
+  }
+
+  const attemptedExamIds = new Set(
+    params.attempts.map((a) => (typeof a.examId === 'number' ? a.examId : -1))
+  );
+  const nextExam =
+    params.subjectExams.find((e) => !attemptedExamIds.has(e.id)) ?? params.subjectExams[0];
+  if (nextExam) {
+    return {
+      kind: 'start_exam',
+      badge: 'Gợi ý hôm nay',
+      title: nextExam.title,
+      subtitle: `${nextExam.questionCount} câu chuẩn HKICO · ${nextExam.durationMinutes} phút luyện phản xạ.`,
+      ctaLabel: 'Bắt đầu luyện đề',
+      examId: nextExam.id,
+    };
+  }
+
+  return {
+    kind: 'coding_lab',
+    badge: 'Thực hành Code',
+    title: 'Mở phòng thực hành Code kéo-thả & Python',
+    subtitle: 'Hoàn thành bài tập step-by-step và kiểm chứng kết quả ngay trên trình duyệt.',
+    ctaLabel: 'Vào Code Lab',
+  };
+}
+
+/* ============================================================================
+   2. STUDENT VIRTUAL REWARDS SHOP (XU ECONOMY — RETENTION WITHOUT REAL PRIZES)
+   ============================================================================ */
+
+export interface VirtualRewardItem {
+  id: string;
+  category: 'title' | 'frame' | 'badge';
+  name: string;
+  description: string;
+  costXu: number;
+  icon: string;
+  accentClass: string;
+}
+
+export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
+  {
+    id: 'title_explorer',
+    category: 'title',
+    name: 'Nhà Thám Hiểm Thuật Toán',
+    description: 'Danh hiệu hiển thị cạnh tên trên Trang chủ và Đấu trường.',
+    costXu: 20,
+    icon: '🧭',
+    accentClass: 'bg-sky-50 border-sky-200 text-sky-900',
+  },
+  {
+    id: 'title_block_master',
+    category: 'title',
+    name: 'Bậc Thầy Khối Lệnh',
+    description: 'Dành cho bạn nhỏ làm chủ Scratch / Blockly không sai vòng lặp.',
+    costXu: 45,
+    icon: '🧩',
+    accentClass: 'bg-amber-50 border-amber-200 text-amber-900',
+  },
+  {
+    id: 'title_python_ace',
+    category: 'title',
+    name: 'Kiến Trúc Sư Python',
+    description: 'Danh hiệu cao cấp dành cho học sinh chinh phục tư duy thuật toán.',
+    costXu: 70,
+    icon: '🐍',
+    accentClass: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+  },
+  {
+    id: 'frame_gold',
+    category: 'frame',
+    name: 'Khung Huy Chương Vàng HKICO',
+    description: 'Viền vàng rực rỡ quanh Avatar trong góc học tập & thành tích.',
+    costXu: 60,
+    icon: '🏅',
+    accentClass: 'bg-amber-50 border-amber-300 text-amber-900',
+  },
+  {
+    id: 'frame_cyber',
+    category: 'frame',
+    name: 'Khung Cyber Neon Xanh',
+    description: 'Viền xanh công nghệ sắc nét cho hồ sơ đấu trường.',
+    costXu: 50,
+    icon: '⚡',
+    accentClass: 'bg-indigo-50 border-indigo-200 text-indigo-900',
+  },
+  {
+    id: 'badge_streak_hero',
+    category: 'badge',
+    name: 'Huy Hiệu Bền Bỉ 7 Ngày',
+    description: 'Chứng nhận tinh thần tự học đều đặn mỗi tuần.',
+    costXu: 35,
+    icon: '🔥',
+    accentClass: 'bg-rose-50 border-rose-200 text-rose-900',
+  },
+];
+
+export interface StudentVirtualWalletState {
+  ownedIds: string[];
+  equippedTitleId: string | null;
+  equippedFrameId: string | null;
+  spentXu: number;
+}
+
+const REWARD_WALLET_PREFIX = 'hkico_virtual_rewards_v1_';
+
+export function computeEarnedStudentXu(params: {
+  attempts: ExamAttempt[];
+  streakDays: number;
+  completedLabCount: number;
+}): number {
+  const fromExams = params.attempts.reduce((sum, a) => {
+    const base = 10;
+    const accuracyBonus = a.score.accuracyPercent >= 80 ? 10 : a.score.accuracyPercent >= 60 ? 5 : 0;
+    return sum + base + accuracyBonus;
+  }, 0);
+  const fromStreak = Math.min(200, Math.max(0, params.streakDays) * 5);
+  const fromLabs = Math.max(0, params.completedLabCount) * 8;
+  return fromExams + fromStreak + fromLabs;
+}
+
+export function loadStudentRewardWallet(uid: string): StudentVirtualWalletState {
+  try {
+    const raw = localStorage.getItem(`${REWARD_WALLET_PREFIX}${uid || 'guest'}`);
+    if (!raw) {
+      return { ownedIds: [], equippedTitleId: null, equippedFrameId: null, spentXu: 0 };
+    }
+    const parsed = JSON.parse(raw) as Partial<StudentVirtualWalletState>;
+    return {
+      ownedIds: Array.isArray(parsed.ownedIds)
+        ? parsed.ownedIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      equippedTitleId: typeof parsed.equippedTitleId === 'string' ? parsed.equippedTitleId : null,
+      equippedFrameId: typeof parsed.equippedFrameId === 'string' ? parsed.equippedFrameId : null,
+      spentXu: typeof parsed.spentXu === 'number' && Number.isFinite(parsed.spentXu) ? Math.max(0, parsed.spentXu) : 0,
+    };
+  } catch {
+    return { ownedIds: [], equippedTitleId: null, equippedFrameId: null, spentXu: 0 };
+  }
+}
+
+export function saveStudentRewardWallet(uid: string, wallet: StudentVirtualWalletState): void {
+  try {
+    localStorage.setItem(`${REWARD_WALLET_PREFIX}${uid || 'guest'}`, JSON.stringify(wallet));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function redeemStudentReward(params: {
+  wallet: StudentVirtualWalletState;
+  totalEarnedXu: number;
+  itemId: string;
+}):
+  | { ok: true; wallet: StudentVirtualWalletState }
+  | { ok: false; errorVi: string } {
+  const item = VIRTUAL_REWARD_ITEMS.find((i) => i.id === params.itemId);
+  if (!item) return { ok: false, errorVi: 'Không tìm thấy vật phẩm phần thưởng.' };
+  if (params.wallet.ownedIds.includes(item.id)) {
+    return { ok: false, errorVi: 'Bạn đã sở hữu phần thưởng này rồi.' };
+  }
+  const availableXu = Math.max(0, params.totalEarnedXu - params.wallet.spentXu);
+  if (availableXu < item.costXu) {
+    return {
+      ok: false,
+      errorVi: `Cần thêm ${item.costXu - availableXu} Xu nữa để đổi "${item.name}".`,
+    };
+  }
+  const nextWallet: StudentVirtualWalletState = {
+    ownedIds: [...params.wallet.ownedIds, item.id],
+    equippedTitleId:
+      item.category === 'title' ? item.id : params.wallet.equippedTitleId,
+    equippedFrameId:
+      item.category === 'frame' ? item.id : params.wallet.equippedFrameId,
+    spentXu: params.wallet.spentXu + item.costXu,
+  };
+  return { ok: true, wallet: nextWallet };
+}
+
+/* ============================================================================
+   3. TEACHER ANALYTICS: TOP MOST-MISSED CLASS QUESTIONS & RECENT SUBMISSIONS
+   ============================================================================ */
+
+export interface ClassWrongQuestionStat {
+  questionId: string;
+  prompt: string;
+  topicLabel: string;
+  subject: CourseSubject;
+  totalAnswers: number;
+  wrongCount: number;
+  wrongRatePercent: number;
+  studentNames: string[];
+}
+
+export function aggregateClassWrongQuestions(params: {
+  attemptsByStudent: Array<{ studentName: string; attempts: ExamAttempt[] }>;
+  questionsMap: Map<string, Question>;
+  subjectFilter?: CourseSubject | 'all';
+  limitCount?: number;
+}): ClassWrongQuestionStat[] {
+  const bucket = new Map<
+    string,
+    { total: number; wrong: number; studentNames: Set<string> }
+  >();
+
+  for (const row of params.attemptsByStudent) {
+    for (const att of row.attempts) {
+      for (const ans of att.answers ?? []) {
+        const entry = bucket.get(ans.questionId) ?? {
+          total: 0,
+          wrong: 0,
+          studentNames: new Set<string>(),
+        };
+        entry.total += 1;
+        if (!ans.isCorrect) {
+          entry.wrong += 1;
+          entry.studentNames.add(row.studentName);
+        }
+        bucket.set(ans.questionId, entry);
+      }
+    }
+  }
+
+  const results: ClassWrongQuestionStat[] = [];
+  for (const [qId, stat] of bucket.entries()) {
+    if (stat.wrong === 0) continue;
+    const q = params.questionsMap.get(qId);
+    const subj: CourseSubject =
+      q && typeof q.examId === 'number'
+        ? q.examId >= 200
+          ? 'python'
+          : q.examId >= 100
+          ? 'scratch'
+          : 'blockly'
+        : 'blockly';
+    if (params.subjectFilter && params.subjectFilter !== 'all' && subj !== params.subjectFilter) {
+      continue;
+    }
+    results.push({
+      questionId: qId,
+      prompt: q?.prompt ?? `Câu hỏi ${qId}`,
+      topicLabel: q ? getTopicLabelForSubject(q.topic, subj) : 'Chuyên đề HKICO',
+      subject: subj,
+      totalAnswers: stat.total,
+      wrongCount: stat.wrong,
+      wrongRatePercent: Math.round((stat.wrong / Math.max(1, stat.total)) * 100),
+      studentNames: Array.from(stat.studentNames),
+    });
+  }
+
+  return results
+    .sort((a, b) => {
+      if (b.wrongCount !== a.wrongCount) return b.wrongCount - a.wrongCount;
+      return b.wrongRatePercent - a.wrongRatePercent;
+    })
+    .slice(0, params.limitCount ?? 15);
+}
+
+export interface TeacherSubmissionRow {
+  attempt: ExamAttempt;
+  studentUid: string;
+  studentName: string;
+  studentCode: string;
+  classId: string;
+  wrongCount: number;
+}
+
+export function buildRecentStudentSubmissions(
+  rows: Array<{ student: UserAccountDoc; attempts: ExamAttempt[] }>,
+  limitCount = 40
+): TeacherSubmissionRow[] {
+  const flat: TeacherSubmissionRow[] = [];
+  for (const { student, attempts } of rows) {
+    for (const att of attempts) {
+      const wrongCount = (att.answers ?? []).filter((a) => !a.isCorrect).length;
+      flat.push({
+        attempt: att,
+        studentUid: student.uid,
+        studentName: student.displayName,
+        studentCode: student.accountCode || student.studentCode || '',
+        classId: student.classId || '',
+        wrongCount,
+      });
+    }
+  }
+  return flat
+    .sort((a, b) =>
+      (b.attempt.completedAt || '').localeCompare(a.attempt.completedAt || '')
+    )
+    .slice(0, limitCount);
+}
+
+/* ============================================================================
+   4. MULTI-CHILD PARENT LINKAGE HELPER
+   ============================================================================ */
+
+export function resolveLinkedStudentUids(user: Pick<UserAccountDoc, 'linkedStudentUid' | 'linkedStudentUids'>): string[] {
+  const set = new Set<string>();
+  if (user.linkedStudentUid && user.linkedStudentUid.trim()) {
+    set.add(user.linkedStudentUid.trim());
+  }
+  for (const uid of user.linkedStudentUids ?? []) {
+    if (typeof uid === 'string' && uid.trim()) {
+      set.add(uid.trim());
+    }
+  }
+  return Array.from(set);
+}
