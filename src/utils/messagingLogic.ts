@@ -14,6 +14,10 @@ export interface ChatParticipantProfile {
   updatedAt?: string;
 }
 
+export type DisappearingMode = 'off' | '24h';
+
+export const MESSAGE_24H_MS = 24 * 60 * 60 * 1000;
+
 export interface DirectThreadRecord {
   id: string;
   participantUids: [string, string];
@@ -22,6 +26,7 @@ export interface DirectThreadRecord {
   participantCodes: Record<string, string>;
   participantAvatars?: Record<string, AvatarId>;
   contextLabel?: string;
+  disappearingMode?: DisappearingMode;
   lastMessageText: string;
   lastMessageSenderUid: string;
   lastMessageAt: string;
@@ -52,6 +57,11 @@ export interface DirectMessageRecord {
   replyToSenderName?: string;
   replyToPreview?: string;
   reactions?: Record<string, string>;
+  expiresAt?: string;
+  deletedFor?: Record<string, boolean>;
+  unsentForAll?: boolean;
+  unsentAt?: string;
+  unsentByUid?: string;
   createdAt: string;
 }
 
@@ -352,6 +362,80 @@ export const COMPOSER_EMOJI_SET = [
   '😊', '👍', '❤️', '🎉', '🔥', '👏', '💡', '✅',
   '🤔', '😅', '🙌', '⭐', '📚', '💻', '🏆', '🙏',
 ] as const;
+
+/**
+ * Checks whether a 24h disappearing message has expired at `nowMs`.
+ */
+export function isMessageExpired(msg: DirectMessageRecord, nowMs: number = Date.now()): boolean {
+  if (!msg.expiresAt) return false;
+  const exp = Date.parse(msg.expiresAt);
+  if (!Number.isFinite(exp)) return false;
+  return nowMs >= exp;
+}
+
+/**
+ * Checks whether a message should still be displayed to `myUid`
+ * (filters out expired 24h messages and messages deleted via "Chỉ mình bạn").
+ */
+export function isMessageVisibleForUser(
+  msg: DirectMessageRecord,
+  myUid: string,
+  nowMs: number = Date.now()
+): boolean {
+  if (msg.deletedFor?.[myUid]) return false;
+  if (isMessageExpired(msg, nowMs)) return false;
+  return true;
+}
+
+/**
+ * Evaluates whether `myUid` can unsend `msg` for everyone ("Tất cả").
+ * Rule: Only the sender (or superadmin) AND strictly within 24 hours of sending,
+ * and not already unsent. After 24h, recall is locked — user can only delete for themselves.
+ */
+export function evaluateUnsendForEveryone(
+  msg: DirectMessageRecord,
+  myUid: string,
+  myRole: UserRole,
+  nowMs: number = Date.now()
+): { allowed: boolean; remainingMs: number; reasonVi: string } {
+  if (msg.unsentForAll) {
+    return { allowed: false, remainingMs: 0, reasonVi: 'Tin nhắn này đã được thu hồi trước đó.' };
+  }
+  if (msg.senderUid !== myUid && myRole !== 'superadmin') {
+    return {
+      allowed: false,
+      remainingMs: 0,
+      reasonVi: 'Bạn chỉ có thể thu hồi tin nhắn do chính mình gửi.',
+    };
+  }
+  const createdMs = Date.parse(msg.createdAt);
+  if (!Number.isFinite(createdMs)) {
+    return { allowed: true, remainingMs: MESSAGE_24H_MS, reasonVi: '' };
+  }
+  const elapsed = Math.max(0, nowMs - createdMs);
+  const remainingMs = Math.max(0, MESSAGE_24H_MS - elapsed);
+  if (elapsed > MESSAGE_24H_MS) {
+    return {
+      allowed: false,
+      remainingMs: 0,
+      reasonVi: 'Đã quá 24 giờ — không thể thu hồi với tất cả (chỉ có thể xóa ở phía bạn).',
+    };
+  }
+  return { allowed: true, remainingMs, reasonVi: '' };
+}
+
+/**
+ * Formats remaining duration in Vietnamese (e.g. "23g 45p" or "12p").
+ */
+export function formatRemainingHoursMinutes(remainingMs: number): string {
+  const safe = Math.max(0, remainingMs);
+  const totalMinutes = Math.ceil(safe / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours <= 0) return `${Math.max(1, mins)}p`;
+  if (mins === 0) return `${hours}g`;
+  return `${hours}g ${mins}p`;
+}
 
 /**
  * Role-specific quick reply templates so students, parents, teachers, and admins

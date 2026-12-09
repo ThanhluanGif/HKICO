@@ -6,11 +6,17 @@ import {
   buildDirectThreadId,
   countUnreadThreads,
   evaluateMessagingPermission,
+  evaluateUnsendForEveryone,
   formatMessageDateDivider,
+  formatRemainingHoursMinutes,
   isLastMessageSeenByPeer,
+  isMessageExpired,
+  isMessageVisibleForUser,
   isRolePairAllowed,
   isThreadUnreadForUser,
+  MESSAGE_24H_MS,
   type ChatParticipantProfile,
+  type DirectMessageRecord,
   type DirectThreadRecord,
 } from './messagingLogic';
 
@@ -200,4 +206,45 @@ test('Unread thread calculation tracks lastReadAtBy accurately', () => {
   const now = new Date('2026-12-10T10:00:00Z');
   assert.equal(formatMessageDateDivider('2026-12-10T01:00:00Z', now), 'Hôm nay');
   assert.equal(formatMessageDateDivider('2026-12-09T01:00:00Z', now), 'Hôm qua');
+});
+
+test('24h unsend lock, delete-for-me visibility, and 24h disappearing expiry work accurately', () => {
+  const baseMs = Date.parse('2026-12-10T00:00:00.000Z');
+  const msg: DirectMessageRecord = {
+    id: 'msg-1',
+    threadId: 'dm_uid-gv-a__uid-hs-a',
+    senderUid: 'uid-gv-a',
+    senderName: 'Cô Lan',
+    senderRole: 'teacher',
+    text: 'Nhớ làm bài 1 nhé!',
+    createdAt: new Date(baseMs).toISOString(),
+    expiresAt: new Date(baseMs + MESSAGE_24H_MS).toISOString(),
+  };
+
+  // Within 24h: sender can unsend for everyone; peer cannot
+  const within = evaluateUnsendForEveryone(msg, 'uid-gv-a', 'teacher', baseMs + 2 * 3600_000);
+  assert.equal(within.allowed, true);
+  assert.equal(formatRemainingHoursMinutes(within.remainingMs), '22g');
+
+  const peerAttempt = evaluateUnsendForEveryone(msg, 'uid-hs-a', 'student', baseMs + 3600_000);
+  assert.equal(peerAttempt.allowed, false);
+
+  // After 24h: even sender & superadmin CANNOT unsend for everyone
+  const after24h = evaluateUnsendForEveryone(msg, 'uid-gv-a', 'teacher', baseMs + MESSAGE_24H_MS + 60_000);
+  assert.equal(after24h.allowed, false);
+  assert.match(after24h.reasonVi, /24 giờ/);
+
+  // Disappearing expiry check
+  assert.equal(isMessageExpired(msg, baseMs + MESSAGE_24H_MS - 1000), false);
+  assert.equal(isMessageExpired(msg, baseMs + MESSAGE_24H_MS + 1000), true);
+  assert.equal(isMessageVisibleForUser(msg, 'uid-gv-a', baseMs + MESSAGE_24H_MS + 1000), false);
+
+  // Delete for me only hides ONLY for that participant
+  const deletedForSelf: DirectMessageRecord = {
+    ...msg,
+    expiresAt: undefined,
+    deletedFor: { 'uid-gv-a': true },
+  };
+  assert.equal(isMessageVisibleForUser(deletedForSelf, 'uid-gv-a', baseMs + 1000), false);
+  assert.equal(isMessageVisibleForUser(deletedForSelf, 'uid-hs-a', baseMs + 1000), true);
 });

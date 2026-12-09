@@ -3,12 +3,16 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  Ban,
   BookOpen,
   Check,
   CheckCheck,
+  Clock,
+  EyeOff,
   Image as ImageIcon,
   ImagePlus,
   Loader2,
+  Lock,
   MessageSquare,
   Mic,
   PanelRight,
@@ -22,6 +26,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
@@ -42,24 +47,32 @@ import {
   COMPOSER_EMOJI_SET,
   type DirectMessageRecord,
   type DirectThreadRecord,
+  type DisappearingMode,
+  evaluateUnsendForEveryone,
   formatMessageDateDivider,
+  formatRemainingHoursMinutes,
   getQuickRepliesForRole,
   getRoleMessagingPolicySummary,
   isLastMessageSeenByPeer,
+  isMessageExpired,
+  isMessageVisibleForUser,
   isRolePairAllowed,
   isThreadUnreadForUser,
   QUICK_REACTION_EMOJIS,
   ROLE_DISPLAY_VI,
 } from '../utils/messagingLogic';
 import {
-  deleteDirectMessage,
+  deleteMessageForMeOnly,
   markDirectThreadRead,
+  purgeExpiredDirectMessages,
   sendDirectMessage,
   setPinnedMessageInThread,
+  setThreadDisappearingMode,
   subscribeThreadMessages,
   toggleMessageReaction,
   toggleThreadArchive,
   toggleThreadPin,
+  unsendMessageForEveryone,
 } from '../services/messagingService';
 import {
   type AttachedQuestionDraft,
@@ -161,6 +174,26 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [inspectQuestionId, setInspectQuestionId] = useState<string | null>(null);
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
+  const [deleteDialogMsg, setDeleteDialogMsg] = useState<DirectMessageRecord | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
+  // 24h Disappearing mode draft (used before thread exists) + live minute clock
+  const [draftDisappearingMode, setDraftDisappearingMode] = useState<DisappearingMode>('off');
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (!deleteDialogMsg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deleteBusy) setDeleteDialogMsg(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteDialogMsg, deleteBusy]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -295,7 +328,25 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     setInChatQuery('');
     setShowInChatSearch(false);
     setSendError(null);
+    setDeleteDialogMsg(null);
+    setDraftDisappearingMode('off');
   }, [activeThreadId]);
+
+  const effectiveDisappearingMode: DisappearingMode = activeThread
+    ? activeThread.disappearingMode === '24h'
+      ? '24h'
+      : 'off'
+    : draftDisappearingMode;
+
+  const handleToggleDisappearing24h = async () => {
+    const nextMode: DisappearingMode = effectiveDisappearingMode === '24h' ? 'off' : '24h';
+    if (!activeThread) {
+      setDraftDisappearingMode(nextMode);
+      return;
+    }
+    const res = await setThreadDisappearingMode(activeThread.id, nextMode);
+    if (!res.ok) setSendError(res.errorVi);
+  };
 
   // Subscribe to real-time messages
   useEffect(() => {
@@ -327,30 +378,55 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     }
   }, [messages.length, activeThreadId, inChatQuery]);
 
+  // Auto-purge expired 24h messages in background
+  useEffect(() => {
+    if (!activeThreadId || messages.length === 0) return;
+    const expiredIds = messages.filter((m) => isMessageExpired(m, nowTick)).map((m) => m.id);
+    if (expiredIds.length > 0) {
+      void purgeExpiredDirectMessages(activeThreadId, expiredIds);
+    }
+  }, [activeThreadId, messages, nowTick]);
+
+  // Visible messages (hide expired 24h messages and messages deleted via "Chỉ mình bạn")
+  const activeVisibleMessages = useMemo(
+    () => messages.filter((m) => isMessageVisibleForUser(m, actor.uid, nowTick)),
+    [messages, actor.uid, nowTick]
+  );
+
   // Filtered messages for In-Chat Search
   const visibleMessages = useMemo(() => {
     const q = inChatQuery.trim().toLowerCase();
-    if (!q) return messages;
-    return messages.filter(
+    if (!q) return activeVisibleMessages;
+    return activeVisibleMessages.filter(
       (m) =>
-        m.text.toLowerCase().includes(q) ||
-        m.senderName.toLowerCase().includes(q) ||
-        (m.mediaFileName || '').toLowerCase().includes(q)
+        !m.unsentForAll &&
+        (m.text.toLowerCase().includes(q) ||
+          m.senderName.toLowerCase().includes(q) ||
+          (m.mediaFileName || '').toLowerCase().includes(q))
     );
-  }, [messages, inChatQuery]);
+  }, [activeVisibleMessages, inChatQuery]);
 
-  // Archive Drawer Collections (Photos, Questions, Audio)
+  // Archive Drawer Collections (Photos, Questions, Audio — excluding unsent/expired/deleted)
   const archivedImages = useMemo(
-    () => messages.filter((m) => m.mediaType === 'image' && Boolean(m.mediaDataUrl)).reverse(),
-    [messages]
+    () =>
+      activeVisibleMessages
+        .filter((m) => !m.unsentForAll && m.mediaType === 'image' && Boolean(m.mediaDataUrl))
+        .reverse(),
+    [activeVisibleMessages]
   );
   const archivedQuestions = useMemo(
-    () => messages.filter((m) => Boolean(m.attachedQuestionId)).reverse(),
-    [messages]
+    () =>
+      activeVisibleMessages
+        .filter((m) => !m.unsentForAll && Boolean(m.attachedQuestionId))
+        .reverse(),
+    [activeVisibleMessages]
   );
   const archivedAudio = useMemo(
-    () => messages.filter((m) => m.mediaType === 'audio' && Boolean(m.mediaDataUrl)).reverse(),
-    [messages]
+    () =>
+      activeVisibleMessages
+        .filter((m) => !m.unsentForAll && m.mediaType === 'audio' && Boolean(m.mediaDataUrl))
+        .reverse(),
+    [activeVisibleMessages]
   );
 
   const completedQuestionIds = useMemo(() => {
@@ -538,6 +614,7 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
         attachedQuestionId: draftQuestion?.id,
         attachedQuestionLabel: draftQuestion?.label,
         replyTo: replyTarget,
+        disappearingMode: effectiveDisappearingMode,
       });
       if (!res.ok) {
         setSendError(res.errorVi);
@@ -827,6 +904,26 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
+                    onClick={() => void handleToggleDisappearing24h()}
+                    title={
+                      effectiveDisappearingMode === '24h'
+                        ? 'Đang bật tự xóa sau 24h — bấm để tắt'
+                        : 'Bật chế độ tự xóa tin nhắn sau 24 giờ'
+                    }
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                      effectiveDisappearingMode === '24h'
+                        ? 'border-amber-300 bg-amber-50 text-amber-900'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#0B2242]'
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="hidden md:inline">
+                      {effectiveDisappearingMode === '24h' ? 'Tự xóa 24h: Bật' : 'Tự xóa 24h'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => {
                       setShowInChatSearch((v) => !v);
                       setInChatQuery('');
@@ -938,6 +1035,23 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 </div>
               )}
 
+              {/* 2B-bis. Active 24h Disappearing Mode Strip */}
+              {effectiveDisappearingMode === '24h' && (
+                <div className="shrink-0 px-3.5 py-1.5 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-950">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                    Chế độ tự xóa 24h đang bật — tin nhắn mới sẽ tự biến mất sau 24 giờ. Tin quá 24h không thể thu hồi với tất cả.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleDisappearing24h()}
+                    className="font-extrabold text-amber-800 hover:underline shrink-0 cursor-pointer"
+                  >
+                    Tắt
+                  </button>
+                </div>
+              )}
+
               {/* 2C. Optional Pinned Message Strip */}
               {activeThread?.pinnedMessageId && activeThread.pinnedMessageText && (
                 <div className="shrink-0 px-3.5 py-2 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2">
@@ -1022,162 +1136,200 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                             }`}
                           >
                             {/* Message Bubble */}
-                            <div
-                              className={`rounded-2xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed shadow-2xs ${
-                                isMine
-                                  ? 'bg-[#0B2242] text-white rounded-br-md'
-                                  : 'bg-white border border-slate-200 text-slate-800 rounded-bl-md'
-                              }`}
-                            >
-                              {!isMine && (
-                                <p className="text-[10.5px] font-bold text-sky-700 mb-1">
-                                  {msg.senderName}
-                                </p>
-                              )}
-
-                              {/* Reply Quote Box */}
-                              {msg.replyToId && msg.replyToPreview && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleJumpToMessage(msg.replyToId!)}
-                                  className={`mb-2 w-full text-left rounded-xl px-2.5 py-1.5 border-l-2 text-[11px] cursor-pointer ${
-                                    isMine
-                                      ? 'bg-white/10 border-sky-300 text-sky-100'
-                                      : 'bg-slate-50 border-sky-500 text-slate-600'
-                                  }`}
-                                >
-                                  <span className="block font-bold">
-                                    Trả lời {msg.replyToSenderName || 'tin nhắn'}
-                                  </span>
-                                  <span className="block truncate opacity-85">
-                                    {msg.replyToPreview}
-                                  </span>
-                                </button>
-                              )}
-
-                              {/* HKICO Question Card */}
-                              {msg.attachedQuestionId && (
-                                <QuestionAttachmentBubbleCard
-                                  questionId={msg.attachedQuestionId}
-                                  isMine={isMine}
-                                  onInspect={(qId) => setInspectQuestionId(qId)}
-                                />
-                              )}
-
-                              {/* Image Attachment */}
-                              {msg.mediaType === 'image' && msg.mediaDataUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() => setZoomedImageUrl(msg.mediaDataUrl!)}
-                                  className="block mb-2 rounded-xl overflow-hidden border border-white/15 cursor-zoom-in"
-                                  title="Bấm để phóng to ảnh"
-                                >
-                                  <img
-                                    src={msg.mediaDataUrl}
-                                    alt={msg.mediaFileName || 'Ảnh đính kèm'}
-                                    className="max-h-60 w-auto object-contain bg-slate-900/5"
-                                  />
-                                </button>
-                              )}
-
-                              {/* Audio Voice Attachment */}
-                              {msg.mediaType === 'audio' && msg.mediaDataUrl && (
-                                <div
-                                  className={`mb-2 rounded-xl p-2 flex items-center gap-2 ${
-                                    isMine ? 'bg-white/10' : 'bg-slate-100'
-                                  }`}
-                                >
-                                  <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                                  <audio
-                                    controls
-                                    src={msg.mediaDataUrl}
-                                    className="h-8 max-w-[210px]"
-                                  />
-                                  {typeof msg.mediaDurationSec === 'number' &&
-                                    msg.mediaDurationSec > 0 && (
-                                      <span className="text-[10px] font-mono tabular-nums opacity-80">
-                                        {formatAudioDuration(msg.mediaDurationSec)}
-                                      </span>
-                                    )}
-                                </div>
-                              )}
-
-                              {msg.text && (
-                                <p className="whitespace-pre-wrap break-words">{msg.text}</p>
-                              )}
-
+                            {msg.unsentForAll ? (
                               <div
-                                className={`mt-1 flex items-center justify-end gap-1 text-[10px] font-mono tabular-nums ${
-                                  isMine ? 'text-sky-200/80' : 'text-slate-400'
+                                className={`rounded-2xl px-3.5 py-2 text-xs italic flex items-center gap-1.5 border ${
+                                  isMine
+                                    ? 'bg-slate-100 border-slate-200 text-slate-500 rounded-br-md'
+                                    : 'bg-white border-slate-200 text-slate-500 rounded-bl-md'
                                 }`}
                               >
-                                <span>{formatShortTime(msg.createdAt)}</span>
-                                {isLastOwnMsg &&
-                                  (lastSeenByPeer ? (
-                                    <span className="inline-flex items-center gap-0.5 text-sky-300">
-                                      <CheckCheck className="w-3 h-3" aria-hidden="true" />
-                                      Đã xem
-                                    </span>
-                                  ) : (
-                                    <span className="inline-flex items-center gap-0.5">
-                                      <Check className="w-3 h-3" aria-hidden="true" />
-                                      Đã gửi
-                                    </span>
-                                  ))}
+                                <Ban className="w-3.5 h-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                                <span>
+                                  {isMine
+                                    ? 'Bạn đã thu hồi một tin nhắn'
+                                    : `${msg.senderName} đã thu hồi một tin nhắn`}
+                                </span>
                               </div>
-                            </div>
+                            ) : (
+                              <div
+                                className={`rounded-2xl px-3.5 py-2.5 text-xs sm:text-[13px] leading-relaxed shadow-2xs ${
+                                  isMine
+                                    ? 'bg-[#0B2242] text-white rounded-br-md'
+                                    : 'bg-white border border-slate-200 text-slate-800 rounded-bl-md'
+                                }`}
+                              >
+                                {!isMine && (
+                                  <p className="text-[10.5px] font-bold text-sky-700 mb-1">
+                                    {msg.senderName}
+                                  </p>
+                                )}
 
-                            {/* Hover Message Quick Actions (Reply, React, Pin, Delete) */}
+                                {/* Reply Quote Box */}
+                                {msg.replyToId && msg.replyToPreview && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleJumpToMessage(msg.replyToId!)}
+                                    className={`mb-2 w-full text-left rounded-xl px-2.5 py-1.5 border-l-2 text-[11px] cursor-pointer ${
+                                      isMine
+                                        ? 'bg-white/10 border-sky-300 text-sky-100'
+                                        : 'bg-slate-50 border-sky-500 text-slate-600'
+                                    }`}
+                                  >
+                                    <span className="block font-bold">
+                                      Trả lời {msg.replyToSenderName || 'tin nhắn'}
+                                    </span>
+                                    <span className="block truncate opacity-85">
+                                      {msg.replyToPreview}
+                                    </span>
+                                  </button>
+                                )}
+
+                                {/* HKICO Question Card */}
+                                {msg.attachedQuestionId && (
+                                  <QuestionAttachmentBubbleCard
+                                    questionId={msg.attachedQuestionId}
+                                    isMine={isMine}
+                                    onInspect={(qId) => setInspectQuestionId(qId)}
+                                  />
+                                )}
+
+                                {/* Image Attachment */}
+                                {msg.mediaType === 'image' && msg.mediaDataUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setZoomedImageUrl(msg.mediaDataUrl!)}
+                                    className="block mb-2 rounded-xl overflow-hidden border border-white/15 cursor-zoom-in"
+                                    title="Bấm để phóng to ảnh"
+                                  >
+                                    <img
+                                      src={msg.mediaDataUrl}
+                                      alt={msg.mediaFileName || 'Ảnh đính kèm'}
+                                      className="max-h-60 w-auto object-contain bg-slate-900/5"
+                                    />
+                                  </button>
+                                )}
+
+                                {/* Audio Voice Attachment */}
+                                {msg.mediaType === 'audio' && msg.mediaDataUrl && (
+                                  <div
+                                    className={`mb-2 rounded-xl p-2 flex items-center gap-2 ${
+                                      isMine ? 'bg-white/10' : 'bg-slate-100'
+                                    }`}
+                                  >
+                                    <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                    <audio
+                                      controls
+                                      src={msg.mediaDataUrl}
+                                      className="h-8 max-w-[210px]"
+                                    />
+                                    {typeof msg.mediaDurationSec === 'number' &&
+                                      msg.mediaDurationSec > 0 && (
+                                        <span className="text-[10px] font-mono tabular-nums opacity-80">
+                                          {formatAudioDuration(msg.mediaDurationSec)}
+                                        </span>
+                                      )}
+                                  </div>
+                                )}
+
+                                {msg.text && (
+                                  <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                                )}
+
+                                <div
+                                  className={`mt-1 flex flex-wrap items-center justify-end gap-1.5 text-[10px] font-mono tabular-nums ${
+                                    isMine ? 'text-sky-200/80' : 'text-slate-400'
+                                  }`}
+                                >
+                                  {msg.expiresAt && (
+                                    <span
+                                      title="Tin nhắn tự hủy sau 24 giờ"
+                                      className={`inline-flex items-center gap-0.5 rounded px-1 py-0 ${
+                                        isMine
+                                          ? 'bg-amber-400/20 text-amber-200'
+                                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                      }`}
+                                    >
+                                      <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+                                      {formatRemainingHoursMinutes(
+                                        Math.max(0, Date.parse(msg.expiresAt) - nowTick)
+                                      )}
+                                    </span>
+                                  )}
+                                  <span>{formatShortTime(msg.createdAt)}</span>
+                                  {isLastOwnMsg &&
+                                    (lastSeenByPeer ? (
+                                      <span className="inline-flex items-center gap-0.5 text-sky-300">
+                                        <CheckCheck className="w-3 h-3" aria-hidden="true" />
+                                        Đã xem
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <Check className="w-3 h-3" aria-hidden="true" />
+                                        Đã gửi
+                                      </span>
+                                    ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Hover Message Quick Actions (Reply, React, Pin, Delete/Unsend) */}
                             <div className="relative flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReplyTarget({
-                                    id: msg.id,
-                                    senderName: msg.senderName,
-                                    preview: summarizeMessageForReply(msg),
-                                  });
-                                  textareaRef.current?.focus();
-                                }}
-                                title="Trả lời tin nhắn này"
-                                aria-label="Trả lời"
-                                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-sky-700 hover:border-sky-200 cursor-pointer shadow-2xs"
-                              >
-                                <Reply className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
+                              {!msg.unsentForAll && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplyTarget({
+                                        id: msg.id,
+                                        senderName: msg.senderName,
+                                        preview: summarizeMessageForReply(msg),
+                                      });
+                                      textareaRef.current?.focus();
+                                    }}
+                                    title="Trả lời tin nhắn này"
+                                    aria-label="Trả lời"
+                                    className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-sky-700 hover:border-sky-200 cursor-pointer shadow-2xs"
+                                  >
+                                    <Reply className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setReactionPickerMsgId((prev) =>
-                                    prev === msg.id ? null : msg.id
-                                  )
-                                }
-                                title="Thả cảm xúc"
-                                aria-label="Thả cảm xúc"
-                                className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-600 hover:border-amber-200 cursor-pointer shadow-2xs"
-                              >
-                                <Smile className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReactionPickerMsgId((prev) =>
+                                        prev === msg.id ? null : msg.id
+                                      )
+                                    }
+                                    title="Thả cảm xúc"
+                                    aria-label="Thả cảm xúc"
+                                    className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-600 hover:border-amber-200 cursor-pointer shadow-2xs"
+                                  >
+                                    <Smile className="w-3.5 h-3.5" aria-hidden="true" />
+                                  </button>
+
+                                  {activeThread && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void setPinnedMessageInThread(activeThread.id, msg)
+                                      }
+                                      title="Ghim tin nhắn lên đầu hội thoại"
+                                      aria-label="Ghim tin nhắn"
+                                      className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-700 hover:border-amber-200 cursor-pointer shadow-2xs"
+                                    >
+                                      <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </>
+                              )}
 
                               {activeThread && (
                                 <button
                                   type="button"
-                                  onClick={() => void setPinnedMessageInThread(activeThread.id, msg)}
-                                  title="Ghim tin nhắn lên đầu hội thoại"
-                                  aria-label="Ghim tin nhắn"
-                                  className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-700 hover:border-amber-200 cursor-pointer shadow-2xs"
-                                >
-                                  <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                                </button>
-                              )}
-
-                              {(isMine || actor.role === 'superadmin') && activeThread && (
-                                <button
-                                  type="button"
-                                  onClick={() => void deleteDirectMessage(activeThread.id, msg.id)}
-                                  title="Thu hồi / Xóa tin nhắn"
-                                  aria-label="Thu hồi tin nhắn"
+                                  onClick={() => setDeleteDialogMsg(msg)}
+                                  title="Xóa ở phía bạn / Thu hồi tin nhắn"
+                                  aria-label="Xóa hoặc thu hồi tin nhắn"
                                   className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 cursor-pointer shadow-2xs"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1548,12 +1700,26 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 {activeContact.relationLabel} · {activeContact.accountCode}
               </p>
               <div className="pt-1 flex items-center justify-center gap-3 text-[11px] font-mono text-slate-500 tabular-nums">
-                <span>{messages.length} tin</span>
+                <span>{activeVisibleMessages.length} tin</span>
                 <span>·</span>
                 <span>{archivedImages.length} ảnh</span>
                 <span>·</span>
                 <span>{archivedQuestions.length} câu hỏi</span>
               </div>
+              <button
+                type="button"
+                onClick={() => void handleToggleDisappearing24h()}
+                className={`mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  effectiveDisappearingMode === '24h'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                {effectiveDisappearingMode === '24h'
+                  ? 'Tin nhắn tự xóa sau 24h: ĐANG BẬT'
+                  : 'Bật tin nhắn tự xóa sau 24h'}
+              </button>
             </div>
 
             {/* Archive Category Tabs */}
@@ -1702,6 +1868,171 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
           </aside>
         )}
       </div>
+
+      {/* Delete / Unsend Choice Modal ("Chỉ mình bạn" vs "Tất cả" + 24h Recall Lock) */}
+      {deleteDialogMsg && activeThread && (() => {
+        const isSenderOrAdmin =
+          deleteDialogMsg.senderUid === actor.uid || actor.role === 'superadmin';
+        const unsendEval = evaluateUnsendForEveryone(
+          deleteDialogMsg,
+          actor.uid,
+          actor.role,
+          nowTick
+        );
+        const isLatest =
+          activeVisibleMessages[activeVisibleMessages.length - 1]?.id === deleteDialogMsg.id;
+        const isPinned = activeThread.pinnedMessageId === deleteDialogMsg.id;
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-msg-dialog-title"
+            className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !deleteBusy && setDeleteDialogMsg(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3
+                    id="delete-msg-dialog-title"
+                    className="text-base font-extrabold text-[#0B2242]"
+                  >
+                    Bạn muốn xóa tin nhắn này ở đâu?
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Hệ thống chỉ cho phép thu hồi với tất cả trong vòng 24 giờ sau khi gửi.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => setDeleteDialogMsg(null)}
+                  aria-label="Đóng hộp thoại xóa tin nhắn"
+                  className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5">
+                {/* Option 1: Delete for me only ("Chỉ mình bạn") */}
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={async () => {
+                    setDeleteBusy(true);
+                    try {
+                      const res = await deleteMessageForMeOnly(
+                        activeThread.id,
+                        deleteDialogMsg.id,
+                        actor.uid,
+                        deleteDialogMsg.deletedFor
+                      );
+                      if (!res.ok) setSendError(res.errorVi);
+                      setDeleteDialogMsg(null);
+                    } finally {
+                      setDeleteBusy(false);
+                    }
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/50 p-3.5 text-left flex items-start gap-3 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700 shrink-0">
+                    <EyeOff className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-extrabold text-[#0B2242]">
+                      Xóa ở phía bạn (Chỉ mình bạn)
+                    </p>
+                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                      Tin nhắn sẽ bị ẩn khỏi màn hình và kho lưu trữ của riêng bạn. Người kia vẫn giữ bản sao tin nhắn này.
+                    </p>
+                  </div>
+                </button>
+
+                {/* Option 2: Unsend for everyone ("Tất cả") — locked after 24h */}
+                {isSenderOrAdmin && !deleteDialogMsg.unsentForAll && (
+                  <button
+                    type="button"
+                    disabled={deleteBusy || !unsendEval.allowed}
+                    onClick={async () => {
+                      setDeleteBusy(true);
+                      try {
+                        const res = await unsendMessageForEveryone({
+                          threadId: activeThread.id,
+                          message: deleteDialogMsg,
+                          myUid: actor.uid,
+                          myRole: actor.role,
+                          isLatestMessage: isLatest,
+                          isPinnedMessage: isPinned,
+                        });
+                        if (!res.ok) setSendError(res.errorVi);
+                        setDeleteDialogMsg(null);
+                      } finally {
+                        setDeleteBusy(false);
+                      }
+                    }}
+                    className={`w-full rounded-xl border p-3.5 text-left flex items-start gap-3 transition-colors ${
+                      unsendEval.allowed
+                        ? 'border-rose-200 bg-rose-50/50 hover:bg-rose-50 hover:border-rose-300 cursor-pointer'
+                        : 'border-slate-200 bg-slate-50 opacity-75 cursor-not-allowed'
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex h-9 w-9 items-center justify-center rounded-xl shrink-0 ${
+                        unsendEval.allowed
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-slate-200 text-slate-500'
+                      }`}
+                    >
+                      {unsendEval.allowed ? (
+                        <Users className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Lock className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p
+                          className={`text-sm font-extrabold ${
+                            unsendEval.allowed ? 'text-rose-800' : 'text-slate-600'
+                          }`}
+                        >
+                          Thu hồi với tất cả mọi người (Tất cả)
+                        </p>
+                        {unsendEval.allowed && (
+                          <span className="rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-800 tabular-nums">
+                            Còn {formatRemainingHoursMinutes(unsendEval.remainingMs)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        {unsendEval.allowed
+                          ? 'Xóa nội dung, ảnh, thoại và câu hỏi đính kèm ở cả hai phía trong vòng 24 giờ.'
+                          : unsendEval.reasonVi}
+                      </p>
+                    </div>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => setDeleteDialogMsg(null)}
+                  className="rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Hủy
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Modals */}
       <QuestionPickerModal

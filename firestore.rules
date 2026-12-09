@@ -556,20 +556,25 @@ service cloud.firestore {
     //             participantNames (map[2]), participantCodes (map[2]),
     //             lastMessageText (<=400), lastMessageSenderUid (<=128),
     //             lastMessageAt (''|timestamp|ISO<=64), createdAt (immutable), updatedAt
-    //   Optional: participantAvatars (map[<=2]), contextLabel (<=160), lastReadAtBy (map[<=2]),
+    //   Optional: participantAvatars (map[<=2]), contextLabel (<=160),
+    //             disappearingMode ('off'|'24h'), lastReadAtBy (map[<=2]),
     //             pinnedMessageId (<=160), pinnedMessageText (<=300),
     //             pinnedMessageSenderName (<=120), pinnedBy (map[<=2] bool),
     //             archivedBy (map[<=2] bool)
     //
     // Subcollection: direct_threads/{threadId}/messages/{messageId}
-    //   Chat message inside an existing thread (content fields immutable; reactions updatable by participants).
+    //   Chat message inside an existing thread (content immutable except reactions,
+    //   per-user deletedFor, and <=24h unsend wipe; hard-delete only when 24h expired or superadmin).
     //   Required: id (== {messageId}), threadId (== {threadId}), senderUid (== myUid()),
     //             senderName (1..120), senderRole (verified via hasRole),
     //             text (<=1500), createdAt (timestamp|ISO<=64)
-    //   Optional: mediaType (''|image|audio), mediaDataUrl (<=450000, image/audio data URL),
+    //   Optional: createdAtTs (timestamp), expiresAt (timestamp|ISO<=64), expiresAtTs (timestamp),
+    //             mediaType (''|image|audio), mediaDataUrl (<=450000, image/audio data URL),
     //             mediaMimeType (<=80), mediaFileName (<=120), mediaDurationSec (0..120),
     //             attachedQuestionId (<=160), replyToId (<=160), replyToSenderName (<=120),
-    //             replyToPreview (<=200), reactions (map[<=2] string<=16)
+    //             replyToPreview (<=200), reactions (map[<=2] string<=16),
+    //             deletedFor (map[<=2] bool), unsentForAll (bool),
+    //             unsentAt (timestamp|ISO<=64), unsentByUid (<=128)
     //   Constraint: non-empty text OR non-empty mediaType OR non-empty attachedQuestionId.
 
     function isValidChatProfile(uid) {
@@ -690,10 +695,10 @@ service cloud.firestore {
       return d.keys().hasOnly([
           'id', 'participantUids', 'participantRoles', 'participantNames',
           'participantCodes', 'participantAvatars', 'contextLabel',
-          'lastMessageText', 'lastMessageSenderUid', 'lastMessageAt',
-          'lastReadAtBy', 'pinnedMessageId', 'pinnedMessageText',
-          'pinnedMessageSenderName', 'pinnedBy', 'archivedBy',
-          'createdAt', 'updatedAt'
+          'disappearingMode', 'lastMessageText', 'lastMessageSenderUid',
+          'lastMessageAt', 'lastReadAtBy', 'pinnedMessageId',
+          'pinnedMessageText', 'pinnedMessageSenderName', 'pinnedBy',
+          'archivedBy', 'createdAt', 'updatedAt'
         ]) &&
         d.keys().hasAll([
           'id', 'participantUids', 'participantRoles', 'participantNames',
@@ -752,6 +757,7 @@ service cloud.firestore {
              d.participantAvatars[d.participantUids[1]].size() <= 64))
         )) &&
         (!('contextLabel' in d) || (d.contextLabel is string && d.contextLabel.size() <= 160)) &&
+        (!('disappearingMode' in d) || d.disappearingMode in ['off', '24h']) &&
         d.lastMessageText is string &&
         d.lastMessageText.size() <= 400 &&
         d.lastMessageSenderUid is string &&
@@ -847,9 +853,18 @@ service cloud.firestore {
       ) || hasRoleForUid(uid, 'superadmin');
     }
 
-    function canDeleteDirectMessage() {
+    function isExpiredDirectMessageForParticipant(uid, threadId) {
+      return 'expiresAtTs' in resource.data &&
+        resource.data.expiresAtTs is timestamp &&
+        request.time >= resource.data.expiresAtTs &&
+        exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        uid in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids;
+    }
+
+    function canDeleteDirectMessage(threadId) {
       let uid = myUid();
-      return resource.data.senderUid == uid || hasRoleForUid(uid, 'superadmin');
+      return isExpiredDirectMessageForParticipant(uid, threadId) ||
+        hasRoleForUid(uid, 'superadmin');
     }
 
     function isValidDirectMessageMedia(d) {
@@ -887,13 +902,23 @@ service cloud.firestore {
            reactions[participantUids[1]].size() <= 16));
     }
 
+    function isValidDirectMessageBoolMap(m, participantUids) {
+      return m is map &&
+        participantUids is list &&
+        participantUids.size() == 2 &&
+        m.keys().hasOnly(participantUids) &&
+        (!(participantUids[0] in m) || m[participantUids[0]] is bool) &&
+        (!(participantUids[1] in m) || m[participantUids[1]] is bool);
+    }
+
     function isValidDirectMessageCreateWithParticipants(threadId, messageId, d, pUids, uid) {
       return uid in pUids &&
         d.keys().hasOnly([
           'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text',
           'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaFileName',
           'mediaDurationSec', 'attachedQuestionId', 'replyToId',
-          'replyToSenderName', 'replyToPreview', 'reactions', 'createdAt'
+          'replyToSenderName', 'replyToPreview', 'reactions', 'createdAt',
+          'createdAtTs', 'expiresAt', 'expiresAtTs', 'deletedFor', 'unsentForAll'
         ]) &&
         d.keys().hasAll([
           'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
@@ -926,6 +951,18 @@ service cloud.firestore {
           (d.replyToPreview is string && d.replyToPreview.size() <= 200)) &&
         (!('reactions' in d) ||
           isValidDirectMessageReactions(d.reactions, pUids)) &&
+        (!('createdAtTs' in d) ||
+          (d.createdAtTs is timestamp &&
+           d.createdAtTs <= request.time + duration.value(5, 'm'))) &&
+        (!('expiresAt' in d) ||
+          isValidTimestampOrIsoString(d.expiresAt)) &&
+        (!('expiresAtTs' in d) ||
+          (d.expiresAtTs is timestamp &&
+           d.expiresAtTs >= request.time + duration.value(1, 'h'))) &&
+        (!('deletedFor' in d) ||
+          isValidDirectMessageBoolMap(d.deletedFor, pUids)) &&
+        (!('unsentForAll' in d) ||
+          (d.unsentForAll is bool && d.unsentForAll == false)) &&
         (
           d.text.size() > 0 ||
           ('mediaType' in d && d.mediaType in ['image', 'audio']) ||
@@ -949,21 +986,92 @@ service cloud.firestore {
         );
     }
 
-    function isValidDirectMessageReactionUpdateWithParticipants(pUids) {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions']) &&
-        'reactions' in request.resource.data &&
-        isValidDirectMessageReactions(request.resource.data.reactions, pUids);
+    function isValidDirectMessageReactionUpdate(diff, req, pUids) {
+      return diff.affectedKeys().hasOnly(['reactions']) &&
+        'reactions' in req &&
+        isValidDirectMessageReactions(req.reactions, pUids);
     }
 
-    function canUpdateDirectMessageReactionWithParticipants(uid, pUids) {
-      return (uid in pUids || hasRoleForUid(uid, 'superadmin')) &&
-        isValidDirectMessageReactionUpdateWithParticipants(pUids);
+    function isOtherParticipantDeletedForUnchanged(uid, pUids, res, req) {
+      return (
+        pUids[0] == uid ||
+        ((pUids[0] in req.deletedFor ? req.deletedFor[pUids[0]] : false) ==
+         (('deletedFor' in res && res.deletedFor is map && pUids[0] in res.deletedFor)
+           ? res.deletedFor[pUids[0]]
+           : false))
+      ) && (
+        pUids[1] == uid ||
+        ((pUids[1] in req.deletedFor ? req.deletedFor[pUids[1]] : false) ==
+         (('deletedFor' in res && res.deletedFor is map && pUids[1] in res.deletedFor)
+           ? res.deletedFor[pUids[1]]
+           : false))
+      );
     }
 
-    function canUpdateDirectMessageReaction(threadId) {
+    function isValidDirectMessageDeleteForMeUpdate(uid, pUids, diff, res, req) {
+      return diff.affectedKeys().hasOnly(['deletedFor']) &&
+        'deletedFor' in req &&
+        isValidDirectMessageBoolMap(req.deletedFor, pUids) &&
+        uid in req.deletedFor &&
+        req.deletedFor[uid] == true &&
+        isOtherParticipantDeletedForUnchanged(uid, pUids, res, req);
+    }
+
+    function isValidDirectMessageUnsendUpdate(uid, diff, res, req) {
+      return !('unsentForAll' in res && res.unsentForAll == true) &&
+        (!('createdAtTs' in res) || !(res.createdAtTs is timestamp) ||
+         request.time <= res.createdAtTs + duration.value(24, 'h')) &&
+        diff.affectedKeys().hasAny(['unsentForAll']) &&
+        diff.affectedKeys().hasOnly([
+          'unsentForAll', 'unsentAt', 'unsentByUid', 'text',
+          'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaFileName',
+          'mediaDurationSec', 'attachedQuestionId', 'reactions'
+        ]) &&
+        'unsentForAll' in req &&
+        req.unsentForAll is bool &&
+        req.unsentForAll == true &&
+        'unsentAt' in req &&
+        isValidTimestampOrIsoString(req.unsentAt) &&
+        'unsentByUid' in req &&
+        req.unsentByUid is string &&
+        req.unsentByUid == uid &&
+        'text' in req &&
+        req.text is string &&
+        req.text == '' &&
+        (!('mediaType' in req) || req.mediaType == '') &&
+        (!('mediaDataUrl' in req) || req.mediaDataUrl == '') &&
+        (!('mediaMimeType' in req) ||
+          (req.mediaMimeType is string && req.mediaMimeType.size() <= 80 &&
+           (!diff.affectedKeys().hasAny(['mediaMimeType']) || req.mediaMimeType == ''))) &&
+        (!('mediaFileName' in req) ||
+          (req.mediaFileName is string && req.mediaFileName.size() <= 120 &&
+           (!diff.affectedKeys().hasAny(['mediaFileName']) || req.mediaFileName == ''))) &&
+        (!('mediaDurationSec' in req) ||
+          (req.mediaDurationSec is number && req.mediaDurationSec >= 0 && req.mediaDurationSec <= 120 &&
+           (!diff.affectedKeys().hasAny(['mediaDurationSec']) || req.mediaDurationSec == 0))) &&
+        (!('attachedQuestionId' in req) || req.attachedQuestionId == '') &&
+        (!('reactions' in req) || (req.reactions is map && req.reactions.size() == 0));
+    }
+
+    function canUpdateDirectMessageWithParticipants(uid, pUids) {
+      let req = request.resource.data;
+      let res = resource.data;
+      let diff = req.diff(res);
+      let isParticipant = uid in pUids;
+      return (
+        (isValidDirectMessageReactionUpdate(diff, req, pUids) &&
+         (isParticipant || hasRoleForUid(uid, 'superadmin'))) ||
+        (isParticipant &&
+         isValidDirectMessageDeleteForMeUpdate(uid, pUids, diff, res, req)) ||
+        (isValidDirectMessageUnsendUpdate(uid, diff, res, req) &&
+         ((isParticipant && res.senderUid == uid) || hasRoleForUid(uid, 'superadmin')))
+      );
+    }
+
+    function canUpdateDirectMessage(threadId) {
       let uid = myUid();
       return exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
-        canUpdateDirectMessageReactionWithParticipants(
+        canUpdateDirectMessageWithParticipants(
           uid,
           get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
         );
@@ -1343,7 +1451,7 @@ service cloud.firestore {
       allow delete: if isSuperadmin();
     }
 
-    // 16. Direct Messaging: Canonical 1-to-1 Threads & Messages (Immutable Content, Reaction Updates)
+    // 16. Direct Messaging: Canonical 1-to-1 Threads & Messages
     // Document ID: dm_<uidA>__<uidB>
     match /direct_threads/{threadId} {
       allow get: if isSignedIn() && canGetDirectThread(threadId);
@@ -1357,8 +1465,8 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
           isValidDirectMessageCreate(threadId, messageId);
         allow update: if isSignedIn() &&
-          canUpdateDirectMessageReaction(threadId);
-        allow delete: if isSignedIn() && canDeleteDirectMessage();
+          canUpdateDirectMessage(threadId);
+        allow delete: if isSignedIn() && canDeleteDirectMessage(threadId);
       }
     }
 

@@ -7,6 +7,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
@@ -25,7 +26,10 @@ import {
   type ChatParticipantProfile,
   type DirectMessageRecord,
   type DirectThreadRecord,
+  type DisappearingMode,
   evaluateMessagingPermission,
+  evaluateUnsendForEveryone,
+  MESSAGE_24H_MS,
 } from '../utils/messagingLogic';
 
 function tsToIso(val: unknown): string {
@@ -66,6 +70,7 @@ function parseThreadDoc(id: string, data: Record<string, unknown>): DirectThread
     participantCodes: (data.participantCodes as Record<string, string>) ?? {},
     participantAvatars: (data.participantAvatars as Record<string, AvatarId>) ?? undefined,
     contextLabel: typeof data.contextLabel === 'string' ? data.contextLabel : undefined,
+    disappearingMode: data.disappearingMode === '24h' ? '24h' : 'off',
     lastMessageText: String(data.lastMessageText ?? ''),
     lastMessageSenderUid: String(data.lastMessageSenderUid ?? ''),
     lastMessageAt: tsToIso(data.lastMessageAt),
@@ -107,6 +112,14 @@ function parseMessageDoc(id: string, data: Record<string, unknown>): DirectMessa
       data.reactions && typeof data.reactions === 'object'
         ? (data.reactions as Record<string, string>)
         : {},
+    expiresAt: tsToIso(data.expiresAt) || undefined,
+    deletedFor:
+      data.deletedFor && typeof data.deletedFor === 'object'
+        ? (data.deletedFor as Record<string, boolean>)
+        : {},
+    unsentForAll: Boolean(data.unsentForAll),
+    unsentAt: tsToIso(data.unsentAt) || undefined,
+    unsentByUid: typeof data.unsentByUid === 'string' ? data.unsentByUid : undefined,
     createdAt: tsToIso(data.createdAt) || new Date().toISOString(),
   };
 }
@@ -343,6 +356,117 @@ export async function deleteDirectMessage(
   }
 }
 
+/**
+ * Toggles 24-hour auto-disappearing messages mode for a thread.
+ */
+export async function setThreadDisappearingMode(
+  threadId: string,
+  mode: DisappearingMode
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (!threadId) return { ok: false, errorVi: 'Chưa có hội thoại để bật chế độ tự xóa 24h.' };
+  try {
+    await updateDoc(doc(db, 'direct_threads', threadId), {
+      disappearingMode: mode,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'cập nhật chế độ tự xóa 24h') };
+  }
+}
+
+/**
+ * "Xóa ở phía bạn (Chỉ mình bạn)": hides the message only for `myUid` (allowed anytime, even after 24h).
+ */
+export async function deleteMessageForMeOnly(
+  threadId: string,
+  messageId: string,
+  myUid: string,
+  currentDeletedFor?: Record<string, boolean>
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (!threadId || !messageId || !myUid) {
+    return { ok: false, errorVi: 'Thiếu thông tin tin nhắn.' };
+  }
+  try {
+    const nextDeletedFor: Record<string, boolean> = {
+      ...(currentDeletedFor ?? {}),
+      [myUid]: true,
+    };
+    await updateDoc(doc(db, 'direct_threads', threadId, 'messages', messageId), {
+      deletedFor: nextDeletedFor,
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'xóa tin nhắn ở phía bạn') };
+  }
+}
+
+/**
+ * "Thu hồi với tất cả (Tất cả)": strictly allowed ONLY within 24 hours of sending.
+ * Wipes text/media/question/reactions and marks `unsentForAll: true` for everyone.
+ */
+export async function unsendMessageForEveryone(params: {
+  threadId: string;
+  message: DirectMessageRecord;
+  myUid: string;
+  myRole: UserRole;
+  isLatestMessage: boolean;
+  isPinnedMessage: boolean;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const check = evaluateUnsendForEveryone(params.message, params.myUid, params.myRole);
+  if (!check.allowed) {
+    return { ok: false, errorVi: check.reasonVi };
+  }
+
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'direct_threads', params.threadId, 'messages', params.message.id), {
+      unsentForAll: true,
+      unsentAt: nowIso,
+      unsentByUid: params.myUid,
+      text: '',
+      mediaType: '',
+      mediaDataUrl: '',
+      mediaMimeType: '',
+      mediaFileName: '',
+      mediaDurationSec: 0,
+      attachedQuestionId: '',
+      reactions: {},
+    });
+
+    const threadPatch: Record<string, unknown> = {};
+    if (params.isLatestMessage) {
+      threadPatch.lastMessageText = 'Tin nhắn đã được thu hồi';
+    }
+    if (params.isPinnedMessage) {
+      threadPatch.pinnedMessageId = '';
+      threadPatch.pinnedMessageText = '';
+      threadPatch.pinnedMessageSenderName = '';
+    }
+    if (Object.keys(threadPatch).length > 0) {
+      threadPatch.updatedAt = nowIso;
+      await updateDoc(doc(db, 'direct_threads', params.threadId), threadPatch).catch(() => {});
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'thu hồi tin nhắn với tất cả') };
+  }
+}
+
+/**
+ * Best-effort background cleanup for expired 24h disappearing messages.
+ */
+export async function purgeExpiredDirectMessages(
+  threadId: string,
+  expiredMessageIds: string[]
+): Promise<void> {
+  if (!threadId || expiredMessageIds.length === 0) return;
+  for (const id of expiredMessageIds.slice(0, 10)) {
+    await deleteDoc(doc(db, 'direct_threads', threadId, 'messages', id)).catch(() => {});
+  }
+}
+
 export async function sendDirectMessage(params: {
   actor: ChatParticipantProfile;
   target: ChatParticipantProfile;
@@ -353,6 +477,7 @@ export async function sendDirectMessage(params: {
   attachedQuestionId?: string;
   attachedQuestionLabel?: string;
   replyTo?: { id: string; senderName: string; preview: string } | null;
+  disappearingMode?: DisappearingMode;
 }): Promise<{ ok: true; threadId: string } | { ok: false; errorVi: string }> {
   const perm = evaluateMessagingPermission(
     params.actor,
@@ -409,6 +534,9 @@ export async function sendDirectMessage(params: {
     const prevArchivedMap = existingSnap.exists()
       ? ((existingSnap.data().archivedBy as Record<string, boolean> | undefined) ?? {})
       : {};
+    const effectiveDisappearing: DisappearingMode =
+      params.disappearingMode ??
+      (existingSnap.exists() && existingSnap.data().disappearingMode === '24h' ? '24h' : 'off');
 
     const participantAvatars: Record<string, string> = {};
     if (params.actor.avatarId) participantAvatars[params.actor.uid] = params.actor.avatarId;
@@ -432,6 +560,7 @@ export async function sendDirectMessage(params: {
         },
         ...(Object.keys(participantAvatars).length > 0 ? { participantAvatars } : {}),
         ...(perm.relationLabel ? { contextLabel: perm.relationLabel.slice(0, 160) } : {}),
+        disappearingMode: effectiveDisappearing,
         lastMessageText: preview,
         lastMessageSenderUid: params.actor.uid,
         lastMessageAt: nowIso,
@@ -478,7 +607,14 @@ export async function sendDirectMessage(params: {
       senderRole: params.actor.role,
       text: cleanText,
       createdAt: nowIso,
+      createdAtTs: serverTimestamp(),
+      unsentForAll: false,
     };
+    if (effectiveDisappearing === '24h') {
+      const expMs = Date.now() + MESSAGE_24H_MS;
+      msgPayload.expiresAt = new Date(expMs).toISOString();
+      msgPayload.expiresAtTs = Timestamp.fromMillis(expMs);
+    }
     if (media.mediaType) {
       msgPayload.mediaType = media.mediaType;
       msgPayload.mediaDataUrl = media.mediaDataUrl;
