@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Code2,
   FileText,
   Flame,
   Image as ImageIcon,
@@ -65,6 +66,7 @@ import {
 import { analyzeTopicPerformance, filterAttemptsBySubject } from '../utils/scoring';
 import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
+import { CodingPracticeLab } from './CodingPracticeLab';
 import { LessonSlideStudio } from './LessonSlideStudio';
 import { ResilientImage } from './ResilientImage';
 import {
@@ -74,6 +76,7 @@ import {
 
 export type KnowledgeSubTab =
   | 'slides'
+  | 'code_lab'
   | 'curriculum'
   | 'library'
   | 'mixer'
@@ -164,6 +167,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   const isStaff = role === 'superadmin' || role === 'teacher';
 
   const [subTab, setSubTab] = useState<KnowledgeSubTab>(initialSubTab);
+  const [labChapterId, setLabChapterId] = useState<string | null>(null);
 
   // Sync subTab when launched externally (e.g. "Lộ trình AI" button in AdminView)
   useEffect(() => {
@@ -613,6 +617,20 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             <button
               type="button"
               role="tab"
+              aria-selected={subTab === 'code_lab'}
+              onClick={() => setSubTab('code_lab')}
+              className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                subTab === 'code_lab'
+                  ? 'bg-[#0B2242] text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-[#0B2242]'
+              }`}
+            >
+              <Code2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              Thực hành Code
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={subTab === 'library'}
               onClick={() => setSubTab('library')}
               className={`flex shrink-0 lg:flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-colors whitespace-nowrap cursor-pointer ${
@@ -699,9 +717,24 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           userScope={currentUid || actorId || 'guest'}
           isStaff={isStaff}
           onStartChapterPractice={(chapterId) => handleLaunchChapterPractice(chapterId)}
+          onOpenCodingLab={(chapterId) => {
+            setLabChapterId(chapterId);
+            setSubTab('code_lab');
+          }}
           onOpenStudyPdf={(url, title, page) =>
             onOpenStudyDoc?.(url, title, page, selectedSubject)
           }
+        />
+      )}
+
+      {/* =====================================================================
+          TAB 1: INTERACTIVE STEP-BY-STEP CODING LAB (SCRATCH / BLOCKLY / PYTHON)
+          ===================================================================== */}
+      {subTab === 'code_lab' && (
+        <CodingPracticeLab
+          subject={selectedSubject}
+          userScope={currentUid || actorId || 'guest'}
+          initialChapterId={labChapterId}
         />
       )}
 

@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Code2,
   Eye,
   EyeOff,
   GraduationCap,
@@ -18,7 +19,6 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  X,
 } from 'lucide-react';
 import type { SubjectCurriculumBundle } from '../data/curriculumLibrary';
 import type { CurriculumFigureNote } from '../data/blocklyCurriculum';
@@ -34,12 +34,14 @@ import {
 import { getHkicoGroupBySubject } from '../utils/knowledgeGraph';
 import { HKICO_GROUP_THEMES } from '../utils/hkicoTheme';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
+import { ZoomableImageLightbox } from './ZoomableImageLightbox';
 
 interface LessonSlideStudioProps {
   bundle: SubjectCurriculumBundle;
   userScope?: string;
   isStaff?: boolean;
   onStartChapterPractice: (chapterId: string, chapterTitle: string) => void;
+  onOpenCodingLab?: (chapterId: string) => void;
   onOpenStudyPdf?: (pdfUrl: string, title: string, page?: number) => void;
 }
 
@@ -51,6 +53,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
   userScope = 'guest',
   isStaff = false,
   onStartChapterPractice,
+  onOpenCodingLab,
   onOpenStudyPdf,
 }) => {
   const decks = useMemo<ChapterLessonDeck[]>(
@@ -661,6 +664,20 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                 {isCurrentLessonCompleted ? 'Đã học xong ✓' : 'Đánh dấu đã học xong'}
               </button>
 
+              {onOpenCodingLab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsFullscreen(false);
+                    onOpenCodingLab(activeDeck.chapterId);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-4 py-2.5 text-xs sm:text-sm font-bold text-white hover:bg-sky-800 cursor-pointer"
+                >
+                  <Code2 className="h-4 w-4" />
+                  Thực hành Code Step-by-Step
+                </button>
+              )}
+
               {slide.practiceQuestionCount > 0 && (
                 <button
                   type="button"
@@ -1093,61 +1110,44 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
             </button>
           </div>
 
-          {activeChapterQuestionsCount > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                onStartChapterPractice(activeDeck.chapterId, activeDeck.title)
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-sky-800 transition-colors cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5" />
-              Luyện {activeChapterQuestionsCount} câu bài này
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenCodingLab && (
+              <button
+                type="button"
+                onClick={() => onOpenCodingLab(activeDeck.chapterId)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100 transition-colors cursor-pointer"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                Thực hành Code
+              </button>
+            )}
+            {activeChapterQuestionsCount > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  onStartChapterPractice(activeDeck.chapterId, activeDeck.title)
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#133463] transition-colors cursor-pointer"
+              >
+                <Play className="h-3.5 w-3.5" />
+                Luyện {activeChapterQuestionsCount} câu
+              </button>
+            )}
+          </div>
         </div>
 
         {studioView === 'slides' ? slideStage : overviewView}
       </div>
 
-      {/* Figure Zoom Lightbox */}
+      {/* Wheel-Zoom & Drag-Pan Figure Lightbox */}
       {zoomedFigure && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={zoomedFigure.title}
-          onClick={() => setZoomedFigure(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl rounded-2xl bg-white p-4 sm:p-5 space-y-3 shadow-2xl"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
-                  {zoomedFigure.title}
-                </h3>
-                <p className="text-xs text-slate-600">{zoomedFigure.caption}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setZoomedFigure(null)}
-                aria-label="Đóng phóng to"
-                className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-slate-50 p-3 max-h-[75vh] overflow-auto">
-              <img
-                src={zoomedFigure.imageUrl}
-                alt={zoomedFigure.title}
-                className="max-h-[70vh] w-auto max-w-full object-contain"
-              />
-            </div>
-          </div>
-        </div>
+        <ZoomableImageLightbox
+          src={zoomedFigure.imageUrl}
+          alt={zoomedFigure.title}
+          title={zoomedFigure.title}
+          caption={zoomedFigure.caption}
+          onClose={() => setZoomedFigure(null)}
+        />
       )}
     </div>
   );

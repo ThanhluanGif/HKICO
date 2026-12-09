@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Code2, Image as ImageIcon, Maximize2, X } from 'lucide-react';
+import { Code2, Image as ImageIcon, Maximize2 } from 'lucide-react';
 import { getQuestionPdfFigures } from '../data/examFigureManifest';
 import type { QuestionVisual } from '../types/exam';
 import { QuestionVisualRenderer } from './BlockVisual';
+import { ZoomableImageLightbox } from './ZoomableImageLightbox';
 
 interface QuestionFigureGalleryProps {
   questionId: string;
@@ -151,37 +152,14 @@ export const QuestionFigureGallery: React.FC<QuestionFigureGalleryProps> = ({
         <QuestionVisualRenderer visual={fallbackVisual} />
       )}
 
-      {/* Fullscreen Lightbox Modal */}
+      {/* Fullscreen Wheel-Zoom Lightbox */}
       {zoomedUrl && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Phóng to hình đề thi HKICO"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setZoomedUrl(null);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xs p-4 sm:p-8"
-        >
-          <div className="relative max-w-5xl max-h-[90vh] w-full flex flex-col items-center">
-            <button
-              type="button"
-              onClick={() => setZoomedUrl(null)}
-              aria-label="Đóng chế độ phóng to"
-              className="self-end mb-3 inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-slate-900/90 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-              Đóng (Esc)
-            </button>
-            <div className="overflow-auto rounded-2xl bg-white p-4 sm:p-6 shadow-2xl max-h-[82vh] w-full flex items-center justify-center">
-              <img
-                src={zoomedUrl}
-                alt="Hình đề thi HKICO phóng to"
-                referrerPolicy="no-referrer"
-                className="max-w-full max-h-[75vh] w-auto object-contain"
-              />
-            </div>
-          </div>
-        </div>
+        <ZoomableImageLightbox
+          src={zoomedUrl}
+          alt="Hình đề thi HKICO phóng to"
+          title={sourceLabel || 'Hình minh họa đề thi HKICO'}
+          onClose={() => setZoomedUrl(null)}
+        />
       )}
     </div>
   );
