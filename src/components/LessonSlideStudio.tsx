@@ -720,37 +720,9 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           </span>
           <h2 className="mt-1 text-lg font-extrabold text-[#0B2242]">{shortTitle}</h2>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {onOpenStudyPdf && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenStudyPdf(
-                  activeChapter.pdfUrl,
-                  activeChapter.title,
-                  activeChapter.pdfStartPage
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-[#0B2242] hover:bg-slate-50 cursor-pointer"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-sky-700" />
-              Mở PDF gốc
-            </button>
-          )}
-          {activeChapterQuestionsCount > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                onStartChapterPractice(activeDeck.chapterId, activeDeck.title)
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#133463] cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5" />
-              Luyện {activeChapterQuestionsCount} câu
-            </button>
-          )}
-        </div>
+        <span className="text-xs font-semibold text-slate-500 tabular-nums">
+          {activeChapter.keyTakeaways.length} quy tắc · {activeChapter.figures.length} hình minh họa
+        </span>
       </div>
 
       {/* Compact Key Rules */}
@@ -876,22 +848,6 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          {!isFullscreen && onOpenStudyPdf && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenStudyPdf(
-                  activeChapter.pdfUrl,
-                  activeChapter.title,
-                  activeChapter.pdfStartPage
-                )
-              }
-              className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-sky-700" />
-              PDF gốc
-            </button>
-          )}
           <span className="font-mono text-xs font-bold text-slate-600 tabular-nums">
             {slideIndex + 1}/{totalSlides}
           </span>
@@ -1111,6 +1067,22 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenStudyPdf && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenStudyPdf(
+                    activeChapter.pdfUrl,
+                    activeChapter.title,
+                    activeChapter.pdfStartPage
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-[#0B2242] hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <BookOpen className="h-3.5 w-3.5 text-sky-700" />
+                Mở PDF gốc
+              </button>
+            )}
             {onOpenCodingLab && (
               <button
                 type="button"

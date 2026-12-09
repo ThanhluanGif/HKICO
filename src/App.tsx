@@ -109,7 +109,18 @@ import {
   CustomExamLaunchPayload,
   KnowledgeTrainingView,
 } from './components/KnowledgeTrainingView';
+import { MessagesCenterView } from './components/MessagesCenterView';
 import { ParentDashboardView } from './components/ParentDashboardView';
+import {
+  subscribeChatDirectory,
+  subscribeMyDirectThreads,
+  syncChatProfile,
+} from './services/messagingService';
+import {
+  type ChatParticipantProfile,
+  countUnreadThreads,
+  type DirectThreadRecord,
+} from './utils/messagingLogic';
 import { ProfileView } from './components/ProfileView';
 import {
   QuestionAiExplainModal,
@@ -159,6 +170,8 @@ export function App() {
   const [questionReports, setQuestionReports] = useState<QuestionReportDoc[]>([]);
   const [studentKudos, setStudentKudos] = useState<StudentKudoDoc[]>([]);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
+  const [chatDirectory, setChatDirectory] = useState<ChatParticipantProfile[]>([]);
+  const [directThreads, setDirectThreads] = useState<DirectThreadRecord[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
   // Exam & Result workspace state
@@ -190,6 +203,109 @@ export function App() {
   useEffect(() => {
     return subscribeFirestoreHealthAlert((alert) => setHealthAlert(alert));
   }, []);
+
+  // Sync non-PII chat profile & subscribe to real-time role-based direct threads
+  useEffect(() => {
+    if (!currentUser?.uid) {
+      setChatDirectory([]);
+      setDirectThreads([]);
+      return;
+    }
+
+    void syncChatProfile({
+      uid: currentUser.uid,
+      fullName: currentUser.displayName,
+      role: currentUser.role,
+      accountCode: currentUser.accountCode || currentUser.studentCode || currentUser.role.toUpperCase(),
+      avatarId: currentUser.avatarId,
+      teacherUid: currentUser.teacherUid,
+      classId: currentUser.classId,
+      linkedStudentUid: currentUser.linkedStudentUid,
+      linkedStudentCode: currentUser.linkedStudentCode,
+    });
+
+    const unsubDir = subscribeChatDirectory((profiles) => setChatDirectory(profiles));
+    const unsubThreads = subscribeMyDirectThreads(currentUser.uid, (threads) =>
+      setDirectThreads(threads)
+    );
+    return () => {
+      unsubDir();
+      unsubThreads();
+    };
+  }, [
+    currentUser?.uid,
+    currentUser?.displayName,
+    currentUser?.role,
+    currentUser?.accountCode,
+    currentUser?.studentCode,
+    currentUser?.avatarId,
+    currentUser?.teacherUid,
+    currentUser?.classId,
+    currentUser?.linkedStudentUid,
+    currentUser?.linkedStudentCode,
+  ]);
+
+  const mergedChatDirectory = useMemo<ChatParticipantProfile[]>(() => {
+    const map = new Map<string, ChatParticipantProfile>();
+    for (const p of chatDirectory) {
+      map.set(p.uid, p);
+    }
+    for (const u of usersList) {
+      if (!u.uid) continue;
+      map.set(u.uid, {
+        uid: u.uid,
+        fullName: u.displayName,
+        role: u.role,
+        accountCode: u.accountCode || u.studentCode || '',
+        avatarId: u.avatarId,
+        teacherUid: u.teacherUid,
+        classId: u.classId,
+        linkedStudentUid: u.linkedStudentUid,
+        linkedStudentCode: u.linkedStudentCode,
+      });
+    }
+    for (const cls of classesList) {
+      const tUid = cls.teacherUid || cls.teacherId;
+      if (tUid && !map.has(tUid)) {
+        map.set(tUid, {
+          uid: tUid,
+          fullName: cls.teacherName || 'Giáo viên phụ trách',
+          role: 'teacher',
+          accountCode: cls.classCode || 'GV',
+        });
+      }
+    }
+    if (linkedChild?.uid) {
+      map.set(linkedChild.uid, {
+        uid: linkedChild.uid,
+        fullName: linkedChild.displayName,
+        role: linkedChild.role,
+        accountCode: linkedChild.accountCode || linkedChild.studentCode || '',
+        avatarId: linkedChild.avatarId,
+        teacherUid: linkedChild.teacherUid,
+        classId: linkedChild.classId,
+      });
+    }
+    if (currentUser?.uid) {
+      map.set(currentUser.uid, {
+        uid: currentUser.uid,
+        fullName: currentUser.displayName,
+        role: currentUser.role,
+        accountCode: currentUser.accountCode || currentUser.studentCode || '',
+        avatarId: currentUser.avatarId,
+        teacherUid: currentUser.teacherUid,
+        classId: currentUser.classId,
+        linkedStudentUid: currentUser.linkedStudentUid,
+        linkedStudentCode: currentUser.linkedStudentCode,
+      });
+    }
+    return Array.from(map.values());
+  }, [chatDirectory, usersList, linkedChild, currentUser]);
+
+  const unreadMessagesCount = useMemo(
+    () => (currentUser?.uid ? countUnreadThreads(directThreads, currentUser.uid) : 0),
+    [directThreads, currentUser?.uid]
+  );
 
   const allQuestionsMap = useMemo(() => {
     const map = new Map<string, Question>();
@@ -1053,6 +1169,7 @@ export function App() {
           featureSettings.spacedReviewEnabled ? spacedReviewSummary.dueItems.length : 0
         }
         assignedCount={assignedExams.filter((a) => a.status === 'active').length}
+        unreadMessagesCount={unreadMessagesCount}
         onSignOut={() => void handleSignOut()}
       />
 
@@ -1214,6 +1331,28 @@ export function App() {
               email: currentUser.contactEmail || currentUser.email,
             }}
           />
+        ) : activeTab === 'messages' ? (
+          <div className="px-4 py-6 sm:px-6">
+            <MessagesCenterView
+              actor={{
+                uid: currentUser.uid,
+                fullName: currentUser.displayName,
+                role: currentUser.role,
+                accountCode:
+                  currentUser.accountCode || currentUser.studentCode || currentUser.role.toUpperCase(),
+                avatarId: currentUser.avatarId,
+                teacherUid: currentUser.teacherUid,
+                classId: currentUser.classId,
+                linkedStudentUid: currentUser.linkedStudentUid,
+                linkedStudentCode: currentUser.linkedStudentCode,
+              }}
+              directoryProfiles={mergedChatDirectory}
+              classes={classesList}
+              threads={directThreads}
+              allowedSubjects={allowedSubjects}
+              studentAttempts={attempts}
+            />
+          </div>
         ) : activeTab === 'history' && currentUser.role === 'student' ? (
           <HistoryView
             attempts={attempts}

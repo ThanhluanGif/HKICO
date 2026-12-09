@@ -6,6 +6,7 @@ import {
   History,
   LayoutDashboard,
   LogOut,
+  MessageSquare,
   ShieldCheck,
   UserCircle2,
 } from 'lucide-react';
@@ -17,6 +18,7 @@ import { StudentAvatar } from './StudentAvatar';
 export type AppTab =
   | 'dashboard'
   | 'knowledge'
+  | 'messages'
   | 'history'
   | 'profile'
   | 'admin';
@@ -33,6 +35,7 @@ interface TopNavProps {
   workspaceTheme?: HkicoWorkspaceTheme;
   spacedReviewDueCount?: number;
   assignedCount?: number;
+  unreadMessagesCount?: number;
   onSignOut: () => void;
 }
 
@@ -55,10 +58,20 @@ export const TopNav: React.FC<TopNavProps> = ({
   workspaceTheme,
   spacedReviewDueCount = 0,
   assignedCount = 0,
+  unreadMessagesCount = 0,
   onSignOut,
 }) => {
   const mobileNavRef = useRef<HTMLDivElement | null>(null);
   const roleBadge = ROLE_BADGES[role] ?? ROLE_BADGES.student;
+
+  const messagesHint =
+    role === 'parent'
+      ? 'Giáo viên & Con'
+      : role === 'teacher'
+      ? 'Học sinh & Phụ huynh'
+      : role === 'superadmin'
+      ? 'Hỗ trợ các vai trò'
+      : 'Giáo viên & Gia đình';
 
   const navItems: Array<{
     id: AppTab;
@@ -74,6 +87,13 @@ export const TopNav: React.FC<TopNavProps> = ({
             label: 'Tiến độ của con',
             hint: 'Báo cáo & Kỹ năng',
             icon: LayoutDashboard,
+          },
+          {
+            id: 'messages',
+            label: 'Tin nhắn',
+            hint: messagesHint,
+            badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
+            icon: MessageSquare,
           },
           {
             id: 'profile',
@@ -106,8 +126,15 @@ export const TopNav: React.FC<TopNavProps> = ({
           {
             id: 'knowledge',
             label: 'Ôn tập',
-            hint: 'Giáo trình & Phản xạ',
+            hint: 'Bài giảng & Code Lab',
             icon: GraduationCap,
+          },
+          {
+            id: 'messages',
+            label: 'Tin nhắn',
+            hint: messagesHint,
+            badge: unreadMessagesCount > 0 ? unreadMessagesCount : undefined,
+            icon: MessageSquare,
           },
           ...(role === 'student'
             ? [

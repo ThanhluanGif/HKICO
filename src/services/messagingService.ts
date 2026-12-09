@@ -1,0 +1,367 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { db, formatFriendlyFirestoreError, reportSoftFirestoreReadError } from '../firebase';
+import type { AvatarId, ClassGroup, UserRole } from '../types/exam';
+import {
+  buildLastMessagePreview,
+  type ChatMediaPayload,
+  validateChatMediaPayload,
+} from '../utils/chatMedia';
+import {
+  buildDirectThreadId,
+  type ChatParticipantProfile,
+  type DirectMessageRecord,
+  type DirectThreadRecord,
+  evaluateMessagingPermission,
+} from '../utils/messagingLogic';
+
+function tsToIso(val: unknown): string {
+  if (val instanceof Timestamp) return val.toDate().toISOString();
+  if (typeof val === 'string' && val.trim()) return val;
+  return '';
+}
+
+function parseProfileDoc(id: string, data: Record<string, unknown>): ChatParticipantProfile {
+  return {
+    uid: String(data.uid ?? id),
+    fullName: String(data.fullName ?? 'Người dùng'),
+    role: (String(data.role ?? 'student') as UserRole),
+    accountCode: String(data.accountCode ?? ''),
+    avatarId: typeof data.avatarId === 'string' ? (data.avatarId as AvatarId) : undefined,
+    teacherUid: typeof data.teacherUid === 'string' ? data.teacherUid : undefined,
+    createdByUid: typeof data.createdByUid === 'string' ? data.createdByUid : undefined,
+    classId: typeof data.classId === 'string' ? data.classId : undefined,
+    linkedStudentUid:
+      typeof data.linkedStudentUid === 'string' ? data.linkedStudentUid : undefined,
+    linkedStudentCode:
+      typeof data.linkedStudentCode === 'string' ? data.linkedStudentCode : undefined,
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function parseThreadDoc(id: string, data: Record<string, unknown>): DirectThreadRecord | null {
+  const rawUids = Array.isArray(data.participantUids)
+    ? data.participantUids.map((u) => String(u)).filter(Boolean)
+    : [];
+  if (rawUids.length !== 2) return null;
+
+  return {
+    id: String(data.id ?? id),
+    participantUids: [rawUids[0], rawUids[1]],
+    participantRoles: (data.participantRoles as Record<string, UserRole>) ?? {},
+    participantNames: (data.participantNames as Record<string, string>) ?? {},
+    participantCodes: (data.participantCodes as Record<string, string>) ?? {},
+    participantAvatars: (data.participantAvatars as Record<string, AvatarId>) ?? undefined,
+    contextLabel: typeof data.contextLabel === 'string' ? data.contextLabel : undefined,
+    lastMessageText: String(data.lastMessageText ?? ''),
+    lastMessageSenderUid: String(data.lastMessageSenderUid ?? ''),
+    lastMessageAt: tsToIso(data.lastMessageAt),
+    lastReadAtBy: (data.lastReadAtBy as Record<string, string>) ?? {},
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function parseMessageDoc(id: string, data: Record<string, unknown>): DirectMessageRecord {
+  return {
+    id: String(data.id ?? id),
+    threadId: String(data.threadId ?? ''),
+    senderUid: String(data.senderUid ?? ''),
+    senderName: String(data.senderName ?? 'Người dùng'),
+    senderRole: (String(data.senderRole ?? 'student') as UserRole),
+    text: String(data.text ?? ''),
+    mediaType:
+      data.mediaType === 'image' || data.mediaType === 'audio' ? data.mediaType : '',
+    mediaDataUrl: typeof data.mediaDataUrl === 'string' ? data.mediaDataUrl : undefined,
+    mediaMimeType: typeof data.mediaMimeType === 'string' ? data.mediaMimeType : undefined,
+    mediaFileName: typeof data.mediaFileName === 'string' ? data.mediaFileName : undefined,
+    mediaDurationSec:
+      typeof data.mediaDurationSec === 'number' ? data.mediaDurationSec : undefined,
+    attachedQuestionId:
+      typeof data.attachedQuestionId === 'string' ? data.attachedQuestionId : undefined,
+    createdAt: tsToIso(data.createdAt) || new Date().toISOString(),
+  };
+}
+
+/**
+ * Publishes the current user's non-PII messaging card into `chat_profiles/{uid}`
+ * so authorized contacts (e.g., their students, parents, or teachers) can discover them
+ * without exposing private emails or phone numbers.
+ */
+export async function syncChatProfile(profile: ChatParticipantProfile): Promise<void> {
+  if (!profile.uid || !profile.fullName || !profile.accountCode) return;
+  const payload: Record<string, unknown> = {
+    uid: profile.uid,
+    fullName: profile.fullName.trim().slice(0, 120),
+    role: profile.role,
+    accountCode: profile.accountCode.trim().slice(0, 40),
+    updatedAt: new Date().toISOString(),
+  };
+  if (profile.avatarId) payload.avatarId = String(profile.avatarId).slice(0, 64);
+  if (profile.teacherUid) payload.teacherUid = profile.teacherUid.slice(0, 128);
+  if (profile.createdByUid) payload.createdByUid = profile.createdByUid.slice(0, 128);
+  if (profile.classId) payload.classId = profile.classId.slice(0, 128);
+  if (profile.linkedStudentUid) payload.linkedStudentUid = profile.linkedStudentUid.slice(0, 128);
+  if (profile.linkedStudentCode) {
+    payload.linkedStudentCode = profile.linkedStudentCode.slice(0, 40);
+  }
+
+  try {
+    await setDoc(doc(db, 'chat_profiles', profile.uid), payload, { merge: true });
+  } catch (err) {
+    reportSoftFirestoreReadError(err, `chat_profiles:sync:${profile.uid}`);
+  }
+}
+
+export function subscribeChatDirectory(
+  onUpdate: (profiles: ChatParticipantProfile[]) => void
+): Unsubscribe {
+  const q = query(collection(db, 'chat_profiles'), limit(250));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        parseProfileDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      onUpdate(list);
+    },
+    (err) => {
+      reportSoftFirestoreReadError(err, 'chat_profiles:list');
+      onUpdate([]);
+    }
+  );
+}
+
+export function subscribeMyDirectThreads(
+  myUid: string,
+  onUpdate: (threads: DirectThreadRecord[]) => void
+): Unsubscribe {
+  if (!myUid) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'direct_threads'),
+    where('participantUids', 'array-contains', myUid),
+    limit(80)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const threads = snap.docs
+        .map((d) => parseThreadDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((t): t is DirectThreadRecord => Boolean(t))
+        .sort((a, b) => (b.lastMessageAt || b.updatedAt).localeCompare(a.lastMessageAt || a.updatedAt));
+      onUpdate(threads);
+    },
+    (err) => {
+      reportSoftFirestoreReadError(err, `direct_threads:${myUid}`);
+      onUpdate([]);
+    }
+  );
+}
+
+export function subscribeThreadMessages(
+  threadId: string,
+  onUpdate: (messages: DirectMessageRecord[]) => void
+): Unsubscribe {
+  if (!threadId) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'direct_threads', threadId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(150)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const msgs = snap.docs.map((d) =>
+        parseMessageDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      onUpdate(msgs);
+    },
+    (err) => {
+      reportSoftFirestoreReadError(err, `direct_threads:${threadId}:messages`);
+      onUpdate([]);
+    }
+  );
+}
+
+export async function markDirectThreadRead(threadId: string, myUid: string): Promise<void> {
+  if (!threadId || !myUid) return;
+  try {
+    const ref = doc(db, 'direct_threads', threadId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    const nowIso = new Date().toISOString();
+    const existing = (snap.data().lastReadAtBy as Record<string, string> | undefined) ?? {};
+    await updateDoc(ref, {
+      lastReadAtBy: {
+        ...existing,
+        [myUid]: nowIso,
+      },
+      updatedAt: nowIso,
+    });
+  } catch (err) {
+    reportSoftFirestoreReadError(err, `direct_threads:read:${threadId}`);
+  }
+}
+
+export async function sendDirectMessage(params: {
+  actor: ChatParticipantProfile;
+  target: ChatParticipantProfile;
+  allProfiles: ChatParticipantProfile[];
+  classes: ClassGroup[];
+  text: string;
+  media?: Partial<ChatMediaPayload> | null;
+  attachedQuestionId?: string;
+  attachedQuestionLabel?: string;
+}): Promise<{ ok: true; threadId: string } | { ok: false; errorVi: string }> {
+  const perm = evaluateMessagingPermission(
+    params.actor,
+    params.target,
+    params.allProfiles,
+    params.classes
+  );
+  if (!perm.allowed) {
+    return {
+      ok: false,
+      errorVi: 'Vai trò hiện tại không có quyền nhắn tin trực tiếp với tài khoản này.',
+    };
+  }
+
+  const cleanText = String(params.text ?? '').trim().slice(0, 1500);
+  const mediaCheck = validateChatMediaPayload(params.media);
+  if (!mediaCheck.valid || !mediaCheck.sanitized) {
+    return { ok: false, errorVi: mediaCheck.errorVi ?? 'Tệp đính kèm không hợp lệ.' };
+  }
+  const media = mediaCheck.sanitized;
+  const attachedQId = String(params.attachedQuestionId ?? '').trim().slice(0, 160);
+
+  if (!cleanText && !media.mediaType && !attachedQId) {
+    return { ok: false, errorVi: 'Vui lòng nhập nội dung hoặc đính kèm ảnh / câu hỏi.' };
+  }
+
+  const threadId = buildDirectThreadId(params.actor.uid, params.target.uid);
+  if (!threadId) {
+    return { ok: false, errorVi: 'Không thể khởi tạo mã hội thoại hợp lệ.' };
+  }
+
+  const sortedUids: [string, string] =
+    params.actor.uid < params.target.uid
+      ? [params.actor.uid, params.target.uid]
+      : [params.target.uid, params.actor.uid];
+
+  const nowIso = new Date().toISOString();
+  const preview = buildLastMessagePreview({
+    text: cleanText,
+    mediaType: media.mediaType,
+    mediaDurationSec: media.mediaDurationSec,
+    attachmentType: attachedQId ? 'question' : '',
+    attachmentLabel: params.attachedQuestionLabel,
+  }).slice(0, 380);
+
+  const threadRef = doc(db, 'direct_threads', threadId);
+  const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  try {
+    const existingSnap = await getDoc(threadRef);
+    const prevReadMap = existingSnap.exists()
+      ? ((existingSnap.data().lastReadAtBy as Record<string, string> | undefined) ?? {})
+      : {};
+
+    const participantAvatars: Record<string, string> = {};
+    if (params.actor.avatarId) participantAvatars[params.actor.uid] = params.actor.avatarId;
+    if (params.target.avatarId) participantAvatars[params.target.uid] = params.target.avatarId;
+
+    if (!existingSnap.exists()) {
+      await setDoc(threadRef, {
+        id: threadId,
+        participantUids: sortedUids,
+        participantRoles: {
+          [params.actor.uid]: params.actor.role,
+          [params.target.uid]: params.target.role,
+        },
+        participantNames: {
+          [params.actor.uid]: params.actor.fullName.slice(0, 120),
+          [params.target.uid]: params.target.fullName.slice(0, 120),
+        },
+        participantCodes: {
+          [params.actor.uid]: params.actor.accountCode.slice(0, 40),
+          [params.target.uid]: params.target.accountCode.slice(0, 40),
+        },
+        ...(Object.keys(participantAvatars).length > 0 ? { participantAvatars } : {}),
+        ...(perm.relationLabel ? { contextLabel: perm.relationLabel.slice(0, 160) } : {}),
+        lastMessageText: preview,
+        lastMessageSenderUid: params.actor.uid,
+        lastMessageAt: nowIso,
+        lastReadAtBy: {
+          ...prevReadMap,
+          [params.actor.uid]: nowIso,
+        },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    } else {
+      await updateDoc(threadRef, {
+        participantNames: {
+          [params.actor.uid]: params.actor.fullName.slice(0, 120),
+          [params.target.uid]: params.target.fullName.slice(0, 120),
+        },
+        participantCodes: {
+          [params.actor.uid]: params.actor.accountCode.slice(0, 40),
+          [params.target.uid]: params.target.accountCode.slice(0, 40),
+        },
+        ...(Object.keys(participantAvatars).length > 0 ? { participantAvatars } : {}),
+        lastMessageText: preview,
+        lastMessageSenderUid: params.actor.uid,
+        lastMessageAt: nowIso,
+        lastReadAtBy: {
+          ...prevReadMap,
+          [params.actor.uid]: nowIso,
+        },
+        updatedAt: nowIso,
+      });
+    }
+
+    const msgPayload: Record<string, unknown> = {
+      id: msgId,
+      threadId,
+      senderUid: params.actor.uid,
+      senderName: params.actor.fullName.trim().slice(0, 120) || 'Người dùng',
+      senderRole: params.actor.role,
+      text: cleanText,
+      createdAt: nowIso,
+    };
+    if (media.mediaType) {
+      msgPayload.mediaType = media.mediaType;
+      msgPayload.mediaDataUrl = media.mediaDataUrl;
+      msgPayload.mediaMimeType = media.mediaMimeType;
+      msgPayload.mediaFileName = media.mediaFileName;
+      msgPayload.mediaDurationSec = media.mediaDurationSec;
+    }
+    if (attachedQId) {
+      msgPayload.attachedQuestionId = attachedQId;
+    }
+
+    await setDoc(doc(db, 'direct_threads', threadId, 'messages', msgId), msgPayload);
+
+    return { ok: true, threadId };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err) };
+  }
+}

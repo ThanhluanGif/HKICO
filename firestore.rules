@@ -484,6 +484,265 @@ service cloud.firestore {
         );
     }
 
+    // ===============================================================
+    // Direct Messaging Assumed Data Models & Domain Validators
+    // (chat_profiles, direct_threads, direct_threads/{id}/messages)
+    // ===============================================================
+    //
+    // Collection: chat_profiles/{uid}
+    //   Non-PII contact discovery directory (no email, phone, or notes).
+    //   Required: uid (immutable, == {uid}), fullName (1..120),
+    //             role (student|parent|teacher|superadmin), accountCode (1..40)
+    //   Optional: avatarId (<=64), teacherUid (<=128), createdByUid (<=128),
+    //             classId (<=128), linkedStudentUid (<=128),
+    //             linkedStudentCode (<=40), updatedAt (timestamp|ISO<=64)
+    //
+    // Collection: direct_threads/{threadId}
+    //   Canonical 1-to-1 thread (threadId: dm_<uidA>__<uidB>).
+    //   Required: id (immutable, == {threadId}), participantUids (immutable, list[2] distinct),
+    //             participantRoles (immutable, map[2], no student-student / parent-parent),
+    //             participantNames (map[2]), participantCodes (map[2]),
+    //             lastMessageText (<=400), lastMessageSenderUid (<=128),
+    //             lastMessageAt (''|timestamp|ISO<=64), createdAt (immutable), updatedAt
+    //   Optional: participantAvatars (map[<=2]), contextLabel (<=160), lastReadAtBy (map[<=2])
+    //
+    // Subcollection: direct_threads/{threadId}/messages/{messageId}
+    //   Immutable chat message inside an existing thread.
+    //   Required: id (== {messageId}), threadId (== {threadId}), senderUid (== myUid()),
+    //             senderName (1..120), senderRole (verified via hasRole),
+    //             text (<=1500), createdAt (timestamp|ISO<=64)
+    //   Optional: mediaType (''|image|audio), mediaDataUrl (<=450000, image/audio data URL),
+    //             mediaMimeType (<=80), mediaFileName (<=120), mediaDurationSec (0..120),
+    //             attachedQuestionId (<=160)
+    //   Constraint: non-empty text OR non-empty mediaType OR non-empty attachedQuestionId.
+
+    function isValidChatProfile(uid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'uid', 'fullName', 'role', 'accountCode', 'avatarId',
+          'teacherUid', 'createdByUid', 'classId',
+          'linkedStudentUid', 'linkedStudentCode', 'updatedAt'
+        ]) &&
+        d.keys().hasAll(['uid', 'fullName', 'role', 'accountCode']) &&
+        d.uid is string &&
+        d.uid == uid &&
+        d.uid.size() > 0 &&
+        d.uid.size() <= 128 &&
+        d.fullName is string &&
+        d.fullName.size() >= 1 &&
+        d.fullName.size() <= 120 &&
+        d.role in ['student', 'parent', 'teacher', 'superadmin'] &&
+        d.accountCode is string &&
+        d.accountCode.size() >= 1 &&
+        d.accountCode.size() <= 40 &&
+        (!('avatarId' in d) || (d.avatarId is string && d.avatarId.size() <= 64)) &&
+        (!('teacherUid' in d) || (d.teacherUid is string && d.teacherUid.size() <= 128)) &&
+        (!('createdByUid' in d) || (d.createdByUid is string && d.createdByUid.size() <= 128)) &&
+        (!('classId' in d) || (d.classId is string && d.classId.size() <= 128)) &&
+        (!('linkedStudentUid' in d) || (d.linkedStudentUid is string && d.linkedStudentUid.size() <= 128)) &&
+        (!('linkedStudentCode' in d) || (d.linkedStudentCode is string && d.linkedStudentCode.size() <= 40)) &&
+        (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
+    }
+
+    function isTrustedParticipantRole(targetUid, claimedRole) {
+      return targetUid == myUid()
+        ? hasRole(claimedRole)
+        : (
+            exists(/databases/$(database)/documents/users/$(targetUid))
+              ? get(/databases/$(database)/documents/users/$(targetUid)).data.role == claimedRole
+              : (
+                  exists(/databases/$(database)/documents/chat_profiles/$(targetUid)) &&
+                  get(/databases/$(database)/documents/chat_profiles/$(targetUid)).data.role == claimedRole
+                )
+          );
+    }
+
+    function isValidDirectThreadData(threadId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'participantUids', 'participantRoles', 'participantNames',
+          'participantCodes', 'participantAvatars', 'contextLabel',
+          'lastMessageText', 'lastMessageSenderUid', 'lastMessageAt',
+          'lastReadAtBy', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'participantUids', 'participantRoles', 'participantNames',
+          'participantCodes', 'lastMessageText', 'lastMessageSenderUid',
+          'lastMessageAt', 'createdAt', 'updatedAt'
+        ]) &&
+        d.id is string &&
+        d.id == threadId &&
+        threadId.size() <= 270 &&
+        threadId.matches('^dm_[A-Za-z0-9_\\-]+__[A-Za-z0-9_\\-]+$') &&
+        d.participantUids is list &&
+        d.participantUids.size() == 2 &&
+        d.participantUids[0] is string &&
+        d.participantUids[0].size() > 0 &&
+        d.participantUids[0].size() <= 128 &&
+        d.participantUids[1] is string &&
+        d.participantUids[1].size() > 0 &&
+        d.participantUids[1].size() <= 128 &&
+        d.participantUids[0] != d.participantUids[1] &&
+        (
+          threadId == 'dm_' + d.participantUids[0] + '__' + d.participantUids[1] ||
+          threadId == 'dm_' + d.participantUids[1] + '__' + d.participantUids[0]
+        ) &&
+        d.participantRoles is map &&
+        d.participantRoles.keys().hasOnly(d.participantUids) &&
+        d.participantRoles.keys().hasAll(d.participantUids) &&
+        d.participantRoles[d.participantUids[0]] in ['student', 'parent', 'teacher', 'superadmin'] &&
+        d.participantRoles[d.participantUids[1]] in ['student', 'parent', 'teacher', 'superadmin'] &&
+        !(d.participantRoles[d.participantUids[0]] == 'student' &&
+          d.participantRoles[d.participantUids[1]] == 'student') &&
+        !(d.participantRoles[d.participantUids[0]] == 'parent' &&
+          d.participantRoles[d.participantUids[1]] == 'parent') &&
+        d.participantNames is map &&
+        d.participantNames.keys().hasOnly(d.participantUids) &&
+        d.participantNames.keys().hasAll(d.participantUids) &&
+        d.participantNames[d.participantUids[0]] is string &&
+        d.participantNames[d.participantUids[0]].size() >= 1 &&
+        d.participantNames[d.participantUids[0]].size() <= 120 &&
+        d.participantNames[d.participantUids[1]] is string &&
+        d.participantNames[d.participantUids[1]].size() >= 1 &&
+        d.participantNames[d.participantUids[1]].size() <= 120 &&
+        d.participantCodes is map &&
+        d.participantCodes.keys().hasOnly(d.participantUids) &&
+        d.participantCodes.keys().hasAll(d.participantUids) &&
+        d.participantCodes[d.participantUids[0]] is string &&
+        d.participantCodes[d.participantUids[0]].size() <= 40 &&
+        d.participantCodes[d.participantUids[1]] is string &&
+        d.participantCodes[d.participantUids[1]].size() <= 40 &&
+        (!('participantAvatars' in d) || (
+          d.participantAvatars is map &&
+          d.participantAvatars.keys().hasOnly(d.participantUids) &&
+          (!(d.participantUids[0] in d.participantAvatars) ||
+            (d.participantAvatars[d.participantUids[0]] is string &&
+             d.participantAvatars[d.participantUids[0]].size() <= 64)) &&
+          (!(d.participantUids[1] in d.participantAvatars) ||
+            (d.participantAvatars[d.participantUids[1]] is string &&
+             d.participantAvatars[d.participantUids[1]].size() <= 64))
+        )) &&
+        (!('contextLabel' in d) || (d.contextLabel is string && d.contextLabel.size() <= 160)) &&
+        d.lastMessageText is string &&
+        d.lastMessageText.size() <= 400 &&
+        d.lastMessageSenderUid is string &&
+        d.lastMessageSenderUid.size() <= 128 &&
+        (d.lastMessageSenderUid == '' ||
+         d.lastMessageSenderUid in d.participantUids ||
+         isSuperadmin()) &&
+        (d.lastMessageAt == '' || isValidTimestampOrIsoString(d.lastMessageAt)) &&
+        (!('lastReadAtBy' in d) || (
+          d.lastReadAtBy is map &&
+          d.lastReadAtBy.keys().hasOnly(d.participantUids) &&
+          (!(d.participantUids[0] in d.lastReadAtBy) ||
+            isValidTimestampOrIsoString(d.lastReadAtBy[d.participantUids[0]])) &&
+          (!(d.participantUids[1] in d.lastReadAtBy) ||
+            isValidTimestampOrIsoString(d.lastReadAtBy[d.participantUids[1]]))
+        )) &&
+        isValidTimestampOrIsoString(d.createdAt) &&
+        isValidTimestampOrIsoString(d.updatedAt);
+    }
+
+    function isValidDirectThreadCreate(threadId) {
+      let d = request.resource.data;
+      return isValidDirectThreadData(threadId) &&
+        myUid() in d.participantUids &&
+        isTrustedParticipantRole(d.participantUids[0], d.participantRoles[d.participantUids[0]]) &&
+        isTrustedParticipantRole(d.participantUids[1], d.participantRoles[d.participantUids[1]]) &&
+        (d.lastMessageSenderUid == '' || d.lastMessageSenderUid == myUid());
+    }
+
+    function isValidDirectThreadUpdate(threadId) {
+      let d = request.resource.data;
+      return isValidDirectThreadData(threadId) &&
+        !d.diff(resource.data).affectedKeys().hasAny([
+          'id', 'participantUids', 'participantRoles', 'createdAt'
+        ]) &&
+        d.id == resource.data.id &&
+        d.participantUids == resource.data.participantUids &&
+        d.participantRoles == resource.data.participantRoles &&
+        d.createdAt == resource.data.createdAt;
+    }
+
+    function isDirectThreadParticipant(threadId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        myUid() in get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids;
+    }
+
+    function isMyCanonicalThreadId(threadId) {
+      return threadId is string &&
+        threadId.size() <= 270 &&
+        threadId.matches('^dm_[A-Za-z0-9_\\-]+__[A-Za-z0-9_\\-]+$') &&
+        threadId.split('__').size() == 2 &&
+        (threadId.split('__')[0] == 'dm_' + myUid() ||
+         threadId.split('__')[1] == myUid());
+    }
+
+    function isValidDirectMessageMedia(d) {
+      let mt = ('mediaType' in d) ? d.mediaType : '';
+      let url = ('mediaDataUrl' in d) ? d.mediaDataUrl : '';
+      return mt in ['', 'image', 'audio'] &&
+        url is string &&
+        url.size() <= 450000 &&
+        (
+          (mt == '' && url == '') ||
+          (mt == 'image' &&
+           url.size() > 11 &&
+           url[0:11].lower() == 'data:image/' &&
+           !(url.size() >= 15 && url[0:15].lower() == 'data:image/svg+')) ||
+          (mt == 'audio' &&
+           url.size() > 11 &&
+           url[0:11].lower() == 'data:audio/')
+        ) &&
+        (!('mediaMimeType' in d) || (d.mediaMimeType is string && d.mediaMimeType.size() <= 80)) &&
+        (!('mediaFileName' in d) || (d.mediaFileName is string && d.mediaFileName.size() <= 120)) &&
+        (!('mediaDurationSec' in d) || (d.mediaDurationSec is number && d.mediaDurationSec >= 0 && d.mediaDurationSec <= 120));
+    }
+
+    function isValidDirectMessageCreate(threadId, messageId) {
+      let d = request.resource.data;
+      return existsAfter(/databases/$(database)/documents/direct_threads/$(threadId)) &&
+        (isSuperadmin() ||
+         myUid() in getAfter(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids) &&
+        d.keys().hasOnly([
+          'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text',
+          'mediaType', 'mediaDataUrl', 'mediaMimeType', 'mediaFileName',
+          'mediaDurationSec', 'attachedQuestionId', 'createdAt'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'threadId', 'senderUid', 'senderName', 'senderRole', 'text', 'createdAt'
+        ]) &&
+        d.id is string &&
+        d.id == messageId &&
+        d.id.size() > 0 &&
+        d.id.size() <= 160 &&
+        d.threadId is string &&
+        d.threadId == threadId &&
+        d.threadId.size() > 0 &&
+        d.threadId.size() <= 270 &&
+        d.senderUid is string &&
+        d.senderUid == myUid() &&
+        d.senderName is string &&
+        d.senderName.size() >= 1 &&
+        d.senderName.size() <= 120 &&
+        d.senderRole in ['student', 'parent', 'teacher', 'superadmin'] &&
+        hasRole(d.senderRole) &&
+        d.text is string &&
+        d.text.size() <= 1500 &&
+        isValidDirectMessageMedia(d) &&
+        (!('attachedQuestionId' in d) ||
+          (d.attachedQuestionId is string && d.attachedQuestionId.size() <= 160)) &&
+        (
+          d.text.size() > 0 ||
+          ('mediaType' in d && d.mediaType in ['image', 'audio']) ||
+          ('attachedQuestionId' in d &&
+           d.attachedQuestionId is string &&
+           d.attachedQuestionId.size() > 0)
+        ) &&
+        isValidTimestampOrIsoString(d.createdAt);
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -842,6 +1101,63 @@ service cloud.firestore {
       allow delete: if isSuperadmin() || (
         isSignedIn() && resource.data.studentUid == myUid()
       );
+    }
+
+    // 15. Direct Messaging: Non-PII Contact Discovery Directory
+    // Document ID: {uid} (no email, phone, or private notes allowed)
+    match /chat_profiles/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidChatProfile(uid) && (
+          isSuperadmin() ||
+          (uid == myUid() && hasRole(request.resource.data.role)) ||
+          (isTeacher() &&
+           request.resource.data.role in ['student', 'parent'] &&
+           (!exists(/databases/$(database)/documents/users/$(uid)) ||
+            get(/databases/$(database)/documents/users/$(uid)).data.role in ['student', 'parent']))
+        );
+      allow update: if isSignedIn() &&
+        isValidChatProfile(uid) &&
+        request.resource.data.uid == resource.data.uid && (
+          isSuperadmin() ||
+          (uid == myUid() && hasRole(request.resource.data.role)) ||
+          (isTeacher() &&
+           resource.data.role in ['student', 'parent'] &&
+           request.resource.data.role in ['student', 'parent'])
+        );
+      allow delete: if isSuperadmin();
+    }
+
+    // 16. Direct Messaging: Canonical 1-to-1 Threads & Immutable Messages
+    // Document ID: dm_<uidA>__<uidB>
+    match /direct_threads/{threadId} {
+      allow get: if isSignedIn() && (
+        isSuperadmin() ||
+        (resource != null && myUid() in resource.data.participantUids) ||
+        (resource == null && isMyCanonicalThreadId(threadId))
+      );
+      allow list: if isSignedIn() && (
+        myUid() in resource.data.participantUids ||
+        isSuperadmin()
+      );
+      allow create: if isSignedIn() && isValidDirectThreadCreate(threadId);
+      allow update: if isSignedIn() &&
+        (myUid() in resource.data.participantUids || isSuperadmin()) &&
+        isValidDirectThreadUpdate(threadId);
+      allow delete: if isSuperadmin();
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && (
+          isSuperadmin() ||
+          isDirectThreadParticipant(threadId)
+        );
+        allow create: if isSignedIn() &&
+          isValidDirectMessageCreate(threadId, messageId);
+        allow update: if false;
+        allow delete: if isSuperadmin() || (
+          isSignedIn() && resource.data.senderUid == myUid()
+        );
+      }
     }
 
     // Deny everything else by default

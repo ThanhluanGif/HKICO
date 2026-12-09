@@ -42,10 +42,12 @@ test('resolveAuthorizedViewFromPath allows admin/teacher and maps student routes
 test('getPathForAppView returns canonical path by view and role', () => {
   assert.equal(getPathForAppView('dashboard', 'student'), '/');
   assert.equal(getPathForAppView('knowledge', 'student'), '/practice');
+  assert.equal(getPathForAppView('messages', 'student'), '/messages');
   assert.equal(getPathForAppView('history', 'student'), '/history');
   assert.equal(getPathForAppView('profile', 'student'), '/profile');
   assert.equal(getPathForAppView('admin', 'teacher'), '/teacher');
   assert.equal(getPathForAppView('admin', 'superadmin'), '/admin');
   assert.equal(VALID_SPA_PATHS.has('/exams'), true);
+  assert.equal(VALID_SPA_PATHS.has('/messages'), true);
   assert.equal(VALID_SPA_PATHS.has('/non-existent-path'), false);
 });

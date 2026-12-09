@@ -1,0 +1,348 @@
+import type { AvatarId, ClassGroup, UserRole } from '../types/exam';
+
+export interface ChatParticipantProfile {
+  uid: string;
+  fullName: string;
+  role: UserRole;
+  accountCode: string;
+  avatarId?: AvatarId;
+  teacherUid?: string;
+  createdByUid?: string;
+  classId?: string;
+  linkedStudentUid?: string;
+  linkedStudentCode?: string;
+  updatedAt?: string;
+}
+
+export interface DirectThreadRecord {
+  id: string;
+  participantUids: [string, string];
+  participantRoles: Record<string, UserRole>;
+  participantNames: Record<string, string>;
+  participantCodes: Record<string, string>;
+  participantAvatars?: Record<string, AvatarId>;
+  contextLabel?: string;
+  lastMessageText: string;
+  lastMessageSenderUid: string;
+  lastMessageAt: string;
+  lastReadAtBy?: Record<string, string>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DirectMessageRecord {
+  id: string;
+  threadId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: UserRole;
+  text: string;
+  mediaType?: '' | 'image' | 'audio';
+  mediaDataUrl?: string;
+  mediaMimeType?: string;
+  mediaFileName?: string;
+  mediaDurationSec?: number;
+  attachedQuestionId?: string;
+  createdAt: string;
+}
+
+export interface AuthorizedContact extends ChatParticipantProfile {
+  relationLabel: string;
+  priority: number; // lower = higher in contact list
+}
+
+export const ROLE_DISPLAY_VI: Record<UserRole, string> = {
+  student: 'Học sinh',
+  parent: 'Phụ huynh',
+  teacher: 'Giáo viên',
+  superadmin: 'Quản trị viên',
+};
+
+/**
+ * Deterministic canonical 1-to-1 thread ID so two users always share one thread.
+ */
+export function buildDirectThreadId(uidA: string, uidB: string): string {
+  const a = String(uidA || '').trim();
+  const b = String(uidB || '').trim();
+  if (!a || !b || a === b) return '';
+  const [first, second] = a < b ? [a, b] : [b, a];
+  return `dm_${first}__${second}`;
+}
+
+/**
+ * Checks whether a role pair is structurally allowed to exchange direct messages.
+ * Safety guardrail: students cannot DM other students, and parents cannot DM other parents.
+ */
+export function isRolePairAllowed(roleA: UserRole, roleB: UserRole): boolean {
+  if (roleA === 'superadmin' || roleB === 'superadmin') return true;
+  if (roleA === 'teacher' && roleB === 'teacher') return true;
+  if (
+    (roleA === 'teacher' && (roleB === 'student' || roleB === 'parent')) ||
+    (roleB === 'teacher' && (roleA === 'student' || roleA === 'parent'))
+  ) {
+    return true;
+  }
+  if (
+    (roleA === 'parent' && roleB === 'student') ||
+    (roleB === 'parent' && roleA === 'student')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function getTeacherUidForStudent(
+  student: ChatParticipantProfile,
+  classes: ClassGroup[]
+): string | undefined {
+  if (student.teacherUid) return student.teacherUid;
+  if (student.classId) {
+    const cls = classes.find((c) => c.id === student.classId);
+    if (cls?.teacherUid) return cls.teacherUid;
+    if (cls?.teacherId) return cls.teacherId;
+  }
+  return student.createdByUid;
+}
+
+/**
+ * Evaluates whether `actor` is authorized to start/send direct messages to `target`
+ * based on HKICO role hierarchy, teacher-class assignment, and parent-child linkage.
+ */
+export function evaluateMessagingPermission(
+  actor: ChatParticipantProfile,
+  target: ChatParticipantProfile,
+  allProfiles: ChatParticipantProfile[],
+  classes: ClassGroup[]
+): { allowed: boolean; relationLabel: string; priority: number } {
+  if (!actor.uid || !target.uid || actor.uid === target.uid) {
+    return { allowed: false, relationLabel: '', priority: 99 };
+  }
+
+  if (!isRolePairAllowed(actor.role, target.role)) {
+    return { allowed: false, relationLabel: '', priority: 99 };
+  }
+
+  const classMap = new Map(classes.map((c) => [c.id, c]));
+  const profileMap = new Map(allProfiles.map((p) => [p.uid, p]));
+
+  // 1. Superadmin can reach everyone across all roles
+  if (actor.role === 'superadmin') {
+    if (target.role === 'teacher') {
+      return { allowed: true, relationLabel: 'Giáo viên hệ thống', priority: 1 };
+    }
+    if (target.role === 'parent') {
+      const child = target.linkedStudentUid ? profileMap.get(target.linkedStudentUid) : undefined;
+      return {
+        allowed: true,
+        relationLabel: child ? `Phụ huynh của ${child.fullName}` : 'Phụ huynh',
+        priority: 2,
+      };
+    }
+    if (target.role === 'student') {
+      const cls = target.classId ? classMap.get(target.classId) : undefined;
+      return {
+        allowed: true,
+        relationLabel: cls ? `Học sinh · ${cls.className}` : 'Học sinh',
+        priority: 3,
+      };
+    }
+    return { allowed: true, relationLabel: 'Đồng quản trị', priority: 0 };
+  }
+
+  // 2. Everyone can message Superadmin (support desk)
+  if (target.role === 'superadmin') {
+    return { allowed: true, relationLabel: 'Hỗ trợ & Quản trị SteamLab TL', priority: 4 };
+  }
+
+  // 3. Teacher rules
+  if (actor.role === 'teacher') {
+    const ownedClassIds = new Set(
+      classes
+        .filter(
+          (c) =>
+            c.teacherUid === actor.uid ||
+            c.teacherId === actor.uid ||
+            c.createdByUid === actor.uid
+        )
+        .map((c) => c.id)
+    );
+
+    const isMyStudent = (st: ChatParticipantProfile): boolean =>
+      st.role === 'student' &&
+      (st.teacherUid === actor.uid ||
+        st.createdByUid === actor.uid ||
+        (Boolean(st.classId) && ownedClassIds.has(st.classId!)));
+
+    if (target.role === 'student' && isMyStudent(target)) {
+      const cls = target.classId ? classMap.get(target.classId) : undefined;
+      return {
+        allowed: true,
+        relationLabel: cls ? `Học sinh · ${cls.className}` : 'Học sinh phụ trách',
+        priority: 1,
+      };
+    }
+
+    if (target.role === 'parent') {
+      const child = target.linkedStudentUid ? profileMap.get(target.linkedStudentUid) : undefined;
+      const directlyOwned =
+        target.teacherUid === actor.uid || target.createdByUid === actor.uid;
+      if (directlyOwned || (child && isMyStudent(child))) {
+        return {
+          allowed: true,
+          relationLabel: child ? `Phụ huynh của ${child.fullName}` : 'Phụ huynh lớp phụ trách',
+          priority: 2,
+        };
+      }
+      return { allowed: false, relationLabel: '', priority: 99 };
+    }
+
+    if (target.role === 'teacher') {
+      return { allowed: true, relationLabel: 'Giáo viên đồng nghiệp', priority: 3 };
+    }
+  }
+
+  // 4. Parent rules
+  if (actor.role === 'parent') {
+    if (target.role === 'student' && actor.linkedStudentUid === target.uid) {
+      return { allowed: true, relationLabel: 'Con của bạn', priority: 1 };
+    }
+
+    if (target.role === 'teacher') {
+      const linkedChild = actor.linkedStudentUid
+        ? profileMap.get(actor.linkedStudentUid)
+        : undefined;
+      const childTeacherUid = linkedChild
+        ? getTeacherUidForStudent(linkedChild, classes)
+        : undefined;
+      const isChildTeacher =
+        actor.teacherUid === target.uid ||
+        actor.createdByUid === target.uid ||
+        childTeacherUid === target.uid;
+      // If parent has no explicitly assigned teacher yet (self-registered), still allow contacting
+      // teachers so they can ask for class placement guidance.
+      if (isChildTeacher || (!actor.teacherUid && !childTeacherUid)) {
+        return {
+          allowed: true,
+          relationLabel: isChildTeacher ? 'Giáo viên phụ trách của con' : 'Giáo viên tư vấn HKICO',
+          priority: 2,
+        };
+      }
+      return { allowed: false, relationLabel: '', priority: 99 };
+    }
+  }
+
+  // 5. Student rules
+  if (actor.role === 'student') {
+    if (target.role === 'teacher') {
+      const assignedTeacherUid = getTeacherUidForStudent(actor, classes);
+      const isAssigned = assignedTeacherUid === target.uid;
+      // Self-registered students without an assigned teacher yet can message teachers for guidance
+      if (isAssigned || !assignedTeacherUid) {
+        return {
+          allowed: true,
+          relationLabel: isAssigned ? 'Giáo viên phụ trách' : 'Giáo viên HKICO',
+          priority: 1,
+        };
+      }
+      return { allowed: false, relationLabel: '', priority: 99 };
+    }
+
+    if (target.role === 'parent' && target.linkedStudentUid === actor.uid) {
+      return { allowed: true, relationLabel: 'Phụ huynh của bạn', priority: 2 };
+    }
+  }
+
+  return { allowed: false, relationLabel: '', priority: 99 };
+}
+
+/**
+ * Returns the sorted, deduplicated authorized contact list for the current user.
+ */
+export function buildAuthorizedContacts(
+  actor: ChatParticipantProfile,
+  allProfiles: ChatParticipantProfile[],
+  classes: ClassGroup[]
+): AuthorizedContact[] {
+  const seen = new Set<string>();
+  const contacts: AuthorizedContact[] = [];
+
+  for (const candidate of allProfiles) {
+    if (!candidate.uid || seen.has(candidate.uid)) continue;
+    const perm = evaluateMessagingPermission(actor, candidate, allProfiles, classes);
+    if (perm.allowed) {
+      seen.add(candidate.uid);
+      contacts.push({
+        ...candidate,
+        relationLabel: perm.relationLabel,
+        priority: perm.priority,
+      });
+    }
+  }
+
+  return contacts.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return a.fullName.localeCompare(b.fullName, 'vi');
+  });
+}
+
+/**
+ * Determines whether a thread currently has unread messages for `myUid`.
+ */
+export function isThreadUnreadForUser(thread: DirectThreadRecord, myUid: string): boolean {
+  if (!thread.lastMessageAt || !thread.lastMessageSenderUid) return false;
+  if (thread.lastMessageSenderUid === myUid) return false;
+  const lastRead = thread.lastReadAtBy?.[myUid];
+  if (!lastRead) return true;
+  return thread.lastMessageAt > lastRead;
+}
+
+export function countUnreadThreads(threads: DirectThreadRecord[], myUid: string): number {
+  return threads.reduce((acc, t) => acc + (isThreadUnreadForUser(t, myUid) ? 1 : 0), 0);
+}
+
+/**
+ * Role-specific quick reply templates so students, parents, teachers, and admins
+ * can start clear, polite educational conversations in one click.
+ */
+export function getQuickRepliesForRole(role: UserRole): string[] {
+  switch (role) {
+    case 'student':
+      return [
+        'Thầy/Cô giải thích giúp con câu này với ạ!',
+        'Con đã hoàn thành bài tập tuần này rồi ạ.',
+        'Cho con hỏi lịch thi thử HKICO sắp tới ạ.',
+      ];
+    case 'parent':
+      return [
+        'Nhờ thầy/cô cập nhật tình hình học tập tuần này của con ạ.',
+        'Con đang gặp khó ở chuyên đề này, thầy/cô tư vấn giúp gia đình nhé.',
+        'Cảm ơn thầy/cô đã hỗ trợ con ôn thi HKICO!',
+      ];
+    case 'teacher':
+      return [
+        'Con làm bài rất tốt! Hãy ôn kỹ thêm các câu hay nhầm nhé.',
+        'Nhắc con hoàn thành bài giao trước hạn để kịp chữa bài nhé.',
+        'Gửi phụ huynh cập nhật tiến độ ôn luyện HKICO tuần này của con ạ.',
+      ];
+    case 'superadmin':
+    default:
+      return [
+        'Ban Quản trị SteamLab TL đã tiếp nhận yêu cầu và đang hỗ trợ ngay ạ.',
+        'Tài khoản / khóa học của bạn đã được cập nhật thành công.',
+        'Chúc bạn ôn luyện HKICO thật hiệu quả!',
+      ];
+  }
+}
+
+export function getRoleMessagingPolicySummary(role: UserRole): string {
+  switch (role) {
+    case 'student':
+      return 'Học sinh chỉ nhắn trực tiếp với Giáo viên phụ trách, Phụ huynh liên kết và Ban Quản trị (đảm bảo an toàn học tập).';
+    case 'parent':
+      return 'Phụ huynh trao đổi trực tiếp với Giáo viên của con, nhắn động viên con và liên hệ Ban Quản trị.';
+    case 'teacher':
+      return 'Giáo viên trao đổi với Học sinh và Phụ huynh thuộc lớp phụ trách, Giáo viên đồng nghiệp và Ban Quản trị.';
+    case 'superadmin':
+      return 'Ban Quản trị hỗ trợ và kết nối trực tiếp với toàn bộ Giáo viên, Phụ huynh và Học sinh.';
+  }
+}

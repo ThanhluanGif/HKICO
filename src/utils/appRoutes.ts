@@ -13,6 +13,7 @@ export const VALID_SPA_PATHS = new Set<string>([
   '/exams',
   '/practice',
   '/knowledge',
+  '/messages',
   '/history',
   '/profile',
   '/admin',
@@ -27,6 +28,7 @@ const ROUTE_TABLE: Record<string, RouteMatch> = {
   '/exams': { tab: 'dashboard', requiresAdmin: false },
   '/practice': { tab: 'knowledge', requiresAdmin: false },
   '/knowledge': { tab: 'knowledge', requiresAdmin: false },
+  '/messages': { tab: 'messages', requiresAdmin: false },
   '/history': { tab: 'history', requiresAdmin: false },
   '/profile': { tab: 'profile', requiresAdmin: false },
   '/admin': { tab: 'admin', requiresAdmin: true },
@@ -81,6 +83,8 @@ export function getPathForAppView(
   switch (view) {
     case 'knowledge':
       return '/practice';
+    case 'messages':
+      return '/messages';
     case 'history':
     case 'result':
       return '/history';
