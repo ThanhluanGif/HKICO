@@ -30,6 +30,7 @@ import {
   CreateAccountPayload,
   createUnifiedAccount,
   deleteUnifiedAccount,
+  fetchArenaClassAndClanStandings,
   getWorkerBackendStatus,
   registerSelfAccount,
   resetUnifiedAccountPassword,
@@ -591,6 +592,23 @@ async function handleApiRequest(
       uid: authRes.actor.uid,
       profile: authRes.profile,
     });
+  }
+
+  if (method === 'GET' && path === '/api/arena/standings') {
+    const authRes = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!authRes.ok) {
+      return jsonResponse({ ok: false, errorVi: authRes.errorVi }, authRes.status);
+    }
+    const standings = await fetchArenaClassAndClanStandings(
+      runtimeEnv,
+      authRes.authCtx,
+      authRes.actor,
+      authRes.profile
+    );
+    return jsonResponse(standings, 200);
   }
 
   if (method === 'POST' && path === '/api/accounts/create') {

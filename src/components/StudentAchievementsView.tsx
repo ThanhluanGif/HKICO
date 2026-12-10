@@ -9,6 +9,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
+  AttemptReviewDoc,
   CourseSubject,
   ExamAttempt,
   ExamPaper,
@@ -40,6 +41,7 @@ interface StudentAchievementsViewProps {
   allowedSubjects: CourseSubject[];
   selectedSubject: CourseSubject;
   wallet?: StudentVirtualWalletState;
+  attemptReviews?: AttemptReviewDoc[];
   onWalletChange?: (next: StudentVirtualWalletState) => Promise<void> | void;
   onInspectAttempt: (attempt: ExamAttempt) => void;
   onDeleteAttempt: (attemptId: string) => void;
@@ -62,6 +64,7 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
   allowedSubjects,
   selectedSubject,
   wallet: walletProp,
+  attemptReviews = [],
   onWalletChange,
   onInspectAttempt,
   onDeleteAttempt,
@@ -94,8 +97,9 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
         attempts,
         streakDays: streakSummary.currentStreakDays,
         completedLabCount,
+        claimedQuestCount: wallet.claimedQuestDates?.length ?? 0,
       }),
-    [attempts, streakSummary.currentStreakDays, completedLabCount]
+    [attempts, streakSummary.currentStreakDays, completedLabCount, wallet.claimedQuestDates]
   );
 
   const availableXu = Math.max(0, totalEarnedXu - wallet.spentXu);
@@ -385,6 +389,29 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
       {/* TAB 3: SCORE CHART & FULL ATTEMPT HISTORY */}
       {subTab === 'history' && (
         <div className="space-y-6">
+          {attemptReviews.length > 0 && (
+            <section className="rounded-2xl border border-sky-200 bg-sky-50/50 p-5 space-y-2.5">
+              <h2 className="text-sm font-extrabold text-[#0B2242]">
+                Nhận xét gần đây từ Thầy/Cô ({attemptReviews.length})
+              </h2>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {attemptReviews.slice(0, 4).map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="rounded-xl border border-sky-200 bg-white p-3 text-xs space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2 font-bold text-[#0B2242]">
+                      <span className="truncate">{rev.examTitle}</span>
+                      <span className="text-[10px] text-slate-500 shrink-0">
+                        {rev.teacherName}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">{rev.comment}</p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
           <StudentProgressChart
             attempts={attempts}
             selectedSubject={selectedSubject}

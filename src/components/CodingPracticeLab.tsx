@@ -51,12 +51,22 @@ import {
 } from '../utils/blocklyLabAdapter';
 import { getHkicoGroupBySubject } from '../utils/knowledgeGraph';
 import { HKICO_GROUP_THEMES } from '../utils/hkicoTheme';
+import { markDailyCodeLabDone } from '../utils/dailyQuests';
 import { BlocklyDemoWorkspace } from './BlocklyDemoWorkspace';
 
 interface CodingPracticeLabProps {
   subject: CourseSubject;
   userScope?: string;
   initialChapterId?: string | null;
+  onSubmitCodeToCloud?: (payload: {
+    exerciseId: string;
+    exerciseTitle: string;
+    subject: CourseSubject;
+    codeSnapshot: string;
+    passed: boolean;
+    passedChecks: number;
+    totalChecks: number;
+  }) => Promise<boolean> | boolean;
 }
 
 const DEFAULT_PYTHON_BLOCKLY_STATE: BlocklyWorkspaceState = {
@@ -94,7 +104,9 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
   subject,
   userScope = 'guest',
   initialChapterId,
+  onSubmitCodeToCloud,
 }) => {
+  const [cloudSavedId, setCloudSavedId] = useState<string | null>(null);
   const group = getHkicoGroupBySubject(subject);
   const theme = HKICO_GROUP_THEMES[group];
   const topics = SUBJECT_CODING_TOPICS[subject];
@@ -341,6 +353,34 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
     }
   };
 
+  const syncLabSubmissionToCloud = (
+    exId: string,
+    exTitle: string,
+    codeSnapshot: string,
+    checks: Array<{ passed: boolean }>
+  ) => {
+    const passedChecks = checks.filter((c) => c.passed).length;
+    const totalChecks = checks.length;
+    const passed = totalChecks > 0 && passedChecks === totalChecks;
+    if (passed) {
+      markDailyCodeLabDone(userScope);
+    }
+    if (!onSubmitCodeToCloud) return;
+    void Promise.resolve(
+      onSubmitCodeToCloud({
+        exerciseId: exId,
+        exerciseTitle: exTitle,
+        subject,
+        codeSnapshot,
+        passed,
+        passedChecks,
+        totalChecks,
+      })
+    ).then((ok) => {
+      if (ok) setCloudSavedId(exId);
+    });
+  };
+
   const runScratchState = (state: BlocklyWorkspaceState) => {
     if (!activeEx) return;
     const res = executeScratchWorkspaceState(state);
@@ -349,6 +389,7 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
     setCheckResults(checks);
     if (res.ok && checks.length > 0 && checks.every((c) => c.passed)) {
       markLabCompleted(activeEx.id);
+      syncLabSubmissionToCloud(activeEx.id, activeEx.title, JSON.stringify(state), checks);
     }
   };
 
@@ -360,17 +401,20 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
     setCheckResults(checks);
     if (res.ok && checks.length > 0 && checks.every((c) => c.passed)) {
       markLabCompleted(activeEx.id);
+      syncLabSubmissionToCloud(activeEx.id, activeEx.title, JSON.stringify(state), checks);
     }
   };
 
   const runPythonNow = (codeOverride?: string) => {
     if (!activeEx) return;
-    const res = executePythonCode(codeOverride ?? pythonCode);
+    const sourceCode = codeOverride ?? pythonCode;
+    const res = executePythonCode(sourceCode);
     setPythonResult(res);
     const checks = activeEx.evaluatePython ? activeEx.evaluatePython(res) : [];
     setCheckResults(checks);
     if (res.ok && checks.length > 0 && checks.every((c) => c.passed)) {
       markLabCompleted(activeEx.id);
+      syncLabSubmissionToCloud(activeEx.id, activeEx.title, sourceCode, checks);
     }
   };
 
@@ -891,7 +935,7 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
                 {completedIds.includes(activeEx.id) && (
                   <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
                     <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Đã đạt
+                    {cloudSavedId === activeEx.id ? 'Đã đạt · Đã gửi Thầy/Cô' : 'Đã đạt'}
                   </span>
                 )}
               </div>

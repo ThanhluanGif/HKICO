@@ -56,6 +56,12 @@ vi.mock('../services/kudosService', () => ({
   sendStudentKudo: vi.fn(async () => ({ ok: true })),
 }));
 
+vi.mock('../services/sprint3Service', () => ({
+  fetchCodingLabSubmissionsForStudents: vi.fn(async () => []),
+  fetchAttemptReviewsForStudents: vi.fn(async () => []),
+  saveAttemptReview: vi.fn(async () => ({ ok: true })),
+}));
+
 import { TeacherGradingPanel } from './TeacherGradingPanel';
 
 const teacherUser: UserAccountDoc = {

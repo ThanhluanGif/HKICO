@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Flame,
+  Loader2,
+  RefreshCw,
   Shield,
   Swords,
   Trophy,
@@ -8,6 +10,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveExamSession,
+  ArenaStandingsPayload,
   AssignedExamRecord,
   ClassGroup,
   CourseSubject,
@@ -19,6 +22,7 @@ import {
   StudentProfile,
   SUBJECT_INFO,
 } from '../types/exam';
+import { fetchArenaStandingsClient } from '../services/sprint3Service';
 import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
 import { DashboardView } from './DashboardView';
 
@@ -56,6 +60,25 @@ type ArenaTabId = 'exams' | 'season' | 'clan';
 
 export const StudentArenaView: React.FC<StudentArenaViewProps> = (props) => {
   const [arenaTab, setArenaTab] = useState<ArenaTabId>('exams');
+  const [standings, setStandings] = useState<ArenaStandingsPayload | null>(null);
+  const [standingsLoading, setStandingsLoading] = useState(false);
+
+  const loadStandings = async (force = false) => {
+    setStandingsLoading(true);
+    try {
+      const data = await fetchArenaStandingsClient(force);
+      if (data) setStandings(data);
+    } finally {
+      setStandingsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if ((arenaTab === 'season' || arenaTab === 'clan') && !standings && !standingsLoading) {
+      void loadStandings(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arenaTab]);
 
   const streak = useMemo(
     () => evaluateStudentStreakAndBadges(props.attempts),
@@ -275,6 +298,90 @@ export const StudentArenaView: React.FC<StudentArenaViewProps> = (props) => {
               </button>
             </div>
           </div>
+
+          {/* LIVE CLASS PROGRESS LEADERBOARD */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                  Bảng xếp hạng Tiến bộ cùng lớp{' '}
+                  {standings?.myClassCode ? `(${standings.myClassCode})` : ''}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Tính theo độ chăm chỉ 7 ngày và mức tăng điểm cá nhân
+                  {standings?.anonymized ? ' · Tên bạn cùng lớp được ẩn danh bảo vệ riêng tư.' : '.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadStandings(true)}
+                disabled={standingsLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-bold text-[#0B2242] cursor-pointer"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${standingsLoading ? 'animate-spin' : ''}`} />
+                Cập nhật
+              </button>
+            </div>
+
+            {standingsLoading && !standings ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
+                Đang tải bảng xếp hạng tiến bộ lớp...
+              </div>
+            ) : !standings || standings.classStandings.length === 0 ? (
+              <p className="rounded-xl bg-slate-50 p-5 text-center text-xs text-slate-500">
+                Chưa có dữ liệu bảng xếp hạng lớp (hoặc tài khoản chưa được xếp lớp học).
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                      <th scope="col" className="py-2 pr-3">Hạng</th>
+                      <th scope="col" className="py-2 px-3">Học sinh</th>
+                      <th scope="col" className="py-2 px-3 text-right">Bài 7 ngày</th>
+                      <th scope="col" className="py-2 px-3 text-right">TB chính xác</th>
+                      <th scope="col" className="py-2 pl-3 text-right">Điểm tiến bộ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {standings.classStandings.map((row) => (
+                      <tr
+                        key={`${row.rank}_${row.studentCode}`}
+                        className={row.isMe ? 'bg-sky-50/80 font-bold' : 'hover:bg-slate-50/70'}
+                      >
+                        <td className="py-2.5 pr-3 font-mono font-extrabold text-[#0B2242] tabular-nums">
+                          {row.rank === 1 ? '🥇' : row.rank === 2 ? '🥈' : row.rank === 3 ? '🥉' : `#${row.rank}`}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="text-[#0B2242]">{row.displayName}</span>
+                          {row.isMe && (
+                            <span className="ml-1.5 rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                              Bạn
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                          {row.recent7dAttempts}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700">
+                          {row.avgAccuracyPercent}%
+                          {row.improvementDelta > 0 && (
+                            <span className="ml-1 text-[10px] text-emerald-600">
+                              (+{row.improvementDelta}%)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right font-mono font-extrabold text-sky-700 tabular-nums">
+                          {row.progressScore}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -303,6 +410,67 @@ export const StudentArenaView: React.FC<StudentArenaViewProps> = (props) => {
               <span className="rounded-full bg-indigo-50 border border-indigo-200 px-3 py-1 text-xs font-bold text-indigo-800">
                 Đóng góp của em: {seasonStats.seasonPoints} điểm
               </span>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-[#0B2242]">
+                  Bảng xếp hạng Đội / Clan các lớp tuần này
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => void loadStandings(true)}
+                  disabled={standingsLoading}
+                  className="text-xs font-bold text-sky-700 hover:underline cursor-pointer"
+                >
+                  {standingsLoading ? 'Đang tải...' : 'Cập nhật BXH'}
+                </button>
+              </div>
+              {standings && standings.clanStandings.length > 0 ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {standings.clanStandings.map((clan) => (
+                    <div
+                      key={clan.classId}
+                      className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${
+                        clan.isMyClass
+                          ? 'border-indigo-300 bg-indigo-50/70'
+                          : 'border-slate-200 bg-slate-50/50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-extrabold text-indigo-800">
+                            #{clan.rank}
+                          </span>
+                          <span className="font-extrabold text-[#0B2242] truncate">
+                            {clan.classCode} — {clan.className}
+                          </span>
+                          {clan.isMyClass && (
+                            <span className="rounded bg-indigo-600 px-1.5 py-0 text-[10px] font-bold text-white">
+                              Đội em
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {SUBJECT_INFO[clan.subject].label} · {clan.active7dCount}/{clan.memberCount} thành viên hoạt động tuần này
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="font-mono text-base font-extrabold text-indigo-700 tabular-nums">
+                          {clan.weeklyPoints}
+                        </div>
+                        <div className="text-[10px] text-slate-500">điểm đội</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-xl bg-slate-50 p-4 text-center text-xs text-slate-500">
+                  {standingsLoading
+                    ? 'Đang tổng hợp điểm thi đua các đội lớp...'
+                    : 'Chưa có dữ liệu điểm thi đua Đội/Clan tuần này.'}
+                </p>
+              )}
             </div>
 
             <div className="border-t border-slate-100 pt-4 space-y-3">

@@ -174,6 +174,7 @@ export const EMPTY_VIRTUAL_WALLET: StudentVirtualWalletState = {
   equippedTitleId: null,
   equippedFrameId: null,
   spentXu: 0,
+  claimedQuestDates: [],
 };
 
 export const DEFAULT_PARENT_REMINDER_PREF: ParentReminderPref = {
@@ -206,7 +207,16 @@ export function sanitizeVirtualWallet(raw: unknown): StudentVirtualWalletState {
     typeof parsed.spentXu === 'number' && Number.isFinite(parsed.spentXu)
       ? Math.min(100_000, Math.max(0, Math.round(parsed.spentXu)))
       : 0;
-  return { ownedIds, equippedTitleId, equippedFrameId, spentXu };
+  const claimedSet = new Set<string>();
+  if (Array.isArray(parsed.claimedQuestDates)) {
+    for (const d of parsed.claimedQuestDates) {
+      if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim())) {
+        claimedSet.add(d.trim());
+      }
+    }
+  }
+  const claimedQuestDates = Array.from(claimedSet).sort().slice(-30);
+  return { ownedIds, equippedTitleId, equippedFrameId, spentXu, claimedQuestDates };
 }
 
 export function sanitizeParentReminderPref(raw: unknown): ParentReminderPref {
@@ -239,11 +249,17 @@ export function mergeStudentWallets(
   const equippedFrameId =
     (c.equippedFrameId && ownedSet.has(c.equippedFrameId) ? c.equippedFrameId : null) ??
     (l.equippedFrameId && ownedSet.has(l.equippedFrameId) ? l.equippedFrameId : null);
+  const mergedClaims = Array.from(
+    new Set([...(c.claimedQuestDates ?? []), ...(l.claimedQuestDates ?? [])])
+  )
+    .sort()
+    .slice(-30);
   return {
     ownedIds: mergedOwned,
     equippedTitleId,
     equippedFrameId,
     spentXu: Math.max(c.spentXu, l.spentXu),
+    claimedQuestDates: mergedClaims,
   };
 }
 
@@ -263,6 +279,7 @@ export function computeEarnedStudentXu(params: {
   attempts: ExamAttempt[];
   streakDays: number;
   completedLabCount: number;
+  claimedQuestCount?: number;
 }): number {
   const fromExams = params.attempts.reduce((sum, a) => {
     const base = 10;
@@ -271,7 +288,8 @@ export function computeEarnedStudentXu(params: {
   }, 0);
   const fromStreak = Math.min(200, Math.max(0, params.streakDays) * 5);
   const fromLabs = Math.max(0, params.completedLabCount) * 8;
-  return fromExams + fromStreak + fromLabs;
+  const fromDailyChests = Math.max(0, params.claimedQuestCount ?? 0) * 25;
+  return fromExams + fromStreak + fromLabs + fromDailyChests;
 }
 
 export function loadStudentRewardWallet(uid: string): StudentVirtualWalletState {
@@ -320,6 +338,7 @@ export function redeemStudentReward(params: {
     equippedFrameId:
       item.category === 'frame' ? item.id : params.wallet.equippedFrameId,
     spentXu: params.wallet.spentXu + item.costXu,
+    claimedQuestDates: params.wallet.claimedQuestDates ?? [],
   };
   return { ok: true, wallet: nextWallet };
 }

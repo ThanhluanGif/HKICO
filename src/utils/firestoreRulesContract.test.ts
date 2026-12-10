@@ -17,7 +17,7 @@ test('firestore.rules validates self-updated virtualWallet and parentReminderPre
   assert.match(RULES_SRC, /function isValidVirtualWallet\(w\)/);
   assert.match(
     RULES_SRC,
-    /w\.keys\(\)\.hasOnly\(\[\s*'ownedIds',\s*'equippedTitleId',\s*'equippedFrameId',\s*'spentXu'\s*\]\)/
+    /w\.keys\(\)\.hasOnly\(\[\s*'ownedIds',\s*'equippedTitleId',\s*'equippedFrameId',\s*'spentXu',\s*'claimedQuestDates'\s*\]\)/
   );
   assert.match(RULES_SRC, /w\.ownedIds\.size\(\)\s*<=\s*30/);
   assert.match(RULES_SRC, /w\.spentXu\s*>=\s*0[\s\S]{0,40}w\.spentXu\s*<=\s*100000/);
@@ -62,4 +62,11 @@ test('firestore.rules direct_threads messaging rules preserve 24h retract window
   assert.match(RULES_SRC, /'deletedFor'/);
   assert.match(RULES_SRC, /'unsentForAll'/);
   assert.match(RULES_SRC, /'disappearingMode'/);
+});
+
+test('firestore.rules secures coding_lab_submissions and attempt_reviews collections', () => {
+  assert.match(RULES_SRC, /match \/coding_lab_submissions\/\{subId\}/);
+  assert.match(RULES_SRC, /codeSnapshot\.size\(\)\s*<=\s*12000/);
+  assert.match(RULES_SRC, /match \/attempt_reviews\/\{reviewId\}/);
+  assert.match(RULES_SRC, /targetType in \['exam',\s*'code_lab'\]/);
 });

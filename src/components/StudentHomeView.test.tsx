@@ -143,5 +143,6 @@ describe('StudentHomeView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Ôn ngay câu sai/i }));
     expect(onStartSpacedReview).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Nhiệm vụ ngày hôm nay/i)).toBeInTheDocument();
   });
 });

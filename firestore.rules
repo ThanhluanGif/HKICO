@@ -152,13 +152,15 @@ service cloud.firestore {
     // Optional self-update fields on users/{uid}:
     // - virtualWallet: map { ownedIds: list<=30 of string<=60,
     //     equippedTitleId: null|string<=60, equippedFrameId: null|string<=60,
-    //     spentXu: int 0..100000 }
+    //     spentXu: int 0..100000,
+    //     claimedQuestDates?: list<=30 of string<=16 }
     // - parentReminderPref: map { dailyStudyTime: string<=10,
     //     notifyOnMissedDay: bool, notifyBeforeDueExam: bool }
     function isValidVirtualWallet(w) {
       return w is map &&
         w.keys().hasOnly([
-          'ownedIds', 'equippedTitleId', 'equippedFrameId', 'spentXu'
+          'ownedIds', 'equippedTitleId', 'equippedFrameId', 'spentXu',
+          'claimedQuestDates'
         ]) &&
         w.keys().hasAll(['ownedIds', 'spentXu']) &&
         w.ownedIds is list &&
@@ -177,7 +179,17 @@ service cloud.firestore {
           (w.equippedFrameId is string && w.equippedFrameId.size() <= 60)) &&
         w.spentXu is int &&
         w.spentXu >= 0 &&
-        w.spentXu <= 100000;
+        w.spentXu <= 100000 &&
+        (!('claimedQuestDates' in w) || (
+          w.claimedQuestDates is list &&
+          w.claimedQuestDates.size() <= 30 &&
+          (w.claimedQuestDates.size() == 0 || (
+            w.claimedQuestDates[0] is string &&
+            w.claimedQuestDates[0].size() <= 16 &&
+            w.claimedQuestDates[w.claimedQuestDates.size() - 1] is string &&
+            w.claimedQuestDates[w.claimedQuestDates.size() - 1].size() <= 16
+          ))
+        ));
     }
 
     function isValidSelfVirtualWalletUpdate() {
@@ -1139,6 +1151,239 @@ service cloud.firestore {
         );
     }
 
+    // ===============================================================
+    // Coding Lab Submissions & Teacher Attempt Reviews Validators
+    // (coding_lab_submissions, attempt_reviews — DB reads <= 6/req)
+    // ===============================================================
+    //
+    // Collection: coding_lab_submissions/{subId}
+    //   Student code lab exercise submission & auto-check result.
+    //   Required: studentUid (immutable, == myUid(), 1..128),
+    //             subject (immutable, scratch|blockly|python),
+    //             exerciseId (immutable, 1..128),
+    //             codeSnapshot (string<=12000), passed (bool),
+    //             passedChecks (int 0..50, <= totalChecks),
+    //             totalChecks (int 0..50)
+    //   Optional: id (immutable if set, 1..160), studentName (<=120),
+    //             studentCode (null|<=40), classId (null|<=128),
+    //             teacherUid (null|<=128), exerciseTitle (<=200),
+    //             updatedAt (timestamp|ISO<=64)
+    //
+    // Collection: attempt_reviews/{reviewId}
+    //   Teacher/superadmin review comment on a student exam or code lab attempt.
+    //   Required: attemptId (immutable, 1..160),
+    //             targetType (immutable, exam|code_lab),
+    //             studentUid (immutable, 1..128),
+    //             teacherUid (1..128, == myUid() for teacher),
+    //             comment (string 1..1500), sentToParent (bool), sentKudo (bool)
+    //   Optional: id (immutable if set, 1..160), studentName (<=120),
+    //             examTitle (<=200), teacherName (<=120),
+    //             createdAt (immutable if set, timestamp|ISO<=64),
+    //             updatedAt (timestamp|ISO<=64)
+
+    function isTeacherForCodingLabSubmission(uid) {
+      return ('teacherUid' in resource.data && resource.data.teacherUid == uid) ||
+        ('classId' in resource.data &&
+         resource.data.classId is string &&
+         resource.data.classId.size() > 0 &&
+         exists(/databases/$(database)/documents/classes/$(resource.data.classId)) &&
+         classOwnedBy(
+           get(/databases/$(database)/documents/classes/$(resource.data.classId)).data,
+           uid
+         ));
+    }
+
+    function canReadCodingLabSubmissionWithDoc(uid, ud) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') &&
+         isTeacherForCodingLabSubmission(uid)) ||
+        (resource.data.studentUid is string &&
+         resource.data.studentUid.size() > 0 &&
+         userHasLinkedStudent(ud, resource.data.studentUid));
+    }
+
+    function canReadCodingLabSubmission() {
+      let uid = myUid();
+      let hasTokenRole = 'role' in request.auth.token;
+      return resource.data.studentUid == uid ||
+        (hasTokenRole && request.auth.token.role == 'superadmin') ||
+        ('linkedStudentUid' in request.auth.token &&
+         resource.data.studentUid is string &&
+         resource.data.studentUid.size() > 0 &&
+         request.auth.token.linkedStudentUid == resource.data.studentUid) ||
+        (hasTokenRole && request.auth.token.role == 'teacher'
+          ? isTeacherForCodingLabSubmission(uid)
+          : (exists(/databases/$(database)/documents/users/$(uid)) &&
+             canReadCodingLabSubmissionWithDoc(
+               uid,
+               get(/databases/$(database)/documents/users/$(uid)).data
+             )));
+    }
+
+    function isValidCodingLabSubmission(uid) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'studentUid', 'studentName', 'studentCode', 'classId',
+          'teacherUid', 'subject', 'exerciseId', 'exerciseTitle',
+          'codeSnapshot', 'passed', 'passedChecks', 'totalChecks', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'studentUid', 'subject', 'exerciseId', 'codeSnapshot',
+          'passed', 'passedChecks', 'totalChecks'
+        ]) &&
+        (!('id' in d) || (d.id is string && d.id.size() > 0 && d.id.size() <= 160)) &&
+        d.studentUid is string &&
+        d.studentUid == uid &&
+        d.studentUid.size() > 0 &&
+        d.studentUid.size() <= 128 &&
+        (!('studentName' in d) || (d.studentName is string && d.studentName.size() <= 120)) &&
+        (!('studentCode' in d) || d.studentCode == null || (d.studentCode is string && d.studentCode.size() <= 40)) &&
+        (!('classId' in d) || d.classId == null || (d.classId is string && d.classId.size() <= 128)) &&
+        (!('teacherUid' in d) || d.teacherUid == null || (d.teacherUid is string && d.teacherUid.size() <= 128)) &&
+        d.subject in ['scratch', 'blockly', 'python'] &&
+        d.exerciseId is string &&
+        d.exerciseId.size() > 0 &&
+        d.exerciseId.size() <= 128 &&
+        (!('exerciseTitle' in d) || (d.exerciseTitle is string && d.exerciseTitle.size() <= 200)) &&
+        d.codeSnapshot is string &&
+        d.codeSnapshot.size() <= 12000 &&
+        d.passed is bool &&
+        d.passedChecks is int &&
+        d.passedChecks >= 0 &&
+        d.passedChecks <= 50 &&
+        d.totalChecks is int &&
+        d.totalChecks >= 0 &&
+        d.totalChecks <= 50 &&
+        d.passedChecks <= d.totalChecks &&
+        (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
+    }
+
+    function canCreateCodingLabSubmission() {
+      let uid = myUid();
+      return isValidCodingLabSubmission(uid);
+    }
+
+    function canUpdateCodingLabSubmission() {
+      let uid = myUid();
+      return resource.data.studentUid == uid &&
+        isValidCodingLabSubmission(uid) &&
+        request.resource.data.studentUid == resource.data.studentUid &&
+        request.resource.data.exerciseId == resource.data.exerciseId &&
+        request.resource.data.subject == resource.data.subject &&
+        (!('id' in resource.data) ||
+          ('id' in request.resource.data && request.resource.data.id == resource.data.id));
+    }
+
+    function canReadAttemptReviewWithDoc(ud) {
+      return isActiveUserWithAnyRole(ud, ['superadmin', 'teacher']) ||
+        (resource.data.studentUid is string &&
+         resource.data.studentUid.size() > 0 &&
+         userHasLinkedStudent(ud, resource.data.studentUid));
+    }
+
+    function canReadAttemptReview() {
+      let uid = myUid();
+      return resource.data.studentUid == uid ||
+        ('role' in request.auth.token &&
+         request.auth.token.role in ['superadmin', 'teacher']) ||
+        ('linkedStudentUid' in request.auth.token &&
+         resource.data.studentUid is string &&
+         resource.data.studentUid.size() > 0 &&
+         request.auth.token.linkedStudentUid == resource.data.studentUid) ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         canReadAttemptReviewWithDoc(
+           get(/databases/$(database)/documents/users/$(uid)).data
+         ));
+    }
+
+    function isValidAttemptReview() {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'attemptId', 'targetType', 'studentUid', 'studentName',
+          'examTitle', 'teacherUid', 'teacherName', 'comment',
+          'sentToParent', 'sentKudo', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'attemptId', 'targetType', 'studentUid', 'teacherUid',
+          'comment', 'sentToParent', 'sentKudo'
+        ]) &&
+        (!('id' in d) || (d.id is string && d.id.size() > 0 && d.id.size() <= 160)) &&
+        d.attemptId is string &&
+        d.attemptId.size() > 0 &&
+        d.attemptId.size() <= 160 &&
+        d.targetType in ['exam', 'code_lab'] &&
+        d.studentUid is string &&
+        d.studentUid.size() > 0 &&
+        d.studentUid.size() <= 128 &&
+        (!('studentName' in d) || (d.studentName is string && d.studentName.size() <= 120)) &&
+        (!('examTitle' in d) || (d.examTitle is string && d.examTitle.size() <= 200)) &&
+        d.teacherUid is string &&
+        d.teacherUid.size() > 0 &&
+        d.teacherUid.size() <= 128 &&
+        (!('teacherName' in d) || (d.teacherName is string && d.teacherName.size() <= 120)) &&
+        d.comment is string &&
+        d.comment.size() > 0 &&
+        d.comment.size() <= 1500 &&
+        d.sentToParent is bool &&
+        d.sentKudo is bool &&
+        (!('createdAt' in d) || isValidTimestampOrIsoString(d.createdAt)) &&
+        (!('updatedAt' in d) || isValidTimestampOrIsoString(d.updatedAt));
+    }
+
+    function canWriteAttemptReviewWithDoc(uid, ud, isUpdate) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') &&
+         request.resource.data.teacherUid == uid &&
+         (!isUpdate || resource.data.teacherUid == uid));
+    }
+
+    function canWriteAttemptReview(isUpdate) {
+      let uid = myUid();
+      let hasTokenRole = 'role' in request.auth.token;
+      return isValidAttemptReview() &&
+        (!isUpdate || (
+          request.resource.data.attemptId == resource.data.attemptId &&
+          request.resource.data.targetType == resource.data.targetType &&
+          request.resource.data.studentUid == resource.data.studentUid &&
+          (!('id' in resource.data) ||
+            ('id' in request.resource.data && request.resource.data.id == resource.data.id)) &&
+          (!('createdAt' in resource.data) ||
+            ('createdAt' in request.resource.data && request.resource.data.createdAt == resource.data.createdAt))
+        )) && (
+          (hasTokenRole && request.auth.token.role == 'superadmin') ||
+          (hasTokenRole &&
+           request.auth.token.role == 'teacher' &&
+           request.resource.data.teacherUid == uid &&
+           (!isUpdate || resource.data.teacherUid == uid)) ||
+          (exists(/databases/$(database)/documents/users/$(uid)) &&
+           canWriteAttemptReviewWithDoc(
+             uid,
+             get(/databases/$(database)/documents/users/$(uid)).data,
+             isUpdate
+           ))
+        );
+    }
+
+    function canDeleteAttemptReviewWithDoc(uid, ud) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') &&
+         resource.data.teacherUid == uid);
+    }
+
+    function canDeleteAttemptReview() {
+      let uid = myUid();
+      let hasTokenRole = 'role' in request.auth.token;
+      return (hasTokenRole && request.auth.token.role == 'superadmin') ||
+        (hasTokenRole &&
+         request.auth.token.role == 'teacher' &&
+         resource.data.teacherUid == uid) ||
+        (exists(/databases/$(database)/documents/users/$(uid)) &&
+         canDeleteAttemptReviewWithDoc(
+           uid,
+           get(/databases/$(database)/documents/users/$(uid)).data
+         ));
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -1532,6 +1777,24 @@ service cloud.firestore {
           canUpdateDirectMessage(threadId);
         allow delete: if isSignedIn() && canDeleteDirectMessage(threadId);
       }
+    }
+
+    // 17. Coding Lab Student Submissions
+    // Document ID: {subId}
+    match /coding_lab_submissions/{subId} {
+      allow read: if isSignedIn() && canReadCodingLabSubmission();
+      allow create: if isSignedIn() && canCreateCodingLabSubmission();
+      allow update: if isSignedIn() && canUpdateCodingLabSubmission();
+      allow delete: if isSuperadmin();
+    }
+
+    // 18. Teacher & Admin Attempt Reviews (Exam & Code Lab Feedback)
+    // Document ID: {reviewId}
+    match /attempt_reviews/{reviewId} {
+      allow read: if isSignedIn() && canReadAttemptReview();
+      allow create: if isSignedIn() && canWriteAttemptReview(false);
+      allow update: if isSignedIn() && canWriteAttemptReview(true);
+      allow delete: if isSignedIn() && canDeleteAttemptReview();
     }
 
     // Deny everything else by default

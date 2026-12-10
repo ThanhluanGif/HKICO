@@ -7,6 +7,7 @@ import {
   AppDailyVisitStats,
   AppFeatureSettings,
   AssignedExamRecord,
+  AttemptReviewDoc,
   AvatarId,
   ClassGroup,
   ContestSubmissionEntry,
@@ -66,6 +67,10 @@ import {
 } from './services/questionReportService';
 import { fetchAppFeatureSettings } from './services/systemSettingsService';
 import { fetchStudentKudos } from './services/kudosService';
+import {
+  fetchAttemptReviewsForStudent,
+  saveCodingLabSubmission,
+} from './services/sprint3Service';
 import { DEFAULT_APP_FEATURE_SETTINGS } from './utils/appSettingsUtils';
 import { buildSpacedReviewSummary } from './utils/spacedReview';
 import {
@@ -237,6 +242,7 @@ export function App() {
   );
   const [questionReports, setQuestionReports] = useState<QuestionReportDoc[]>([]);
   const [studentKudos, setStudentKudos] = useState<StudentKudoDoc[]>([]);
+  const [attemptReviews, setAttemptReviews] = useState<AttemptReviewDoc[]>([]);
   const [linkedChild, setLinkedChild] = useState<UserAccountDoc | null>(null);
   const [linkedChildren, setLinkedChildren] = useState<UserAccountDoc[]>([]);
   const [knowledgeSubTabHint, setKnowledgeSubTabHint] = useState<KnowledgeSubTab>('slides');
@@ -435,7 +441,7 @@ export function App() {
           const activeChild = children[0] ?? null;
           setLinkedChild(activeChild);
           const targetClassId = activeChild?.classId || user.classId;
-          const [cls, childAttempts, childKudos] = await Promise.all([
+          const [cls, childAttempts, childKudos, childReviews] = await Promise.all([
             fetchClassesForActor({
               role: 'parent',
               actorUid: user.uid,
@@ -448,10 +454,14 @@ export function App() {
             activeChild
               ? fetchStudentKudos(activeChild.uid, forceRefresh)
               : Promise.resolve([]),
+            activeChild
+              ? fetchAttemptReviewsForStudent(activeChild.uid, forceRefresh)
+              : Promise.resolve([]),
           ]);
           setClassesList(cls);
           setAttempts(childAttempts);
           setStudentKudos(childKudos);
+          setAttemptReviews(childReviews);
           setUsersList([]);
           setKnowledgeResources([]);
           setLearningRoadmaps([]);
@@ -515,7 +525,7 @@ export function App() {
         }
 
         // Student
-        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports, myKudos] = await Promise.all([
+        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports, myKudos, myReviews] = await Promise.all([
           fetchClassesForActor({
             role: 'student',
             actorUid: user.uid,
@@ -542,9 +552,11 @@ export function App() {
             forceRefresh,
           }),
           fetchStudentKudos(user.uid, forceRefresh),
+          fetchAttemptReviewsForStudent(user.uid, forceRefresh),
         ]);
         setClassesList(cls);
         setStudentKudos(myKudos);
+        setAttemptReviews(myReviews);
         const merged = mergeCloudAndBackupAttempts(
           cloudAttempts,
           loadLocalAttemptBackups(user.uid)
@@ -765,7 +777,7 @@ export function App() {
     setLinkedChild(nextChild);
     setRefreshing(true);
     try {
-      const [cls, childAttempts, childKudos] = await Promise.all([
+      const [cls, childAttempts, childKudos, childReviews] = await Promise.all([
         fetchClassesForActor({
           role: 'parent',
           actorUid: currentUser.uid,
@@ -774,10 +786,12 @@ export function App() {
         }),
         fetchStudentAttempts(nextChild.uid, false),
         fetchStudentKudos(nextChild.uid, false),
+        fetchAttemptReviewsForStudent(nextChild.uid, false),
       ]);
       setClassesList(cls);
       setAttempts(childAttempts);
       setStudentKudos(childKudos);
+      setAttemptReviews(childReviews);
     } finally {
       setRefreshing(false);
     }
@@ -1520,6 +1534,21 @@ export function App() {
             onSelectSubject={setSelectedSubject}
             onStartCustomExam={handleStartCustomExam}
             onDrillMistakes={handleDrillMistakes}
+            onSubmitCodeToCloud={
+              currentUser.role === 'student'
+                ? async (payload) => {
+                    const res = await saveCodingLabSubmission({
+                      studentUid: currentUser.uid,
+                      studentName: currentUser.displayName,
+                      studentCode: currentUser.accountCode || currentUser.studentCode || '',
+                      classId: currentUser.classId || '',
+                      teacherUid: currentUser.teacherUid || myClass?.teacherUid || '',
+                      ...payload,
+                    });
+                    return res.ok;
+                  }
+                : undefined
+            }
             questionsMap={allQuestionsMap}
             initialSubTab={knowledgeSubTabHint}
             onOpenStudyDoc={handleOpenStudyDoc}
@@ -1563,6 +1592,7 @@ export function App() {
             allowedSubjects={allowedSubjects}
             selectedSubject={selectedSubject}
             wallet={studentWallet}
+            attemptReviews={attemptReviews}
             onWalletChange={async (next) => {
               setStudentWallet(next);
               await saveOwnVirtualWallet(currentUser.uid, next);
@@ -1626,6 +1656,10 @@ export function App() {
             spacedReview={spacedReviewSummary}
             kudos={studentKudos}
             wallet={studentWallet}
+            onWalletChange={async (next) => {
+              setStudentWallet(next);
+              await saveOwnVirtualWallet(currentUser.uid, next);
+            }}
             onResumeSession={() => {
               if (activeSession) {
                 setIsInExam(true);
@@ -1699,6 +1733,7 @@ export function App() {
             assignedExams={assignedExams}
             exams={EXAMS}
             kudos={studentKudos}
+            attemptReviews={attemptReviews}
             onKudoSent={(created) =>
               setStudentKudos((prev) => [created, ...prev])
             }

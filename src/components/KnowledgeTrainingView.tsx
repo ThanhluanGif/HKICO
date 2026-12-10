@@ -112,6 +112,15 @@ interface KnowledgeTrainingViewProps {
   onSelectSubject: (subject: CourseSubject) => void;
   onStartCustomExam: (payload: CustomExamLaunchPayload) => void;
   onDrillMistakes?: (questionIds: string[], label: string) => void;
+  onSubmitCodeToCloud?: (payload: {
+    exerciseId: string;
+    exerciseTitle: string;
+    subject: CourseSubject;
+    codeSnapshot: string;
+    passed: boolean;
+    passedChecks: number;
+    totalChecks: number;
+  }) => Promise<boolean> | boolean;
   questionsMap?: Map<string, Question>;
   initialSubTab?: KnowledgeSubTab;
   isGuest?: boolean;
@@ -159,6 +168,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   onSelectSubject,
   onStartCustomExam,
   onDrillMistakes,
+  onSubmitCodeToCloud,
   questionsMap,
   initialSubTab = 'slides',
   isGuest = false,
@@ -815,6 +825,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             subject={selectedSubject}
             userScope={currentUid || actorId || 'guest'}
             initialChapterId={labChapterId}
+            onSubmitCodeToCloud={onSubmitCodeToCloud}
           />
         </Suspense>
       )}

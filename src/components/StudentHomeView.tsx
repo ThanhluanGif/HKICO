@@ -3,11 +3,13 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  CheckCircle2,
   ClipboardCheck,
   Code2,
   Coins,
   Compass,
   Flame,
+  Gift,
   Heart,
   Play,
   RotateCcw,
@@ -28,6 +30,11 @@ import {
   UserAccountDoc,
 } from '../types/exam';
 import { loadCompletedLabIds } from '../utils/codingLabEngine';
+import {
+  claimDailyQuestChest,
+  evaluateDailyQuests,
+  hasCompletedCodeLabToday,
+} from '../utils/dailyQuests';
 import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
 import {
   computeEarnedStudentXu,
@@ -57,6 +64,7 @@ interface StudentHomeViewProps {
   spacedReview: SpacedReviewSummary;
   kudos: StudentKudoDoc[];
   wallet?: StudentVirtualWalletState;
+  onWalletChange?: (next: StudentVirtualWalletState) => Promise<void> | void;
   onResumeSession: () => void;
   onDiscardSession: () => void;
   onStartExam: (examId: number, mode: ExamMode) => void;
@@ -81,6 +89,7 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   spacedReview,
   kudos,
   wallet: walletProp,
+  onWalletChange,
   onResumeSession,
   onDiscardSession,
   onStartExam,
@@ -131,9 +140,28 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
         attempts,
         streakDays: streakSummary.currentStreakDays,
         completedLabCount,
+        claimedQuestCount: wallet.claimedQuestDates?.length ?? 0,
       }),
-    [attempts, streakSummary.currentStreakDays, completedLabCount]
+    [attempts, streakSummary.currentStreakDays, completedLabCount, wallet.claimedQuestDates]
   );
+
+  const dailyQuests = useMemo(
+    () =>
+      evaluateDailyQuests({
+        attempts,
+        completedCodeLabToday: hasCompletedCodeLabToday(currentUser.uid),
+        spacedReviewDueCount: spacedReview.dueItems.length,
+        claimedQuestDates: wallet.claimedQuestDates,
+      }),
+    [attempts, currentUser.uid, spacedReview.dueItems.length, wallet.claimedQuestDates]
+  );
+
+  const handleClaimDailyChest = () => {
+    const res = claimDailyQuestChest({ wallet, summary: dailyQuests });
+    if (res.ok) {
+      void onWalletChange?.(res.wallet);
+    }
+  };
 
   const availableXu = Math.max(0, totalEarnedXu - wallet.spentXu);
 
@@ -327,6 +355,97 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* DAILY MICRO-QUESTS (+25 XU BONUS CHEST) */}
+      <section className="rounded-2xl border border-amber-200/90 bg-gradient-to-r from-amber-50/70 via-white to-sky-50/60 p-4 sm:p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800 border border-amber-200">
+              <Gift className="h-4.5 w-4.5" aria-hidden="true" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                  Nhiệm vụ ngày hôm nay
+                </h2>
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-900 tabular-nums">
+                  {dailyQuests.completedCount}/{dailyQuests.totalCount} xong
+                </span>
+              </div>
+              <p className="text-xs text-slate-600">
+                Hoàn thành đủ 3 nhiệm vụ nhỏ mỗi ngày để mở Rương thưởng +{dailyQuests.chestRewardXu} Xu.
+              </p>
+            </div>
+          </div>
+
+          {dailyQuests.chestClaimedToday ? (
+            <span className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2 text-xs font-bold text-emerald-800">
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+              Đã nhận Rương +{dailyQuests.chestRewardXu} Xu hôm nay
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={!dailyQuests.allCompleted}
+              onClick={handleClaimDailyChest}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition-colors ${
+                dailyQuests.allCompleted
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white cursor-pointer shadow-xs'
+                  : 'border border-amber-200 bg-white text-amber-800/70 cursor-not-allowed'
+              }`}
+            >
+              <Gift className="h-4 w-4" aria-hidden="true" />
+              {dailyQuests.allCompleted
+                ? `Nhận Rương +${dailyQuests.chestRewardXu} Xu`
+                : `Hoàn thành 3/3 để mở +${dailyQuests.chestRewardXu} Xu`}
+            </button>
+          )}
+        </div>
+
+        <div className="grid gap-2.5 sm:grid-cols-3">
+          {dailyQuests.items.map((quest) => (
+            <div
+              key={quest.id}
+              className={`flex flex-col justify-between gap-2 rounded-xl border p-3 text-xs ${
+                quest.completed
+                  ? 'border-emerald-200 bg-emerald-50/50'
+                  : 'border-slate-200 bg-white'
+              }`}
+            >
+              <div className="space-y-1">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-bold text-[#0B2242] leading-snug">{quest.title}</span>
+                  <span
+                    className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums ${
+                      quest.completed
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
+                    }`}
+                  >
+                    {quest.completed ? '✓ Xong' : `+${quest.rewardXu} Xu`}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-snug">{quest.subtitle}</p>
+              </div>
+              {!quest.completed && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    quest.actionTarget === 'arena'
+                      ? onNavigateTab('arena')
+                      : quest.actionTarget === 'code_lab'
+                      ? onNavigateTab('knowledge', 'code_lab')
+                      : onNavigateTab('knowledge', 'mistakes')
+                  }
+                  className="self-start text-[11px] font-bold text-sky-700 hover:underline cursor-pointer"
+                >
+                  {quest.actionLabel} →
+                </button>
+              )}
+            </div>
+          ))}
         </div>
       </section>
 

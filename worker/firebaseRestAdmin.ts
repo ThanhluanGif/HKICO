@@ -2347,3 +2347,258 @@ export async function registerSelfAccount(
     };
   }
 }
+
+async function fsListCollection(
+  authCtx: { token: string; projectId: string; databaseId: string },
+  collectionPath: string,
+  pageSize = 40
+): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+  const resp = await fetch(
+    `${fsBaseUrl(authCtx.projectId, authCtx.databaseId)}/${collectionPath}?pageSize=${pageSize}`,
+    {
+      headers: { Authorization: `Bearer ${authCtx.token}` },
+    }
+  );
+  if (!resp.ok) return [];
+  const json = (await resp.json()) as {
+    documents?: Array<{ name?: string; fields?: Record<string, FsValue> }>;
+  };
+  return (json.documents ?? []).map((docItem) => ({
+    id: docItem.name?.split('/').pop() ?? '',
+    data: fromFsFields(docItem.fields ?? {}),
+  }));
+}
+
+function maskClassmateName(fullName: string, anonymize: boolean): string {
+  const clean = String(fullName || 'Học sinh').trim();
+  if (!anonymize) return clean;
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return `${clean.slice(0, 1)}***`;
+  const last = parts[parts.length - 1];
+  return `${parts[0][0]}. ${last}`;
+}
+
+export async function fetchArenaClassAndClanStandings(
+  env: WorkerRuntimeEnv,
+  authCtx: AuthExecutionContext,
+  actor: ActorIdentity,
+  profile: Record<string, unknown>
+): Promise<{
+  ok: true;
+  anonymized: boolean;
+  myClassCode: string;
+  myClassName: string;
+  classStandings: Array<{
+    rank: number;
+    displayName: string;
+    studentCode: string;
+    isMe: boolean;
+    recent7dAttempts: number;
+    avgAccuracyPercent: number;
+    improvementDelta: number;
+    progressScore: number;
+  }>;
+  clanStandings: Array<{
+    rank: number;
+    classId: string;
+    classCode: string;
+    className: string;
+    subject: CourseSubject;
+    memberCount: number;
+    active7dCount: number;
+    weeklyPoints: number;
+    isMyClass: boolean;
+  }>;
+}> {
+  // Prefer Service Account read context so students receive aggregated/masked class & clan standings safely
+  let readCtx: { token: string; projectId: string; databaseId: string } = authCtx;
+  if (!authCtx.isServiceAccount) {
+    try {
+      readCtx = await getGoogleAccessToken(env);
+    } catch {
+      readCtx = authCtx;
+    }
+  }
+
+  const myClassId = String(profile.classId ?? '').trim();
+  const myClassCode = String(profile.classCode ?? '').trim();
+
+  // Check system governance anonymization setting
+  let anonymized = true;
+  try {
+    const cfg = await fsGetDoc(readCtx, 'system_settings/app_features');
+    if (cfg.exists && typeof cfg.data.anonymizeContestNames === 'boolean') {
+      anonymized = cfg.data.anonymizeContestNames;
+    }
+  } catch {
+    anonymized = true;
+  }
+
+  const nowMs = Date.now();
+  const DAY7 = 7 * 86_400_000;
+  const DAY14 = 14 * 86_400_000;
+
+  const parseAttemptsSummary = (
+    rawDocs: Array<{ id: string; data: Record<string, unknown> }>
+  ) => {
+    let recent7d = 0;
+    let recentAccSum = 0;
+    let prev7d = 0;
+    let prevAccSum = 0;
+    let totalScore = 0;
+    for (const d of rawDocs) {
+      const completedAt = String(d.data.completedAt ?? '');
+      const tMs = Date.parse(completedAt);
+      const scoreObj = (d.data.score ?? {}) as Record<string, unknown>;
+      const acc = Number(scoreObj.accuracyPercent ?? 0);
+      const finalScore = Number(scoreObj.finalScore ?? 0);
+      if (Number.isFinite(finalScore)) totalScore += Math.max(0, Math.round(finalScore));
+      if (!Number.isFinite(tMs)) continue;
+      const diff = nowMs - tMs;
+      if (diff <= DAY7) {
+        recent7d += 1;
+        recentAccSum += acc;
+      } else if (diff <= DAY14) {
+        prev7d += 1;
+        prevAccSum += acc;
+      }
+    }
+    const avgRecent = recent7d > 0 ? Math.round(recentAccSum / recent7d) : 0;
+    const avgPrev = prev7d > 0 ? Math.round(prevAccSum / prev7d) : 0;
+    const delta = recent7d > 0 && prev7d > 0 ? avgRecent - avgPrev : 0;
+    const progressScore =
+      recent7d * 20 + Math.max(0, delta) * 2 + Math.round(avgRecent * 0.6) + Math.min(200, totalScore);
+    return { recent7d, avgRecent, delta, progressScore };
+  };
+
+  // 1. Class Progress Leaderboard (privacy-safe)
+  let myClassName = myClassCode;
+  const classStandingsRaw: Array<{
+    displayName: string;
+    studentCode: string;
+    isMe: boolean;
+    recent7dAttempts: number;
+    avgAccuracyPercent: number;
+    improvementDelta: number;
+    progressScore: number;
+  }> = [];
+
+  if (myClassId) {
+    const [clsDoc, classmates] = await Promise.all([
+      fsGetDoc(readCtx, `classes/${myClassId}`).catch(
+        (): { exists: false; id: string; data: Record<string, unknown> } => ({
+          exists: false,
+          id: myClassId,
+          data: {},
+        })
+      ),
+      fsQueryEqual(
+        readCtx,
+        'users',
+        [
+          { field: 'classId', value: myClassId },
+          { field: 'role', value: 'student' },
+        ],
+        30
+      ).catch(() => []),
+    ]);
+    if (clsDoc.exists && typeof clsDoc.data.className === 'string' && clsDoc.data.className) {
+      myClassName = clsDoc.data.className;
+    }
+
+    const attemptBatches = await Promise.all(
+      classmates.slice(0, 25).map(async (st) => {
+        const docs = await fsListCollection(readCtx, `users/${st.id}/attempts`, 20);
+        return { st, docs };
+      })
+    );
+
+    for (const { st, docs } of attemptBatches) {
+      const isMe = st.id === actor.uid;
+      const summary = parseAttemptsSummary(docs);
+      const rawName = String(st.data.fullName ?? st.data.displayName ?? 'Học sinh');
+      const rawCode = String(st.data.accountCode ?? st.data.studentCode ?? '');
+      classStandingsRaw.push({
+        displayName: isMe ? rawName : maskClassmateName(rawName, anonymized),
+        studentCode: isMe ? rawCode : anonymized ? `${rawCode.slice(0, 3)}•••` : rawCode,
+        isMe,
+        recent7dAttempts: summary.recent7d,
+        avgAccuracyPercent: summary.avgRecent,
+        improvementDelta: summary.delta,
+        progressScore: summary.progressScore,
+      });
+    }
+  }
+
+  classStandingsRaw.sort((a, b) => {
+    if (b.progressScore !== a.progressScore) return b.progressScore - a.progressScore;
+    return b.recent7dAttempts - a.recent7dAttempts;
+  });
+
+  const classStandings = classStandingsRaw.slice(0, 12).map((row, idx) => ({
+    rank: idx + 1,
+    ...row,
+  }));
+
+  // 2. Active Clan / Class Standings
+  const allClasses = await fsListCollection(readCtx, 'classes', 20).catch(() => []);
+  const activeClasses = allClasses
+    .filter((c) => String(c.data.status ?? 'active') === 'active')
+    .slice(0, 8);
+
+  const clanRaw = await Promise.all(
+    activeClasses.map(async (cls) => {
+      const members = await fsQueryEqual(
+        readCtx,
+        'users',
+        [
+          { field: 'classId', value: cls.id },
+          { field: 'role', value: 'student' },
+        ],
+        25
+      ).catch(() => []);
+
+      let active7dCount = 0;
+      let weeklyPoints = 0;
+      const memberBatches = await Promise.all(
+        members.slice(0, 15).map((m) => fsListCollection(readCtx, `users/${m.id}/attempts`, 10))
+      );
+      for (const docs of memberBatches) {
+        const s = parseAttemptsSummary(docs);
+        if (s.recent7d > 0) active7dCount += 1;
+        weeklyPoints += s.recent7d * 25 + Math.round(s.avgRecent * 0.5);
+      }
+
+      const subjRaw = String(cls.data.subject ?? 'blockly');
+      const subject: CourseSubject =
+        subjRaw === 'scratch' || subjRaw === 'python' || subjRaw === 'blockly'
+          ? subjRaw
+          : 'blockly';
+      return {
+        classId: cls.id,
+        classCode: String(cls.data.classCode ?? cls.id),
+        className: String(cls.data.className ?? cls.id),
+        subject,
+        memberCount: members.length,
+        active7dCount,
+        weeklyPoints,
+        isMyClass: cls.id === myClassId,
+      };
+    })
+  );
+
+  clanRaw.sort((a, b) => b.weeklyPoints - a.weeklyPoints);
+  const clanStandings = clanRaw.map((c, idx) => ({
+    rank: idx + 1,
+    ...c,
+  }));
+
+  return {
+    ok: true,
+    anonymized,
+    myClassCode,
+    myClassName,
+    classStandings,
+    clanStandings,
+  };
+}

@@ -581,12 +581,78 @@ export interface StudentVirtualWalletState {
   equippedTitleId: string | null;
   equippedFrameId: string | null;
   spentXu: number;
+  claimedQuestDates?: string[];
 }
 
 export interface ParentReminderPref {
   dailyStudyTime: string;
   notifyOnMissedDay: boolean;
   notifyBeforeDueExam: boolean;
+}
+
+export interface CodingLabSubmissionDoc {
+  id: string;
+  studentUid: string;
+  studentName: string;
+  studentCode: string;
+  classId: string;
+  teacherUid: string;
+  subject: CourseSubject;
+  exerciseId: string;
+  exerciseTitle: string;
+  codeSnapshot: string;
+  passed: boolean;
+  passedChecks: number;
+  totalChecks: number;
+  updatedAt: string;
+}
+
+export interface AttemptReviewDoc {
+  id: string;
+  attemptId: string;
+  targetType: 'exam' | 'code_lab';
+  studentUid: string;
+  studentName: string;
+  examTitle: string;
+  teacherUid: string;
+  teacherName: string;
+  comment: string;
+  sentToParent: boolean;
+  sentKudo: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ArenaClassMemberStanding {
+  rank: number;
+  displayName: string;
+  studentCode: string;
+  isMe: boolean;
+  recent7dAttempts: number;
+  avgAccuracyPercent: number;
+  improvementDelta: number;
+  progressScore: number;
+}
+
+export interface ArenaClanStanding {
+  rank: number;
+  classId: string;
+  classCode: string;
+  className: string;
+  subject: CourseSubject;
+  memberCount: number;
+  active7dCount: number;
+  weeklyPoints: number;
+  isMyClass: boolean;
+}
+
+export interface ArenaStandingsPayload {
+  ok: true;
+  anonymized: boolean;
+  myClassCode: string;
+  myClassName: string;
+  classStandings: ArenaClassMemberStanding[];
+  clanStandings: ArenaClanStanding[];
 }
 
 export interface UserAccountDoc {
