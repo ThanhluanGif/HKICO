@@ -50,6 +50,7 @@ import {
   isExamUnlockedForPolicy,
   type StudentAccessPolicy,
 } from '../utils/accessPolicy';
+import type { DocQuizRecord } from '../utils/docQuizUtils';
 import { SkillMapPanel } from './SkillMapPanel';
 import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 
@@ -80,6 +81,8 @@ interface DashboardViewProps {
   streakAndBadgesEnabled?: boolean;
   anonymizeContestNames?: boolean;
   kudos?: StudentKudoDoc[];
+  docQuizzes?: DocQuizRecord[];
+  onStartDocQuiz?: (quiz: DocQuizRecord, mode: ExamMode) => void;
   accessPolicy?: StudentAccessPolicy;
   /** Gọn hơn khi nhúng bên trong Đấu trường Học sinh (tránh lặp header/streak/kỹ năng) */
   embeddedInArena?: boolean;
@@ -114,6 +117,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   streakAndBadgesEnabled = true,
   anonymizeContestNames = false,
   kudos = [],
+  docQuizzes = [],
+  onStartDocQuiz,
   accessPolicy,
   embeddedInArena = false,
 }) => {
@@ -617,6 +622,77 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   })}
                 </div>
               )}
+
+              {/* Published AI Quizzes Generated from Study Documents */}
+              {(() => {
+                const subjectDocQuizzes = docQuizzes.filter((q) => q.subject === selectedSubject);
+                if (subjectDocQuizzes.length === 0 || !onStartDocQuiz) return null;
+                return (
+                  <div className="pt-4 space-y-3 border-t border-slate-200/80">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-sm sm:text-base font-extrabold text-[#0B2242]">
+                        Đề Quiz tạo từ Tài liệu {SUBJECT_INFO[selectedSubject].label} (
+                        {subjectDocQuizzes.length})
+                      </h2>
+                      <span className="text-xs text-slate-500">
+                        Tự động đồng bộ khi Admin / Giáo viên xuất bản từ mục Tài liệu
+                      </span>
+                    </div>
+                    <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {subjectDocQuizzes.map((quiz) => (
+                        <div
+                          key={quiz.id}
+                          className="flex flex-col justify-between rounded-2xl border border-sky-200 bg-white p-4 shadow-[0_2px_8px_rgba(2,132,199,0.06)]"
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10.5px] font-extrabold text-sky-900">
+                                Quiz Tài liệu
+                              </span>
+                              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[10.5px] font-bold text-slate-700">
+                                {quiz.scope === 'subject'
+                                  ? 'Toàn môn'
+                                  : `Lớp ${quiz.classCode || 'phụ trách'}`}
+                              </span>
+                            </div>
+                            <h3 className="text-sm font-extrabold text-[#0B2242] leading-snug">
+                              {quiz.title}
+                            </h3>
+                            {quiz.sourceResourceTitle && (
+                              <p className="text-[11px] text-slate-500 truncate">
+                                Tài liệu: {quiz.sourceResourceTitle}
+                              </p>
+                            )}
+                            <div className="flex items-center gap-3 text-xs text-slate-600 font-mono tabular-nums">
+                              <span>{quiz.questions.length} câu</span>
+                              <span>·</span>
+                              <span>{quiz.durationMinutes} phút</span>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onStartDocQuiz(quiz, 'mock')}
+                              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0B2242] px-3 py-2 text-xs font-bold text-white hover:bg-[#133463] transition-colors cursor-pointer"
+                            >
+                              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                              Thi thử
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onStartDocQuiz(quiz, 'practice')}
+                              className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0B2242] hover:border-sky-300 hover:bg-sky-50 transition-colors cursor-pointer"
+                            >
+                              Ôn từng câu
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
           )}
 

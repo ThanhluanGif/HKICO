@@ -24,6 +24,10 @@ import {
   synthesizeParametricExercises,
   verifyGeneratedExercise,
 } from '../src/utils/codingLabAiGenerator';
+import {
+  buildFallbackQuizFromDocumentText,
+  sanitizeDocQuizQuestions,
+} from '../src/utils/docQuizUtils';
 import { generateLocalTutorReply } from '../src/utils/localTutorEngine';
 import {
   bootstrapDefaultAdminIfEmpty,
@@ -976,6 +980,111 @@ async function handleApiRequest(
       exercises,
       source: verifiedFromGemini.length > 0 ? 'gemini' : 'synthesizer',
       verifiedCount: exercises.length,
+    });
+  }
+
+  if (method === 'POST' && path === '/api/ai/generate-quiz-from-doc') {
+    const actor = await resolveActorFromAuthHeader(
+      runtimeEnv,
+      request.headers.get('authorization')
+    );
+    if (!actor.ok) {
+      return jsonResponse(
+        { ok: false, error: actor.errorVi || 'Vui lòng đăng nhập bằng tài khoản Giáo viên hoặc Admin.' },
+        actor.status || 401
+      );
+    }
+    if (actor.actor.role !== 'superadmin' && actor.actor.role !== 'teacher') {
+      return jsonResponse(
+        { ok: false, error: 'Chỉ Quản trị viên hoặc Giáo viên mới được quyền tạo Quiz từ tài liệu.' },
+        403
+      );
+    }
+
+    const body = await readJsonBody<{
+      title?: unknown;
+      subject?: unknown;
+      contentText?: unknown;
+      questionCount?: unknown;
+      difficulty?: unknown;
+    }>(request);
+
+    const title = sanitizeContextString(body?.title, 180);
+    const subject: CourseSubject =
+      typeof body?.subject === 'string' && VALID_SUBJECTS.includes(body.subject as CourseSubject)
+        ? (body.subject as CourseSubject)
+        : 'blockly';
+    const contentText = sanitizeContextString(body?.contentText, 12000);
+    const questionCount = Math.max(3, Math.min(20, Math.round(Number(body?.questionCount) || 8)));
+    const difficulty: 'foundation' | 'intermediate' | 'olympiad' =
+      body?.difficulty === 'foundation' ||
+      body?.difficulty === 'intermediate' ||
+      body?.difficulty === 'olympiad'
+        ? body.difficulty
+        : 'intermediate';
+
+    if (title.length < 2) {
+      return jsonResponse({ ok: false, error: 'Vui lòng cung cấp tiêu đề tài liệu (≥ 2 ký tự).' }, 400);
+    }
+
+    let generated = [] as ReturnType<typeof sanitizeDocQuizQuestions>;
+    const apiKey = env.GEMINI_API_KEY?.trim();
+
+    if (apiKey && contentText.length >= 20) {
+      try {
+        const diffVi =
+          difficulty === 'foundation'
+            ? 'Cơ bản (nền tảng)'
+            : difficulty === 'olympiad'
+            ? 'Nâng cao chuẩn Olympic HKICO'
+            : 'Trung bình (vận dụng)';
+
+        const promptText = [
+          `Bạn là chuyên gia ra đề Olympic Tin học Quốc tế HKICO môn ${SUBJECT_NAMES[subject]}.`,
+          `Dựa trực tiếp vào nội dung tài liệu sau đây, hãy tạo đúng ${questionCount} câu hỏi trắc nghiệm 4 đáp án (A, B, C, D) bằng tiếng Việt, độ khó: ${diffVi}.`,
+          `Tiêu đề tài liệu: "${title}"`,
+          `Nội dung tài liệu:\n"""${contentText.slice(0, 8500)}"""`,
+          `Yêu cầu định dạng JSON duy nhất dạng { "questions": [ { "prompt": string, "options": [{"letter":"A","text":string},{"letter":"B","text":string},{"letter":"C","text":string},{"letter":"D","text":string}], "correctAnswer": "A"|"B"|"C"|"D", "topic": "loops"|"lists"|"text"|"logic"|"math"|"variables"|"functions"|"colour_turtle"|"blockly_core", "difficulty": "${difficulty}", "explanationVi": string, "commonMistakeVi": string } ] }.`,
+          `Đảm bảo chỉ có 1 đáp án đúng duy nhất, lời giải thích ngắn gọn rõ từng bước, không dùng ký tự markdown thô rườm rà.`,
+        ].join('\n');
+
+        const rawText = await callGeminiGenerateContent({
+          apiKey,
+          model: PRIMARY_CHAT_MODEL,
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          responseMimeType: 'application/json',
+        });
+
+        if (rawText) {
+          const parsed = JSON.parse(rawText) as { questions?: unknown[] };
+          generated = sanitizeDocQuizQuestions(parsed?.questions, subject, questionCount);
+        }
+      } catch {
+        // Fall back to deterministic generator below
+      }
+    }
+
+    const usedGemini = generated.length > 0;
+    if (generated.length < questionCount) {
+      const topUp = buildFallbackQuizFromDocumentText({
+        title,
+        subject,
+        contentText,
+        count: questionCount - generated.length,
+        difficulty,
+      });
+      generated = [...generated, ...topUp].map((q, idx) => ({
+        ...q,
+        number: idx + 1,
+      }));
+    }
+
+    return jsonResponse({
+      ok: true,
+      source: usedGemini ? 'gemini' : 'fallback',
+      suggestedTitle: `Quiz · ${title}`.slice(0, 180),
+      durationMinutes: Math.max(10, Math.min(45, questionCount * 2)),
+      questions: generated.slice(0, questionCount),
     });
   }
 

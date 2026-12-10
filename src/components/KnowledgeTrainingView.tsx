@@ -71,7 +71,9 @@ import { buildChapterJourneyNodes } from '../utils/studentJourney';
 import { QuestionVisualRenderer } from './BlockVisual';
 const CodingPracticeLab = lazy(() => import('./CodingPracticeLab'));
 import { LessonSlideStudio } from './LessonSlideStudio';
+import { DocumentLibraryAndQuizStudio } from './DocumentLibraryAndQuizStudio';
 import { ResilientImage } from './ResilientImage';
+import type { DocQuizRecord } from '../utils/docQuizUtils';
 import {
   RoadmapLaunchTarget,
   TeacherKnowledgeRoadmapPanel,
@@ -107,6 +109,8 @@ interface KnowledgeTrainingViewProps {
   classes: ClassGroup[];
   studentAccounts: ProvisionedStudentAccount[];
   knowledgeResources: TeacherKnowledgeResource[];
+  docQuizzes?: DocQuizRecord[];
+  onDocQuizzesChanged?: (next: DocQuizRecord[]) => void;
   learningRoadmaps: AiLearningRoadmap[];
   roadmapLaunchTarget?: RoadmapLaunchTarget | null;
   onClearRoadmapLaunchTarget?: () => void;
@@ -164,6 +168,8 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   classes,
   studentAccounts,
   knowledgeResources,
+  docQuizzes = [],
+  onDocQuizzesChanged,
   learningRoadmaps,
   roadmapLaunchTarget,
   onClearRoadmapLaunchTarget,
@@ -964,54 +970,24 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
       )}
 
       {/* =====================================================================
-          DEDICATED TAB: PROTECTED STUDY PDF LIBRARY
+          DEDICATED TAB: PROTECTED STUDY PDF LIBRARY + UPLOAD + AI QUIZ STUDIO
       ===================================================================== */}
       {subTab === 'library' && (
-        <section className="surface-card rounded-2xl p-5 sm:p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
-            <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-blue-700" aria-hidden="true" />
-              Thư viện Tài liệu Bảo vệ {subjectMeta.label} ({bundle.studyPdfs.length} tài liệu)
-            </h2>
-            <span className="text-xs text-slate-500">
-              Ấn vào tài liệu để mở đọc trực tiếp
-            </span>
-          </div>
-
-          {bundle.studyPdfs.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-xs text-slate-500">
-              Chưa có tài liệu bảo vệ cho môn {subjectMeta.label}.
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {bundle.studyPdfs.map((pdf) => (
-                <button
-                  key={pdf.url}
-                  type="button"
-                  onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label, undefined, selectedSubject)}
-                  className="inline-flex items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/50 transition-colors cursor-pointer text-left shadow-2xs"
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <FileText className="h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{pdf.label}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0">
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        pdf.badge === 'Mới thêm'
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-blue-50 text-blue-700'
-                      }`}
-                    >
-                      {pdf.badge}
-                    </span>
-                    <Lock className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
+        <DocumentLibraryAndQuizStudio
+          role={role}
+          currentUid={currentUid}
+          actorId={actorId}
+          actorName={actorName}
+          selectedSubject={selectedSubject}
+          studyPdfs={bundle.studyPdfs}
+          knowledgeResources={knowledgeResources}
+          docQuizzes={docQuizzes}
+          classes={classes}
+          onOpenStudyDoc={onOpenStudyDoc}
+          onStartCustomExam={onStartCustomExam}
+          onRefreshData={onRefreshData}
+          onDocQuizzesChanged={onDocQuizzesChanged}
+        />
       )}
 
       {/* =====================================================================

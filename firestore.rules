@@ -1701,6 +1701,217 @@ service cloud.firestore {
          ));
     }
 
+    // ===============================================================
+    // Document-Generated Mini-Quizzes Assumed Data Model & Validators
+    // (doc_quizzes/{quizId} — 2-tier RBAC, DB reads <= 6/req)
+    // ===============================================================
+    //
+    // Collection: doc_quizzes/{quizId}
+    //   Mini-quizzes generated from study documents (PDF/DOCX/notes).
+    //   2-tier RBAC:
+    //   - superadmin: full CRUD across both 'subject' (global) and 'class' scopes.
+    //   - teacher: read subject-scoped, self-authored, or owned-class quizzes;
+    //     create/update strictly in scope == 'class' for classes they own;
+    //     delete only self-authored quizzes.
+    //   - student: read-only for scope == 'subject' or their own enrolled class.
+    //   - parent: read-only for scope == 'subject'.
+    //   Allowed keys (15):
+    //     id, title, subject, sourceResourceId, sourceResourceTitle, scope,
+    //     classId, classCode, durationMinutes, questions, authorUid,
+    //     authorName, authorRole, createdAt, updatedAt
+    //   Required keys (11):
+    //     id (immutable, == {quizId}, 1..160), title (3..200),
+    //     subject (scratch|blockly|python), scope (subject|class),
+    //     durationMinutes (int 5..90), questions (list 1..25 of maps),
+    //     authorUid (immutable, 1..128), authorName (1..120),
+    //     authorRole (immutable, superadmin|teacher),
+    //     createdAt (immutable, timestamp|ISO<=64), updatedAt (timestamp|ISO<=64)
+    //   Optional keys (4):
+    //     sourceResourceId (<=160), sourceResourceTitle (<=200),
+    //     classId (required 1..128 when scope=='class'; omitted or '' when scope=='subject'),
+    //     classCode (<=40)
+
+    function isValidDocQuizData(quizId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+          'id', 'title', 'subject', 'sourceResourceId', 'sourceResourceTitle',
+          'scope', 'classId', 'classCode', 'durationMinutes', 'questions',
+          'authorUid', 'authorName', 'authorRole', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'title', 'subject', 'scope', 'durationMinutes', 'questions',
+          'authorUid', 'authorName', 'authorRole', 'createdAt', 'updatedAt'
+        ]) &&
+        d.id is string &&
+        d.id == quizId &&
+        d.id.size() >= 1 &&
+        d.id.size() <= 160 &&
+        d.title is string &&
+        d.title.size() >= 3 &&
+        d.title.size() <= 200 &&
+        d.subject in ['scratch', 'blockly', 'python'] &&
+        (!('sourceResourceId' in d) ||
+          (d.sourceResourceId is string && d.sourceResourceId.size() <= 160)) &&
+        (!('sourceResourceTitle' in d) ||
+          (d.sourceResourceTitle is string && d.sourceResourceTitle.size() <= 200)) &&
+        d.scope in ['subject', 'class'] &&
+        (
+          (d.scope == 'class' &&
+           'classId' in d &&
+           d.classId is string &&
+           d.classId.size() >= 1 &&
+           d.classId.size() <= 128) ||
+          (d.scope == 'subject' &&
+           (!('classId' in d) || (d.classId is string && d.classId == '')))
+        ) &&
+        (!('classCode' in d) ||
+          (d.classCode is string && d.classCode.size() <= 40)) &&
+        d.durationMinutes is int &&
+        d.durationMinutes >= 5 &&
+        d.durationMinutes <= 90 &&
+        d.questions is list &&
+        d.questions.size() >= 1 &&
+        d.questions.size() <= 25 &&
+        d.questions[0] is map &&
+        d.questions[d.questions.size() - 1] is map &&
+        d.authorUid is string &&
+        d.authorUid.size() >= 1 &&
+        d.authorUid.size() <= 128 &&
+        d.authorName is string &&
+        d.authorName.size() >= 1 &&
+        d.authorName.size() <= 120 &&
+        d.authorRole in ['superadmin', 'teacher'] &&
+        isValidTimestampOrIsoString(d.createdAt) &&
+        isValidTimestampOrIsoString(d.updatedAt);
+    }
+
+    function canReadDocQuizWithDoc(uid, ud) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') && (
+          resource.data.scope == 'subject' ||
+          resource.data.authorUid == uid ||
+          (resource.data.scope == 'class' &&
+           'classId' in resource.data &&
+           ownsClassForUid(uid, resource.data.classId))
+        )) ||
+        (isActiveUserWithRole(ud, 'student') && (
+          resource.data.scope == 'subject' ||
+          (resource.data.scope == 'class' &&
+           'classId' in resource.data &&
+           userHasClassId(ud, resource.data.classId))
+        )) ||
+        (isActiveUserWithRole(ud, 'parent') &&
+         resource.data.scope == 'subject');
+    }
+
+    function canReadDocQuiz() {
+      let uid = myUid();
+      let hasTokenRole = 'role' in request.auth.token;
+      return (hasTokenRole && request.auth.token.role == 'superadmin') ||
+        (hasTokenRole && request.auth.token.role == 'teacher'
+          ? (resource.data.scope == 'subject' ||
+             resource.data.authorUid == uid ||
+             (resource.data.scope == 'class' &&
+              'classId' in resource.data &&
+              ownsClassForUid(uid, resource.data.classId)))
+          : (hasTokenRole && request.auth.token.role == 'parent'
+              ? resource.data.scope == 'subject'
+              : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                 canReadDocQuizWithDoc(
+                   uid,
+                   get(/databases/$(database)/documents/users/$(uid)).data
+                 ))));
+    }
+
+    function canCreateDocQuizWithDoc(uid, ud, d) {
+      return (isActiveUserWithRole(ud, 'superadmin') &&
+              d.authorRole == 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') &&
+         d.authorRole == 'teacher' &&
+         d.scope == 'class' &&
+         ownsClassForUid(uid, d.classId));
+    }
+
+    function canCreateDocQuiz(quizId) {
+      let uid = myUid();
+      let d = request.resource.data;
+      let hasTokenRole = 'role' in request.auth.token;
+      return isValidDocQuizData(quizId) &&
+        d.authorUid == uid && (
+          (hasTokenRole && request.auth.token.role == 'superadmin'
+            ? d.authorRole == 'superadmin'
+            : (hasTokenRole && request.auth.token.role == 'teacher'
+                ? (d.authorRole == 'teacher' &&
+                   d.scope == 'class' &&
+                   ownsClassForUid(uid, d.classId))
+                : (hasTokenRole && request.auth.token.role in ['student', 'parent']
+                    ? false
+                    : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                       canCreateDocQuizWithDoc(
+                         uid,
+                         get(/databases/$(database)/documents/users/$(uid)).data,
+                         d
+                       )))))
+        );
+    }
+
+    function canUpdateDocQuizWithDoc(uid, ud, d) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') &&
+         resource.data.authorUid == uid &&
+         d.scope == 'class' &&
+         ownsClassForUid(uid, d.classId));
+    }
+
+    function canUpdateDocQuiz(quizId) {
+      let uid = myUid();
+      let d = request.resource.data;
+      let hasTokenRole = 'role' in request.auth.token;
+      return isValidDocQuizData(quizId) &&
+        !d.diff(resource.data).affectedKeys().hasAny([
+          'id', 'authorUid', 'authorRole', 'createdAt'
+        ]) &&
+        d.id == resource.data.id &&
+        d.authorUid == resource.data.authorUid &&
+        d.authorRole == resource.data.authorRole &&
+        d.createdAt == resource.data.createdAt && (
+          (hasTokenRole && request.auth.token.role == 'superadmin') ||
+          (hasTokenRole && request.auth.token.role == 'teacher'
+            ? (resource.data.authorUid == uid &&
+               d.scope == 'class' &&
+               ownsClassForUid(uid, d.classId))
+            : (hasTokenRole && request.auth.token.role in ['student', 'parent']
+                ? false
+                : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                   canUpdateDocQuizWithDoc(
+                     uid,
+                     get(/databases/$(database)/documents/users/$(uid)).data,
+                     d
+                   ))))
+        );
+    }
+
+    function canDeleteDocQuizWithDoc(uid, ud) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') &&
+         resource.data.authorUid == uid);
+    }
+
+    function canDeleteDocQuiz() {
+      let uid = myUid();
+      let hasTokenRole = 'role' in request.auth.token;
+      return (hasTokenRole && request.auth.token.role == 'superadmin') ||
+        (hasTokenRole && request.auth.token.role == 'teacher'
+          ? resource.data.authorUid == uid
+          : (hasTokenRole && request.auth.token.role in ['student', 'parent']
+              ? false
+              : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                 canDeleteDocQuizWithDoc(
+                   uid,
+                   get(/databases/$(database)/documents/users/$(uid)).data
+                 ))));
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -2133,6 +2344,15 @@ service cloud.firestore {
       allow create: if isSignedIn() && canWriteAttemptReview(false);
       allow update: if isSignedIn() && canWriteAttemptReview(true);
       allow delete: if isSignedIn() && canDeleteAttemptReview();
+    }
+
+    // 19. Document-Generated Mini-Quizzes (2-tier RBAC)
+    // Document ID: {quizId}
+    match /doc_quizzes/{quizId} {
+      allow read: if isSignedIn() && canReadDocQuiz();
+      allow create: if isSignedIn() && canCreateDocQuiz(quizId);
+      allow update: if isSignedIn() && canUpdateDocQuiz(quizId);
+      allow delete: if isSignedIn() && canDeleteDocQuiz();
     }
 
     // Deny everything else by default

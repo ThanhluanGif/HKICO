@@ -24,6 +24,7 @@ import {
 } from '../types/exam';
 import { fetchArenaStandingsClient } from '../services/sprint3Service';
 import type { StudentAccessPolicy } from '../utils/accessPolicy';
+import type { DocQuizRecord } from '../utils/docQuizUtils';
 import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
 import { DashboardView } from './DashboardView';
 
@@ -54,6 +55,8 @@ interface StudentArenaViewProps {
   streakAndBadgesEnabled?: boolean;
   anonymizeContestNames?: boolean;
   kudos?: StudentKudoDoc[];
+  docQuizzes?: DocQuizRecord[];
+  onStartDocQuiz?: (quiz: DocQuizRecord, mode: ExamMode) => void;
   equippedTitleName?: string | null;
   accessPolicy?: StudentAccessPolicy;
 }

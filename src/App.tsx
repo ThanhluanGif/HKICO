@@ -77,6 +77,8 @@ import {
   fetchKnowledgeResourcesForUser,
   fetchLearningRoadmapsForUser,
 } from './services/knowledgeResourceService';
+import { fetchDocQuizzesForActor } from './services/docQuizService';
+import { buildDocQuizLaunchPayload, type DocQuizRecord } from './utils/docQuizUtils';
 import {
   enqueuePendingSubmission,
   loadPendingSubmissions,
@@ -235,6 +237,7 @@ export function App() {
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
   const [assignedExams, setAssignedExams] = useState<AssignedExamRecord[]>([]);
   const [knowledgeResources, setKnowledgeResources] = useState<TeacherKnowledgeResource[]>([]);
+  const [docQuizzes, setDocQuizzes] = useState<DocQuizRecord[]>([]);
   const [learningRoadmaps, setLearningRoadmaps] = useState<AiLearningRoadmap[]>([]);
   const [dailyVisitStats, setDailyVisitStats] = useState<AppDailyVisitStats[]>([]);
   const [teacherCustomQuestions, setTeacherCustomQuestions] = useState<TeacherCustomQuestion[]>(
@@ -475,7 +478,7 @@ export function App() {
         }
 
         if (user.role === 'superadmin' || user.role === 'teacher') {
-          const [uRes, cRes, aRes, kRes, rRes, vRes, tqRes, qrRes] = await Promise.allSettled([
+          const [uRes, cRes, aRes, kRes, rRes, vRes, tqRes, qrRes, dqRes] = await Promise.allSettled([
             fetchUsersForActor({
               role: user.role,
               actorUid: user.uid,
@@ -515,6 +518,11 @@ export function App() {
               actorUid: user.uid,
               forceRefresh,
             }),
+            fetchDocQuizzesForActor({
+              role: user.role,
+              actorUid: user.uid,
+              forceRefresh,
+            }),
           ]);
           if (uRes.status === 'fulfilled') setUsersList(uRes.value);
           if (cRes.status === 'fulfilled') setClassesList(cRes.value);
@@ -524,12 +532,13 @@ export function App() {
           if (vRes.status === 'fulfilled') setDailyVisitStats(vRes.value);
           if (tqRes.status === 'fulfilled') setTeacherCustomQuestions(tqRes.value);
           if (qrRes.status === 'fulfilled') setQuestionReports(qrRes.value);
+          if (dqRes.status === 'fulfilled') setDocQuizzes(dqRes.value);
           setAttempts([]);
           return;
         }
 
         // Student
-        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports, myKudos, myReviews] = await Promise.all([
+        const [cls, cloudAttempts, cloudSession, kRes, roadmaps, stuReports, myKudos, myReviews, stuDocQuizzes] = await Promise.all([
           fetchClassesForActor({
             role: 'student',
             actorUid: user.uid,
@@ -557,10 +566,17 @@ export function App() {
           }),
           fetchStudentKudos(user.uid, forceRefresh),
           fetchAttemptReviewsForStudent(user.uid, forceRefresh),
+          fetchDocQuizzesForActor({
+            role: 'student',
+            actorUid: user.uid,
+            studentClassId: user.classId,
+            forceRefresh,
+          }),
         ]);
         setClassesList(cls);
         setStudentKudos(myKudos);
         setAttemptReviews(myReviews);
+        setDocQuizzes(stuDocQuizzes);
         const merged = mergeCloudAndBackupAttempts(
           cloudAttempts,
           loadLocalAttemptBackups(user.uid)
@@ -1554,6 +1570,8 @@ export function App() {
               .filter((u) => u.role === 'student')
               .map(userDocToProvisionedStudent)}
             knowledgeResources={knowledgeResources}
+            docQuizzes={docQuizzes}
+            onDocQuizzesChanged={setDocQuizzes}
             learningRoadmaps={learningRoadmaps}
             onSelectSubject={setSelectedSubject}
             onStartCustomExam={handleStartCustomExam}
@@ -1800,6 +1818,10 @@ export function App() {
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             anonymizeContestNames={featureSettings.anonymizeContestNames}
             kudos={studentKudos}
+            docQuizzes={docQuizzes}
+            onStartDocQuiz={(quiz, mode) =>
+              handleStartCustomExam(buildDocQuizLaunchPayload(quiz, mode))
+            }
             equippedTitleName={equippedTitleLabel}
             accessPolicy={studentAccessPolicy}
             onStartExam={handleStartExam}
@@ -1843,6 +1865,10 @@ export function App() {
             streakAndBadgesEnabled={featureSettings.streakAndBadgesEnabled}
             anonymizeContestNames={featureSettings.anonymizeContestNames}
             kudos={studentKudos}
+            docQuizzes={docQuizzes}
+            onStartDocQuiz={(quiz, mode) =>
+              handleStartCustomExam(buildDocQuizLaunchPayload(quiz, mode))
+            }
             onStartExam={handleStartExam}
             onStartAssignedExam={handleStartAssignedExam}
             onResumeSession={() => {
