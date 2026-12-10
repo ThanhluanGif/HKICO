@@ -1912,6 +1912,84 @@ service cloud.firestore {
                  ))));
     }
 
+    // ===============================================================
+    // Knowledge Resource PDF Chunks Assumed Data Model & Validators
+    // (knowledge_resources/{resourceId}/pdf_chunks/{chunkId})
+    // ===============================================================
+    //
+    // Subcollection: knowledge_resources/{resourceId}/pdf_chunks/{chunkId}
+    //   Chunked base64 slices of original multi-page PDF binaries attached
+    //   to a parent knowledge_resources/{resourceId} document.
+    //   Parent optional metadata fields supported on knowledge_resources/{resourceId}:
+    //     hasPdfFile, pdfFileName, pdfPageCount, pdfChunkCount, pdfSizeBytes
+    //   Allowed & required keys (4):
+    //     - index: int (0..31) — 0-based chunk sequence index
+    //     - data: string (1..700000 chars) — base64-encoded binary slice
+    //     - sizeBytes: int (1..524288) — decoded byte length of this chunk
+    //     - createdAt: timestamp | non-empty ISO string (<= 64 chars)
+
+    function isValidKnowledgePdfChunk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['index', 'data', 'sizeBytes', 'createdAt']) &&
+        d.keys().hasAll(['index', 'data', 'sizeBytes', 'createdAt']) &&
+        d.index is int &&
+        d.index >= 0 &&
+        d.index < 32 &&
+        d.data is string &&
+        d.data.size() > 0 &&
+        d.data.size() <= 700000 &&
+        d.sizeBytes is int &&
+        d.sizeBytes > 0 &&
+        d.sizeBytes <= 524288 &&
+        (d.createdAt is timestamp ||
+         (d.createdAt is string &&
+          d.createdAt.size() > 0 &&
+          d.createdAt.size() <= 64));
+    }
+
+    function canReadKnowledgeResourceParent(parent) {
+      let uid = myUid();
+      return ('scope' in parent && parent.scope in ['common', 'subject']) ||
+        ('createdByUid' in parent && parent.createdByUid == uid) ||
+        ('classId' in parent && isMyClass(parent.classId)) ||
+        ('studentAccountId' in parent && parent.studentAccountId == uid) ||
+        ('studentAccountId' in parent && isParentOf(parent.studentAccountId));
+    }
+
+    function canReadKnowledgePdfChunk(resourceId) {
+      return isSignedIn() && (
+        isSuperadmin() ||
+        (exists(/databases/$(database)/documents/knowledge_resources/$(resourceId)) &&
+         canReadKnowledgeResourceParent(
+           get(/databases/$(database)/documents/knowledge_resources/$(resourceId)).data
+         ))
+      );
+    }
+
+    function isOwnerOfKnowledgeResourceParent(parent) {
+      return 'createdByUid' in parent && parent.createdByUid == myUid();
+    }
+
+    function isOwnerOfKnowledgeResource(resourceId) {
+      return exists(/databases/$(database)/documents/knowledge_resources/$(resourceId)) &&
+        isOwnerOfKnowledgeResourceParent(
+          get(/databases/$(database)/documents/knowledge_resources/$(resourceId)).data
+        );
+    }
+
+    function canWriteKnowledgePdfChunk(resourceId) {
+      return isTeacherOrAdmin() &&
+        exists(/databases/$(database)/documents/knowledge_resources/$(resourceId)) &&
+        (isSuperadmin() || isOwnerOfKnowledgeResource(resourceId)) &&
+        isValidKnowledgePdfChunk();
+    }
+
+    function canDeleteKnowledgePdfChunk(resourceId) {
+      return isSuperadmin() || (
+        isTeacher() && isOwnerOfKnowledgeResource(resourceId)
+      );
+    }
+
     // 0. One-time ADMIN bootstrap guard
     match /system_meta/bootstrap {
       allow read: if isSignedIn();
@@ -2116,6 +2194,13 @@ service cloud.firestore {
       allow update, delete: if isSuperadmin() || (
         isTeacher() && resource.data.createdByUid == myUid()
       );
+
+      // Chunked original multi-page PDF binaries for this knowledge resource
+      match /pdf_chunks/{chunkId} {
+        allow read: if canReadKnowledgePdfChunk(resourceId);
+        allow create, update: if canWriteKnowledgePdfChunk(resourceId);
+        allow delete: if canDeleteKnowledgePdfChunk(resourceId);
+      }
     }
 
     // 5. Learning Roadmaps

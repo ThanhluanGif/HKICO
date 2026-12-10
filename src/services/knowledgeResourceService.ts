@@ -44,6 +44,11 @@ import {
   validateKnowledgeResourceInput,
   validateSaveRoadmapMeta,
 } from '../utils/knowledgeRoadmapUtils';
+import {
+  formatPdfChunkDocId,
+  reassemblePdfChunksToBytes,
+  splitPdfBytesIntoChunks,
+} from '../utils/pdfBinaryStorage';
 
 function toIsoString(val: unknown): string {
   if (val instanceof Timestamp) {
@@ -88,6 +93,15 @@ function mapKnowledgeResourceDoc(
       : {}),
     ...(typeof data.aiScannedAt === 'string' && data.aiScannedAt.trim()
       ? { aiScannedAt: data.aiScannedAt.trim() }
+      : {}),
+    ...(data.hasPdfFile === true
+      ? {
+          hasPdfFile: true,
+          pdfFileName: String(data.pdfFileName ?? '').trim(),
+          pdfPageCount: Math.max(0, Number(data.pdfPageCount ?? 0) || 0),
+          pdfChunkCount: Math.max(0, Number(data.pdfChunkCount ?? 0) || 0),
+          pdfSizeBytes: Math.max(0, Number(data.pdfSizeBytes ?? 0) || 0),
+        }
       : {}),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt),
@@ -150,6 +164,13 @@ export async function saveKnowledgeResource(params: {
     aiDetectedCompetition: string;
     aiScannedAt: string;
   };
+  pdfMeta?: {
+    hasPdfFile: boolean;
+    pdfFileName: string;
+    pdfPageCount: number;
+    pdfChunkCount: number;
+    pdfSizeBytes: number;
+  };
 }): Promise<{ ok: true; id: string } | { ok: false; errorVi: string }> {
   const check = validateKnowledgeResourceInput(params.input);
   if (!check.ok) {
@@ -169,6 +190,16 @@ export async function saveKnowledgeResource(params: {
       }
     : {};
 
+  const pdfFields = params.pdfMeta?.hasPdfFile
+    ? {
+        hasPdfFile: true,
+        pdfFileName: params.pdfMeta.pdfFileName.trim().slice(0, 180),
+        pdfPageCount: Math.max(1, Math.round(params.pdfMeta.pdfPageCount || 1)),
+        pdfChunkCount: Math.max(1, Math.round(params.pdfMeta.pdfChunkCount || 1)),
+        pdfSizeBytes: Math.max(1, Math.round(params.pdfMeta.pdfSizeBytes || 1)),
+      }
+    : {};
+
   try {
     if (isEdit) {
       await updateDoc(docRef, {
@@ -185,6 +216,7 @@ export async function saveKnowledgeResource(params: {
         studentAccountId: v.studentAccountId,
         studentName: v.studentName,
         ...auditFields,
+        ...pdfFields,
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -207,6 +239,7 @@ export async function saveKnowledgeResource(params: {
         authorRole: params.authorRole,
         createdByUid: params.createdByUid || auth.currentUser?.uid || '',
         ...auditFields,
+        ...pdfFields,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -215,6 +248,108 @@ export async function saveKnowledgeResource(params: {
     return { ok: true, id: resourceId };
   } catch (error) {
     return { ok: false, errorVi: formatFriendlyFirestoreError(error) };
+  }
+}
+
+const storedPdfMemoryCache = new Map<string, Uint8Array>();
+
+/**
+ * Splits and uploads an original multi-page PDF into `knowledge_resources/{id}/pdf_chunks`.
+ */
+export async function uploadPdfBinaryForResource(params: {
+  resourceId: string;
+  bytes: Uint8Array;
+  onProgress?: (uploadedChunks: number, totalChunks: number) => void;
+}): Promise<
+  | { ok: true; chunkCount: number; totalBytes: number }
+  | { ok: false; errorVi: string }
+> {
+  const split = splitPdfBytesIntoChunks(params.bytes);
+  if (!split.ok) return split;
+
+  try {
+    const chunks = split.chunks;
+    const total = chunks.length;
+    let completed = 0;
+
+    // Upload in batches of 4 concurrent writes to stay fast and gentle on Firestore rate limits
+    for (let i = 0; i < total; i += 4) {
+      const batch = chunks.slice(i, i + 4);
+      await Promise.all(
+        batch.map((chunk) =>
+          setDoc(
+            doc(
+              db,
+              'knowledge_resources',
+              params.resourceId,
+              'pdf_chunks',
+              formatPdfChunkDocId(chunk.index)
+            ),
+            {
+              index: chunk.index,
+              data: chunk.data,
+              sizeBytes: chunk.sizeBytes,
+              createdAt: serverTimestamp(),
+            }
+          )
+        )
+      );
+      completed += batch.length;
+      params.onProgress?.(completed, total);
+    }
+
+    storedPdfMemoryCache.set(params.resourceId, new Uint8Array(params.bytes));
+    return { ok: true, chunkCount: total, totalBytes: split.totalBytes };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'tải dữ liệu PDF bảo vệ lên thư viện'),
+    };
+  }
+}
+
+/**
+ * Loads and reassembles an uploaded multi-page PDF from `knowledge_resources/{id}/pdf_chunks`.
+ * Results are cached in memory per session so re-opening the document is instantaneous.
+ */
+export async function loadStoredPdfBytes(
+  resourceId: string
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; errorVi: string }> {
+  const cleanId = resourceId.trim();
+  if (!cleanId) {
+    return { ok: false, errorVi: 'Thiếu mã tài liệu PDF.' };
+  }
+  const cached = storedPdfMemoryCache.get(cleanId);
+  if (cached) {
+    return { ok: true, bytes: new Uint8Array(cached) };
+  }
+
+  try {
+    const snap = await getDocs(
+      collection(db, 'knowledge_resources', cleanId, 'pdf_chunks')
+    );
+    const chunks = snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      return {
+        index: Number(data.index ?? 0),
+        data: String(data.data ?? ''),
+      };
+    });
+    const merged = reassemblePdfChunksToBytes(chunks);
+    if (!merged.ok) return merged;
+
+    // Keep memory cache bounded to 6 recent PDFs
+    if (storedPdfMemoryCache.size >= 6) {
+      const oldestKey = storedPdfMemoryCache.keys().next().value;
+      if (oldestKey) storedPdfMemoryCache.delete(oldestKey);
+    }
+    storedPdfMemoryCache.set(cleanId, new Uint8Array(merged.bytes));
+    return { ok: true, bytes: merged.bytes };
+  } catch (error) {
+    return {
+      ok: false,
+      errorVi: formatFriendlyFirestoreError(error, 'tải tài liệu PDF bảo vệ'),
+    };
   }
 }
 
@@ -286,6 +421,18 @@ export async function deleteKnowledgeResource(
   resourceId: string
 ): Promise<{ ok: true } | { ok: false; errorVi: string }> {
   try {
+    // Delete any attached PDF binary chunks BEFORE removing the parent doc so parent-based rules succeed
+    try {
+      const chunkSnap = await getDocs(
+        collection(db, 'knowledge_resources', resourceId, 'pdf_chunks')
+      );
+      if (!chunkSnap.empty) {
+        await Promise.all(chunkSnap.docs.map((d) => deleteDoc(d.ref)));
+      }
+    } catch {
+      // Non-fatal if resource has no chunks or subcollection is empty
+    }
+    storedPdfMemoryCache.delete(resourceId);
     await deleteDoc(doc(db, 'knowledge_resources', resourceId));
     invalidateFirestoreCachePrefix('kr:');
     return { ok: true };

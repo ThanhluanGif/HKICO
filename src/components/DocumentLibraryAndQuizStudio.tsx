@@ -27,6 +27,7 @@ import { SUBJECT_INFO } from '../types/exam';
 import {
   deleteKnowledgeResource,
   saveKnowledgeResource,
+  uploadPdfBinaryForResource,
 } from '../services/knowledgeResourceService';
 import {
   deleteDocQuiz,
@@ -39,6 +40,11 @@ import {
   type DocQuizRecord,
   type DocQuizScope,
 } from '../utils/docQuizUtils';
+import {
+  buildFirestorePdfRef,
+  MAX_STORED_PDF_BYTES,
+  PDF_CHUNK_RAW_BYTES,
+} from '../utils/pdfBinaryStorage';
 import { extractPdfStudyContent } from '../utils/pdfDocumentImport';
 import type { CustomExamLaunchPayload } from './KnowledgeTrainingView';
 
@@ -146,6 +152,10 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
   const [docContentText, setDocContentText] = useState('');
   const [docPreviewImg, setDocPreviewImg] = useState('');
   const [docPdfPages, setDocPdfPages] = useState<number | null>(null);
+  const [docPdfBytes, setDocPdfBytes] = useState<Uint8Array | null>(null);
+  const [docPdfFileName, setDocPdfFileName] = useState('');
+  const [docSamplePageImages, setDocSamplePageImages] = useState<string[]>([]);
+  const [uploadProgressText, setUploadProgressText] = useState<string | null>(null);
   const [autoGenerateQuiz, setAutoGenerateQuiz] = useState(true);
   const [extractingPdf, setExtractingPdf] = useState(false);
   const [savingDoc, setSavingDoc] = useState(false);
@@ -157,6 +167,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
   const [quizSourceId, setQuizSourceId] = useState('');
   const [quizSourceTitle, setQuizSourceTitle] = useState('');
   const [quizSourceText, setQuizSourceText] = useState('');
+  const [quizPageImages, setQuizPageImages] = useState<string[]>([]);
   const [quizTitle, setQuizTitle] = useState('');
   const [quizScope, setQuizScope] = useState<DocQuizScope>(isAdmin ? 'subject' : 'class');
   const [quizClassId, setQuizClassId] = useState('');
@@ -181,6 +192,10 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
     setDocContentText('');
     setDocPreviewImg('');
     setDocPdfPages(null);
+    setDocPdfBytes(null);
+    setDocPdfFileName('');
+    setDocSamplePageImages([]);
+    setUploadProgressText(null);
     setAutoGenerateQuiz(true);
     setDocError(null);
     setAddModalOpen(true);
@@ -194,28 +209,33 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
       setDocError('Vui lòng chọn tệp định dạng PDF (.pdf).');
       return;
     }
-    if (file.size > 15 * 1024 * 1024) {
-      setDocError('Tệp PDF vượt quá giới hạn 15MB.');
+    if (file.size > MAX_STORED_PDF_BYTES) {
+      setDocError('Tệp PDF vượt quá giới hạn lưu trữ trực tiếp 10MB. Vui lòng nén PDF nhỏ hơn rồi thử lại.');
       return;
     }
     setDocError(null);
     setExtractingPdf(true);
     try {
-      const extracted = await extractPdfStudyContent(file, 11_800);
+      const [rawBuf, extracted] = await Promise.all([
+        file.arrayBuffer(),
+        extractPdfStudyContent(file, 11_800),
+      ]);
+      const rawBytes = new Uint8Array(rawBuf);
       if (!docTitle.trim()) {
         setDocTitle(file.name.replace(/\.pdf$/i, '').slice(0, 140));
       }
+      setDocPdfBytes(rawBytes);
+      setDocPdfFileName(file.name);
       setDocContentText(extracted.text);
       setDocPdfPages(extracted.pageCount);
+      setDocSamplePageImages(extracted.samplePageImages);
       if (extracted.previewDataUrl) {
         setDocPreviewImg(extracted.previewDataUrl);
       }
-      if (!extracted.text.trim()) {
-        setDocError(
-          'PDF dạng ảnh scan không có lớp văn bản — bạn có thể dán tóm tắt nội dung vào ô bên dưới để AI sinh Quiz chuẩn hơn.'
-        );
-      }
     } catch {
+      setDocPdfBytes(null);
+      setDocPdfFileName('');
+      setDocSamplePageImages([]);
       setDocError('Không thể đọc tệp PDF này. Vui lòng thử tệp khác hoặc dán nội dung văn bản.');
     } finally {
       setExtractingPdf(false);
@@ -226,6 +246,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
     sourceId: string;
     sourceTitle: string;
     sourceText: string;
+    pageImages?: string[];
     scope: DocQuizScope;
     classId: string;
     count: number;
@@ -234,6 +255,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
     setQuizSourceId(params.sourceId);
     setQuizSourceTitle(params.sourceTitle);
     setQuizSourceText(params.sourceText);
+    setQuizPageImages(params.pageImages ?? []);
     setQuizScope(isAdmin ? params.scope : 'class');
     setQuizClassId(params.classId || selectableClasses[0]?.id || '');
     setQuizQuestionCount(params.count);
@@ -248,6 +270,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
         contentText: params.sourceText,
         questionCount: params.count,
         difficulty: params.difficulty,
+        pageImages: params.pageImages,
       });
       setQuizTitle(res.suggestedTitle);
       setQuizDuration(res.durationMinutes);
@@ -276,24 +299,37 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
     }
 
     const cleanTitle = docTitle.trim();
-    const cleanText = docContentText.trim() || docSummary.trim();
+    const hasAttachedPdf = Boolean(docPdfBytes && docPdfBytes.byteLength > 0);
+    const fallbackPdfNote = hasAttachedPdf
+      ? `Tài liệu PDF gốc bảo vệ "${cleanTitle}" (${docPdfPages ?? 1} trang, ${(
+          (docPdfBytes?.byteLength ?? 0) /
+          (1024 * 1024)
+        ).toFixed(2)} MB) — mở đọc trực tiếp trong trình xem có watermark.`
+      : '';
+    const cleanText = docContentText.trim() || docSummary.trim() || fallbackPdfNote;
+
     if (cleanTitle.length < 3) {
       setDocError('Vui lòng nhập tiêu đề tài liệu (tối thiểu 3 ký tự).');
       return;
     }
-    if (cleanText.length < 15) {
-      setDocError('Vui lòng tải PDF có chữ hoặc nhập nội dung tài liệu (tối thiểu 15 ký tự).');
+    if (!hasAttachedPdf && cleanText.length < 15) {
+      setDocError('Vui lòng tải tệp PDF hoặc nhập nội dung tài liệu (tối thiểu 15 ký tự).');
       return;
     }
 
     setSavingDoc(true);
+    setUploadProgressText(hasAttachedPdf ? 'Đang khởi tạo hồ sơ tài liệu...' : null);
     try {
+      const expectedChunks = hasAttachedPdf && docPdfBytes
+        ? Math.max(1, Math.ceil(docPdfBytes.byteLength / PDF_CHUNK_RAW_BYTES))
+        : 0;
+
       const res = await saveKnowledgeResource({
         input: {
           title: cleanTitle,
           subject: selectedSubject,
           category: docCategory,
-          summary: docSummary.trim() || cleanText.slice(0, 220),
+          summary: docSummary.trim() || fallbackPdfNote || cleanText.slice(0, 220),
           contentText: cleanText,
           diagramDataUrl: docPreviewImg,
           topics: [],
@@ -305,6 +341,16 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
         authorName: actorName,
         authorRole: isAdmin ? 'superadmin' : 'teacher',
         createdByUid: currentUid,
+        pdfMeta:
+          hasAttachedPdf && docPdfBytes
+            ? {
+                hasPdfFile: true,
+                pdfFileName: docPdfFileName || `${cleanTitle}.pdf`,
+                pdfPageCount: docPdfPages ?? 1,
+                pdfChunkCount: expectedChunks,
+                pdfSizeBytes: docPdfBytes.byteLength,
+              }
+            : undefined,
       });
 
       if (!res.ok) {
@@ -312,11 +358,30 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
         return;
       }
 
+      if (hasAttachedPdf && docPdfBytes) {
+        setUploadProgressText(`Đang tải file PDF gốc lên kho bảo vệ (0/${expectedChunks})...`);
+        const uploadRes = await uploadPdfBinaryForResource({
+          resourceId: res.id,
+          bytes: docPdfBytes,
+          onProgress: (done, total) => {
+            setUploadProgressText(`Đang tải file PDF gốc lên kho bảo vệ (${done}/${total})...`);
+          },
+        });
+        if (!uploadRes.ok) {
+          // Clean up parent metadata doc so we never leave a broken PDF entry
+          await deleteKnowledgeResource(res.id).catch(() => undefined);
+          setDocError(uploadRes.errorVi);
+          return;
+        }
+      }
+
       onRefreshData?.();
       setAddModalOpen(false);
       setStatusBanner(
-        `Đã thêm tài liệu "${cleanTitle}" vào thư viện ${
-          effectiveScope === 'subject' ? `toàn môn ${subjectMeta.label}` : `lớp ${chosenClass?.classCode || chosenClass?.className}`
+        `Đã thêm ${hasAttachedPdf ? `PDF gốc bảo vệ (${docPdfPages ?? 1} trang) ` : 'tài liệu '}"${cleanTitle}" vào thư viện ${
+          effectiveScope === 'subject'
+            ? `Kho chung toàn môn ${subjectMeta.label}`
+            : `lớp ${chosenClass?.classCode || chosenClass?.className}`
         }.`
       );
 
@@ -325,6 +390,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
           sourceId: res.id,
           sourceTitle: cleanTitle,
           sourceText: cleanText,
+          pageImages: docSamplePageImages.length > 0 ? docSamplePageImages : docPreviewImg ? [docPreviewImg] : [],
           scope: effectiveScope,
           classId: effectiveScope === 'class' ? chosenClass?.id ?? '' : '',
           count: 8,
@@ -333,6 +399,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
       }
     } finally {
       setSavingDoc(false);
+      setUploadProgressText(null);
     }
   };
 
@@ -552,9 +619,17 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                   >
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
-                          {CATEGORY_LABELS[resItem.category] ?? 'Tài liệu'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                            {CATEGORY_LABELS[resItem.category] ?? 'Tài liệu'}
+                          </span>
+                          {resItem.hasPdfFile && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                              PDF gốc · {resItem.pdfPageCount || 1} trang
+                            </span>
+                          )}
+                        </div>
                         <span
                           className={`rounded-md px-2 py-0.5 text-[10px] font-bold border ${
                             resItem.scope === 'subject'
@@ -563,7 +638,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                           }`}
                         >
                           {resItem.scope === 'subject'
-                            ? 'Toàn môn'
+                            ? 'Kho chung toàn môn'
                             : `Lớp ${resItem.classCode || 'phụ trách'}`}
                         </span>
                       </div>
@@ -580,14 +655,43 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setReadingResource(resItem)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 cursor-pointer"
-                      >
-                        <BookOpen className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
-                        Đọc
-                      </button>
+                      {resItem.hasPdfFile && onOpenStudyDoc ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenStudyDoc(
+                              buildFirestorePdfRef(resItem.id),
+                              resItem.title,
+                              1,
+                              selectedSubject
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0B2242] hover:bg-[#13427A] px-2.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                        >
+                          <FileText className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                          Đọc PDF bảo vệ
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setReadingResource(resItem)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 cursor-pointer"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+                          Đọc
+                        </button>
+                      )}
+
+                      {resItem.hasPdfFile && (
+                        <button
+                          type="button"
+                          onClick={() => setReadingResource(resItem)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 cursor-pointer"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 text-sky-700" aria-hidden="true" />
+                          Tóm tắt
+                        </button>
+                      )}
 
                       {linkedQuiz && (
                         <button
@@ -608,6 +712,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                               sourceId: resItem.id,
                               sourceTitle: resItem.title,
                               sourceText: resItem.contentText || resItem.summary,
+                              pageImages: resItem.diagramDataUrl ? [resItem.diagramDataUrl] : [],
                               scope: resItem.scope === 'subject' && isAdmin ? 'subject' : 'class',
                               classId: resItem.classId || selectableClasses[0]?.id || '',
                               count: 8,
@@ -762,6 +867,25 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                 Tác giả: <strong>{readingResource.authorName}</strong>
               </span>
               <div className="flex items-center gap-2">
+                {readingResource.hasPdfFile && onOpenStudyDoc && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = readingResource;
+                      setReadingResource(null);
+                      onOpenStudyDoc(
+                        buildFirestorePdfRef(target.id),
+                        target.title,
+                        1,
+                        selectedSubject
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                    Mở PDF gốc bảo vệ ({readingResource.pdfPageCount || 1} trang)
+                  </button>
+                )}
                 {quizBySourceId.get(readingResource.id) && (
                   <button
                     type="button"
@@ -822,14 +946,17 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
             <div className="flex-1 overflow-y-auto p-5 space-y-4">
               {/* Quick PDF Upload */}
               <div className="rounded-xl border border-dashed border-sky-300 bg-sky-50/50 p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
+                <div className="space-y-0.5 min-w-0 flex-1">
                   <p className="text-xs font-extrabold text-[#0B2242]">
-                    Tải tệp PDF để trích xuất nội dung tự động
+                    Tải file PDF gốc nhiều trang (giữ nguyên hình khối Scratch/Blockly &amp; bảo vệ watermark)
                   </p>
                   <p className="text-[11px] text-slate-600">
-                    {docPdfPages
-                      ? `Đã đọc thành công ${docPdfPages} trang PDF (tối đa 15MB).`
-                      : 'Hỗ trợ PDF giáo án, phiếu bài tập, đề cương HKICO (tối đa 15MB).'}
+                    {docPdfPages && docPdfBytes
+                      ? `Đã nạp file gốc ${docPdfFileName} · ${docPdfPages} trang (${(
+                          docPdfBytes.byteLength /
+                          (1024 * 1024)
+                        ).toFixed(2)} MB) · ${docSamplePageImages.length} ảnh trang mẫu cho AI Vision.`
+                      : 'Hỗ trợ PDF sách bài tập nhiều hình khối, giáo án, đề cương HKICO (tối đa 10MB).'}
                   </p>
                 </div>
                 <input
@@ -946,14 +1073,19 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                     htmlFor="doc-content-textarea"
                     className="block text-xs font-bold text-slate-700 mb-1"
                   >
-                    Nội dung tài liệu (AI sẽ đọc để tự động tạo Quiz) <span className="text-rose-600">*</span>
+                    Nội dung tóm tắt / văn bản trích xuất{' '}
+                    {docPdfBytes ? (
+                      <span className="font-normal text-slate-500">(tùy chọn — đã đính kèm file PDF gốc)</span>
+                    ) : (
+                      <span className="text-rose-600">*</span>
+                    )}
                   </label>
                   <textarea
                     id="doc-content-textarea"
-                    rows={6}
+                    rows={5}
                     value={docContentText}
                     onChange={(e) => setDocContentText(e.target.value)}
-                    placeholder="Nội dung tự động điền khi tải PDF, hoặc bạn dán trực tiếp kiến thức trọng tâm, ví dụ mẫu..."
+                    placeholder="Nội dung tự động điền khi tải PDF, hoặc bạn dán thêm ghi chú trọng tâm để AI sinh Quiz sát hơn..."
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs sm:text-sm text-slate-900 focus:border-sky-500 focus:outline-none"
                   />
                 </div>
@@ -970,6 +1102,13 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                   <strong>Tự động tạo bộ Quiz trắc nghiệm bằng AI ngay sau khi lưu</strong> — hệ thống sinh nháp 8 câu hỏi chuẩn HKICO để bạn xem trước, chỉnh nhanh và đẩy thẳng vào Kho đề.
                 </span>
               </label>
+
+              {uploadProgressText && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-900 flex items-center gap-2">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                  <span>{uploadProgressText}</span>
+                </div>
+              )}
 
               {docError && (
                 <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-800">
@@ -995,7 +1134,9 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
               >
                 {savingDoc && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
                 {savingDoc
-                  ? 'Đang lưu...'
+                  ? uploadProgressText
+                    ? 'Đang tải PDF...'
+                    : 'Đang lưu...'
                   : autoGenerateQuiz
                   ? 'Lưu tài liệu & Tạo Quiz AI'
                   : 'Lưu tài liệu'}
@@ -1160,6 +1301,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                         sourceId: quizSourceId,
                         sourceTitle: quizSourceTitle,
                         sourceText: quizSourceText,
+                        pageImages: quizPageImages,
                         scope: quizScope,
                         classId: quizClassId,
                         count: quizQuestionCount,

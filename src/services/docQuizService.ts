@@ -144,6 +144,7 @@ export async function generateQuizDraftFromDocument(params: {
   contentText: string;
   questionCount: number;
   difficulty: 'foundation' | 'intermediate' | 'olympiad';
+  pageImages?: string[];
 }): Promise<{
   ok: true;
   source: 'gemini' | 'fallback';
@@ -167,6 +168,9 @@ export async function generateQuizDraftFromDocument(params: {
         contentText: params.contentText,
         questionCount: count,
         difficulty: params.difficulty,
+        ...(Array.isArray(params.pageImages) && params.pageImages.length > 0
+          ? { pageImages: params.pageImages.slice(0, 4) }
+          : {}),
       }),
     });
 

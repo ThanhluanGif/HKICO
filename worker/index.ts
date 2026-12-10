@@ -28,6 +28,7 @@ import {
   buildFallbackQuizFromDocumentText,
   sanitizeDocQuizQuestions,
 } from '../src/utils/docQuizUtils';
+import { sanitizeVisionPageImages } from '../src/utils/pdfBinaryStorage';
 import { generateLocalTutorReply } from '../src/utils/localTutorEngine';
 import {
   bootstrapDefaultAdminIfEmpty,
@@ -272,10 +273,14 @@ function sanitizeIncomingPayload(body: unknown) {
   };
 }
 
+type GeminiContentPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } };
+
 async function callGeminiGenerateContent(params: {
   apiKey: string;
   model: string;
-  contents: Array<{ role: string; parts: Array<{ text: string }> }>;
+  contents: Array<{ role: string; parts: GeminiContentPart[] }>;
   systemInstruction?: string;
   responseMimeType?: string;
   responseSchema?: Record<string, unknown>;
@@ -1007,6 +1012,7 @@ async function handleApiRequest(
       contentText?: unknown;
       questionCount?: unknown;
       difficulty?: unknown;
+      pageImages?: unknown;
     }>(request);
 
     const title = sanitizeContextString(body?.title, 180);
@@ -1015,6 +1021,7 @@ async function handleApiRequest(
         ? (body.subject as CourseSubject)
         : 'blockly';
     const contentText = sanitizeContextString(body?.contentText, 12000);
+    const visionPages = sanitizeVisionPageImages(body?.pageImages, 4, 240_000);
     const questionCount = Math.max(3, Math.min(20, Math.round(Number(body?.questionCount) || 8)));
     const difficulty: 'foundation' | 'intermediate' | 'olympiad' =
       body?.difficulty === 'foundation' ||
@@ -1030,7 +1037,7 @@ async function handleApiRequest(
     let generated = [] as ReturnType<typeof sanitizeDocQuizQuestions>;
     const apiKey = env.GEMINI_API_KEY?.trim();
 
-    if (apiKey && contentText.length >= 20) {
+    if (apiKey && (contentText.length >= 20 || visionPages.length > 0)) {
       try {
         const diffVi =
           difficulty === 'foundation'
@@ -1041,17 +1048,29 @@ async function handleApiRequest(
 
         const promptText = [
           `Bạn là chuyên gia ra đề Olympic Tin học Quốc tế HKICO môn ${SUBJECT_NAMES[subject]}.`,
-          `Dựa trực tiếp vào nội dung tài liệu sau đây, hãy tạo đúng ${questionCount} câu hỏi trắc nghiệm 4 đáp án (A, B, C, D) bằng tiếng Việt, độ khó: ${diffVi}.`,
+          `Dựa trực tiếp vào nội dung văn bản VÀ các hình ảnh trang tài liệu đính kèm (nếu có khối lệnh Scratch/Blockly/Python trong ảnh, hãy đọc kỹ từng khối lệnh và tự mô tả rõ logic trong câu hỏi để học sinh làm bài mà không bị thiếu ngữ cảnh), hãy tạo đúng ${questionCount} câu hỏi trắc nghiệm 4 đáp án (A, B, C, D) bằng tiếng Việt, độ khó: ${diffVi}.`,
           `Tiêu đề tài liệu: "${title}"`,
-          `Nội dung tài liệu:\n"""${contentText.slice(0, 8500)}"""`,
+          contentText
+            ? `Nội dung văn bản trích xuất:\n"""${contentText.slice(0, 8500)}"""`
+            : `Tài liệu dạng hình ảnh (${visionPages.length} trang mẫu đính kèm).`,
           `Yêu cầu định dạng JSON duy nhất dạng { "questions": [ { "prompt": string, "options": [{"letter":"A","text":string},{"letter":"B","text":string},{"letter":"C","text":string},{"letter":"D","text":string}], "correctAnswer": "A"|"B"|"C"|"D", "topic": "loops"|"lists"|"text"|"logic"|"math"|"variables"|"functions"|"colour_turtle"|"blockly_core", "difficulty": "${difficulty}", "explanationVi": string, "commonMistakeVi": string } ] }.`,
-          `Đảm bảo chỉ có 1 đáp án đúng duy nhất, lời giải thích ngắn gọn rõ từng bước, không dùng ký tự markdown thô rườm rà.`,
+          `Đảm bảo mỗi câu hỏi tự đầy đủ thông tin để giải được, chỉ có 1 đáp án đúng duy nhất đã kiểm chứng bằng tính toán từng bước, lời giải thích ngắn gọn rõ ràng, không dùng ký tự markdown thô rườm rà.`,
         ].join('\n');
+
+        const userParts: GeminiContentPart[] = [{ text: promptText }];
+        for (const img of visionPages) {
+          userParts.push({
+            inlineData: {
+              mimeType: img.mimeType,
+              data: img.base64Data,
+            },
+          });
+        }
 
         const rawText = await callGeminiGenerateContent({
           apiKey,
           model: PRIMARY_CHAT_MODEL,
-          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          contents: [{ role: 'user', parts: userParts }],
           responseMimeType: 'application/json',
         });
 

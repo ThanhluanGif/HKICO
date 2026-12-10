@@ -33,6 +33,8 @@ import {
   StudyDocPassPlanId,
   StudyDocViolationState,
 } from '../utils/studyDocAccess';
+import { loadStoredPdfBytes } from '../services/knowledgeResourceService';
+import { parseFirestorePdfRef } from '../utils/pdfBinaryStorage';
 import { SttlMascot } from './SttlMascot';
 
 interface StudyDocViewerModalProps {
@@ -466,12 +468,23 @@ export const StudyDocViewerModal: React.FC<StudyDocViewerModalProps> = ({
           pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
         }
 
-        const resp = await fetch(pdfUrl.trim());
-        if (!resp.ok) {
-          throw new Error(`Không tải được tài liệu (HTTP ${resp.status}).`);
+        let pdfBytes: Uint8Array;
+        const firestoreResourceId = parseFirestorePdfRef(pdfUrl);
+        if (firestoreResourceId) {
+          const loaded = await loadStoredPdfBytes(firestoreResourceId);
+          if (!loaded.ok) {
+            throw new Error(loaded.errorVi);
+          }
+          pdfBytes = loaded.bytes;
+        } else {
+          const resp = await fetch(pdfUrl.trim());
+          if (!resp.ok) {
+            throw new Error(`Không tải được tài liệu (HTTP ${resp.status}).`);
+          }
+          const buffer = await resp.arrayBuffer();
+          pdfBytes = new Uint8Array(buffer);
         }
-        const buffer = await resp.arrayBuffer();
-        const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+        const loadingTask = pdfjsLib.getDocument({ data: pdfBytes });
         const pdfDoc = await loadingTask.promise;
         if (cancelled) {
           void loadingTask.destroy();

@@ -783,6 +783,12 @@ export interface TeacherKnowledgeResource {
   aiAuditNote?: string;
   aiDetectedCompetition?: string;
   aiScannedAt?: string;
+  /** True when full original multi-page PDF binary chunks are stored in Firestore subcollection */
+  hasPdfFile?: boolean;
+  pdfFileName?: string;
+  pdfPageCount?: number;
+  pdfChunkCount?: number;
+  pdfSizeBytes?: number;
   createdAt: string;
   updatedAt: string;
 }
