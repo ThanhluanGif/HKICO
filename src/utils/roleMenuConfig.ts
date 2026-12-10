@@ -72,7 +72,7 @@ export function getRoleMenuBlueprint(role: UserRole): RoleMenuBlueprint {
     const primaryItems: RoleMenuEntrySpec[] = [
       { id: 'teacher_classes', label: 'Lớp học', hint: 'Lớp, học sinh & tiến độ' },
       { id: 'teacher_assignments', label: 'Giao bài', hint: 'Chọn đề, đặt hạn & nộp' },
-      { id: 'dashboard', label: 'Kho đề', hint: '35 đề chuẩn HKICO' },
+      { id: 'dashboard', label: 'Kho đề', hint: '38 đề chuẩn HKICO' },
       { id: 'teacher_grading', label: 'Chấm & Nhận xét', hint: 'Bài nộp & gửi phụ huynh' },
       { id: 'teacher_reports', label: 'Báo cáo', hint: 'Thống kê & câu nhiều sai' },
       { id: 'profile', label: 'Hồ sơ', hint: 'Thông tin & Mật khẩu' },
@@ -115,7 +115,7 @@ export function getRoleMenuBlueprint(role: UserRole): RoleMenuBlueprint {
       { id: 'profile', label: 'Hồ sơ', hint: 'Thông tin & Mật khẩu' },
     ],
     previewItems: [
-      { id: 'dashboard', label: 'Kho đề', hint: '35 đề chuẩn HKICO' },
+      { id: 'dashboard', label: 'Kho đề', hint: '38 đề chuẩn HKICO' },
       { id: 'knowledge', label: 'Ôn tập', hint: 'Bài giảng & Code Lab' },
     ],
     useMobileBottomBar: false,

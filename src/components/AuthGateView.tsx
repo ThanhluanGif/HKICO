@@ -134,8 +134,8 @@ const SAMPLE_CHALLENGES: Record<HkicoGroup, SampleChallenge> = {
     gradeBand: 'Lớp 5–7',
     languageLabel: 'Blockly',
     defaultGradeForRegister: 'Lớp 6',
-    examCount: 14,
-    questionCount: 276,
+    examCount: 17,
+    questionCount: 326,
     accentBorder: 'border-blue-200',
     accentBg: 'bg-blue-50',
     accentText: 'text-blue-800',
@@ -560,7 +560,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   <span className="h-2 w-2 rounded-full bg-sky-600" aria-hidden="true" />
                   <span>Thể lệ HKICO 2026</span>
                   <span className="text-slate-300" aria-hidden="true">|</span>
-                  <span className="tabular-nums text-sky-800">35 đề chuẩn · 692 câu hỏi</span>
+                  <span className="tabular-nums text-sky-800">38 đề chuẩn · 742 câu hỏi</span>
                 </div>
 
                 <h1
@@ -740,13 +740,13 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                 <div className="px-2">
                   <dt className="text-[11px] font-medium text-slate-500">Bộ đề HKICO</dt>
                   <dd className="mt-0.5 font-mono text-lg sm:text-xl font-extrabold text-[#0B2242] tabular-nums">
-                    35
+                    38
                   </dd>
                 </div>
                 <div className="px-2">
                   <dt className="text-[11px] font-medium text-slate-500">Câu có giải thích</dt>
                   <dd className="mt-0.5 font-mono text-lg sm:text-xl font-extrabold text-[#0B2242] tabular-nums">
-                    692
+                    742
                   </dd>
                 </div>
                 <div className="px-2">

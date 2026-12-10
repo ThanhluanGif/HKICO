@@ -3,6 +3,7 @@ import { EXAMS_PART_1 } from './exams_part1';
 import { EXAMS_PART_2 } from './exams_part2';
 import { EXAMS_PART_3 } from './exams_part3';
 import { BLOCKLY_PRACTICE_EXAMS } from './blocklyExams_practice';
+import { BLOCKLY_VOL3_EXAMS } from './blocklyExams_vol3';
 import { SCRATCH_EXAMS_PART_1 } from './scratchExams_part1';
 import { SCRATCH_EXAMS_PART_2 } from './scratchExams_part2';
 import { SCRATCH_EXAMS_PART_3 } from './scratchExams_part3';
@@ -16,6 +17,7 @@ export const BLOCKLY_EXAMS: ExamPaper[] = [
   ...EXAMS_PART_2,
   ...EXAMS_PART_3,
   ...BLOCKLY_PRACTICE_EXAMS,
+  ...BLOCKLY_VOL3_EXAMS,
 ];
 
 export const SCRATCH_EXAMS: ExamPaper[] = [

@@ -3,17 +3,17 @@
 > **Trạng thái:** `draft_pending_review` — **CHƯA ghi đè vào dữ liệu đề thi chính (`src/data/*Exams*.ts`)**.
 
 ## Thống kê bản nháp vừa sinh
-- Tổng đề: **35** đề · Tổng câu hỏi: **692** câu
+- Tổng đề: **38** đề · Tổng câu hỏi: **742** câu
 - Số kỹ năng (`skills`): **33** kỹ năng (phủ **33/33** kỹ năng trong ngân hàng đề)
 - Số cạnh liên kết (`skill_edges`): **49** cạnh (`prerequisite`, `reinforces`, `extends`, `sibling`)
 - Phân bố nhóm HKICO 2026:
   - Nhóm A (Lớp 2–4, Scratch): **240** câu
-  - Nhóm B (Lớp 5–7, Blockly): **276** câu
+  - Nhóm B (Lớp 5–7, Blockly): **326** câu
   - Nhóm C (Lớp 8–12, Python): **176** câu
 - Phân bố độ khó (1–5):
-  - Mức 1: **309** · Mức 2: **102** · Mức 3: **152** · Mức 4: **110** · Mức 5: **19**
+  - Mức 1: **309** · Mức 2: **102** · Mức 3: **180** · Mức 4: **124** · Mức 5: **27**
 - Mức độ tin cậy tự động:
-  - `high`: **561** · `medium`: **70** · `review` (ưu tiên kiểm tra trước): **61**
+  - `high`: **599** · `medium`: **76** · `review` (ưu tiên kiểm tra trước): **67**
 
 ## Cách chủ dự án duyệt bản nháp
 1. Mở [question_skill_tags_draft.csv](./question_skill_tags_draft.csv) bằng Excel / Google Sheets (hoặc xem [question_skill_tags_draft.json](./question_skill_tags_draft.json)).

@@ -1059,9 +1059,9 @@ export const SUBJECT_CURRICULUM_BUNDLES: Record<CourseSubject, SubjectCurriculum
   },
   blockly: {
     subject: 'blockly',
-    headline: 'Giáo án chuẩn & Sách Luyện tập 150 Câu Blockly HKICO (14 Đề · 276 câu)',
+    headline: 'Giáo án chuẩn & Sách Luyện tập 150 Câu Blockly HKICO (17 Đề · 326 câu)',
     subtitle:
-      'Toàn bộ 6 chương giáo án chuẩn TEKY 84 trang, Tài liệu Ôn tập FERMAT (Đề 1–9) và 3 tập Student Practice Book 150 câu hỏi (Q01–Q150) phân cấp Dễ – Trung bình – Nâng cao.',
+      'Toàn bộ 6 chương giáo án chuẩn TEKY 84 trang, Tài liệu Ôn tập FERMAT (Đề 1–9) và 3 tập Student Practice Book 150 câu hỏi (Đề 10–17 · Q01–Q150) phân cấp Dễ – Trung bình – Nâng cao.',
     studyPdfs: [
       {
         label: 'Giáo án chuẩn Blockly HKICO (84 trang PDF)',

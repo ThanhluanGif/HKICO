@@ -43,11 +43,11 @@ export const SUBJECT_INFO: Record<CourseSubject, SubjectCatalogMeta> = {
     gradeRange: 'Lớp 5 – 7',
     subtitle: 'Khối lệnh tư duy thuật toán, biến, danh sách, hàm & XML',
     description:
-      'Bộ 14 đề thi HKICO môn Blockly (276 câu hỏi) gồm 9 đề Vòng loại & Chung kết Quốc gia cùng 5 đề luyện tập chuyên sâu (Q01–Q100) dành cho học sinh khối 5, 6, 7.',
+      'Bộ 17 đề thi HKICO môn Blockly (326 câu hỏi) gồm 9 đề Vòng loại & Chung kết Quốc gia cùng 8 đề luyện tập chuyên sâu (Q01–Q150) dành cho học sinh khối 5, 6, 7.',
     pdfUrl: '/assets/study-docs/hkico-blockly-on-tap.pdf',
     pdfLabel: 'Tài liệu ôn tập HKICO Blockly (PDF)',
-    examCount: 14,
-    questionCount: 276,
+    examCount: 17,
+    questionCount: 326,
     accentHex: '#2563EB',
   },
   python: {

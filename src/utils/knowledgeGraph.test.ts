@@ -131,20 +131,20 @@ test('docId builders produce deterministic Firestore keys matching security rule
   );
 });
 
-test('generateQuestionSkillDraftReport tags all 692 questions with valid skillIds, difficulty 1-5, and group A/B/C without approving', () => {
+test('generateQuestionSkillDraftReport tags all 742 questions with valid skillIds, difficulty 1-5, and group A/B/C without approving', () => {
   const report = generateQuestionSkillDraftReport(
     ALL_EXAMS,
     '2026-12-09T00:00:00.000Z'
   );
 
   assert.equal(report.status, 'draft_pending_review');
-  assert.equal(report.sourceBankTotals.exams, 35);
-  assert.equal(report.sourceBankTotals.questions, 692);
-  assert.equal(report.items.length, 692);
+  assert.equal(report.sourceBankTotals.exams, 38);
+  assert.equal(report.sourceBankTotals.questions, 742);
+  assert.equal(report.items.length, 742);
 
   assert.deepEqual(report.summary.byGroup, {
     A: 240,
-    B: 276,
+    B: 326,
     C: 176,
   });
 
@@ -194,7 +194,7 @@ test('generateQuestionSkillDraftReport tags all 692 questions with valid skillId
   assert.ok(sampleDiff >= 1 && sampleDiff <= 5);
 });
 
-test('exported draft files exist in data-drafts/ and match 692 questions', () => {
+test('exported draft files exist in data-drafts/ and match 742 questions', () => {
   const jsonPath = path.resolve(
     process.cwd(),
     'data-drafts/question_skill_tags_draft.json'
@@ -209,7 +209,7 @@ test('exported draft files exist in data-drafts/ and match 692 questions', () =>
 
   const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
   assert.equal(parsed.status, 'draft_pending_review');
-  assert.equal(parsed.items.length, 692);
+  assert.equal(parsed.items.length, 742);
   assert.equal(parsed.skillsCatalog.length, KNOWLEDGE_GRAPH_SKILLS.length);
   assert.equal(parsed.skillEdgesCatalog.length, KNOWLEDGE_GRAPH_EDGES.length);
 
@@ -217,6 +217,6 @@ test('exported draft files exist in data-drafts/ and match 692 questions', () =>
     .readFileSync(csvPath, 'utf8')
     .trim()
     .split(/\r?\n/);
-  // 1 header + 692 rows
-  assert.equal(csvLines.length, 693);
+  // 1 header + 742 rows
+  assert.equal(csvLines.length, 743);
 });

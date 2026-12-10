@@ -38,7 +38,7 @@ export function resolveStudentAccessPolicy(
       canUseAiExerciseGenerator: false,
       labelVi: 'Trải nghiệm giới hạn (Chờ xếp lớp)',
       upgradeHintVi:
-        'Tài khoản tự đăng ký mở sẵn 2 đề đầu, Bài giảng 1 và 2 bài Code Lab. Nhắn Ban Quản trị / Thầy Cô xếp lớp để mở khóa toàn bộ 35 đề & tài liệu gốc.',
+        'Tài khoản tự đăng ký mở sẵn 2 đề đầu, Bài giảng 1 và 2 bài Code Lab. Nhắn Ban Quản trị / Thầy Cô xếp lớp để mở khóa toàn bộ 38 đề & tài liệu gốc.',
     };
   }
 

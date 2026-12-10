@@ -1,28 +1,28 @@
 {
   "schemaVersion": "1.0.0-draft",
-  "generatedAt": "2026-12-09T11:45:29.044Z",
+  "generatedAt": "2026-12-10T04:16:44.211Z",
   "status": "draft_pending_review",
   "sourceBankTotals": {
-    "exams": 35,
-    "questions": 692
+    "exams": 38,
+    "questions": 742
   },
   "summary": {
     "byGroup": {
       "A": 240,
-      "B": 276,
+      "B": 326,
       "C": 176
     },
     "byDifficulty": {
       "1": 309,
       "2": 102,
-      "3": 152,
-      "4": 110,
-      "5": 19
+      "3": 180,
+      "4": 124,
+      "5": 27
     },
     "byConfidence": {
-      "high": 561,
-      "medium": 70,
-      "review": 61
+      "high": 599,
+      "medium": 76,
+      "review": 67
     },
     "skillsCoveredCount": 33,
     "totalSkillsCount": 33
@@ -8518,6 +8518,819 @@
       ],
       "confidence": "medium",
       "reason": "khớp topic \"colour_turtle\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q1",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "text",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_text_ops"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q2",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "variables",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_var_trace"
+      ],
+      "confidence": "review",
+      "reason": "gán mặc định theo topic \"variables\" — cần rà soát",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q3",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "text",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_text_ops",
+        "blk_loop_count"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_loop_count (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q4",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "text",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_text_ops"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q5",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "variables",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_var_trace"
+      ],
+      "confidence": "medium",
+      "reason": "khớp topic \"variables\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q6",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "text",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_text_ops"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q7",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_loop_count"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q8",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q9",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q10",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q11",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q12",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_loop_count"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q13",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q14",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count"
+      ],
+      "confidence": "review",
+      "reason": "gán mặc định theo topic \"loops\" — cần rà soát",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q15",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q16",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q17",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops",
+        "blk_var_trace"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_var_trace (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q18",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "medium",
+      "reason": "khớp topic \"lists\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q19",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops",
+        "blk_var_trace"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_var_trace (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e15-q20",
+      "examId": 15,
+      "examTitle": "Đề số 15 (Luyện tập Blockly Q101–Q120)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "medium",
+      "reason": "khớp topic \"lists\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q1",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q2",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "medium",
+      "reason": "khớp topic \"lists\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q3",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops",
+        "blk_var_trace"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_var_trace (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q4",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "medium",
+      "reason": "khớp topic \"lists\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q5",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q6",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q7",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q8",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q9",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "medium",
+      "reason": "khớp topic \"logic\" + 1 từ khóa",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q10",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q11",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q12",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "logic",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_logic_branch"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q13",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count"
+      ],
+      "confidence": "review",
+      "reason": "gán mặc định theo topic \"loops\" — cần rà soát",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q14",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q15",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_loop_count"
+      ],
+      "confidence": "review",
+      "reason": "gán mặc định theo topic \"loops\" — cần rà soát",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q16",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "review",
+      "reason": "gán mặc định theo topic \"lists\" — cần rà soát",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q17",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count",
+        "blk_var_trace"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_var_trace (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q18",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_nested"
+      ],
+      "confidence": "high",
+      "reason": "khớp từ khóa vòng lặp lồng/while/break",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q19",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_loop_count",
+        "blk_var_trace"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_var_trace (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e16-q20",
+      "examId": 16,
+      "examTitle": "Đề số 16 (Luyện tập Blockly Q121–Q140)",
+      "subject": "blockly",
+      "topic": "lists",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_list_ops"
+      ],
+      "confidence": "review",
+      "reason": "gán mặc định theo topic \"lists\" — cần rà soát",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q1",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count",
+        "blk_code_equiv"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_code_equiv (3 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q2",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count",
+        "blk_code_equiv"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_code_equiv (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q3",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count",
+        "blk_code_equiv"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_code_equiv (3 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q4",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "loops",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_loop_count",
+        "blk_code_equiv"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_code_equiv (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q5",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "colour_turtle",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_turtle_colour",
+        "blk_loop_count"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_loop_count (2 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q6",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "colour_turtle",
+      "group": "B",
+      "difficulty": 3,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_turtle_colour",
+        "blk_loop_count"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_loop_count (3 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q7",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "colour_turtle",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_turtle_colour"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q8",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "colour_turtle",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_turtle_colour"
+      ],
+      "confidence": "high",
+      "reason": "",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q9",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "colour_turtle",
+      "group": "B",
+      "difficulty": 4,
+      "legacyDifficulty": "intermediate",
+      "skillIds": [
+        "blk_turtle_colour",
+        "blk_loop_count"
+      ],
+      "confidence": "high",
+      "reason": "liên kết phụ blk_loop_count (3 từ khóa)",
+      "approved": false
+    },
+    {
+      "questionId": "e17-q10",
+      "examId": 17,
+      "examTitle": "Đề số 17 (Luyện tập Blockly Q141–Q150)",
+      "subject": "blockly",
+      "topic": "colour_turtle",
+      "group": "B",
+      "difficulty": 5,
+      "legacyDifficulty": "advanced",
+      "skillIds": [
+        "blk_turtle_colour"
+      ],
+      "confidence": "high",
+      "reason": "",
       "approved": false
     },
     {

@@ -4,11 +4,11 @@
 
 ## Lộ trình môn học chính
 - **Scratch (Lớp 1–4)**: 12 bộ đề (240 câu hỏi) — Sân khấu, tọa độ, vòng lặp, Clone, sự kiện và Pen 2D.
-- **Blockly (Lớp 5–7)**: 14 bộ đề (276 câu hỏi) — Toán học & Logic, Vòng lặp, Hàm, Chuỗi ký tự, Danh sách và Turtle.
+- **Blockly (Lớp 5–7)**: 17 bộ đề (326 câu hỏi) — Toán học & Logic, Vòng lặp, Hàm, Chuỗi ký tự, Danh sách và Turtle.
 - **Python (Lớp 8–12)**: 9 bộ đề (176 câu hỏi) — Biến, chuỗi, danh sách, hàm đệ quy và thuật toán Python 3.
 
 ## Tính năng cốt lõi
-- Kho 35 bộ đề HKICO (692 câu hỏi) có lời giải chi tiết từng bước và bẫy sai thường gặp.
+- Kho 38 bộ đề HKICO (742 câu hỏi) có lời giải chi tiết từng bước và bẫy sai thường gặp.
 - Chế độ Sinh đề phản xạ thông minh và Ôn tập thích ứng theo chuyên đề yếu.
 - Phòng thi Đấu trường trực tiếp (Live Contest Mode) đồng bộ giờ, chống chuyển tab và tự lưu hàng đợi khi rớt mạng.
 - Gia sư AI 3 bước giải thích bài làm sai và kết nối Giáo viên — Học sinh — Phụ huynh theo dõi báo cáo tiến độ tuần.

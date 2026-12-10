@@ -10,13 +10,13 @@ import {
 } from './chatbotKnowledge';
 import { generateLocalTutorReply } from './localTutorEngine';
 
-describe('HKICO Trained 692-Question Knowledge Base & Unattempted Lock', () => {
-  it('indexes all 35 exams and 692 official HKICO questions across Scratch, Blockly, and Python', () => {
+describe('HKICO Trained 742-Question Knowledge Base & Unattempted Lock', () => {
+  it('indexes all 38 exams and 742 official HKICO questions across Scratch, Blockly, and Python', () => {
     const stats = getTrainedKnowledgeStats();
-    assert.equal(stats.totalExams, 35);
-    assert.equal(stats.totalQuestions, 692);
+    assert.equal(stats.totalExams, 38);
+    assert.equal(stats.totalQuestions, 742);
     assert.equal(stats.bySubject.scratch, 240);
-    assert.equal(stats.bySubject.blockly, 276);
+    assert.equal(stats.bySubject.blockly, 326);
     assert.equal(stats.bySubject.python, 176);
   });
 
