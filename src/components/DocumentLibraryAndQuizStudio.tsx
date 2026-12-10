@@ -480,16 +480,16 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                   key={pdf.url}
                   type="button"
                   onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label, undefined, selectedSubject)}
-                  className="inline-flex items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/50 transition-colors cursor-pointer text-left shadow-2xs"
+                  className="flex items-start justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/50 transition-colors cursor-pointer text-left shadow-2xs"
                 >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <FileText className="h-4 w-4 text-blue-700 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{pdf.label}</span>
+                  <span className="flex items-start gap-2 min-w-0">
+                    <FileText className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span className="leading-snug">{pdf.label}</span>
                   </span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 shrink-0 mt-0.5">
                     {pdf.badge && (
                       <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                           pdf.badge === 'Mới thêm'
                             ? 'bg-emerald-100 text-emerald-800'
                             : 'bg-blue-50 text-blue-700'
