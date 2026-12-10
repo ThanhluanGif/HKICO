@@ -626,7 +626,8 @@ service cloud.firestore {
     // Collection: direct_threads/{threadId}
     //   Canonical 1-to-1 thread (threadId: dm_<uidA>__<uidB>).
     //   Required: id (immutable, == {threadId}), participantUids (immutable, list[2] distinct),
-    //             participantRoles (immutable, map[2], no student-student / parent-parent),
+    //             participantRoles (immutable, map[2], no student-student / parent-parent;
+    //             student-initiated threads strictly require counterparty role == 'teacher'),
     //             participantNames (map[2]), participantCodes (map[2]),
     //             lastMessageText (<=400), lastMessageSenderUid (<=128),
     //             lastMessageAt (''|timestamp|ISO<=64), createdAt (immutable), updatedAt
@@ -875,6 +876,12 @@ service cloud.firestore {
       let d = request.resource.data;
       return isValidDirectThreadData(threadId) &&
         uid in d.participantUids &&
+        (
+          d.participantRoles[uid] != 'student' ||
+          d.participantRoles[
+            (d.participantUids[0] == uid) ? d.participantUids[1] : d.participantUids[0]
+          ] == 'teacher'
+        ) &&
         isTrustedParticipantRoleWithSelf(uid, d.participantUids[0], d.participantRoles[d.participantUids[0]]) &&
         isTrustedParticipantRoleWithSelf(uid, d.participantUids[1], d.participantRoles[d.participantUids[1]]) &&
         (d.lastMessageSenderUid == '' || d.lastMessageSenderUid == uid);
@@ -1091,10 +1098,8 @@ service cloud.firestore {
         isOtherParticipantDeletedForUnchanged(uid, pUids, res, req);
     }
 
-    function isValidDirectMessageUnsendUpdate(uid, diff, res, req) {
+    function isValidMessageUnsendPayload(uid, diff, res, req) {
       return !('unsentForAll' in res && res.unsentForAll == true) &&
-        (!('createdAtTs' in res) || !(res.createdAtTs is timestamp) ||
-         request.time <= res.createdAtTs + duration.value(24, 'h')) &&
         diff.affectedKeys().hasAny(['unsentForAll']) &&
         diff.affectedKeys().hasOnly([
           'unsentForAll', 'unsentAt', 'unsentByUid', 'text',
@@ -1127,6 +1132,12 @@ service cloud.firestore {
         (!('reactions' in req) || (req.reactions is map && req.reactions.size() == 0));
     }
 
+    function isValidDirectMessageUnsendUpdate(uid, diff, res, req) {
+      return (!('createdAtTs' in res) || !(res.createdAtTs is timestamp) ||
+              request.time <= res.createdAtTs + duration.value(24, 'h')) &&
+        isValidMessageUnsendPayload(uid, diff, res, req);
+    }
+
     function canUpdateDirectMessageWithParticipants(uid, pUids) {
       let req = request.resource.data;
       let res = resource.data;
@@ -1148,6 +1159,312 @@ service cloud.firestore {
         canUpdateDirectMessageWithParticipants(
           uid,
           get(/databases/$(database)/documents/direct_threads/$(threadId)).data.participantUids
+        );
+    }
+
+    // ===============================================================
+    // Class Group Chat Assumed Data Models & Domain Validators
+    // (class_chats/{classId}, class_chats/{classId}/messages/{messageId})
+    // DB reads <= 3 unique docs/req (auth_links + users/{uid} + optional classes/{classId})
+    // ===============================================================
+    //
+    // Collection: class_chats/{classId}
+    //   Shared real-time class room ("Nhóm lớp") restricted strictly to:
+    //   - Enrolled students (role == 'student' && users/{uid}.classId == {classId})
+    //   - Owning class teacher (role == 'teacher' && ownsClass({classId}))
+    //   - Superadmin (role == 'superadmin')
+    //   Parents and unrelated students/teachers are denied.
+    //   Required: id (immutable, == {classId}), classId (immutable, == {classId}, 1..128),
+    //             className (1..120), classCode (<=40), lastMessageText (<=400),
+    //             lastMessageSenderUid (<=128, ''|uid on create or when changed),
+    //             lastMessageSenderName (<=120), lastMessageAt (''|timestamp|ISO<=64),
+    //             createdAt (immutable, timestamp|ISO<=64), updatedAt (timestamp|ISO<=64)
+    //   Optional: teacherUid (<=128), teacherName (<=120), pinnedMessageId (<=160),
+    //             pinnedMessageText (<=300), pinnedMessageSenderName (<=120)
+    //   Pinning: setting non-empty pinnedMessage* requires superadmin or owning teacher;
+    //            any class participant may clear pinnedMessage* to '' when unsending.
+    //
+    // Subcollection: class_chats/{classId}/messages/{messageId}
+    //   Group message inside an authorized class room.
+    //   Required: id (== {messageId}, 1..160), classId (== {classId}, 1..128),
+    //             senderUid (== myUid()), senderName (1..120),
+    //             senderRole ('student'|'teacher'|'superadmin', verified against real role),
+    //             text (<=1500), createdAt (timestamp|ISO<=64)
+    //   Optional: senderAvatarId (<=64), mediaType (''|image|audio),
+    //             mediaDataUrl (<=450000), mediaMimeType (<=80), mediaFileName (<=120),
+    //             mediaDurationSec (0..120), attachedQuestionId (<=160),
+    //             replyToId (<=160), replyToSenderName (<=120), replyToPreview (<=200),
+    //             unsentForAll (bool, false on create), createdAtTs (timestamp),
+    //             unsentAt (timestamp|ISO<=64, update only),
+    //             unsentByUid (<=128, update only)
+    //   Update: unsend wipe only — owning teacher/superadmin may moderate any message;
+    //           sender may unsend their own message strictly within 24h.
+
+    function ownsClassForUid(uid, classId) {
+      return classId is string &&
+        classId.size() > 0 &&
+        classId.size() <= 128 &&
+        exists(/databases/$(database)/documents/classes/$(classId)) &&
+        classOwnedBy(get(/databases/$(database)/documents/classes/$(classId)).data, uid);
+    }
+
+    function canModerateClassChatWithDoc(uid, ud, classId) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'teacher') && ownsClassForUid(uid, classId));
+    }
+
+    function canAccessClassChatWithDoc(uid, ud, classId) {
+      return isActiveUserWithRole(ud, 'superadmin') ||
+        (isActiveUserWithRole(ud, 'student') && userHasClassId(ud, classId)) ||
+        (isActiveUserWithRole(ud, 'teacher') && ownsClassForUid(uid, classId));
+    }
+
+    function canAccessClassChatForUid(uid, classId) {
+      let hasTokenRole = 'role' in request.auth.token;
+      return classId is string &&
+        classId.size() > 0 &&
+        classId.size() <= 128 && (
+          (hasTokenRole && request.auth.token.role == 'superadmin') ||
+          (hasTokenRole && request.auth.token.role == 'teacher'
+            ? ownsClassForUid(uid, classId)
+            : (hasTokenRole && request.auth.token.role == 'parent'
+                ? false
+                : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                   canAccessClassChatWithDoc(
+                     uid,
+                     get(/databases/$(database)/documents/users/$(uid)).data,
+                     classId
+                   ))))
+        );
+    }
+
+    function canAccessClassChat(classId) {
+      return canAccessClassChatForUid(myUid(), classId);
+    }
+
+    function isValidClassChatData(classId) {
+      let d = request.resource.data;
+      return classId is string &&
+        classId.size() > 0 &&
+        classId.size() <= 128 &&
+        d.keys().hasOnly([
+          'id', 'classId', 'className', 'classCode', 'teacherUid', 'teacherName',
+          'lastMessageText', 'lastMessageSenderUid', 'lastMessageSenderName',
+          'lastMessageAt', 'pinnedMessageId', 'pinnedMessageText',
+          'pinnedMessageSenderName', 'createdAt', 'updatedAt'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'classId', 'className', 'classCode', 'lastMessageText',
+          'lastMessageSenderUid', 'lastMessageSenderName', 'lastMessageAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        d.id is string &&
+        d.id == classId &&
+        d.classId is string &&
+        d.classId == classId &&
+        d.className is string &&
+        d.className.size() >= 1 &&
+        d.className.size() <= 120 &&
+        d.classCode is string &&
+        d.classCode.size() <= 40 &&
+        (!('teacherUid' in d) || (d.teacherUid is string && d.teacherUid.size() <= 128)) &&
+        (!('teacherName' in d) || (d.teacherName is string && d.teacherName.size() <= 120)) &&
+        d.lastMessageText is string &&
+        d.lastMessageText.size() <= 400 &&
+        d.lastMessageSenderUid is string &&
+        d.lastMessageSenderUid.size() <= 128 &&
+        d.lastMessageSenderName is string &&
+        d.lastMessageSenderName.size() <= 120 &&
+        (d.lastMessageAt == '' || isValidTimestampOrIsoString(d.lastMessageAt)) &&
+        (!('pinnedMessageId' in d) || (d.pinnedMessageId is string && d.pinnedMessageId.size() <= 160)) &&
+        (!('pinnedMessageText' in d) || (d.pinnedMessageText is string && d.pinnedMessageText.size() <= 300)) &&
+        (!('pinnedMessageSenderName' in d) || (d.pinnedMessageSenderName is string && d.pinnedMessageSenderName.size() <= 120)) &&
+        isValidTimestampOrIsoString(d.createdAt) &&
+        isValidTimestampOrIsoString(d.updatedAt);
+    }
+
+    function hasNonEmptyClassChatPin(d) {
+      return ('pinnedMessageId' in d && d.pinnedMessageId != '') ||
+        ('pinnedMessageText' in d && d.pinnedMessageText != '') ||
+        ('pinnedMessageSenderName' in d && d.pinnedMessageSenderName != '');
+    }
+
+    function isValidClassChatPinChange(isMod, isUpdate, d) {
+      return isMod || (
+        !isUpdate
+          ? !hasNonEmptyClassChatPin(d)
+          : (
+              !d.diff(resource.data).affectedKeys().hasAny([
+                'pinnedMessageId', 'pinnedMessageText', 'pinnedMessageSenderName'
+              ]) ||
+              !hasNonEmptyClassChatPin(d)
+            )
+      );
+    }
+
+    function canWriteClassChatWithDoc(uid, ud, classId, isUpdate, d) {
+      let isMod = canModerateClassChatWithDoc(uid, ud, classId);
+      let isMember = isMod || (isActiveUserWithRole(ud, 'student') && userHasClassId(ud, classId));
+      return isMember && isValidClassChatPinChange(isMod, isUpdate, d);
+    }
+
+    function canWriteClassChat(classId, isUpdate) {
+      let uid = myUid();
+      let d = request.resource.data;
+      let hasTokenRole = 'role' in request.auth.token;
+      return isValidClassChatData(classId) &&
+        (!isUpdate
+          ? (d.lastMessageSenderUid == '' || d.lastMessageSenderUid == uid)
+          : (
+              !d.diff(resource.data).affectedKeys().hasAny(['id', 'classId', 'createdAt']) &&
+              d.id == resource.data.id &&
+              d.classId == resource.data.classId &&
+              d.createdAt == resource.data.createdAt &&
+              (!d.diff(resource.data).affectedKeys().hasAny(['lastMessageSenderUid']) ||
+                d.lastMessageSenderUid == '' ||
+                d.lastMessageSenderUid == uid)
+            )) && (
+          (hasTokenRole && request.auth.token.role == 'superadmin') ||
+          (hasTokenRole && request.auth.token.role == 'teacher'
+            ? ownsClassForUid(uid, classId)
+            : (hasTokenRole && request.auth.token.role == 'parent'
+                ? false
+                : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                   canWriteClassChatWithDoc(
+                     uid,
+                     get(/databases/$(database)/documents/users/$(uid)).data,
+                     classId,
+                     isUpdate,
+                     d
+                   ))))
+        );
+    }
+
+    function isValidClassChatMessageCreateData(classId, messageId, d, uid) {
+      return classId is string &&
+        classId.size() > 0 &&
+        classId.size() <= 128 &&
+        d.keys().hasOnly([
+          'id', 'classId', 'senderUid', 'senderName', 'senderRole',
+          'senderAvatarId', 'text', 'mediaType', 'mediaDataUrl',
+          'mediaMimeType', 'mediaFileName', 'mediaDurationSec',
+          'attachedQuestionId', 'replyToId', 'replyToSenderName',
+          'replyToPreview', 'unsentForAll', 'createdAt', 'createdAtTs'
+        ]) &&
+        d.keys().hasAll([
+          'id', 'classId', 'senderUid', 'senderName', 'senderRole',
+          'text', 'createdAt'
+        ]) &&
+        d.id is string &&
+        d.id == messageId &&
+        d.id.size() > 0 &&
+        d.id.size() <= 160 &&
+        d.classId is string &&
+        d.classId == classId &&
+        d.senderUid is string &&
+        d.senderUid == uid &&
+        d.senderName is string &&
+        d.senderName.size() >= 1 &&
+        d.senderName.size() <= 120 &&
+        d.senderRole in ['student', 'teacher', 'superadmin'] &&
+        (!('senderAvatarId' in d) || (d.senderAvatarId is string && d.senderAvatarId.size() <= 64)) &&
+        d.text is string &&
+        d.text.size() <= 1500 &&
+        isValidDirectMessageMedia(d) &&
+        (!('attachedQuestionId' in d) ||
+          (d.attachedQuestionId is string && d.attachedQuestionId.size() <= 160)) &&
+        (!('replyToId' in d) ||
+          (d.replyToId is string && d.replyToId.size() <= 160)) &&
+        (!('replyToSenderName' in d) ||
+          (d.replyToSenderName is string && d.replyToSenderName.size() <= 120)) &&
+        (!('replyToPreview' in d) ||
+          (d.replyToPreview is string && d.replyToPreview.size() <= 200)) &&
+        (!('unsentForAll' in d) ||
+          (d.unsentForAll is bool && d.unsentForAll == false)) &&
+        (!('createdAtTs' in d) ||
+          (d.createdAtTs is timestamp &&
+           d.createdAtTs <= request.time + duration.value(5, 'm'))) &&
+        (
+          d.text.size() > 0 ||
+          ('mediaType' in d && d.mediaType in ['image', 'audio']) ||
+          ('attachedQuestionId' in d &&
+           d.attachedQuestionId is string &&
+           d.attachedQuestionId.size() > 0)
+        ) &&
+        isValidTimestampOrIsoString(d.createdAt);
+    }
+
+    function canCreateClassChatMessageWithDoc(uid, ud, classId, senderRole) {
+      return (senderRole == 'superadmin' && isActiveUserWithRole(ud, 'superadmin')) ||
+        (senderRole == 'student' && isActiveUserWithRole(ud, 'student') && userHasClassId(ud, classId)) ||
+        (senderRole == 'teacher' && isActiveUserWithRole(ud, 'teacher') && ownsClassForUid(uid, classId));
+    }
+
+    function canCreateClassChatMessage(classId, messageId) {
+      let uid = myUid();
+      let d = request.resource.data;
+      let hasTokenRole = 'role' in request.auth.token;
+      return isValidClassChatMessageCreateData(classId, messageId, d, uid) && (
+        hasTokenRole && request.auth.token.role == 'superadmin'
+          ? d.senderRole == 'superadmin'
+          : (hasTokenRole && request.auth.token.role == 'teacher'
+              ? (d.senderRole == 'teacher' && ownsClassForUid(uid, classId))
+              : (hasTokenRole && request.auth.token.role == 'parent'
+                  ? false
+                  : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                     canCreateClassChatMessageWithDoc(
+                       uid,
+                       get(/databases/$(database)/documents/users/$(uid)).data,
+                       classId,
+                       d.senderRole
+                     ))))
+      );
+    }
+
+    function canUnsendClassChatMessageAsRole(uid, res, isMod) {
+      return isMod || (
+        res.senderUid == uid &&
+        (!('createdAtTs' in res) || !(res.createdAtTs is timestamp) ||
+         request.time <= res.createdAtTs + duration.value(24, 'h'))
+      );
+    }
+
+    function canUpdateClassChatMessageWithDoc(uid, ud, classId, res) {
+      let isMod = canModerateClassChatWithDoc(uid, ud, classId);
+      let isMember = isMod || (isActiveUserWithRole(ud, 'student') && userHasClassId(ud, classId));
+      return isMember && canUnsendClassChatMessageAsRole(uid, res, isMod);
+    }
+
+    function canUpdateClassChatMessage(classId) {
+      let uid = myUid();
+      let req = request.resource.data;
+      let res = resource.data;
+      let diff = req.diff(res);
+      let hasTokenRole = 'role' in request.auth.token;
+      return classId is string &&
+        classId.size() > 0 &&
+        classId.size() <= 128 &&
+        req.keys().hasOnly([
+          'id', 'classId', 'senderUid', 'senderName', 'senderRole',
+          'senderAvatarId', 'text', 'mediaType', 'mediaDataUrl',
+          'mediaMimeType', 'mediaFileName', 'mediaDurationSec',
+          'attachedQuestionId', 'replyToId', 'replyToSenderName',
+          'replyToPreview', 'unsentForAll', 'unsentAt', 'unsentByUid',
+          'reactions', 'createdAt', 'createdAtTs'
+        ]) &&
+        isValidMessageUnsendPayload(uid, diff, res, req) && (
+          (hasTokenRole && request.auth.token.role == 'superadmin') ||
+          (hasTokenRole && request.auth.token.role == 'teacher'
+            ? ownsClassForUid(uid, classId)
+            : (hasTokenRole && request.auth.token.role == 'parent'
+                ? false
+                : (exists(/databases/$(database)/documents/users/$(uid)) &&
+                   canUpdateClassChatMessageWithDoc(
+                     uid,
+                     get(/databases/$(database)/documents/users/$(uid)).data,
+                     classId,
+                     res
+                   ))))
         );
     }
 
@@ -1776,6 +2093,27 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
           canUpdateDirectMessage(threadId);
         allow delete: if isSignedIn() && canDeleteDirectMessage(threadId);
+      }
+    }
+
+    // 16b. Class Group Chat ("Nhóm lớp") — Enrolled Students, Owning Teacher & Superadmin
+    // Document ID: {classId}
+    match /class_chats/{classId} {
+      allow get: if isSignedIn() && canAccessClassChat(classId);
+      allow list: if isSignedIn() &&
+        'classId' in resource.data &&
+        canAccessClassChat(resource.data.classId);
+      allow create: if isSignedIn() && canWriteClassChat(classId, false);
+      allow update: if isSignedIn() && canWriteClassChat(classId, true);
+      allow delete: if isSuperadmin();
+
+      match /messages/{messageId} {
+        allow read: if isSignedIn() && canAccessClassChat(classId);
+        allow create: if isSignedIn() &&
+          canCreateClassChatMessage(classId, messageId);
+        allow update: if isSignedIn() &&
+          canUpdateClassChatMessage(classId);
+        allow delete: if isSuperadmin();
       }
     }
 

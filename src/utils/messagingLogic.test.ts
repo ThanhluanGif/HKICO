@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ClassGroup } from '../types/exam';
 import {
+  buildAuthorizedClassRooms,
   buildAuthorizedContacts,
   buildDirectThreadId,
   countUnreadThreads,
+  evaluateClassChatUnsend,
   evaluateMessagingPermission,
   evaluateUnsendForEveryone,
   formatMessageDateDivider,
@@ -16,6 +18,7 @@ import {
   isThreadUnreadForUser,
   MESSAGE_24H_MS,
   type ChatParticipantProfile,
+  type ClassChatMessageRecord,
   type DirectMessageRecord,
   type DirectThreadRecord,
 } from './messagingLogic';
@@ -123,13 +126,19 @@ test('isRolePairAllowed enforces child-safety messaging boundaries', () => {
   assert.equal(isRolePairAllowed('teacher', 'teacher'), true);
 });
 
-test('Student only sees assigned teacher, own linked parent, and admin', () => {
+test('Student ONLY sees homeroom teacher in DM and ONLY own enrolled class group room', () => {
   const contacts = buildAuthorizedContacts(studentA, allProfiles, classes);
   const uids = contacts.map((c) => c.uid);
-  assert.deepEqual(uids, ['uid-gv-a', 'uid-ph-a', 'uid-admin']);
-  // Cannot message another student, another parent, or another class teacher
+  // Strictly homeroom teacher ONLY (no parent, no admin, no other student, no other teacher)
+  assert.deepEqual(uids, ['uid-gv-a']);
+  assert.match(contacts[0].relationLabel, /Giáo viên chủ nhiệm/);
+
   assert.equal(
     evaluateMessagingPermission(studentA, studentB, allProfiles, classes).allowed,
+    false
+  );
+  assert.equal(
+    evaluateMessagingPermission(studentA, parentA, allProfiles, classes).allowed,
     false
   );
   assert.equal(
@@ -139,6 +148,66 @@ test('Student only sees assigned teacher, own linked parent, and admin', () => {
   assert.equal(
     evaluateMessagingPermission(studentA, teacherB, allProfiles, classes).allowed,
     false
+  );
+  assert.equal(
+    evaluateMessagingPermission(studentA, admin, allProfiles, classes).allowed,
+    false
+  );
+
+  // Unassigned self-registered student has 0 DM contacts and 0 class rooms until placed in a class
+  const trialStudent: ChatParticipantProfile = {
+    uid: 'uid-hs-trial',
+    fullName: 'HS Tự ĐK',
+    role: 'student',
+    accountCode: 'HS-NEW',
+    createdByUid: 'self_register',
+    classId: '',
+  };
+  assert.deepEqual(buildAuthorizedContacts(trialStudent, allProfiles, classes), []);
+  assert.deepEqual(buildAuthorizedClassRooms(trialStudent, classes, allProfiles), []);
+
+  // Enrolled student sees ONLY their own class group room
+  const stuRooms = buildAuthorizedClassRooms(studentA, classes, allProfiles);
+  assert.equal(stuRooms.length, 1);
+  assert.equal(stuRooms[0].classId, 'cls-a');
+  assert.equal(stuRooms[0].canModerate, false);
+
+  // Teacher sees only owned class rooms with moderation enabled
+  const gvRooms = buildAuthorizedClassRooms(teacherA, classes, allProfiles);
+  assert.deepEqual(gvRooms.map((r) => r.classId), ['cls-a']);
+  assert.equal(gvRooms[0].canModerate, true);
+
+  // Parent has no class group chat rooms
+  assert.deepEqual(buildAuthorizedClassRooms(parentA, classes, allProfiles), []);
+
+  // Admin sees all active class group rooms
+  const adminRooms = buildAuthorizedClassRooms(admin, classes, allProfiles);
+  assert.deepEqual(adminRooms.map((r) => r.classId), ['cls-a', 'cls-b']);
+
+  // Class chat unsend moderation check
+  const baseMs = Date.parse('2026-12-10T00:00:00.000Z');
+  const classMsg: ClassChatMessageRecord = {
+    id: 'cmsg-1',
+    classId: 'cls-a',
+    senderUid: 'uid-hs-a',
+    senderName: 'Bé An',
+    senderRole: 'student',
+    text: 'Thầy ơi bài 2 làm thế nào ạ?',
+    createdAt: new Date(baseMs).toISOString(),
+  };
+  assert.equal(
+    evaluateClassChatUnsend(classMsg, 'uid-hs-a', 'student', false, baseMs + 3600_000).allowed,
+    true
+  );
+  assert.equal(
+    evaluateClassChatUnsend(classMsg, 'uid-hs-a', 'student', false, baseMs + MESSAGE_24H_MS + 1000)
+      .allowed,
+    false
+  );
+  assert.equal(
+    evaluateClassChatUnsend(classMsg, 'uid-gv-a', 'teacher', true, baseMs + MESSAGE_24H_MS + 1000)
+      .allowed,
+    true
   );
 });
 

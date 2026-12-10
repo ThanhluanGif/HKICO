@@ -22,11 +22,15 @@ import {
   validateChatMediaPayload,
 } from '../utils/chatMedia';
 import {
+  type AuthorizedClassRoom,
   buildDirectThreadId,
   type ChatParticipantProfile,
+  type ClassChatMessageRecord,
+  type ClassChatRoomRecord,
   type DirectMessageRecord,
   type DirectThreadRecord,
   type DisappearingMode,
+  evaluateClassChatUnsend,
   evaluateMessagingPermission,
   evaluateUnsendForEveryone,
   MESSAGE_24H_MS,
@@ -637,5 +641,311 @@ export async function sendDirectMessage(params: {
   } catch (err) {
     console.error('[messaging] sendDirectMessage failed:', { threadId, actorUid: params.actor.uid, targetUid: params.target.uid }, err);
     return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'gửi tin nhắn') };
+  }
+}
+
+/* ============================================================================
+   CLASS GROUP CHAT ("NHÓM LỚP") — class_chats/{classId} & messages
+   ============================================================================ */
+
+function parseClassChatRoomDoc(
+  id: string,
+  data: Record<string, unknown>
+): ClassChatRoomRecord {
+  return {
+    id: String(data.id ?? id),
+    classId: String(data.classId ?? id),
+    className: String(data.className ?? 'Nhóm lớp'),
+    classCode: String(data.classCode ?? ''),
+    teacherUid: typeof data.teacherUid === 'string' ? data.teacherUid : undefined,
+    teacherName: typeof data.teacherName === 'string' ? data.teacherName : undefined,
+    lastMessageText: String(data.lastMessageText ?? ''),
+    lastMessageSenderUid: String(data.lastMessageSenderUid ?? ''),
+    lastMessageSenderName: String(data.lastMessageSenderName ?? ''),
+    lastMessageAt: tsToIso(data.lastMessageAt),
+    pinnedMessageId: typeof data.pinnedMessageId === 'string' ? data.pinnedMessageId : undefined,
+    pinnedMessageText:
+      typeof data.pinnedMessageText === 'string' ? data.pinnedMessageText : undefined,
+    pinnedMessageSenderName:
+      typeof data.pinnedMessageSenderName === 'string' ? data.pinnedMessageSenderName : undefined,
+    createdAt: tsToIso(data.createdAt),
+    updatedAt: tsToIso(data.updatedAt),
+  };
+}
+
+function parseClassChatMessageDoc(
+  id: string,
+  data: Record<string, unknown>
+): ClassChatMessageRecord {
+  return {
+    id: String(data.id ?? id),
+    classId: String(data.classId ?? ''),
+    senderUid: String(data.senderUid ?? ''),
+    senderName: String(data.senderName ?? 'Người dùng'),
+    senderRole: String(data.senderRole ?? 'student') as UserRole,
+    senderAvatarId:
+      typeof data.senderAvatarId === 'string' ? (data.senderAvatarId as AvatarId) : undefined,
+    text: String(data.text ?? ''),
+    mediaType:
+      data.mediaType === 'image' || data.mediaType === 'audio' ? data.mediaType : '',
+    mediaDataUrl: typeof data.mediaDataUrl === 'string' ? data.mediaDataUrl : undefined,
+    mediaMimeType: typeof data.mediaMimeType === 'string' ? data.mediaMimeType : undefined,
+    mediaFileName: typeof data.mediaFileName === 'string' ? data.mediaFileName : undefined,
+    mediaDurationSec:
+      typeof data.mediaDurationSec === 'number' ? data.mediaDurationSec : undefined,
+    attachedQuestionId:
+      typeof data.attachedQuestionId === 'string' ? data.attachedQuestionId : undefined,
+    replyToId: typeof data.replyToId === 'string' ? data.replyToId : undefined,
+    replyToSenderName:
+      typeof data.replyToSenderName === 'string' ? data.replyToSenderName : undefined,
+    replyToPreview: typeof data.replyToPreview === 'string' ? data.replyToPreview : undefined,
+    unsentForAll: Boolean(data.unsentForAll),
+    unsentAt: tsToIso(data.unsentAt) || undefined,
+    unsentByUid: typeof data.unsentByUid === 'string' ? data.unsentByUid : undefined,
+    createdAt: tsToIso(data.createdAt) || new Date().toISOString(),
+  };
+}
+
+export function subscribeClassChatRoom(
+  classId: string,
+  onUpdate: (room: ClassChatRoomRecord | null) => void
+): Unsubscribe {
+  if (!classId) {
+    onUpdate(null);
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'class_chats', classId),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      onUpdate(parseClassChatRoomDoc(snap.id, snap.data() as Record<string, unknown>));
+    },
+    (err) => {
+      reportSoftFirestoreReadError(err, `class_chats:${classId}`);
+      onUpdate(null);
+    }
+  );
+}
+
+export function subscribeClassChatMessages(
+  classId: string,
+  onUpdate: (messages: ClassChatMessageRecord[]) => void
+): Unsubscribe {
+  if (!classId) {
+    onUpdate([]);
+    return () => {};
+  }
+  const q = query(
+    collection(db, 'class_chats', classId, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs.map((d) =>
+        parseClassChatMessageDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      onUpdate(list);
+    },
+    (err) => {
+      reportSoftFirestoreReadError(err, `class_chats:${classId}:messages`);
+      onUpdate([]);
+    }
+  );
+}
+
+export async function sendClassChatMessage(params: {
+  actor: ChatParticipantProfile;
+  classRoom: AuthorizedClassRoom;
+  text: string;
+  media?: Partial<ChatMediaPayload> | null;
+  attachedQuestionId?: string;
+  attachedQuestionLabel?: string;
+  replyTo?: { id: string; senderName: string; preview: string } | null;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (params.actor.role === 'parent') {
+    return { ok: false, errorVi: 'Phụ huynh không tham gia nhóm chat học sinh của lớp.' };
+  }
+  if (params.actor.role === 'student' && params.actor.classId !== params.classRoom.classId) {
+    return { ok: false, errorVi: 'Bạn chỉ có thể nhắn tin trong Nhóm lớp của mình.' };
+  }
+
+  const cleanText = String(params.text ?? '').trim().slice(0, 1500);
+  const mediaCheck = validateChatMediaPayload(params.media);
+  if (!mediaCheck.valid || !mediaCheck.sanitized) {
+    return { ok: false, errorVi: mediaCheck.errorVi ?? 'Tệp đính kèm không hợp lệ.' };
+  }
+  const media = mediaCheck.sanitized;
+  const attachedQId = String(params.attachedQuestionId ?? '').trim().slice(0, 160);
+
+  if (!cleanText && !media.mediaType && !attachedQId) {
+    return { ok: false, errorVi: 'Vui lòng nhập nội dung hoặc đính kèm ảnh / thoại / câu hỏi.' };
+  }
+
+  const classId = params.classRoom.classId;
+  const nowIso = new Date().toISOString();
+  const preview = buildLastMessagePreview({
+    text: cleanText,
+    mediaType: media.mediaType,
+    mediaDurationSec: media.mediaDurationSec,
+    attachmentType: attachedQId ? 'question' : '',
+    attachmentLabel: params.attachedQuestionLabel,
+  }).slice(0, 380);
+
+  const roomRef = doc(db, 'class_chats', classId);
+  const msgId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  try {
+    const existingSnap = await getDoc(roomRef);
+    if (!existingSnap.exists()) {
+      await setDoc(roomRef, {
+        id: classId,
+        classId,
+        className: params.classRoom.className.slice(0, 120),
+        classCode: params.classRoom.classCode.slice(0, 40),
+        teacherUid: params.classRoom.teacherUid.slice(0, 128),
+        teacherName: params.classRoom.teacherName.slice(0, 120),
+        lastMessageText: preview,
+        lastMessageSenderUid: params.actor.uid,
+        lastMessageSenderName: params.actor.fullName.trim().slice(0, 120) || 'Người dùng',
+        lastMessageAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    } else {
+      await updateDoc(roomRef, {
+        className: params.classRoom.className.slice(0, 120),
+        classCode: params.classRoom.classCode.slice(0, 40),
+        teacherUid: params.classRoom.teacherUid.slice(0, 128),
+        teacherName: params.classRoom.teacherName.slice(0, 120),
+        lastMessageText: preview,
+        lastMessageSenderUid: params.actor.uid,
+        lastMessageSenderName: params.actor.fullName.trim().slice(0, 120) || 'Người dùng',
+        lastMessageAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+
+    const msgPayload: Record<string, unknown> = {
+      id: msgId,
+      classId,
+      senderUid: params.actor.uid,
+      senderName: params.actor.fullName.trim().slice(0, 120) || 'Người dùng',
+      senderRole: params.actor.role,
+      text: cleanText,
+      createdAt: nowIso,
+      createdAtTs: serverTimestamp(),
+      unsentForAll: false,
+    };
+    if (params.actor.avatarId) {
+      msgPayload.senderAvatarId = String(params.actor.avatarId).slice(0, 64);
+    }
+    if (media.mediaType) {
+      msgPayload.mediaType = media.mediaType;
+      msgPayload.mediaDataUrl = media.mediaDataUrl;
+      msgPayload.mediaMimeType = media.mediaMimeType;
+      msgPayload.mediaFileName = media.mediaFileName;
+      msgPayload.mediaDurationSec = media.mediaDurationSec;
+    }
+    if (attachedQId) {
+      msgPayload.attachedQuestionId = attachedQId;
+    }
+    if (params.replyTo?.id) {
+      msgPayload.replyToId = params.replyTo.id.slice(0, 160);
+      msgPayload.replyToSenderName = params.replyTo.senderName.slice(0, 120);
+      msgPayload.replyToPreview = params.replyTo.preview.slice(0, 200);
+    }
+
+    await setDoc(doc(db, 'class_chats', classId, 'messages', msgId), msgPayload);
+    return { ok: true };
+  } catch (err) {
+    console.error('[messaging] sendClassChatMessage failed:', { classId, actorUid: params.actor.uid }, err);
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'gửi tin nhắn nhóm lớp') };
+  }
+}
+
+export async function setPinnedClassChatMessage(
+  classId: string,
+  msg: ClassChatMessageRecord | null
+): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  if (!classId) return { ok: false, errorVi: 'Thiếu mã nhóm lớp.' };
+  try {
+    const preview = msg
+      ? (msg.text ||
+          (msg.attachedQuestionId
+            ? '[Câu hỏi HKICO đính kèm]'
+            : msg.mediaType === 'image'
+            ? '[Hình ảnh]'
+            : msg.mediaType === 'audio'
+            ? '[Tin nhắn thoại]'
+            : 'Tin nhắn')).slice(0, 280)
+      : '';
+    await updateDoc(doc(db, 'class_chats', classId), {
+      pinnedMessageId: msg ? msg.id : '',
+      pinnedMessageText: preview,
+      pinnedMessageSenderName: msg ? msg.senderName.slice(0, 120) : '',
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'ghim thông báo nhóm lớp') };
+  }
+}
+
+export async function unsendClassChatMessage(params: {
+  classId: string;
+  message: ClassChatMessageRecord;
+  myUid: string;
+  myRole: UserRole;
+  canModerate: boolean;
+  isLatestMessage: boolean;
+  isPinnedMessage: boolean;
+}): Promise<{ ok: true } | { ok: false; errorVi: string }> {
+  const check = evaluateClassChatUnsend(
+    params.message,
+    params.myUid,
+    params.myRole,
+    params.canModerate
+  );
+  if (!check.allowed) {
+    return { ok: false, errorVi: check.reasonVi };
+  }
+
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'class_chats', params.classId, 'messages', params.message.id), {
+      unsentForAll: true,
+      unsentAt: nowIso,
+      unsentByUid: params.myUid,
+      text: '',
+      mediaType: '',
+      mediaDataUrl: '',
+      mediaMimeType: '',
+      mediaFileName: '',
+      mediaDurationSec: 0,
+      attachedQuestionId: '',
+    });
+
+    const roomPatch: Record<string, unknown> = {};
+    if (params.isLatestMessage) {
+      roomPatch.lastMessageText = 'Tin nhắn đã được thu hồi';
+    }
+    if (params.isPinnedMessage) {
+      roomPatch.pinnedMessageId = '';
+      roomPatch.pinnedMessageText = '';
+      roomPatch.pinnedMessageSenderName = '';
+    }
+    if (Object.keys(roomPatch).length > 0) {
+      roomPatch.updatedAt = nowIso;
+      await updateDoc(doc(db, 'class_chats', params.classId), roomPatch).catch(() => {});
+    }
+
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, errorVi: formatFriendlyFirestoreError(err, 'thu hồi tin nhắn nhóm lớp') };
   }
 }

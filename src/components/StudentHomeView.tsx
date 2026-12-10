@@ -252,14 +252,10 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('messages')}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-3.5 py-2 text-xs font-bold text-white shrink-0 cursor-pointer"
-          >
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            Nhắn Ban Quản trị xếp lớp
-          </button>
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-900 shrink-0">
+            <MessageSquare className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
+            Đang chờ xếp lớp · Liên hệ nluan5517@gmail.com
+          </span>
         </section>
       )}
 

@@ -23,7 +23,6 @@ import {
   Send,
   ShieldCheck,
   Smile,
-  Sparkles,
   Square,
   Trash2,
   Users,
@@ -40,14 +39,19 @@ import {
   resolveAttachedQuestionRecord,
 } from '../utils/chatMedia';
 import {
+  type AuthorizedClassRoom,
   type AuthorizedContact,
+  buildAuthorizedClassRooms,
   buildAuthorizedContacts,
   buildDirectThreadId,
   type ChatParticipantProfile,
+  type ClassChatMessageRecord,
+  type ClassChatRoomRecord,
   COMPOSER_EMOJI_SET,
   type DirectMessageRecord,
   type DirectThreadRecord,
   type DisappearingMode,
+  evaluateClassChatUnsend,
   evaluateUnsendForEveryone,
   formatMessageDateDivider,
   formatRemainingHoursMinutes,
@@ -65,13 +69,18 @@ import {
   deleteMessageForMeOnly,
   markDirectThreadRead,
   purgeExpiredDirectMessages,
+  sendClassChatMessage,
   sendDirectMessage,
+  setPinnedClassChatMessage,
   setPinnedMessageInThread,
   setThreadDisappearingMode,
+  subscribeClassChatMessages,
+  subscribeClassChatRoom,
   subscribeThreadMessages,
   toggleMessageReaction,
   toggleThreadArchive,
   toggleThreadPin,
+  unsendClassChatMessage,
   unsendMessageForEveryone,
 } from '../services/messagingService';
 import {
@@ -133,9 +142,17 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
   // Left sidebar inbox controls
   const [inboxTab, setInboxTab] = useState<'inbox' | 'archived'>('inbox');
   const [searchText, setSearchText] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | 'class_group' | UserRole>('all');
   const [selectedPeerUid, setSelectedPeerUid] = useState<string>('');
+  const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
+
+  // Class Group Chat state ("Nhóm lớp")
+  const [classRoomsMeta, setClassRoomsMeta] = useState<Record<string, ClassChatRoomRecord | null>>(
+    {}
+  );
+  const [classMessages, setClassMessages] = useState<ClassChatMessageRecord[]>([]);
+  const [loadingClassMessages, setLoadingClassMessages] = useState(false);
 
   // Active thread messages & UI controls
   const [messages, setMessages] = useState<DirectMessageRecord[]>([]);
@@ -209,11 +226,37 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     };
   }, []);
 
-  // Build authorized contacts strictly following role logic
+  // Build authorized contacts & authorized Class Group Chat rooms strictly following role logic
   const authorizedContacts = useMemo(
     () => buildAuthorizedContacts(actor, directoryProfiles, classes),
     [actor, directoryProfiles, classes]
   );
+
+  const authorizedClassRooms = useMemo(
+    () => buildAuthorizedClassRooms(actor, classes, directoryProfiles),
+    [actor, classes, directoryProfiles]
+  );
+
+  const authorizedClassIdsKey = useMemo(
+    () => authorizedClassRooms.map((r) => r.classId).join('|'),
+    [authorizedClassRooms]
+  );
+
+  // Subscribe to real-time room metadata (latest message preview & pin) for every authorized class room
+  useEffect(() => {
+    if (authorizedClassRooms.length === 0) {
+      setClassRoomsMeta({});
+      return;
+    }
+    const unsubs = authorizedClassRooms.map((room) =>
+      subscribeClassChatRoom(room.classId, (meta) => {
+        setClassRoomsMeta((prev) => ({ ...prev, [room.classId]: meta }));
+      })
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authorizedClassIdsKey]);
 
   // Map peerUid -> thread
   const threadByPeerUid = useMemo(() => {
@@ -225,26 +268,28 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     return map;
   }, [threads, actor.uid]);
 
-  // Merge authorized contacts + existing thread peers, sorted: pinned -> recent -> priority -> name
+  // Merge authorized contacts + existing thread peers (strictly filtered for students: homeroom teacher ONLY)
   const mergedContacts = useMemo(() => {
     const map = new Map<string, AuthorizedContact>();
     for (const c of authorizedContacts) {
       map.set(c.uid, c);
     }
-    for (const t of threads) {
-      const peerUid = t.participantUids.find((u) => u !== actor.uid);
-      if (!peerUid || map.has(peerUid)) continue;
-      const peerRole = t.participantRoles[peerUid] ?? 'student';
-      if (!isRolePairAllowed(actor.role, peerRole)) continue;
-      map.set(peerUid, {
-        uid: peerUid,
-        fullName: t.participantNames[peerUid] || 'Người dùng',
-        role: peerRole,
-        accountCode: t.participantCodes[peerUid] || '',
-        avatarId: t.participantAvatars?.[peerUid],
-        relationLabel: t.contextLabel || ROLE_DISPLAY_VI[peerRole],
-        priority: 5,
-      });
+    if (actor.role !== 'student') {
+      for (const t of threads) {
+        const peerUid = t.participantUids.find((u) => u !== actor.uid);
+        if (!peerUid || map.has(peerUid)) continue;
+        const peerRole = t.participantRoles[peerUid] ?? 'student';
+        if (!isRolePairAllowed(actor.role, peerRole)) continue;
+        map.set(peerUid, {
+          uid: peerUid,
+          fullName: t.participantNames[peerUid] || 'Người dùng',
+          role: peerRole,
+          accountCode: t.participantCodes[peerUid] || '',
+          avatarId: t.participantAvatars?.[peerUid],
+          relationLabel: t.contextLabel || ROLE_DISPLAY_VI[peerRole],
+          priority: 5,
+        });
+      }
     }
 
     return Array.from(map.values()).sort((a, b) => {
@@ -272,12 +317,30 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
   );
 
   const availableRoleFilters = useMemo(() => {
+    if (actor.role === 'student') return [];
     return (['teacher', 'student', 'parent', 'superadmin'] as UserRole[]).filter((r) =>
       isRolePairAllowed(actor.role, r)
     );
   }, [actor.role]);
 
+  const filteredClassRooms = useMemo(() => {
+    if (inboxTab === 'archived') return [];
+    if (roleFilter !== 'all' && roleFilter !== 'class_group') return [];
+    const q = searchText.trim().toLowerCase();
+    return authorizedClassRooms.filter((room) => {
+      if (!q) return true;
+      const meta = classRoomsMeta[room.classId];
+      return (
+        room.className.toLowerCase().includes(q) ||
+        room.classCode.toLowerCase().includes(q) ||
+        room.teacherName.toLowerCase().includes(q) ||
+        (meta?.lastMessageText || '').toLowerCase().includes(q)
+      );
+    });
+  }, [authorizedClassRooms, classRoomsMeta, inboxTab, roleFilter, searchText]);
+
   const filteredContacts = useMemo(() => {
+    if (roleFilter === 'class_group') return [];
     const q = searchText.trim().toLowerCase();
     return mergedContacts.filter((c) => {
       const thread = threadByPeerUid.get(c.uid);
@@ -295,22 +358,61 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     });
   }, [mergedContacts, threadByPeerUid, actor.uid, inboxTab, roleFilter, searchText]);
 
-  // Keep a valid peer selected
+  // Keep a valid conversation selected (Students default to their Class Group or Homeroom Teacher)
   useEffect(() => {
-    if (!selectedPeerUid && mergedContacts.length > 0) {
-      setSelectedPeerUid(mergedContacts[0].uid);
-    } else if (
-      selectedPeerUid &&
-      mergedContacts.length > 0 &&
-      !mergedContacts.some((c) => c.uid === selectedPeerUid)
-    ) {
-      setSelectedPeerUid(mergedContacts[0].uid);
+    const hasValidClass =
+      Boolean(selectedClassId) &&
+      authorizedClassRooms.some((r) => r.classId === selectedClassId);
+    const hasValidPeer =
+      Boolean(selectedPeerUid) && mergedContacts.some((c) => c.uid === selectedPeerUid);
+
+    if (hasValidClass || hasValidPeer) return;
+
+    if (actor.role === 'student') {
+      if (authorizedClassRooms.length > 0) {
+        setSelectedClassId(authorizedClassRooms[0].classId);
+        setSelectedPeerUid('');
+        return;
+      }
+      if (mergedContacts.length > 0) {
+        setSelectedPeerUid(mergedContacts[0].uid);
+        setSelectedClassId('');
+        return;
+      }
+    } else {
+      if (mergedContacts.length > 0) {
+        setSelectedPeerUid(mergedContacts[0].uid);
+        setSelectedClassId('');
+        return;
+      }
+      if (authorizedClassRooms.length > 0) {
+        setSelectedClassId(authorizedClassRooms[0].classId);
+        setSelectedPeerUid('');
+        return;
+      }
     }
-  }, [mergedContacts, selectedPeerUid]);
+    setSelectedPeerUid('');
+    setSelectedClassId('');
+  }, [actor.role, authorizedClassRooms, mergedContacts, selectedClassId, selectedPeerUid]);
+
+  const activeClassRoom: AuthorizedClassRoom | null = useMemo(
+    () =>
+      selectedClassId
+        ? authorizedClassRooms.find((r) => r.classId === selectedClassId) ?? null
+        : null,
+    [authorizedClassRooms, selectedClassId]
+  );
+
+  const activeClassRoomMeta: ClassChatRoomRecord | null = activeClassRoom
+    ? classRoomsMeta[activeClassRoom.classId] ?? null
+    : null;
 
   const activeContact = useMemo(
-    () => mergedContacts.find((c) => c.uid === selectedPeerUid) ?? null,
-    [mergedContacts, selectedPeerUid]
+    () =>
+      !activeClassRoom && selectedPeerUid
+        ? mergedContacts.find((c) => c.uid === selectedPeerUid) ?? null
+        : null,
+    [activeClassRoom, mergedContacts, selectedPeerUid]
   );
 
   const activeThreadId = useMemo(
@@ -319,6 +421,9 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
   );
 
   const activeThread = activeContact ? threadByPeerUid.get(activeContact.uid) ?? null : null;
+  const activeConversationKey = activeClassRoom
+    ? `class:${activeClassRoom.classId}`
+    : activeThreadId;
 
   // Reset per-chat ephemeral states when switching conversations
   useEffect(() => {
@@ -330,7 +435,22 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     setSendError(null);
     setDeleteDialogMsg(null);
     setDraftDisappearingMode('off');
-  }, [activeThreadId]);
+  }, [activeConversationKey]);
+
+  // Subscribe to real-time messages for Class Group Chat
+  useEffect(() => {
+    if (!activeClassRoom) {
+      setClassMessages([]);
+      setLoadingClassMessages(false);
+      return;
+    }
+    setLoadingClassMessages(true);
+    const unsub = subscribeClassChatMessages(activeClassRoom.classId, (list) => {
+      setClassMessages(list);
+      setLoadingClassMessages(false);
+    });
+    return () => unsub();
+  }, [activeClassRoom?.classId]);
 
   const effectiveDisappearingMode: DisappearingMode = activeThread
     ? activeThread.disappearingMode === '24h'
@@ -376,22 +496,44 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
     if (!inChatQuery) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [messages.length, activeThreadId, inChatQuery]);
+  }, [messages.length, classMessages.length, activeConversationKey, inChatQuery]);
 
-  // Auto-purge expired 24h messages in background
+  // Auto-purge expired 24h messages in background (DM threads only)
   useEffect(() => {
-    if (!activeThreadId || messages.length === 0) return;
+    if (!activeThreadId || activeClassRoom || messages.length === 0) return;
     const expiredIds = messages.filter((m) => isMessageExpired(m, nowTick)).map((m) => m.id);
     if (expiredIds.length > 0) {
       void purgeExpiredDirectMessages(activeThreadId, expiredIds);
     }
-  }, [activeThreadId, messages, nowTick]);
+  }, [activeThreadId, activeClassRoom, messages, nowTick]);
 
-  // Visible messages (hide expired 24h messages and messages deleted via "Chỉ mình bạn")
-  const activeVisibleMessages = useMemo(
-    () => messages.filter((m) => isMessageVisibleForUser(m, actor.uid, nowTick)),
-    [messages, actor.uid, nowTick]
-  );
+  // Visible messages unified across DM & Class Group Chat
+  const activeVisibleMessages: DirectMessageRecord[] = useMemo(() => {
+    if (activeClassRoom) {
+      return classMessages.map((m) => ({
+        id: m.id,
+        threadId: m.classId,
+        senderUid: m.senderUid,
+        senderName: m.senderName,
+        senderRole: m.senderRole,
+        text: m.text,
+        mediaType: m.mediaType,
+        mediaDataUrl: m.mediaDataUrl,
+        mediaMimeType: m.mediaMimeType,
+        mediaFileName: m.mediaFileName,
+        mediaDurationSec: m.mediaDurationSec,
+        attachedQuestionId: m.attachedQuestionId,
+        replyToId: m.replyToId,
+        replyToSenderName: m.replyToSenderName,
+        replyToPreview: m.replyToPreview,
+        unsentForAll: m.unsentForAll,
+        unsentAt: m.unsentAt,
+        unsentByUid: m.unsentByUid,
+        createdAt: m.createdAt,
+      }));
+    }
+    return messages.filter((m) => isMessageVisibleForUser(m, actor.uid, nowTick));
+  }, [activeClassRoom, classMessages, messages, actor.uid, nowTick]);
 
   // Filtered messages for In-Chat Search
   const visibleMessages = useMemo(() => {
@@ -600,22 +742,32 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
   };
 
   const handleSend = async () => {
-    if (!activeContact || sending) return;
+    if ((!activeContact && !activeClassRoom) || sending) return;
     setSendError(null);
     setSending(true);
     try {
-      const res = await sendDirectMessage({
-        actor,
-        target: activeContact,
-        allProfiles: directoryProfiles,
-        classes,
-        text: draftText,
-        media: draftMedia,
-        attachedQuestionId: draftQuestion?.id,
-        attachedQuestionLabel: draftQuestion?.label,
-        replyTo: replyTarget,
-        disappearingMode: effectiveDisappearingMode,
-      });
+      const res = activeClassRoom
+        ? await sendClassChatMessage({
+            actor,
+            classRoom: activeClassRoom,
+            text: draftText,
+            media: draftMedia,
+            attachedQuestionId: draftQuestion?.id,
+            attachedQuestionLabel: draftQuestion?.label,
+            replyTo: replyTarget,
+          })
+        : await sendDirectMessage({
+            actor,
+            target: activeContact!,
+            allProfiles: directoryProfiles,
+            classes,
+            text: draftText,
+            media: draftMedia,
+            attachedQuestionId: draftQuestion?.id,
+            attachedQuestionLabel: draftQuestion?.label,
+            replyTo: replyTarget,
+            disappearingMode: effectiveDisappearingMode,
+          });
       if (!res.ok) {
         setSendError(res.errorVi);
         return;
@@ -705,148 +857,234 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 </button>
               </div>
               <span className="text-[11px] font-mono font-bold text-slate-500 tabular-nums">
-                {filteredContacts.length} liên hệ
+                {filteredClassRooms.length + filteredContacts.length} hội thoại
               </span>
             </div>
 
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Tìm tên, mã HS/GV/PH, tin nhắn..."
-                aria-label="Tìm kiếm hội thoại"
-                className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8.5 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none"
-              />
-            </div>
+            {actor.role !== 'student' && (
+              <>
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="Tìm lớp, tên, mã HS/GV/PH, tin nhắn..."
+                    aria-label="Tìm kiếm hội thoại"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-1.5 pl-8.5 pr-3 text-xs text-slate-800 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
 
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-              <button
-                type="button"
-                onClick={() => setRoleFilter('all')}
-                className={`shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                  roleFilter === 'all'
-                    ? 'bg-[#0B2242] text-white'
-                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                Tất cả
-              </button>
-              {availableRoleFilters.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={() => setRoleFilter(r)}
-                  className={`shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                    roleFilter === r
-                      ? 'bg-[#0B2242] text-white'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  {ROLE_DISPLAY_VI[r]}
-                </button>
-              ))}
-            </div>
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRoleFilter('all')}
+                    className={`shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      roleFilter === 'all'
+                        ? 'bg-[#0B2242] text-white'
+                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Tất cả
+                  </button>
+                  {authorizedClassRooms.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRoleFilter('class_group')}
+                      className={`shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        roleFilter === 'class_group'
+                          ? 'bg-[#0B2242] text-white'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      Nhóm lớp ({authorizedClassRooms.length})
+                    </button>
+                  )}
+                  {availableRoleFilters.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRoleFilter(r)}
+                      className={`shrink-0 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        roleFilter === r
+                          ? 'bg-[#0B2242] text-white'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      {ROLE_DISPLAY_VI[r]}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
 
-          {/* Independently Scrollable Contact/Thread List */}
+          {/* Independently Scrollable Contact & Class Group List */}
           <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-100">
-            {filteredContacts.length === 0 ? (
-              <div className="p-6 text-center space-y-1.5">
+            {filteredClassRooms.length === 0 && filteredContacts.length === 0 ? (
+              <div className="p-6 text-center space-y-2">
                 <MessageSquare className="w-7 h-7 text-slate-300 mx-auto" aria-hidden="true" />
                 <p className="text-xs font-bold text-slate-700">
-                  {inboxTab === 'archived'
+                  {actor.role === 'student'
+                    ? 'Chưa có Nhóm lớp hoặc Giáo viên chủ nhiệm'
+                    : inboxTab === 'archived'
                     ? 'Chưa có hội thoại nào được lưu trữ'
                     : 'Không tìm thấy liên hệ phù hợp'}
                 </p>
+                {actor.role === 'student' && (
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    Tài khoản của bạn đang chờ xếp lớp. Sau khi được xếp lớp, Nhóm lớp và Giáo viên chủ nhiệm sẽ tự động hiển thị tại đây.
+                  </p>
+                )}
               </div>
             ) : (
-              filteredContacts.map((contact) => {
-                const thread = threadByPeerUid.get(contact.uid);
-                const unread = thread ? isThreadUnreadForUser(thread, actor.uid) : false;
-                const pinned = Boolean(thread?.pinnedBy?.[actor.uid]);
-                const isSelected = contact.uid === selectedPeerUid;
-                return (
-                  <button
-                    key={contact.uid}
-                    type="button"
-                    onClick={() => {
-                      setSelectedPeerUid(contact.uid);
-                      setMobileShowChat(true);
-                    }}
-                    className={`w-full px-3 py-2.5 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-sky-50/95 border-l-3 border-l-[#0284C7]'
-                        : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="relative shrink-0 mt-0.5">
-                      <StudentAvatar
-                        avatarId={contact.avatarId}
-                        role={contact.role}
-                        size="sm"
-                      />
-                      {unread && (
-                        <span
-                          aria-label="Tin chưa đọc"
-                          className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-sky-600 ring-2 ring-white"
-                        />
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center justify-between gap-1.5">
-                        <span
-                          className={`text-xs sm:text-[13px] truncate ${
-                            unread
-                              ? 'font-extrabold text-[#0B2242]'
-                              : 'font-bold text-slate-900'
-                          }`}
-                        >
-                          {contact.fullName}
-                        </span>
-                        <span className="inline-flex items-center gap-1 shrink-0">
-                          {pinned && (
-                            <Pin className="w-3 h-3 text-amber-600" aria-label="Đã ghim" />
-                          )}
-                          {thread?.lastMessageAt && (
-                            <span className="text-[10px] font-mono text-slate-400 tabular-nums">
-                              {formatShortTime(thread.lastMessageAt)}
+              <>
+                {/* Class Group Chat Rooms ("Nhóm lớp") */}
+                {filteredClassRooms.map((room) => {
+                  const meta = classRoomsMeta[room.classId];
+                  const isSelected = activeClassRoom?.classId === room.classId;
+                  return (
+                    <button
+                      key={`class-${room.classId}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedClassId(room.classId);
+                        setSelectedPeerUid('');
+                        setMobileShowChat(true);
+                      }}
+                      className={`w-full px-3 py-2.5 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-sky-50/95 border-l-3 border-l-[#0284C7]'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="inline-flex h-9 w-9 shrink-0 mt-0.5 items-center justify-center rounded-xl bg-[#0B2242] text-sky-300">
+                        <Users className="w-4.5 h-4.5" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs sm:text-[13px] font-extrabold text-[#0B2242] truncate">
+                            {room.className}
+                          </span>
+                          {meta?.lastMessageAt && (
+                            <span className="text-[10px] font-mono text-slate-400 tabular-nums shrink-0">
+                              {formatShortTime(meta.lastMessageAt)}
                             </span>
                           )}
-                        </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="inline-flex rounded px-1.5 py-0 text-[10px] font-bold border bg-indigo-50 text-indigo-800 border-indigo-200 shrink-0">
+                            Nhóm lớp
+                          </span>
+                          <span className="text-[10.5px] text-slate-500 truncate">
+                            {room.classCode ? `${room.classCode} · ` : ''}
+                            {room.memberCount} thành viên
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-slate-500 truncate">
+                          {meta?.lastMessageText
+                            ? `${
+                                meta.lastMessageSenderUid === actor.uid
+                                  ? 'Bạn'
+                                  : meta.lastMessageSenderName || 'Thành viên'
+                              }: ${meta.lastMessageText}`
+                            : `Nhóm lớp do ${room.teacherName} phụ trách`}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* Direct 1-to-1 Contacts */}
+                {filteredContacts.map((contact) => {
+                  const thread = threadByPeerUid.get(contact.uid);
+                  const unread = thread ? isThreadUnreadForUser(thread, actor.uid) : false;
+                  const pinned = Boolean(thread?.pinnedBy?.[actor.uid]);
+                  const isSelected = !activeClassRoom && contact.uid === selectedPeerUid;
+                  return (
+                    <button
+                      key={contact.uid}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPeerUid(contact.uid);
+                        setSelectedClassId('');
+                        setMobileShowChat(true);
+                      }}
+                      className={`w-full px-3 py-2.5 text-left flex items-start gap-2.5 transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-sky-50/95 border-l-3 border-l-[#0284C7]'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="relative shrink-0 mt-0.5">
+                        <StudentAvatar
+                          avatarId={contact.avatarId}
+                          role={contact.role}
+                          size="sm"
+                        />
+                        {unread && (
+                          <span
+                            aria-label="Tin chưa đọc"
+                            className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full bg-sky-600 ring-2 ring-white"
+                          />
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-1">
-                        <span
-                          className={`inline-flex rounded px-1.5 py-0 text-[10px] font-bold border shrink-0 ${ROLE_PILL_STYLE[contact.role]}`}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className={`text-xs sm:text-[13px] truncate ${
+                              unread
+                                ? 'font-extrabold text-[#0B2242]'
+                                : 'font-bold text-slate-900'
+                            }`}
+                          >
+                            {contact.fullName}
+                          </span>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            {pinned && (
+                              <Pin className="w-3 h-3 text-amber-600" aria-label="Đã ghim" />
+                            )}
+                            {thread?.lastMessageAt && (
+                              <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                                {formatShortTime(thread.lastMessageAt)}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <span
+                            className={`inline-flex rounded px-1.5 py-0 text-[10px] font-bold border shrink-0 ${ROLE_PILL_STYLE[contact.role]}`}
+                          >
+                            {actor.role === 'student' && contact.role === 'teacher'
+                              ? 'GV chủ nhiệm'
+                              : ROLE_DISPLAY_VI[contact.role]}
+                          </span>
+                          <span className="text-[10.5px] text-slate-500 truncate">
+                            {contact.relationLabel}
+                          </span>
+                        </div>
+
+                        <p
+                          className={`text-[11.5px] truncate ${
+                            unread ? 'font-semibold text-slate-900' : 'text-slate-500'
+                          }`}
                         >
-                          {ROLE_DISPLAY_VI[contact.role]}
-                        </span>
-                        <span className="text-[10.5px] text-slate-500 truncate">
-                          {contact.relationLabel}
-                        </span>
+                          {thread?.lastMessageText
+                            ? thread.lastMessageSenderUid === actor.uid
+                              ? `Bạn: ${thread.lastMessageText}`
+                              : thread.lastMessageText
+                            : `Mở trò chuyện (${contact.accountCode})`}
+                        </p>
                       </div>
-
-                      <p
-                        className={`text-[11.5px] truncate ${
-                          unread ? 'font-semibold text-slate-900' : 'text-slate-500'
-                        }`}
-                      >
-                        {thread?.lastMessageText
-                          ? thread.lastMessageSenderUid === actor.uid
-                            ? `Bạn: ${thread.lastMessageText}`
-                            : thread.lastMessageText
-                          : `Mở trò chuyện (${contact.accountCode})`}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })
+                    </button>
+                  );
+                })}
+              </>
             )}
           </div>
         </aside>
@@ -857,12 +1095,19 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
             mobileShowChat ? 'flex' : 'hidden lg:flex'
           }`}
         >
-          {!activeContact ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2">
+          {!activeContact && !activeClassRoom ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-2 max-w-md mx-auto">
               <MessageSquare className="w-10 h-10 text-slate-300" aria-hidden="true" />
               <p className="text-sm font-extrabold text-[#0B2242]">
-                Chọn một liên hệ bên trái để bắt đầu nhắn tin
+                {actor.role === 'student'
+                  ? 'Bạn chưa được xếp vào lớp học nào'
+                  : 'Chọn một hội thoại bên trái để bắt đầu nhắn tin'}
               </p>
+              {actor.role === 'student' && (
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Học sinh chỉ trao đổi trong Nhóm lớp và nhắn riêng với Giáo viên chủ nhiệm. Sau khi được xếp lớp, hội thoại sẽ hiển thị ngay tại đây.
+                </p>
+              )}
             </div>
           ) : (
             <>
@@ -877,50 +1122,67 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                   >
                     <ArrowLeft className="w-4 h-4" aria-hidden="true" />
                   </button>
-                  <StudentAvatar
-                    avatarId={activeContact.avatarId}
-                    role={activeContact.role}
-                    size="sm"
-                  />
+                  {activeClassRoom ? (
+                    <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0B2242] text-sky-300">
+                      <Users className="w-4.5 h-4.5" aria-hidden="true" />
+                    </span>
+                  ) : (
+                    <StudentAvatar
+                      avatarId={activeContact!.avatarId}
+                      role={activeContact!.role}
+                      size="sm"
+                    />
+                  )}
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <h2 className="text-sm font-extrabold text-[#0B2242] truncate">
-                        {activeContact.fullName}
+                        {activeClassRoom ? activeClassRoom.className : activeContact!.fullName}
                       </h2>
-                      <span
-                        className={`inline-flex rounded border px-1.5 py-0 text-[10px] font-bold shrink-0 ${ROLE_PILL_STYLE[activeContact.role]}`}
-                      >
-                        {ROLE_DISPLAY_VI[activeContact.role]}
-                      </span>
+                      {activeClassRoom ? (
+                        <span className="inline-flex rounded border px-1.5 py-0 text-[10px] font-bold shrink-0 bg-indigo-50 text-indigo-800 border-indigo-200">
+                          Nhóm lớp
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex rounded border px-1.5 py-0 text-[10px] font-bold shrink-0 ${ROLE_PILL_STYLE[activeContact!.role]}`}
+                        >
+                          {actor.role === 'student' && activeContact!.role === 'teacher'
+                            ? 'GV chủ nhiệm'
+                            : ROLE_DISPLAY_VI[activeContact!.role]}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-slate-500 truncate">
-                      {activeContact.relationLabel}
-                      {activeContact.accountCode ? ` · ${activeContact.accountCode}` : ''}
+                      {activeClassRoom
+                        ? `${activeClassRoom.classCode ? `${activeClassRoom.classCode} · ` : ''}${activeClassRoom.memberCount} thành viên · GVCN: ${activeClassRoom.teacherName}`
+                        : `${activeContact!.relationLabel}${activeContact!.accountCode ? ` · ${activeContact!.accountCode}` : ''}`}
                     </p>
                   </div>
                 </div>
 
                 {/* Right Chat Header Controls */}
                 <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleDisappearing24h()}
-                    title={
-                      effectiveDisappearingMode === '24h'
-                        ? 'Đang bật tự xóa sau 24h — bấm để tắt'
-                        : 'Bật chế độ tự xóa tin nhắn sau 24 giờ'
-                    }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                      effectiveDisappearingMode === '24h'
-                        ? 'border-amber-300 bg-amber-50 text-amber-900'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#0B2242]'
-                    }`}
-                  >
-                    <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden md:inline">
-                      {effectiveDisappearingMode === '24h' ? 'Tự xóa 24h: Bật' : 'Tự xóa 24h'}
-                    </span>
-                  </button>
+                  {!activeClassRoom && (
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDisappearing24h()}
+                      title={
+                        effectiveDisappearingMode === '24h'
+                          ? 'Đang bật tự xóa sau 24h — bấm để tắt'
+                          : 'Bật chế độ tự xóa tin nhắn sau 24 giờ'
+                      }
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                        effectiveDisappearingMode === '24h'
+                          ? 'border-amber-300 bg-amber-50 text-amber-900'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#0B2242]'
+                      }`}
+                    >
+                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden md:inline">
+                        {effectiveDisappearingMode === '24h' ? 'Tự xóa 24h: Bật' : 'Tự xóa 24h'}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1035,8 +1297,8 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 </div>
               )}
 
-              {/* 2B-bis. Active 24h Disappearing Mode Strip */}
-              {effectiveDisappearingMode === '24h' && (
+              {/* 2B-bis. Active 24h Disappearing Mode Strip (DM only) */}
+              {!activeClassRoom && effectiveDisappearingMode === '24h' && (
                 <div className="shrink-0 px-3.5 py-1.5 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-950">
                   <span className="inline-flex items-center gap-1.5 font-semibold">
                     <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
@@ -1052,50 +1314,78 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 </div>
               )}
 
-              {/* 2C. Optional Pinned Message Strip */}
-              {activeThread?.pinnedMessageId && activeThread.pinnedMessageText && (
-                <div className="shrink-0 px-3.5 py-2 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleJumpToMessage(activeThread.pinnedMessageId!)}
-                    className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-85"
-                  >
-                    <Pin className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <span className="text-[10.5px] font-extrabold text-amber-900 mr-1.5">
-                        Tin đã ghim ({activeThread.pinnedMessageSenderName || 'Hội thoại'}):
-                      </span>
-                      <span className="text-xs text-amber-950 truncate">
-                        {activeThread.pinnedMessageText}
-                      </span>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void setPinnedMessageInThread(activeThread.id, null)}
-                    title="Bỏ ghim tin nhắn này"
-                    aria-label="Bỏ ghim tin nhắn"
-                    className="p-1 rounded-lg text-amber-700 hover:bg-amber-200/70 cursor-pointer shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
+              {/* 2C. Optional Pinned Message Strip (DM or Class Group) */}
+              {(() => {
+                const pinnedId = activeClassRoom
+                  ? activeClassRoomMeta?.pinnedMessageId
+                  : activeThread?.pinnedMessageId;
+                const pinnedText = activeClassRoom
+                  ? activeClassRoomMeta?.pinnedMessageText
+                  : activeThread?.pinnedMessageText;
+                const pinnedSender = activeClassRoom
+                  ? activeClassRoomMeta?.pinnedMessageSenderName
+                  : activeThread?.pinnedMessageSenderName;
+                const canUnpin = activeClassRoom
+                  ? activeClassRoom.canModerate
+                  : Boolean(activeThread);
+                if (!pinnedId || !pinnedText) return null;
+                return (
+                  <div className="shrink-0 px-3.5 py-2 bg-amber-50/90 border-b border-amber-200 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleJumpToMessage(pinnedId)}
+                      className="flex items-center gap-2 min-w-0 text-left cursor-pointer hover:opacity-85"
+                    >
+                      <Pin className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
+                      <div className="min-w-0">
+                        <span className="text-[10.5px] font-extrabold text-amber-900 mr-1.5">
+                          {activeClassRoom ? 'Thông báo ghim' : 'Tin đã ghim'} (
+                          {pinnedSender || 'Hội thoại'}):
+                        </span>
+                        <span className="text-xs text-amber-950 truncate">{pinnedText}</span>
+                      </div>
+                    </button>
+                    {canUnpin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          activeClassRoom
+                            ? void setPinnedClassChatMessage(activeClassRoom.classId, null)
+                            : activeThread && void setPinnedMessageInThread(activeThread.id, null)
+                        }
+                        title="Bỏ ghim tin nhắn này"
+                        aria-label="Bỏ ghim tin nhắn"
+                        className="p-1 rounded-lg text-amber-700 hover:bg-amber-200/70 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* 2D. Independently Scrollable Message Feed */}
               <div className="flex-1 min-h-0 overflow-y-auto px-3.5 sm:px-5 py-4 space-y-3">
-                {loadingMessages ? (
+                {(activeClassRoom ? loadingClassMessages : loadingMessages) ? (
                   <div className="flex items-center justify-center py-12 text-xs text-slate-500 gap-2">
                     <Loader2 className="w-4 h-4 animate-spin text-sky-600" aria-hidden="true" />
                     Đang tải lịch sử tin nhắn...
                   </div>
                 ) : visibleMessages.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center space-y-2 max-w-md mx-auto my-6">
-                    <Sparkles className="w-6 h-6 text-sky-600 mx-auto" aria-hidden="true" />
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 border border-sky-200 text-sky-700 mx-auto">
+                      {activeClassRoom ? (
+                        <Users className="w-4.5 h-4.5" aria-hidden="true" />
+                      ) : (
+                        <MessageSquare className="w-4.5 h-4.5" aria-hidden="true" />
+                      )}
+                    </span>
                     <p className="text-xs font-extrabold text-[#0B2242]">
                       {inChatQuery
                         ? `Không tìm thấy tin nhắn nào khớp "${inChatQuery}"`
-                        : `Bắt đầu cuộc trò chuyện với ${activeContact.fullName}`}
+                        : activeClassRoom
+                        ? `Bắt đầu trao đổi trong Nhóm lớp ${activeClassRoom.className}`
+                        : `Bắt đầu cuộc trò chuyện với ${activeContact!.fullName}`}
                     </p>
                     <p className="text-[11px] text-slate-500 leading-relaxed">
                       Gõ tin nhắn ở khung bên dưới, dán ảnh chụp màn hình (Ctrl+V), ghi âm thoại hoặc đính kèm câu hỏi HKICO.
@@ -1160,9 +1450,20 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                                 }`}
                               >
                                 {!isMine && (
-                                  <p className="text-[10.5px] font-bold text-sky-700 mb-1">
-                                    {msg.senderName}
-                                  </p>
+                                  <div className="flex items-center gap-1.5 mb-1">
+                                    <span className="text-[10.5px] font-bold text-sky-700">
+                                      {msg.senderName}
+                                    </span>
+                                    {activeClassRoom && (
+                                      <span
+                                        className={`inline-flex rounded px-1.5 py-0 text-[9.5px] font-bold border ${ROLE_PILL_STYLE[msg.senderRole]}`}
+                                      >
+                                        {msg.senderRole === 'teacher'
+                                          ? 'GVCN'
+                                          : ROLE_DISPLAY_VI[msg.senderRole]}
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
 
                                 {/* Reply Quote Box */}
@@ -1294,21 +1595,38 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                                     <Reply className="w-3.5 h-3.5" aria-hidden="true" />
                                   </button>
 
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setReactionPickerMsgId((prev) =>
-                                        prev === msg.id ? null : msg.id
-                                      )
-                                    }
-                                    title="Thả cảm xúc"
-                                    aria-label="Thả cảm xúc"
-                                    className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-600 hover:border-amber-200 cursor-pointer shadow-2xs"
-                                  >
-                                    <Smile className="w-3.5 h-3.5" aria-hidden="true" />
-                                  </button>
+                                  {!activeClassRoom && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReactionPickerMsgId((prev) =>
+                                          prev === msg.id ? null : msg.id
+                                        )
+                                      }
+                                      title="Thả cảm xúc"
+                                      aria-label="Thả cảm xúc"
+                                      className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-600 hover:border-amber-200 cursor-pointer shadow-2xs"
+                                    >
+                                      <Smile className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
 
-                                  {activeThread && (
+                                  {activeClassRoom && activeClassRoom.canModerate ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void setPinnedClassChatMessage(activeClassRoom.classId, {
+                                          ...msg,
+                                          classId: activeClassRoom.classId,
+                                        })
+                                      }
+                                      title="Ghim thông báo lên đầu Nhóm lớp"
+                                      aria-label="Ghim thông báo"
+                                      className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-amber-700 hover:border-amber-200 cursor-pointer shadow-2xs"
+                                    >
+                                      <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                                    </button>
+                                  ) : activeThread ? (
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1320,15 +1638,22 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                                     >
                                       <Pin className="w-3.5 h-3.5" aria-hidden="true" />
                                     </button>
-                                  )}
+                                  ) : null}
                                 </>
                               )}
 
-                              {activeThread && (
+                              {(activeThread ||
+                                (activeClassRoom &&
+                                  !msg.unsentForAll &&
+                                  (msg.senderUid === actor.uid || activeClassRoom.canModerate))) && (
                                 <button
                                   type="button"
                                   onClick={() => setDeleteDialogMsg(msg)}
-                                  title="Xóa ở phía bạn / Thu hồi tin nhắn"
+                                  title={
+                                    activeClassRoom
+                                      ? 'Thu hồi tin nhắn trong nhóm lớp'
+                                      : 'Xóa ở phía bạn / Thu hồi tin nhắn'
+                                  }
                                   aria-label="Xóa hoặc thu hồi tin nhắn"
                                   className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 cursor-pointer shadow-2xs"
                                 >
@@ -1627,7 +1952,7 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                         : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 hover:text-[#0B2242]'
                     }`}
                   >
-                    <Sparkles className="w-4 h-4" aria-hidden="true" />
+                    <MessageSquare className="w-4 h-4" aria-hidden="true" />
                   </button>
 
                   <textarea
@@ -1642,7 +1967,11 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                         void handleSend();
                       }
                     }}
-                    placeholder={`Nhắn cho ${activeContact.fullName}... (Enter gửi, Ctrl+V dán ảnh)`}
+                    placeholder={
+                      activeClassRoom
+                        ? `Nhắn vào Nhóm lớp ${activeClassRoom.className}... (Enter gửi, Ctrl+V dán ảnh)`
+                        : `Nhắn cho ${activeContact?.fullName ?? 'liên hệ'}... (Enter gửi, Ctrl+V dán ảnh)`
+                    }
                     aria-label="Nhập nội dung tin nhắn"
                     className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:bg-white focus:outline-none resize-none max-h-24"
                   />
@@ -1667,7 +1996,7 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
         </div>
 
         {/* ================= PANE 3: RIGHT INFO & ARCHIVE STORAGE DRAWER ================= */}
-        {showArchiveDrawer && activeContact && (
+        {showArchiveDrawer && (activeContact || activeClassRoom) && (
           <aside
             aria-label="Kho lưu trữ hội thoại"
             className="w-72 shrink-0 h-full min-h-0 border-l border-slate-200 bg-white flex flex-col"
@@ -1689,15 +2018,25 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
             {/* Profile Card */}
             <div className="shrink-0 p-4 border-b border-slate-100 text-center space-y-1.5">
               <div className="flex justify-center">
-                <StudentAvatar
-                  avatarId={activeContact.avatarId}
-                  role={activeContact.role}
-                  size="md"
-                />
+                {activeClassRoom ? (
+                  <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#0B2242] text-sky-300">
+                    <Users className="w-6 h-6" aria-hidden="true" />
+                  </span>
+                ) : (
+                  <StudentAvatar
+                    avatarId={activeContact!.avatarId}
+                    role={activeContact!.role}
+                    size="md"
+                  />
+                )}
               </div>
-              <p className="text-sm font-extrabold text-[#0B2242]">{activeContact.fullName}</p>
+              <p className="text-sm font-extrabold text-[#0B2242]">
+                {activeClassRoom ? activeClassRoom.className : activeContact!.fullName}
+              </p>
               <p className="text-[11px] text-slate-500">
-                {activeContact.relationLabel} · {activeContact.accountCode}
+                {activeClassRoom
+                  ? `Nhóm lớp · ${activeClassRoom.memberCount} thành viên · GVCN: ${activeClassRoom.teacherName}`
+                  : `${activeContact!.relationLabel} · ${activeContact!.accountCode}`}
               </p>
               <div className="pt-1 flex items-center justify-center gap-3 text-[11px] font-mono text-slate-500 tabular-nums">
                 <span>{activeVisibleMessages.length} tin</span>
@@ -1706,20 +2045,22 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                 <span>·</span>
                 <span>{archivedQuestions.length} câu hỏi</span>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleToggleDisappearing24h()}
-                className={`mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                  effectiveDisappearingMode === '24h'
-                    ? 'border-amber-300 bg-amber-50 text-amber-900'
-                    : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                {effectiveDisappearingMode === '24h'
-                  ? 'Tin nhắn tự xóa sau 24h: ĐANG BẬT'
-                  : 'Bật tin nhắn tự xóa sau 24h'}
-              </button>
+              {!activeClassRoom && (
+                <button
+                  type="button"
+                  onClick={() => void handleToggleDisappearing24h()}
+                  className={`mt-2 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    effectiveDisappearingMode === '24h'
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                  {effectiveDisappearingMode === '24h'
+                    ? 'Tin nhắn tự xóa sau 24h: ĐANG BẬT'
+                    : 'Bật tin nhắn tự xóa sau 24h'}
+                </button>
+              )}
             </div>
 
             {/* Archive Category Tabs */}
@@ -1832,28 +2173,42 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                   ))
                 ))}
 
-              {archiveTab === 'pinned' &&
-                (activeThread?.pinnedMessageId && activeThread.pinnedMessageText ? (
+              {archiveTab === 'pinned' && (() => {
+                const pinnedId = activeClassRoom
+                  ? activeClassRoomMeta?.pinnedMessageId
+                  : activeThread?.pinnedMessageId;
+                const pinnedText = activeClassRoom
+                  ? activeClassRoomMeta?.pinnedMessageText
+                  : activeThread?.pinnedMessageText;
+                const pinnedSender = activeClassRoom
+                  ? activeClassRoomMeta?.pinnedMessageSenderName
+                  : activeThread?.pinnedMessageSenderName;
+                const canUnpin = activeClassRoom ? activeClassRoom.canModerate : Boolean(activeThread);
+                return pinnedId && pinnedText ? (
                   <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-amber-900">
                         <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                        {activeThread.pinnedMessageSenderName || 'Tin đã ghim'}
+                        {pinnedSender || 'Tin đã ghim'}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void setPinnedMessageInThread(activeThread.id, null)}
-                        className="text-[11px] font-bold text-amber-800 hover:underline cursor-pointer"
-                      >
-                        Bỏ ghim
-                      </button>
+                      {canUnpin && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            activeClassRoom
+                              ? void setPinnedClassChatMessage(activeClassRoom.classId, null)
+                              : activeThread && void setPinnedMessageInThread(activeThread.id, null)
+                          }
+                          className="text-[11px] font-bold text-amber-800 hover:underline cursor-pointer"
+                        >
+                          Bỏ ghim
+                        </button>
+                      )}
                     </div>
-                    <p className="text-xs text-amber-950 leading-relaxed">
-                      {activeThread.pinnedMessageText}
-                    </p>
+                    <p className="text-xs text-amber-950 leading-relaxed">{pinnedText}</p>
                     <button
                       type="button"
-                      onClick={() => handleJumpToMessage(activeThread.pinnedMessageId!)}
+                      onClick={() => handleJumpToMessage(pinnedId)}
                       className="text-[11px] font-bold text-sky-700 hover:underline cursor-pointer"
                     >
                       Đi tới tin nhắn →
@@ -1861,27 +2216,35 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                   </div>
                 ) : (
                   <p className="text-xs text-slate-400 text-center py-6">
-                    Chưa có tin nhắn nào được ghim. Di chuột vào tin nhắn và bấm biểu tượng ghim để lưu tin quan trọng.
+                    Chưa có tin nhắn nào được ghim.
                   </p>
-                ))}
+                );
+              })()}
             </div>
           </aside>
         )}
       </div>
 
-      {/* Delete / Unsend Choice Modal ("Chỉ mình bạn" vs "Tất cả" + 24h Recall Lock) */}
-      {deleteDialogMsg && activeThread && (() => {
-        const isSenderOrAdmin =
-          deleteDialogMsg.senderUid === actor.uid || actor.role === 'superadmin';
-        const unsendEval = evaluateUnsendForEveryone(
-          deleteDialogMsg,
-          actor.uid,
-          actor.role,
-          nowTick
-        );
+      {/* Delete / Unsend Choice Modal (DM & Class Group Chat) */}
+      {deleteDialogMsg && (activeThread || activeClassRoom) && (() => {
+        const isGroup = Boolean(activeClassRoom);
+        const isSenderOrModerator = isGroup
+          ? deleteDialogMsg.senderUid === actor.uid || Boolean(activeClassRoom?.canModerate)
+          : deleteDialogMsg.senderUid === actor.uid || actor.role === 'superadmin';
+        const unsendEval = isGroup
+          ? evaluateClassChatUnsend(
+              { ...deleteDialogMsg, classId: activeClassRoom!.classId },
+              actor.uid,
+              actor.role,
+              Boolean(activeClassRoom?.canModerate),
+              nowTick
+            )
+          : evaluateUnsendForEveryone(deleteDialogMsg, actor.uid, actor.role, nowTick);
         const isLatest =
           activeVisibleMessages[activeVisibleMessages.length - 1]?.id === deleteDialogMsg.id;
-        const isPinned = activeThread.pinnedMessageId === deleteDialogMsg.id;
+        const isPinned = isGroup
+          ? activeClassRoomMeta?.pinnedMessageId === deleteDialogMsg.id
+          : activeThread?.pinnedMessageId === deleteDialogMsg.id;
 
         return (
           <div
@@ -1901,10 +2264,14 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                     id="delete-msg-dialog-title"
                     className="text-base font-extrabold text-[#0B2242]"
                   >
-                    Bạn muốn xóa tin nhắn này ở đâu?
+                    {isGroup
+                      ? 'Thu hồi tin nhắn trong Nhóm lớp?'
+                      : 'Bạn muốn xóa tin nhắn này ở đâu?'}
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Hệ thống chỉ cho phép thu hồi với tất cả trong vòng 24 giờ sau khi gửi.
+                    {isGroup
+                      ? 'Học sinh có thể thu hồi tin nhắn của mình trong 24 giờ; Giáo viên chủ nhiệm có quyền thu hồi mọi lúc.'
+                      : 'Hệ thống chỉ cho phép thu hồi với tất cả trong vòng 24 giờ sau khi gửi.'}
                   </p>
                 </div>
                 <button
@@ -1919,56 +2286,68 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
               </div>
 
               <div className="space-y-2.5">
-                {/* Option 1: Delete for me only ("Chỉ mình bạn") */}
-                <button
-                  type="button"
-                  disabled={deleteBusy}
-                  onClick={async () => {
-                    setDeleteBusy(true);
-                    try {
-                      const res = await deleteMessageForMeOnly(
-                        activeThread.id,
-                        deleteDialogMsg.id,
-                        actor.uid,
-                        deleteDialogMsg.deletedFor
-                      );
-                      if (!res.ok) setSendError(res.errorVi);
-                      setDeleteDialogMsg(null);
-                    } finally {
-                      setDeleteBusy(false);
-                    }
-                  }}
-                  className="w-full rounded-xl border border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/50 p-3.5 text-left flex items-start gap-3 transition-colors cursor-pointer disabled:opacity-60"
-                >
-                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700 shrink-0">
-                    <EyeOff className="w-4 h-4" aria-hidden="true" />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-extrabold text-[#0B2242]">
-                      Xóa ở phía bạn (Chỉ mình bạn)
-                    </p>
-                    <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                      Tin nhắn sẽ bị ẩn khỏi màn hình và kho lưu trữ của riêng bạn. Người kia vẫn giữ bản sao tin nhắn này.
-                    </p>
-                  </div>
-                </button>
+                {/* Option 1 (DM only): Delete for me only ("Chỉ mình bạn") */}
+                {!isGroup && activeThread && (
+                  <button
+                    type="button"
+                    disabled={deleteBusy}
+                    onClick={async () => {
+                      setDeleteBusy(true);
+                      try {
+                        const res = await deleteMessageForMeOnly(
+                          activeThread.id,
+                          deleteDialogMsg.id,
+                          actor.uid,
+                          deleteDialogMsg.deletedFor
+                        );
+                        if (!res.ok) setSendError(res.errorVi);
+                        setDeleteDialogMsg(null);
+                      } finally {
+                        setDeleteBusy(false);
+                      }
+                    }}
+                    className="w-full rounded-xl border border-slate-200 bg-white hover:border-sky-300 hover:bg-sky-50/50 p-3.5 text-left flex items-start gap-3 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700 shrink-0">
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-extrabold text-[#0B2242]">
+                        Xóa ở phía bạn (Chỉ mình bạn)
+                      </p>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        Tin nhắn sẽ bị ẩn khỏi màn hình và kho lưu trữ của riêng bạn. Người kia vẫn giữ bản sao tin nhắn này.
+                      </p>
+                    </div>
+                  </button>
+                )}
 
-                {/* Option 2: Unsend for everyone ("Tất cả") — locked after 24h */}
-                {isSenderOrAdmin && !deleteDialogMsg.unsentForAll && (
+                {/* Option 2: Unsend for everyone ("Tất cả") */}
+                {isSenderOrModerator && !deleteDialogMsg.unsentForAll && (
                   <button
                     type="button"
                     disabled={deleteBusy || !unsendEval.allowed}
                     onClick={async () => {
                       setDeleteBusy(true);
                       try {
-                        const res = await unsendMessageForEveryone({
-                          threadId: activeThread.id,
-                          message: deleteDialogMsg,
-                          myUid: actor.uid,
-                          myRole: actor.role,
-                          isLatestMessage: isLatest,
-                          isPinnedMessage: isPinned,
-                        });
+                        const res = isGroup
+                          ? await unsendClassChatMessage({
+                              classId: activeClassRoom!.classId,
+                              message: { ...deleteDialogMsg, classId: activeClassRoom!.classId },
+                              myUid: actor.uid,
+                              myRole: actor.role,
+                              canModerate: Boolean(activeClassRoom?.canModerate),
+                              isLatestMessage: isLatest,
+                              isPinnedMessage: isPinned,
+                            })
+                          : await unsendMessageForEveryone({
+                              threadId: activeThread!.id,
+                              message: deleteDialogMsg,
+                              myUid: actor.uid,
+                              myRole: actor.role,
+                              isLatestMessage: isLatest,
+                              isPinnedMessage: isPinned,
+                            });
                         if (!res.ok) setSendError(res.errorVi);
                         setDeleteDialogMsg(null);
                       } finally {
@@ -2001,9 +2380,11 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                             unsendEval.allowed ? 'text-rose-800' : 'text-slate-600'
                           }`}
                         >
-                          Thu hồi với tất cả mọi người (Tất cả)
+                          {isGroup
+                            ? 'Thu hồi trong Nhóm lớp (Tất cả)'
+                            : 'Thu hồi với tất cả mọi người (Tất cả)'}
                         </p>
-                        {unsendEval.allowed && (
+                        {unsendEval.allowed && !(isGroup && activeClassRoom?.canModerate) && (
                           <span className="rounded-md bg-rose-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-800 tabular-nums">
                             Còn {formatRemainingHoursMinutes(unsendEval.remainingMs)}
                           </span>
@@ -2011,7 +2392,7 @@ export const MessagesCenterView: React.FC<MessagesCenterViewProps> = ({
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                         {unsendEval.allowed
-                          ? 'Xóa nội dung, ảnh, thoại và câu hỏi đính kèm ở cả hai phía trong vòng 24 giờ.'
+                          ? 'Xóa nội dung, ảnh, thoại và câu hỏi đính kèm với mọi thành viên.'
                           : unsendEval.reasonVi}
                       </p>
                     </div>

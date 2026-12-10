@@ -70,6 +70,58 @@ export interface AuthorizedContact extends ChatParticipantProfile {
   priority: number; // lower = higher in contact list
 }
 
+export interface ClassChatRoomRecord {
+  id: string;
+  classId: string;
+  className: string;
+  classCode: string;
+  teacherUid?: string;
+  teacherName?: string;
+  lastMessageText: string;
+  lastMessageSenderUid: string;
+  lastMessageSenderName: string;
+  lastMessageAt: string;
+  pinnedMessageId?: string;
+  pinnedMessageText?: string;
+  pinnedMessageSenderName?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClassChatMessageRecord {
+  id: string;
+  classId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: UserRole;
+  senderAvatarId?: AvatarId;
+  text: string;
+  mediaType?: '' | 'image' | 'audio';
+  mediaDataUrl?: string;
+  mediaMimeType?: string;
+  mediaFileName?: string;
+  mediaDurationSec?: number;
+  attachedQuestionId?: string;
+  replyToId?: string;
+  replyToSenderName?: string;
+  replyToPreview?: string;
+  unsentForAll?: boolean;
+  unsentAt?: string;
+  unsentByUid?: string;
+  createdAt: string;
+}
+
+export interface AuthorizedClassRoom {
+  id: string;
+  classId: string;
+  className: string;
+  classCode: string;
+  teacherUid: string;
+  teacherName: string;
+  memberCount: number;
+  canModerate: boolean;
+}
+
 export const ROLE_DISPLAY_VI: Record<UserRole, string> = {
   student: 'Học sinh',
   parent: 'Phụ huynh',
@@ -110,17 +162,36 @@ export function isRolePairAllowed(roleA: UserRole, roleB: UserRole): boolean {
   return false;
 }
 
-function getTeacherUidForStudent(
+/**
+ * Resolves the strict homeroom teacher UID ("Giáo viên chủ nhiệm") for a student.
+ * Priority: class teacher (from `actor.classId`) -> direct `actor.teacherUid`.
+ * Never falls back to `'self_register'` or unrelated teachers.
+ */
+export function getHomeroomTeacherUidForStudent(
   student: ChatParticipantProfile,
   classes: ClassGroup[]
 ): string | undefined {
-  if (student.teacherUid) return student.teacherUid;
   if (student.classId) {
     const cls = classes.find((c) => c.id === student.classId);
     if (cls?.teacherUid) return cls.teacherUid;
     if (cls?.teacherId) return cls.teacherId;
   }
-  return student.createdByUid;
+  if (student.teacherUid && student.teacherUid !== 'self_register') {
+    return student.teacherUid;
+  }
+  return undefined;
+}
+
+function getTeacherUidForStudent(
+  student: ChatParticipantProfile,
+  classes: ClassGroup[]
+): string | undefined {
+  const homeroom = getHomeroomTeacherUidForStudent(student, classes);
+  if (homeroom) return homeroom;
+  if (student.createdByUid && student.createdByUid !== 'self_register') {
+    return student.createdByUid;
+  }
+  return undefined;
 }
 
 /**
@@ -144,7 +215,24 @@ export function evaluateMessagingPermission(
   const classMap = new Map(classes.map((c) => [c.id, c]));
   const profileMap = new Map(allProfiles.map((p) => [p.uid, p]));
 
-  // 1. Superadmin can reach everyone across all roles
+  // 1. Student strict rule: ONLY direct-message their homeroom teacher ("Giáo viên chủ nhiệm").
+  //    Peer & class collaboration happens exclusively inside their authorized Class Group Chat ("Nhóm lớp").
+  if (actor.role === 'student') {
+    if (target.role === 'teacher') {
+      const homeroomTeacherUid = getHomeroomTeacherUidForStudent(actor, classes);
+      if (homeroomTeacherUid && target.uid === homeroomTeacherUid) {
+        const cls = actor.classId ? classMap.get(actor.classId) : undefined;
+        return {
+          allowed: true,
+          relationLabel: cls ? `Giáo viên chủ nhiệm · ${cls.className}` : 'Giáo viên chủ nhiệm',
+          priority: 1,
+        };
+      }
+    }
+    return { allowed: false, relationLabel: '', priority: 99 };
+  }
+
+  // 2. Superadmin can reach everyone across all roles
   if (actor.role === 'superadmin') {
     if (target.role === 'teacher') {
       return { allowed: true, relationLabel: 'Giáo viên hệ thống', priority: 1 };
@@ -168,12 +256,12 @@ export function evaluateMessagingPermission(
     return { allowed: true, relationLabel: 'Đồng quản trị', priority: 0 };
   }
 
-  // 2. Everyone can message Superadmin (support desk)
+  // 3. Non-student roles (teacher & parent) can message Superadmin (support desk)
   if (target.role === 'superadmin') {
     return { allowed: true, relationLabel: 'Hỗ trợ & Quản trị SteamLab TL', priority: 4 };
   }
 
-  // 3. Teacher rules
+  // 4. Teacher rules
   if (actor.role === 'teacher') {
     const ownedClassIds = new Set(
       classes
@@ -220,7 +308,7 @@ export function evaluateMessagingPermission(
     }
   }
 
-  // 4. Parent rules
+  // 5. Parent rules
   if (actor.role === 'parent') {
     if (target.role === 'student' && actor.linkedStudentUid === target.uid) {
       return { allowed: true, relationLabel: 'Con của bạn', priority: 1 };
@@ -247,27 +335,6 @@ export function evaluateMessagingPermission(
         };
       }
       return { allowed: false, relationLabel: '', priority: 99 };
-    }
-  }
-
-  // 5. Student rules
-  if (actor.role === 'student') {
-    if (target.role === 'teacher') {
-      const assignedTeacherUid = getTeacherUidForStudent(actor, classes);
-      const isAssigned = assignedTeacherUid === target.uid;
-      // Self-registered students without an assigned teacher yet can message teachers for guidance
-      if (isAssigned || !assignedTeacherUid) {
-        return {
-          allowed: true,
-          relationLabel: isAssigned ? 'Giáo viên phụ trách' : 'Giáo viên HKICO',
-          priority: 1,
-        };
-      }
-      return { allowed: false, relationLabel: '', priority: 99 };
-    }
-
-    if (target.role === 'parent' && target.linkedStudentUid === actor.uid) {
-      return { allowed: true, relationLabel: 'Phụ huynh của bạn', priority: 2 };
     }
   }
 
@@ -471,15 +538,121 @@ export function getQuickRepliesForRole(role: UserRole): string[] {
   }
 }
 
+/**
+ * Returns the authorized Class Group Chat rooms ("Nhóm lớp") for the current user:
+ * - student: ONLY their own enrolled class (`actor.classId`).
+ * - teacher: all active classes they own/teach.
+ * - superadmin: all active classes.
+ * - parent: none (parents communicate 1-to-1 with teachers/admin).
+ */
+export function buildAuthorizedClassRooms(
+  actor: ChatParticipantProfile,
+  classes: ClassGroup[],
+  allProfiles: ChatParticipantProfile[]
+): AuthorizedClassRoom[] {
+  if (!actor.uid || actor.role === 'parent') return [];
+
+  const profileMap = new Map(allProfiles.map((p) => [p.uid, p]));
+  const matchingClasses = classes.filter((cls) => {
+    if (!cls.id || cls.status === 'archived') return false;
+    if (actor.role === 'superadmin') return true;
+    if (actor.role === 'teacher') {
+      return (
+        cls.teacherUid === actor.uid ||
+        cls.teacherId === actor.uid ||
+        cls.createdByUid === actor.uid
+      );
+    }
+    if (actor.role === 'student') {
+      return Boolean(actor.classId) && cls.id === actor.classId;
+    }
+    return false;
+  });
+
+  return matchingClasses
+    .map((cls) => {
+      const teacherUid = cls.teacherUid || cls.teacherId || '';
+      const teacherProfile = teacherUid ? profileMap.get(teacherUid) : undefined;
+      const teacherName = cls.teacherName || teacherProfile?.fullName || 'Giáo viên chủ nhiệm';
+      const studentCount = allProfiles.filter(
+        (p) => p.role === 'student' && p.classId === cls.id
+      ).length;
+      // Count enrolled students (ensure >= 1 if actor is student in this class) + homeroom teacher
+      const effectiveStudents =
+        actor.role === 'student' && actor.classId === cls.id
+          ? Math.max(1, studentCount)
+          : studentCount;
+      const memberCount = effectiveStudents + (teacherUid ? 1 : 0);
+
+      return {
+        id: cls.id,
+        classId: cls.id,
+        className: cls.className || cls.classCode || 'Nhóm lớp',
+        classCode: cls.classCode || '',
+        teacherUid,
+        teacherName,
+        memberCount,
+        canModerate:
+          actor.role === 'superadmin' ||
+          (actor.role === 'teacher' &&
+            (cls.teacherUid === actor.uid ||
+              cls.teacherId === actor.uid ||
+              cls.createdByUid === actor.uid)),
+      };
+    })
+    .sort((a, b) => a.className.localeCompare(b.className, 'vi'));
+}
+
+/**
+ * Evaluates whether `myUid` can unsend a class group chat message:
+ * - Class teacher (`canModerate`) or superadmin: allowed anytime (moderation).
+ * - Sender (`msg.senderUid === myUid`): allowed strictly within 24 hours.
+ */
+export function evaluateClassChatUnsend(
+  msg: ClassChatMessageRecord,
+  myUid: string,
+  myRole: UserRole,
+  canModerate: boolean,
+  nowMs: number = Date.now()
+): { allowed: boolean; remainingMs: number; reasonVi: string } {
+  if (msg.unsentForAll) {
+    return { allowed: false, remainingMs: 0, reasonVi: 'Tin nhắn này đã được thu hồi.' };
+  }
+  if (canModerate || myRole === 'superadmin') {
+    return { allowed: true, remainingMs: MESSAGE_24H_MS, reasonVi: '' };
+  }
+  if (msg.senderUid !== myUid) {
+    return {
+      allowed: false,
+      remainingMs: 0,
+      reasonVi: 'Bạn chỉ có thể thu hồi tin nhắn do chính mình gửi.',
+    };
+  }
+  const createdMs = Date.parse(msg.createdAt);
+  if (!Number.isFinite(createdMs)) {
+    return { allowed: true, remainingMs: MESSAGE_24H_MS, reasonVi: '' };
+  }
+  const elapsed = Math.max(0, nowMs - createdMs);
+  const remainingMs = Math.max(0, MESSAGE_24H_MS - elapsed);
+  if (elapsed > MESSAGE_24H_MS) {
+    return {
+      allowed: false,
+      remainingMs: 0,
+      reasonVi: 'Đã quá 24 giờ — không thể thu hồi tin nhắn trong nhóm lớp.',
+    };
+  }
+  return { allowed: true, remainingMs, reasonVi: '' };
+}
+
 export function getRoleMessagingPolicySummary(role: UserRole): string {
   switch (role) {
     case 'student':
-      return 'Học sinh chỉ nhắn trực tiếp với Giáo viên phụ trách, Phụ huynh liên kết và Ban Quản trị (đảm bảo an toàn học tập).';
+      return 'Học sinh chỉ nhắn trực tiếp với Giáo viên chủ nhiệm và trao đổi trong Nhóm lớp của mình.';
     case 'parent':
       return 'Phụ huynh trao đổi trực tiếp với Giáo viên của con, nhắn động viên con và liên hệ Ban Quản trị.';
     case 'teacher':
-      return 'Giáo viên trao đổi với Học sinh và Phụ huynh thuộc lớp phụ trách, Giáo viên đồng nghiệp và Ban Quản trị.';
+      return 'Giáo viên trao đổi trong Nhóm lớp phụ trách, nhắn riêng với Học sinh, Phụ huynh lớp mình và đồng nghiệp.';
     case 'superadmin':
-      return 'Ban Quản trị hỗ trợ và kết nối trực tiếp với toàn bộ Giáo viên, Phụ huynh và Học sinh.';
+      return 'Ban Quản trị hỗ trợ và kết nối trực tiếp với toàn bộ Nhóm lớp, Giáo viên, Phụ huynh và Học sinh.';
   }
 }
