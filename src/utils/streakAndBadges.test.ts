@@ -115,4 +115,17 @@ test('evaluateStudentStreakAndBadges deduplicates same-day retries, detects brok
   );
   assert.equal(brokenSummary.currentStreakDays, 0);
   assert.equal(brokenSummary.isStreakBroken, true);
+
+  // Verify recent7Days calendar & progress metadata on activeSummary
+  assert.equal(activeSummary.recent7Days.length, 7);
+  assert.equal(activeSummary.recent7Days[6].dayKey, '2026-12-06');
+  assert.equal(activeSummary.recent7Days[6].isToday, true);
+  assert.equal(activeSummary.recent7Days[6].studied, true);
+  assert.equal(activeSummary.recent7Days[4].dayKey, '2026-12-04');
+  assert.equal(activeSummary.recent7Days[4].studied, true);
+  assert.equal(activeSummary.recent7Days[0].studied, false);
+  for (const badge of activeSummary.badges) {
+    assert.equal(badge.emoji, '');
+    assert.ok(badge.progressLabel.length > 0);
+  }
 });

@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Award,
   Check,
   Coins,
+  Flame,
   Gift,
   History,
-  Sparkles,
   Trophy,
 } from 'lucide-react';
 import {
@@ -28,8 +29,8 @@ import {
 } from '../utils/roleHubLogic';
 import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
 import { evaluateMascotTier } from '../utils/studentJourney';
+import { BadgeMedalArt, RewardItemShowcase } from './AchievementArtwork';
 import { HistoryView } from './HistoryView';
-import { StreakAndBadgesStrip } from './StreakAndBadgesStrip';
 import { SttlMascot } from './SttlMascot';
 import { StudentProgressChart } from './StudentProgressChart';
 
@@ -55,6 +56,8 @@ interface StudentAchievementsViewProps {
 }
 
 type AchievementsSubTab = 'rewards' | 'badges' | 'history';
+type RewardCategoryFilter = 'all' | 'title' | 'frame' | 'badge';
+type BadgeStatusFilter = 'all' | 'earned' | 'locked';
 
 export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = ({
   currentUser,
@@ -73,6 +76,8 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
   onAskChatbotAboutQuestion,
 }) => {
   const [subTab, setSubTab] = useState<AchievementsSubTab>('rewards');
+  const [rewardFilter, setRewardFilter] = useState<RewardCategoryFilter>('all');
+  const [badgeFilter, setBadgeFilter] = useState<BadgeStatusFilter>('all');
   const [localWallet, setLocalWallet] = useState<StudentVirtualWalletState>(() =>
     walletProp ?? loadStudentRewardWallet(currentUser.uid)
   );
@@ -103,6 +108,17 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
   );
 
   const availableXu = Math.max(0, totalEarnedXu - wallet.spentXu);
+
+  const filteredRewards = useMemo(() => {
+    if (rewardFilter === 'all') return VIRTUAL_REWARD_ITEMS;
+    return VIRTUAL_REWARD_ITEMS.filter((item) => item.category === rewardFilter);
+  }, [rewardFilter]);
+
+  const filteredBadges = useMemo(() => {
+    if (badgeFilter === 'earned') return streakSummary.badges.filter((b) => b.earned);
+    if (badgeFilter === 'locked') return streakSummary.badges.filter((b) => !b.earned);
+    return streakSummary.badges;
+  }, [badgeFilter, streakSummary.badges]);
 
   const commitWallet = (next: StudentVirtualWalletState) => {
     setLocalWallet(next);
@@ -151,6 +167,8 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
       text: 'Đã lưu trang bị — hiển thị đồng bộ trên Trang chủ, Đấu trường và Hồ sơ.',
     });
   };
+
+  const badgePercent = Math.round((streakSummary.earnedCount / 8) * 100);
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-6">
@@ -253,54 +271,149 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
         </div>
       )}
 
-      {/* TAB 1: VIRTUAL REWARDS SHOP */}
+      {/* TAB 1: VIRTUAL REWARDS SHOP (LIVE PREVIEWS, ZERO AI/EMOJI ICONS) */}
       {subTab === 'rewards' && (
         <section className="space-y-4">
-          <div className="rounded-2xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-900 flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-sky-600 shrink-0" aria-hidden="true" />
-              Cách kiếm Xu: <strong>+10–20 Xu</strong> mỗi bài thi · <strong>+8 Xu</strong> mỗi bài Code Lab · <strong>+5 Xu</strong> mỗi ngày giữ chuỗi.
-            </span>
-            <span className="font-mono font-bold tabular-nums">
-              Tổng tích lũy: {totalEarnedXu} Xu
+          {/* Structured Xu Earning Rules Bar */}
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-extrabold text-[#0B2242]">Nguồn tích lũy Xu:</span>
+              <span className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 font-semibold text-sky-900">
+                Bài thi <strong>+10–20 Xu</strong>
+              </span>
+              <span className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-semibold text-emerald-900">
+                Code Lab <strong>+8 Xu</strong>
+              </span>
+              <span className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 font-semibold text-amber-900">
+                Chuỗi ngày <strong>+5 Xu</strong>
+              </span>
+              <span className="rounded-lg bg-indigo-50 border border-indigo-200 px-2.5 py-1 font-semibold text-indigo-900">
+                Rương ngày <strong>+25 Xu</strong>
+              </span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-bold text-[#0B2242] tabular-nums">
+              <Coins className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+              Tổng tích lũy: <span className="font-mono">{totalEarnedXu} Xu</span>
+            </div>
+          </div>
+
+          {/* Category Filter Chips */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `Tất cả (${VIRTUAL_REWARD_ITEMS.length})` },
+                  {
+                    id: 'title',
+                    label: `Danh hiệu (${VIRTUAL_REWARD_ITEMS.filter((i) => i.category === 'title').length})`,
+                  },
+                  {
+                    id: 'frame',
+                    label: `Khung Avatar (${VIRTUAL_REWARD_ITEMS.filter((i) => i.category === 'frame').length})`,
+                  },
+                  {
+                    id: 'badge',
+                    label: `Con dấu huy hiệu (${VIRTUAL_REWARD_ITEMS.filter((i) => i.category === 'badge').length})`,
+                  },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setRewardFilter(cat.id)}
+                  className={`rounded-xl px-3.5 py-1.5 text-xs font-bold border transition-colors cursor-pointer ${
+                    rewardFilter === cat.id
+                      ? 'border-[#0B2242] bg-[#0B2242] text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs font-semibold text-slate-500 tabular-nums">
+              Đang sở hữu {wallet.ownedIds.length}/{VIRTUAL_REWARD_ITEMS.length} vật phẩm
             </span>
           </div>
 
+          {/* 3-Column Visual Reward Cards */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {VIRTUAL_REWARD_ITEMS.map((item) => {
+            {filteredRewards.map((item) => {
               const owned = wallet.ownedIds.includes(item.id);
               const isEquipped =
                 wallet.equippedTitleId === item.id || wallet.equippedFrameId === item.id;
               const canAfford = availableXu >= item.costXu;
+              const xuRatio = Math.min(100, Math.round((availableXu / Math.max(1, item.costXu)) * 100));
 
               return (
-                <div
+                <article
                   key={item.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 space-y-4"
+                  className={`flex flex-col justify-between rounded-2xl border bg-white p-4 space-y-4 transition-colors ${
+                    isEquipped
+                      ? 'border-emerald-300 shadow-[0_4px_16px_-8px_rgba(5,150,105,0.28)]'
+                      : 'border-slate-200'
+                  }`}
                 >
-                  <div className="space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <span
-                        className={`inline-flex h-11 w-11 items-center justify-center rounded-2xl border text-2xl ${item.accentClass}`}
-                      >
-                        {item.icon}
-                      </span>
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
-                        {item.category === 'title'
-                          ? 'Danh hiệu'
-                          : item.category === 'frame'
-                          ? 'Khung Avatar'
-                          : 'Huy hiệu'}
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-extrabold text-[#0B2242]">{item.name}</h3>
-                      <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                  <div className="space-y-3">
+                    {/* Live Visual Preview Stage */}
+                    <RewardItemShowcase
+                      item={item}
+                      studentName={currentUser.displayName}
+                      avatarId={currentUser.avatarId}
+                    />
+
+                    {/* Title, Category & Description */}
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                          {item.category === 'title'
+                            ? 'Danh hiệu'
+                            : item.category === 'frame'
+                            ? 'Khung Avatar'
+                            : 'Con dấu huy hiệu'}
+                        </span>
+                        {isEquipped ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                            <Check className="h-3 w-3" aria-hidden="true" />
+                            Đang trang bị
+                          </span>
+                        ) : owned ? (
+                          <span className="rounded-md bg-sky-50 border border-sky-200 px-2 py-0.5 text-[11px] font-bold text-sky-800">
+                            Đã sở hữu
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <h3 className="text-sm font-extrabold text-[#0B2242] leading-snug">
+                        {item.name}
+                      </h3>
+                      <p className="text-xs text-slate-600 leading-relaxed">
                         {item.description}
                       </p>
                     </div>
+
+                    {/* Xu Progress Bar toward Unlock (when not owned yet) */}
+                    {!owned && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 tabular-nums">
+                          <span>Tiến độ đổi thưởng</span>
+                          <span>
+                            {Math.min(availableXu, item.costXu)}/{item.costXu} Xu
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-[width] duration-300 ${
+                              canAfford ? 'bg-emerald-500' : 'bg-sky-500'
+                            }`}
+                            style={{ width: `${xuRatio}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
 
+                  {/* Card Footer: Price + CTA */}
                   <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
                     <span className="inline-flex items-center gap-1 font-mono text-sm font-extrabold text-amber-700 tabular-nums">
                       <Coins className="h-4 w-4" aria-hidden="true" />
@@ -311,7 +424,7 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
                       item.category === 'badge' ? (
                         <span className="inline-flex items-center gap-1 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-700">
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          Đã sở hữu
+                          Trong bộ sưu tập
                         </span>
                       ) : (
                         <button
@@ -319,7 +432,7 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
                           onClick={() => handleEquip(item.id, item.category)}
                           className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                             isEquipped
-                              ? 'bg-emerald-600 text-white'
+                              ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                               : 'border border-slate-200 bg-white text-[#0B2242] hover:bg-slate-50'
                           }`}
                         >
@@ -334,55 +447,245 @@ export const StudentAchievementsView: React.FC<StudentAchievementsViewProps> = (
                         className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
                           canAfford
                             ? 'bg-[#0B2242] hover:bg-[#13427A] text-white cursor-pointer'
-                            : 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                            : 'bg-slate-100 text-slate-500 cursor-not-allowed'
                         }`}
                       >
                         {canAfford ? 'Đổi ngay' : `Thiếu ${item.costXu - availableXu} Xu`}
                       </button>
                     )}
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
         </section>
       )}
 
-      {/* TAB 2: STREAK & 8 BADGES */}
+      {/* TAB 2: UNIFIED STREAK 7-DAY CALENDAR + SINGLE 8-BADGE TROPHY CASE */}
       {subTab === 'badges' && (
-        <div className="space-y-4">
-          <StreakAndBadgesStrip
-            summary={streakSummary}
-            compactTitle="Toàn bộ 8 huy hiệu chăm chỉ & vượt khó HKICO"
-          />
-
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {streakSummary.badges.map((badge) => (
-              <div
-                key={badge.id}
-                className={`rounded-2xl border p-4 space-y-2 ${
-                  badge.earned
-                    ? 'border-amber-200 bg-white'
-                    : 'border-slate-200 bg-slate-50 opacity-75'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-2xl leading-none">{badge.emoji}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      badge.earned
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : 'bg-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {badge.earned ? 'Đã đạt' : 'Chưa mở'}
+        <div className="space-y-5">
+          {/* Unified Streak & 7-Day Activity Panel (replaces duplicated Strip) */}
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+              {/* Left: Streak Metrics */}
+              <div className="space-y-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-extrabold text-amber-900">
+                    <Flame className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                    Chuỗi ngày tự học
+                  </span>
+                  <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700 tabular-nums">
+                    Kỷ lục dài nhất: {streakSummary.longestStreakDays} ngày
                   </span>
                 </div>
-                <div className="text-sm font-extrabold text-[#0B2242]">{badge.title}</div>
-                <p className="text-xs text-slate-600 leading-relaxed">{badge.description}</p>
+
+                <div className="flex items-baseline gap-2.5">
+                  <span className="font-mono text-3xl sm:text-4xl font-extrabold text-[#0B2242] tabular-nums">
+                    {streakSummary.currentStreakDays}
+                  </span>
+                  <span className="text-sm font-bold text-slate-600">ngày liên tiếp</span>
+                </div>
+
+                <p className="text-xs sm:text-sm text-slate-600 max-w-xl">
+                  {streakSummary.studiedToday
+                    ? 'Hôm nay bạn đã hoàn thành bài học và giữ vững chuỗi ngày liên tiếp.'
+                    : streakSummary.isStreakBroken
+                    ? 'Chuỗi vừa gián đoạn — hoàn thành 1 bài luyện ngay hôm nay để khởi động lại chuỗi mới.'
+                    : 'Hoàn thành 1 bài thi hoặc bài ôn tập hôm nay để thắp sáng ô ngày học.'}
+                </p>
+
+                {!streakSummary.studiedToday && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={onGoToArena}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-4 py-2 text-xs font-bold text-white transition-colors cursor-pointer"
+                    >
+                      Luyện 1 bài giữ chuỗi ngay
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
+
+              {/* Right: 7-Day Visual Calendar Strip */}
+              <div className="rounded-2xl border border-slate-200/90 bg-[#F6F8FB] p-4 shrink-0">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <span className="text-xs font-extrabold text-[#0B2242]">
+                    Nhịp học 7 ngày gần nhất
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                    {streakSummary.recent7Days.filter((d) => d.studied).length}/7 ngày
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-2">
+                  {streakSummary.recent7Days.map((day) => (
+                    <div
+                      key={day.dayKey}
+                      className="flex flex-col items-center gap-1.5 min-w-[40px]"
+                    >
+                      <span
+                        className={`text-[11px] font-bold ${
+                          day.isToday ? 'text-sky-700' : 'text-slate-500'
+                        }`}
+                      >
+                        {day.weekdayLabel}
+                      </span>
+                      <div
+                        className={`flex h-9 w-9 items-center justify-center rounded-xl border text-xs font-extrabold transition-colors ${
+                          day.studied
+                            ? 'border-[#0B2242] bg-[#0B2242] text-white'
+                            : day.isToday
+                            ? 'border-dashed border-sky-400 bg-white text-sky-700'
+                            : 'border-slate-200 bg-white text-slate-400'
+                        }`}
+                        title={`${day.weekdayLabel} ${day.dateShort}${day.studied ? ' · Đã học' : ''}`}
+                      >
+                        {day.studied ? (
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <span className="font-mono text-[10px] tabular-nums">
+                            {day.dateShort.slice(0, 2)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-medium text-slate-400 tabular-nums">
+                        {day.isToday ? 'Hôm nay' : day.dateShort}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Badge Collection Overall Progress + Filter */}
+            <div className="border-t border-slate-100 pt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 flex-1 min-w-[220px] max-w-md">
+                <div className="text-xs font-extrabold text-[#0B2242] whitespace-nowrap tabular-nums">
+                  Bộ sưu tập: {streakSummary.earnedCount}/8 ({badgePercent}%)
+                </div>
+                <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-indigo-600 transition-[width] duration-300"
+                    style={{ width: `${badgePercent}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `Tất cả (${streakSummary.badges.length})` },
+                    { id: 'earned', label: `Đã đạt (${streakSummary.earnedCount})` },
+                    {
+                      id: 'locked',
+                      label: `Chưa mở (${streakSummary.badges.length - streakSummary.earnedCount})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setBadgeFilter(f.id)}
+                    className={`rounded-lg px-3 py-1 text-xs font-bold border transition-colors cursor-pointer ${
+                      badgeFilter === f.id
+                        ? 'border-[#0B2242] bg-[#0B2242] text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Single Unified 8-Badge Grid (Custom Vector Medallions, Zero Emojis) */}
+          {filteredBadges.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center space-y-2">
+              <p className="text-sm font-bold text-[#0B2242]">
+                {badgeFilter === 'earned'
+                  ? 'Bạn chưa mở khóa huy hiệu nào — hoàn thành bài thi đầu tiên để nhận huy hiệu Khởi hành!'
+                  : 'Tuyệt vời! Bạn đã chinh phục trọn bộ 8 huy hiệu HKICO.'}
+              </p>
+              {badgeFilter === 'earned' && (
+                <button
+                  type="button"
+                  onClick={onGoToArena}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                >
+                  Vào Đấu trường ngay
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+              {filteredBadges.map((badge) => {
+                const ratio = Math.min(
+                  100,
+                  Math.round((badge.progressCurrent / Math.max(1, badge.progressTarget)) * 100)
+                );
+
+                return (
+                  <article
+                    key={badge.id}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 space-y-3 transition-colors ${
+                      badge.earned
+                        ? 'border-amber-200 bg-white shadow-[0_2px_10px_-6px_rgba(217,119,6,0.25)]'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <BadgeMedalArt badgeId={badge.id} earned={badge.earned} size="md" />
+                        <div className="flex flex-col items-end gap-1">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              badge.earned
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {badge.earned ? 'Đã đạt' : 'Chưa mở'}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-400">
+                            {badge.categoryLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="text-sm font-extrabold text-[#0B2242] leading-snug">
+                          {badge.title}
+                        </h3>
+                        <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                          {badge.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-slate-100 pt-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
+                        <span className={badge.earned ? 'text-emerald-700' : 'text-slate-500'}>
+                          {badge.earned ? 'Hoàn thành mốc' : badge.progressLabel}
+                        </span>
+                        <span className="font-mono text-[10px] text-slate-400">{badge.code}</span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-[width] duration-300 ${
+                            badge.earned ? 'bg-emerald-500' : 'bg-slate-300'
+                          }`}
+                          style={{ width: `${badge.earned ? 100 : ratio}%` }}
+                        />
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

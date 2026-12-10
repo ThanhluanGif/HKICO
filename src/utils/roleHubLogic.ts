@@ -108,8 +108,10 @@ export interface VirtualRewardItem {
   name: string;
   description: string;
   costXu: number;
+  /** Short typographic series code (replaces generic emoji icons). */
   icon: string;
   accentClass: string;
+  ribbonClass: string;
 }
 
 export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
@@ -119,8 +121,9 @@ export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
     name: 'Nhà Thám Hiểm Thuật Toán',
     description: 'Danh hiệu hiển thị cạnh tên trên Trang chủ và Đấu trường.',
     costXu: 20,
-    icon: '🧭',
+    icon: 'EXP',
     accentClass: 'bg-sky-50 border-sky-200 text-sky-900',
+    ribbonClass: 'bg-[#0B2242] text-sky-200 border-sky-400/40',
   },
   {
     id: 'title_block_master',
@@ -128,8 +131,9 @@ export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
     name: 'Bậc Thầy Khối Lệnh',
     description: 'Dành cho bạn nhỏ làm chủ Scratch / Blockly không sai vòng lặp.',
     costXu: 45,
-    icon: '🧩',
+    icon: 'BLK',
     accentClass: 'bg-amber-50 border-amber-200 text-amber-900',
+    ribbonClass: 'bg-amber-950 text-amber-200 border-amber-400/50',
   },
   {
     id: 'title_python_ace',
@@ -137,8 +141,9 @@ export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
     name: 'Kiến Trúc Sư Python',
     description: 'Danh hiệu cao cấp dành cho học sinh chinh phục tư duy thuật toán.',
     costXu: 70,
-    icon: '🐍',
+    icon: 'PY3',
     accentClass: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+    ribbonClass: 'bg-emerald-950 text-emerald-200 border-emerald-400/50',
   },
   {
     id: 'frame_gold',
@@ -146,8 +151,9 @@ export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
     name: 'Khung Huy Chương Vàng HKICO',
     description: 'Viền vàng rực rỡ quanh Avatar trong góc học tập & thành tích.',
     costXu: 60,
-    icon: '🏅',
+    icon: 'GOLD',
     accentClass: 'bg-amber-50 border-amber-300 text-amber-900',
+    ribbonClass: 'bg-amber-500 text-white border-amber-300',
   },
   {
     id: 'frame_cyber',
@@ -155,17 +161,49 @@ export const VIRTUAL_REWARD_ITEMS: VirtualRewardItem[] = [
     name: 'Khung Cyber Neon Xanh',
     description: 'Viền xanh công nghệ sắc nét cho hồ sơ đấu trường.',
     costXu: 50,
-    icon: '⚡',
+    icon: 'CYB',
     accentClass: 'bg-indigo-50 border-indigo-200 text-indigo-900',
+    ribbonClass: 'bg-sky-600 text-white border-sky-300',
+  },
+  {
+    id: 'frame_emerald',
+    category: 'frame',
+    name: 'Khung Lục Bảo Tư Duy',
+    description: 'Viền xanh ngọc tinh gọn cho học sinh bền bỉ mỗi tuần.',
+    costXu: 40,
+    icon: 'EMR',
+    accentClass: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+    ribbonClass: 'bg-emerald-600 text-white border-emerald-300',
   },
   {
     id: 'badge_streak_hero',
     category: 'badge',
-    name: 'Huy Hiệu Bền Bỉ 7 Ngày',
-    description: 'Chứng nhận tinh thần tự học đều đặn mỗi tuần.',
+    name: 'Con Dấu Bền Bỉ 7 Ngày',
+    description: 'Chứng nhận tinh thần tự học đều đặn mỗi tuần trên HKICO Arena.',
     costXu: 35,
-    icon: '🔥',
+    icon: '7D',
     accentClass: 'bg-rose-50 border-rose-200 text-rose-900',
+    ribbonClass: 'bg-rose-700 text-rose-50 border-rose-300',
+  },
+  {
+    id: 'badge_code_craft',
+    category: 'badge',
+    name: 'Con Dấu Thợ Rèn Code Lab',
+    description: 'Ghi nhận khả năng giải trọn vẹn thử thách lập trình trực tuyến.',
+    costXu: 30,
+    icon: 'LAB',
+    accentClass: 'bg-sky-50 border-sky-200 text-sky-900',
+    ribbonClass: 'bg-sky-800 text-sky-50 border-sky-300',
+  },
+  {
+    id: 'badge_olympiad_star',
+    category: 'badge',
+    name: 'Con Dấu Đấu Sĩ Olympic',
+    description: 'Biểu trưng danh dự cho học sinh sẵn sàng bước vào vòng chung kết.',
+    costXu: 80,
+    icon: 'OLY',
+    accentClass: 'bg-indigo-50 border-indigo-200 text-indigo-900',
+    ribbonClass: 'bg-[#0B2242] text-amber-300 border-amber-400/50',
   },
 ];
 
@@ -269,6 +307,9 @@ export function getEquippedFrameRingClass(frameId?: string | null): string {
   }
   if (frameId === 'frame_cyber') {
     return 'ring-2 ring-sky-400 ring-offset-2';
+  }
+  if (frameId === 'frame_emerald') {
+    return 'ring-2 ring-emerald-400 ring-offset-2';
   }
   return '';
 }

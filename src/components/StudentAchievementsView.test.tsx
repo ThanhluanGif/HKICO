@@ -99,4 +99,36 @@ describe('StudentAchievementsView', () => {
       })
     );
   });
+
+  it('renders unified 7-day streak calendar and exactly 8 non-duplicated badges', () => {
+    render(
+      <StudentAchievementsView
+        currentUser={mockStudent}
+        attempts={[highScoreAttempt]}
+        exams={[]}
+        questionsMap={new Map()}
+        allowedSubjects={['blockly']}
+        selectedSubject="blockly"
+        wallet={{
+          ownedIds: [],
+          equippedTitleId: null,
+          equippedFrameId: null,
+          spentXu: 0,
+        }}
+        onWalletChange={vi.fn()}
+        onInspectAttempt={vi.fn()}
+        onDeleteAttempt={vi.fn()}
+        onDrillMistakes={vi.fn()}
+        onGoToArena={vi.fn()}
+      />
+    );
+
+    const badgesTab = screen.getByRole('tab', { name: /Huy hiệu & Chuỗi ngày/i });
+    fireEvent.click(badgesTab);
+
+    expect(screen.getByText('Nhịp học 7 ngày gần nhất')).toBeTruthy();
+    // Each badge must render strictly once (no duplicated strip + grid)
+    expect(screen.getAllByText('Khởi hành')).toHaveLength(1);
+    expect(screen.getAllByText('Chiến binh Đấu trường')).toHaveLength(1);
+  });
 });

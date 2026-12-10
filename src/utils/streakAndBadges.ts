@@ -6,13 +6,27 @@ const DAY_MS = 86_400_000;
 
 export interface VirtualBadgeDefinition {
   id: string;
+  code: string;
+  /** @deprecated Keep optional fallback string empty; render BadgeMedalArt SVG instead. */
   emoji: string;
   title: string;
   description: string;
+  categoryLabel: string;
 }
 
 export interface EvaluatedBadge extends VirtualBadgeDefinition {
   earned: boolean;
+  progressCurrent: number;
+  progressTarget: number;
+  progressLabel: string;
+}
+
+export interface StreakCalendarDay {
+  dayKey: string;
+  weekdayLabel: string;
+  dateShort: string;
+  studied: boolean;
+  isToday: boolean;
 }
 
 export interface StudentStreakAndBadgeSummary {
@@ -22,6 +36,7 @@ export interface StudentStreakAndBadgeSummary {
   lastStudyDayKey: string | null;
   isStreakBroken: boolean;
   uniqueGradedAttemptsToday: number;
+  recent7Days: StreakCalendarDay[];
   badges: EvaluatedBadge[];
   earnedCount: number;
 }
@@ -29,51 +44,67 @@ export interface StudentStreakAndBadgeSummary {
 export const FIRST_8_BADGES: VirtualBadgeDefinition[] = [
   {
     id: 'first_step',
-    emoji: '🚀',
+    code: 'STEP-01',
+    emoji: '',
     title: 'Khởi hành',
     description: 'Hoàn thành bài làm đầu tiên trên hệ thống.',
+    categoryLabel: 'Khởi động',
   },
   {
     id: 'streak_3',
-    emoji: '🔥',
+    code: 'STRK-03',
+    emoji: '',
     title: 'Chuyên cần 3 ngày',
     description: 'Duy trì học tập 3 ngày liên tiếp.',
+    categoryLabel: 'Chuỗi ngày',
   },
   {
     id: 'streak_7',
-    emoji: '⚡',
+    code: 'STRK-07',
+    emoji: '',
     title: 'Bền bỉ 7 ngày',
     description: 'Duy trì học tập 7 ngày liên tiếp.',
+    categoryLabel: 'Chuỗi ngày',
   },
   {
     id: 'comeback_improve',
-    emoji: '💪',
+    code: 'UP-01',
+    emoji: '',
     title: 'Kiên trì vượt bậc',
     description: 'Làm lại cùng một đề và đạt độ chính xác cao hơn lần trước.',
+    categoryLabel: 'Vượt khó',
   },
   {
     id: 'bug_hunter',
-    emoji: '🛠️',
+    code: 'FIX-01',
+    emoji: '',
     title: 'Sửa lỗi giỏi',
     description: 'Làm chủ ít nhất 1 câu từng sai qua lịch ôn tập.',
+    categoryLabel: 'Ôn câu sai',
   },
   {
     id: 'accuracy_80',
-    emoji: '🎯',
+    code: 'ACC-80',
+    emoji: '',
     title: 'Chuẩn xác 80%+',
     description: 'Đạt từ 80% trở lên ở một đề tối thiểu 10 câu.',
+    categoryLabel: 'Độ chính xác',
   },
   {
     id: 'perfect_100',
-    emoji: '🏆',
+    code: 'MAX-100',
+    emoji: '',
     title: 'Điểm tuyệt đối',
     description: 'Đạt 100% câu đúng ở một đề tối thiểu 10 câu.',
+    categoryLabel: 'Đỉnh cao',
   },
   {
     id: 'arena_fighter',
-    emoji: '🛡️',
+    code: 'ARN-01',
+    emoji: '',
     title: 'Chiến binh Đấu trường',
     description: 'Hoàn thành ít nhất 1 bài thi ở chế độ Đấu trường.',
+    categoryLabel: 'Đấu trường',
   },
 ];
 
@@ -95,6 +126,16 @@ function addDaysToKey(dayKey: string, deltaDays: number): string {
   const nm = String(next.getUTCMonth() + 1).padStart(2, '0');
   const nd = String(next.getUTCDate()).padStart(2, '0');
   return `${ny}-${nm}-${nd}`;
+}
+
+function formatVnWeekdayShort(dayKey: string): { weekdayLabel: string; dateShort: string } {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const labels = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  return {
+    weekdayLabel: labels[utcDay] ?? 'T2',
+    dateShort: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`,
+  };
 }
 
 export function evaluateStudentStreakAndBadges(
@@ -120,6 +161,7 @@ export function evaluateStudentStreakAndBadges(
   let hasImprovedOnRetry = false;
   let hasAccuracy80 = false;
   let hasPerfect100 = false;
+  let bestAccuracy10Q = 0;
   let hasContest = false;
 
   for (const att of validAttempts) {
@@ -144,6 +186,9 @@ export function evaluateStudentStreakAndBadges(
     accuracyHistoryByExam.set(examKey, prevAccs);
 
     if (att.score.totalQuestions >= 10) {
+      if (att.score.accuracyPercent > bestAccuracy10Q) {
+        bestAccuracy10Q = Math.round(att.score.accuracyPercent);
+      }
       if (att.score.accuracyPercent >= 80) hasAccuracy80 = true;
       if (att.score.accuracyPercent === 100) hasPerfect100 = true;
     }
@@ -182,6 +227,19 @@ export function evaluateStudentStreakAndBadges(
     lastStudyDayKey && lastStudyDayKey !== todayKey && lastStudyDayKey !== yesterdayKey
   );
 
+  const recent7Days: StreakCalendarDay[] = [];
+  for (let offset = -6; offset <= 0; offset += 1) {
+    const dk = addDaysToKey(todayKey, offset);
+    const { weekdayLabel, dateShort } = formatVnWeekdayShort(dk);
+    recent7Days.push({
+      dayKey: dk,
+      weekdayLabel,
+      dateShort,
+      studied: studyDaySet.has(dk),
+      isToday: offset === 0,
+    });
+  }
+
   const spaced = buildSpacedReviewSummary({ attempts: validAttempts, nowMs });
   const earnedSet = new Set<string>();
   if (validAttempts.length >= 1) earnedSet.add('first_step');
@@ -193,10 +251,59 @@ export function evaluateStudentStreakAndBadges(
   if (hasPerfect100) earnedSet.add('perfect_100');
   if (hasContest) earnedSet.add('arena_fighter');
 
-  const badges: EvaluatedBadge[] = FIRST_8_BADGES.map((b) => ({
-    ...b,
-    earned: earnedSet.has(b.id),
-  }));
+  const progressMap: Record<string, { current: number; target: number; label: string }> = {
+    first_step: {
+      current: Math.min(1, validAttempts.length),
+      target: 1,
+      label: `${Math.min(1, validAttempts.length)}/1 bài`,
+    },
+    streak_3: {
+      current: Math.min(3, longestStreakDays),
+      target: 3,
+      label: `${Math.min(3, longestStreakDays)}/3 ngày`,
+    },
+    streak_7: {
+      current: Math.min(7, longestStreakDays),
+      target: 7,
+      label: `${Math.min(7, longestStreakDays)}/7 ngày`,
+    },
+    comeback_improve: {
+      current: hasImprovedOnRetry ? 1 : 0,
+      target: 1,
+      label: hasImprovedOnRetry ? 'Đã vượt điểm cũ' : '0/1 lần cải thiện',
+    },
+    bug_hunter: {
+      current: Math.min(1, spaced.masteredCount),
+      target: 1,
+      label: `${Math.min(1, spaced.masteredCount)}/1 câu ôn`,
+    },
+    accuracy_80: {
+      current: Math.min(80, bestAccuracy10Q),
+      target: 80,
+      label: `Tốt nhất ${bestAccuracy10Q}% / 80%`,
+    },
+    perfect_100: {
+      current: Math.min(100, bestAccuracy10Q),
+      target: 100,
+      label: `Tốt nhất ${bestAccuracy10Q}% / 100%`,
+    },
+    arena_fighter: {
+      current: hasContest ? 1 : 0,
+      target: 1,
+      label: hasContest ? '1/1 đấu trường' : '0/1 đấu trường',
+    },
+  };
+
+  const badges: EvaluatedBadge[] = FIRST_8_BADGES.map((b) => {
+    const p = progressMap[b.id] ?? { current: 0, target: 1, label: '0/1' };
+    return {
+      ...b,
+      earned: earnedSet.has(b.id),
+      progressCurrent: p.current,
+      progressTarget: p.target,
+      progressLabel: p.label,
+    };
+  });
 
   return {
     currentStreakDays,
@@ -205,6 +312,7 @@ export function evaluateStudentStreakAndBadges(
     lastStudyDayKey,
     isStreakBroken,
     uniqueGradedAttemptsToday,
+    recent7Days,
     badges,
     earnedCount: earnedSet.size,
   };

@@ -278,8 +278,8 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
                     Chào {currentUser.displayName}!
                   </span>
                   {equippedTitle && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 border border-amber-300/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
-                      <span>{equippedTitle.icon}</span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 border border-amber-300/40 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-hidden="true" />
                       {equippedTitle.name}
                     </span>
                   )}

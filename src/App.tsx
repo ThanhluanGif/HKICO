@@ -1330,9 +1330,7 @@ export function App() {
     currentUser.role === 'student' && studentWallet.equippedTitleId
       ? VIRTUAL_REWARD_ITEMS.find((i) => i.id === studentWallet.equippedTitleId) ?? null
       : null;
-  const equippedTitleLabel = equippedTitleItem
-    ? `${equippedTitleItem.icon} ${equippedTitleItem.name}`
-    : null;
+  const equippedTitleLabel = equippedTitleItem ? equippedTitleItem.name : null;
   const hasMobileBottomBar =
     !isInExam && (currentUser.role === 'student' || currentUser.role === 'parent');
 
