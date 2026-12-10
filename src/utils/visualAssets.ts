@@ -4,8 +4,8 @@ import olympiadAwardsPhoto from '../assets/photos/olympiad-awards.jpg';
 import scratchOfficialLogo from '../assets/logos/scratch-logo.svg';
 import blocklyOfficialLogo from '../assets/logos/blockly-logo.svg';
 import pythonOfficialLogo from '../assets/logos/python-logo.svg';
-import sttlMascotBuddyImg from '../assets/images/sttl_mascot_buddy_1796389233426.jpg';
-import sttlMascotGuardianImg from '../assets/images/sttl_mascot_guardian_1796389232784.jpg';
+import sttlMascotBuddyImg from '../assets/images/sttl-mascot-buddy.svg';
+import sttlMascotGuardianImg from '../assets/images/sttl-mascot-guardian.svg';
 import type { CourseSubject } from '../types/exam';
 
 /** Verified real photographs, STTL brand mascots, and official open-source logos for Scratch, Blockly, and Python. */

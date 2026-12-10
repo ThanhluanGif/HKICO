@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="guardBg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DBEAFE" />
+      <stop offset="55%" stop-color="#F0F9FF" />
+      <stop offset="100%" stop-color="#E0E7FF" />
+    </linearGradient>
+    <linearGradient id="guardShell" x1="34" y1="24" x2="90" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <linearGradient id="guardShield" x1="82" y1="62" x2="114" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+  </defs>
+
+  <!-- Soft circular stage -->
+  <circle cx="64" cy="64" r="58" fill="url(#guardBg)" />
+  <circle cx="64" cy="64" r="56.5" stroke="#93C5FD" stroke-width="1.5" />
+
+  <!-- Subtle floating shadow -->
+  <ellipse cx="60" cy="111" rx="25" ry="4.5" fill="#0B2242" opacity="0.14" />
+
+  <!-- Gold crown/crest antenna -->
+  <path
+    d="M52 26L56 15L62 21L68 15L72 26"
+    fill="#F59E0B"
+    stroke="#0B2242"
+    stroke-width="2.2"
+    stroke-linejoin="round"
+  />
+
+  <!-- Side ear pods -->
+  <rect x="22" y="47" width="8" height="16" rx="4" fill="#0284C7" stroke="#0B2242" stroke-width="2.2" />
+  <rect x="90" y="47" width="8" height="16" rx="4" fill="#0284C7" stroke="#0B2242" stroke-width="2.2" />
+
+  <!-- Rounded torso -->
+  <rect
+    x="37"
+    y="76"
+    width="46"
+    height="30"
+    rx="14"
+    fill="#0B2242"
+    stroke="#0B2242"
+    stroke-width="2.5"
+  />
+  <rect x="47" y="85" width="26" height="12" rx="6" fill="#0284C7" opacity="0.35" />
+  <circle cx="60" cy="91" r="3.2" fill="#38BDF8" />
+
+  <!-- Rounded head -->
+  <rect
+    x="28"
+    y="26"
+    width="64"
+    height="52"
+    rx="21"
+    fill="url(#guardShell)"
+    stroke="#0B2242"
+    stroke-width="2.6"
+  />
+
+  <!-- Dark visor with gold accent frame -->
+  <rect
+    x="35"
+    y="37"
+    width="50"
+    height="31"
+    rx="13"
+    fill="#0B2242"
+    stroke="#F59E0B"
+    stroke-width="1.6"
+  />
+
+  <!-- Confident focused eyes -->
+  <rect x="46" y="48" width="8" height="8" rx="4" fill="#38BDF8" />
+  <rect x="66" y="48" width="8" height="8" rx="4" fill="#38BDF8" />
+  <circle cx="48.5" cy="50.5" r="1.6" fill="#FFFFFF" />
+  <circle cx="68.5" cy="50.5" r="1.6" fill="#FFFFFF" />
+  <path
+    d="M55 60.5H65"
+    stroke="#7DD3FC"
+    stroke-width="2.4"
+    stroke-linecap="round"
+  />
+
+  <!-- Gold Olympiad Guardian Shield -->
+  <path
+    d="M96 62L113 68V83C113 94 105.6 102.2 96 106C86.4 102.2 79 94 79 83V68L96 62Z"
+    fill="url(#guardShield)"
+    stroke="#0B2242"
+    stroke-width="2.4"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M96 68L107.5 72.2V82.5C107.5 90.4 102.3 96.4 96 99.4C89.7 96.4 84.5 90.4 84.5 82.5V72.2L96 68Z"
+    fill="#0B2242"
+  />
+  <path
+    d="M90.5 84L94.3 87.8L102 79.5"
+    stroke="#FDE68A"
+    stroke-width="2.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

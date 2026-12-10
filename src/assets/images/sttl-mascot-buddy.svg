@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="buddyBg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE" />
+      <stop offset="55%" stop-color="#F0F9FF" />
+      <stop offset="100%" stop-color="#FEF3C7" />
+    </linearGradient>
+    <linearGradient id="buddyShell" x1="36" y1="24" x2="92" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E2E8F0" />
+    </linearGradient>
+    <linearGradient id="buddyVisor" x1="36" y1="38" x2="92" y2="68" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B2242" />
+      <stop offset="100%" stop-color="#133A6E" />
+    </linearGradient>
+    <linearGradient id="buddyChest" x1="44" y1="80" x2="84" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7" />
+      <stop offset="100%" stop-color="#0B2242" />
+    </linearGradient>
+  </defs>
+
+  <!-- Soft circular stage -->
+  <circle cx="64" cy="64" r="58" fill="url(#buddyBg)" />
+  <circle cx="64" cy="64" r="56.5" stroke="#BAE6FD" stroke-width="1.5" />
+
+  <!-- Subtle floating shadow -->
+  <ellipse cx="64" cy="111" rx="24" ry="4.5" fill="#0B2242" opacity="0.12" />
+
+  <!-- Signal antenna -->
+  <line x1="64" y1="16" x2="64" y2="27" stroke="#0B2242" stroke-width="3.2" stroke-linecap="round" />
+  <circle cx="64" cy="14" r="5.5" fill="#F59E0B" stroke="#0B2242" stroke-width="2.2" />
+  <circle cx="62.5" cy="12.5" r="1.6" fill="#FEF3C7" />
+
+  <!-- Side ear pods -->
+  <rect x="24" y="47" width="8" height="16" rx="4" fill="#38BDF8" stroke="#0B2242" stroke-width="2.2" />
+  <rect x="96" y="47" width="8" height="16" rx="4" fill="#38BDF8" stroke="#0B2242" stroke-width="2.2" />
+
+  <!-- Waving right arm -->
+  <path
+    d="M90 83C99 80 105 73 107 65"
+    stroke="#0B2242"
+    stroke-width="8.5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M90 83C99 80 105 73 107 65"
+    stroke="#FFFFFF"
+    stroke-width="4.5"
+    stroke-linecap="round"
+  />
+  <circle cx="107.5" cy="63" r="5.2" fill="#F59E0B" stroke="#0B2242" stroke-width="2.2" />
+
+  <!-- Left arm resting -->
+  <path
+    d="M38 84C31 87 28 92 30 98"
+    stroke="#0B2242"
+    stroke-width="8.5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M38 84C31 87 28 92 30 98"
+    stroke="#FFFFFF"
+    stroke-width="4.5"
+    stroke-linecap="round"
+  />
+  <circle cx="30.5" cy="99" r="4.8" fill="#38BDF8" stroke="#0B2242" stroke-width="2.2" />
+
+  <!-- Rounded robot torso -->
+  <rect
+    x="41"
+    y="76"
+    width="46"
+    height="30"
+    rx="14"
+    fill="url(#buddyChest)"
+    stroke="#0B2242"
+    stroke-width="2.5"
+  />
+  <!-- Code emblem on chest -->
+  <path
+    d="M57 86L52 91L57 96M71 86L76 91L71 96"
+    stroke="#7DD3FC"
+    stroke-width="2.4"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="64" cy="91" r="2.2" fill="#FBBF24" />
+
+  <!-- Rounded robot head -->
+  <rect
+    x="30"
+    y="26"
+    width="68"
+    height="52"
+    rx="22"
+    fill="url(#buddyShell)"
+    stroke="#0B2242"
+    stroke-width="2.6"
+  />
+
+  <!-- Top ceramic specular highlight -->
+  <path
+    d="M44 32.5H84"
+    stroke="#FFFFFF"
+    stroke-width="3"
+    stroke-linecap="round"
+    opacity="0.9"
+  />
+
+  <!-- Dark glossy visor -->
+  <rect x="37" y="37" width="54" height="32" rx="14" fill="url(#buddyVisor)" />
+
+  <!-- Happy arched eyes -->
+  <path
+    d="M48 53C49.5 48.5 55.5 48.5 57 53"
+    stroke="#38BDF8"
+    stroke-width="3.6"
+    stroke-linecap="round"
+  />
+  <path
+    d="M71 53C72.5 48.5 78.5 48.5 80 53"
+    stroke="#38BDF8"
+    stroke-width="3.6"
+    stroke-linecap="round"
+  />
+
+  <!-- Friendly smile & subtle warm cheeks -->
+  <path
+    d="M58.5 59.5C61.5 62.5 66.5 62.5 69.5 59.5"
+    stroke="#F8FAFC"
+    stroke-width="2.5"
+    stroke-linecap="round"
+  />
+  <circle cx="46.5" cy="59" r="2.6" fill="#FB7185" opacity="0.7" />
+  <circle cx="81.5" cy="59" r="2.6" fill="#FB7185" opacity="0.7" />
+</svg>

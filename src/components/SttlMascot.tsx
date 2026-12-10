@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Sparkles } from 'lucide-react';
+import { Cpu, ShieldCheck } from 'lucide-react';
 import { APP_VISUALS } from '../utils/visualAssets';
 
 export type SttlMascotVariant = 'buddy' | 'guardian';
@@ -15,11 +15,11 @@ interface SttlMascotProps {
 }
 
 const SIZE_CLASSES: Record<SttlMascotSize, string> = {
-  xs: 'h-9 w-9 rounded-xl p-0.5',
-  sm: 'h-12 w-12 rounded-2xl p-1',
-  md: 'h-16 w-16 rounded-2xl p-1',
-  lg: 'h-24 w-24 rounded-3xl p-1.5',
-  xl: 'h-32 w-32 rounded-3xl p-2',
+  xs: 'h-9 w-9',
+  sm: 'h-12 w-12',
+  md: 'h-16 w-16',
+  lg: 'h-24 w-24',
+  xl: 'h-32 w-32',
 };
 
 export const SttlMascot: React.FC<SttlMascotProps> = ({
@@ -33,17 +33,12 @@ export const SttlMascot: React.FC<SttlMascotProps> = ({
   const [imgFailed, setImgFailed] = useState(false);
   const asset = APP_VISUALS.mascot[variant];
   const resolvedLabel =
-    labelText ?? (variant === 'guardian' ? 'STTL Guardian' : 'STTL Buddy');
-
-  const frameClass =
-    variant === 'guardian'
-      ? 'border-sky-200/90 bg-gradient-to-br from-sky-50 via-white to-amber-50/70 shadow-[0_8px_22px_-8px_rgba(2,132,199,0.35)]'
-      : 'border-amber-200/90 bg-gradient-to-br from-blue-50 via-white to-amber-50/80 shadow-[0_8px_22px_-8px_rgba(11,37,69,0.28)]';
+    labelText ?? (variant === 'guardian' ? 'Bit-Bot Guardian' : 'Bit-Bot STTL');
 
   return (
     <div className={`inline-flex flex-col items-center gap-1.5 shrink-0 ${className}`}>
       <div
-        className={`relative overflow-hidden border flex items-center justify-center ${SIZE_CLASSES[size]} ${frameClass} ${
+        className={`relative rounded-full flex items-center justify-center ${SIZE_CLASSES[size]} ${
           animate ? 'animate-sttl-float' : ''
         }`}
       >
@@ -53,14 +48,14 @@ export const SttlMascot: React.FC<SttlMascotProps> = ({
             alt={asset.alt}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="h-full w-full object-contain rounded-[inherit] select-none pointer-events-none"
+            className="h-full w-full object-contain select-none pointer-events-none drop-shadow-[0_6px_12px_rgba(11,34,66,0.14)]"
           />
         ) : (
-          <div className="h-full w-full rounded-[inherit] bg-[#0B2545] text-amber-300 flex flex-col items-center justify-center gap-0.5">
+          <div className="h-full w-full rounded-full bg-[#0B2242] text-sky-300 flex flex-col items-center justify-center gap-0.5 border border-sky-200">
             {variant === 'guardian' ? (
-              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+              <ShieldCheck className="h-5 w-5 text-amber-300" aria-hidden="true" />
             ) : (
-              <Sparkles className="h-5 w-5" aria-hidden="true" />
+              <Cpu className="h-5 w-5" aria-hidden="true" />
             )}
             <span className="font-mono text-[9px] font-extrabold tracking-tight text-white">
               STTL
@@ -69,7 +64,7 @@ export const SttlMascot: React.FC<SttlMascotProps> = ({
         )}
       </div>
       {showLabel && (
-        <span className="font-mono text-[10px] font-extrabold tracking-wide text-[#0B2545] uppercase">
+        <span className="font-mono text-[10px] font-extrabold tracking-wide text-[#0B2242] uppercase">
           {resolvedLabel}
         </span>
       )}
