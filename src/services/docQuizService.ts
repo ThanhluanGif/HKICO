@@ -145,6 +145,7 @@ export async function generateQuizDraftFromDocument(params: {
   questionCount: number;
   difficulty: 'foundation' | 'intermediate' | 'olympiad';
   pageImages?: string[];
+  partContext?: string;
 }): Promise<{
   ok: true;
   source: 'gemini' | 'fallback';
@@ -154,6 +155,7 @@ export async function generateQuizDraftFromDocument(params: {
   noteVi?: string;
 }> {
   const count = Math.max(3, Math.min(20, Math.round(params.questionCount || 8)));
+  const recommendedDuration = count === 20 ? 60 : Math.max(10, Math.min(45, count * 2));
   try {
     const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
     const resp = await fetch('/api/ai/generate-quiz-from-doc', {
@@ -168,6 +170,7 @@ export async function generateQuizDraftFromDocument(params: {
         contentText: params.contentText,
         questionCount: count,
         difficulty: params.difficulty,
+        ...(params.partContext ? { partContext: params.partContext } : {}),
         ...(Array.isArray(params.pageImages) && params.pageImages.length > 0
           ? { pageImages: params.pageImages.slice(0, 4) }
           : {}),
@@ -188,7 +191,7 @@ export async function generateQuizDraftFromDocument(params: {
           ok: true,
           source: data.source === 'gemini' ? 'gemini' : 'fallback',
           suggestedTitle: data.suggestedTitle || `Quiz · ${params.title}`,
-          durationMinutes: data.durationMinutes || Math.max(10, count * 2),
+          durationMinutes: data.durationMinutes || recommendedDuration,
           questions: clean,
         };
       }
@@ -201,7 +204,7 @@ export async function generateQuizDraftFromDocument(params: {
     ok: true,
     source: 'fallback',
     suggestedTitle: `Quiz · ${params.title}`,
-    durationMinutes: Math.max(10, Math.min(45, count * 2)),
+    durationMinutes: recommendedDuration,
     questions: buildFallbackQuizFromDocumentText({
       title: params.title,
       subject: params.subject,

@@ -387,17 +387,28 @@ export function buildDocQuizLaunchPayload(
     commonMistakeVi: q.commonMistakeVi,
   }));
 
+  const isHkicoStandard20 = questions.length === 20;
+
   return {
     title: quiz.title,
     mode,
     questions,
-    scoringConfig: {
-      basePoints: 0,
-      correctPoints: 2,
-      wrongPenalty: 0,
-      roundType: 'preliminary',
-      maxScore: questions.length * 2,
-      durationMinutes: quiz.durationMinutes,
-    },
+    scoringConfig: isHkicoStandard20
+      ? {
+          basePoints: 20,
+          correctPoints: 4,
+          wrongPenalty: 1,
+          roundType: 'national_final',
+          maxScore: 100,
+          durationMinutes: quiz.durationMinutes || 60,
+        }
+      : {
+          basePoints: 0,
+          correctPoints: 2,
+          wrongPenalty: 0,
+          roundType: 'preliminary',
+          maxScore: questions.length * 2,
+          durationMinutes: quiz.durationMinutes,
+        },
   };
 }

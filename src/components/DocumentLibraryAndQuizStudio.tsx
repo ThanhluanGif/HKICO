@@ -26,6 +26,7 @@ import type {
 import { SUBJECT_INFO } from '../types/exam';
 import {
   deleteKnowledgeResource,
+  loadStoredPdfBytes,
   saveKnowledgeResource,
   uploadPdfBinaryForResource,
 } from '../services/knowledgeResourceService';
@@ -34,6 +35,12 @@ import {
   generateQuizDraftFromDocument,
   saveDocQuiz,
 } from '../services/docQuizService';
+import {
+  computeExamSplitPlan,
+  getRecommendedDurationMinutes,
+  HKICO_STANDARD_QUESTIONS_PER_EXAM,
+  sliceExtractedTextForPart,
+} from '../utils/docQuizBatchPlan';
 import {
   buildDocQuizLaunchPayload,
   type DocQuizQuestionItem,
@@ -45,7 +52,7 @@ import {
   MAX_STORED_PDF_BYTES,
   PDF_CHUNK_RAW_BYTES,
 } from '../utils/pdfBinaryStorage';
-import { extractPdfStudyContent } from '../utils/pdfDocumentImport';
+import { extractPdfRangeForQuiz, extractPdfStudyContent } from '../utils/pdfDocumentImport';
 import type { CustomExamLaunchPayload } from './KnowledgeTrainingView';
 
 interface StaticStudyPdfItem {
@@ -164,10 +171,16 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
 
   // AI Quiz Studio Modal state
   const [quizModalOpen, setQuizModalOpen] = useState(false);
+  const [quizStudioMode, setQuizStudioMode] = useState<'single' | 'batch'>('single');
   const [quizSourceId, setQuizSourceId] = useState('');
   const [quizSourceTitle, setQuizSourceTitle] = useState('');
   const [quizSourceText, setQuizSourceText] = useState('');
   const [quizPageImages, setQuizPageImages] = useState<string[]>([]);
+  const [quizPdfBytes, setQuizPdfBytes] = useState<Uint8Array | null>(null);
+  const [quizSourceHasStoredPdf, setQuizSourceHasStoredPdf] = useState(false);
+  const [quizTotalPages, setQuizTotalPages] = useState(1);
+  const [quizStartPage, setQuizStartPage] = useState(1);
+  const [quizEndPage, setQuizEndPage] = useState(1);
   const [quizTitle, setQuizTitle] = useState('');
   const [quizScope, setQuizScope] = useState<DocQuizScope>(isAdmin ? 'subject' : 'class');
   const [quizClassId, setQuizClassId] = useState('');
@@ -176,12 +189,38 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
   const [quizDifficulty, setQuizDifficulty] = useState<'foundation' | 'intermediate' | 'olympiad'>(
     'intermediate'
   );
+  // Batch split controls (50 / 100 / 200 questions -> N x 20-question HKICO exams)
+  const [batchTotalQuestions, setBatchTotalQuestions] = useState(100);
+  const [batchPerExam, setBatchPerExam] = useState(HKICO_STANDARD_QUESTIONS_PER_EXAM);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    done: number;
+    total: number;
+    currentLabel: string;
+    publishedTitles: string[];
+  } | null>(null);
+  const batchAbortRef = useRef(false);
+  const [loadingStaticPdfUrl, setLoadingStaticPdfUrl] = useState<string | null>(null);
+
   const [quizDraftQuestions, setQuizDraftQuestions] = useState<DocQuizQuestionItem[]>([]);
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
   const [quizSourceEngine, setQuizSourceEngine] = useState<'gemini' | 'fallback' | null>(null);
   const [publishingQuiz, setPublishingQuiz] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+
+  const batchSplitPlan = useMemo(
+    () =>
+      computeExamSplitPlan({
+        baseTitle: quizSourceTitle || quizTitle,
+        totalTargetQuestions: batchTotalQuestions,
+        questionsPerExam: batchPerExam,
+        startPage: quizStartPage,
+        endPage: quizEndPage,
+        totalPages: quizTotalPages,
+      }),
+    [quizSourceTitle, quizTitle, batchTotalQuestions, batchPerExam, quizStartPage, quizEndPage, quizTotalPages]
+  );
 
   const openAddModal = () => {
     setDocTitle('');
@@ -242,37 +281,127 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
     }
   };
 
+  const resolveActivePdfBytes = async (
+    explicitBytes?: Uint8Array | null,
+    resourceId?: string,
+    hasStoredPdf?: boolean
+  ): Promise<Uint8Array | null> => {
+    if (explicitBytes && explicitBytes.byteLength > 0) return explicitBytes;
+    if (quizPdfBytes && quizPdfBytes.byteLength > 0) return quizPdfBytes;
+    if ((hasStoredPdf ?? quizSourceHasStoredPdf) && (resourceId || quizSourceId)) {
+      const loaded = await loadStoredPdfBytes(resourceId || quizSourceId);
+      if (loaded.ok) {
+        setQuizPdfBytes(loaded.bytes);
+        return loaded.bytes;
+      }
+    }
+    return null;
+  };
+
   const triggerAiQuizGeneration = async (params: {
     sourceId: string;
     sourceTitle: string;
     sourceText: string;
     pageImages?: string[];
+    pdfBytes?: Uint8Array | null;
+    hasStoredPdf?: boolean;
+    totalPages?: number;
+    startPage?: number;
+    endPage?: number;
+    initialMode?: 'single' | 'batch';
+    suggestedTotalBatchQuestions?: number;
     scope: DocQuizScope;
     classId: string;
     count: number;
     difficulty: 'foundation' | 'intermediate' | 'olympiad';
+    skipInitialGenerate?: boolean;
   }) => {
+    const safeTotalPages = Math.max(1, Math.round(params.totalPages ?? 1));
+    const safeStart = Math.max(
+      1,
+      Math.min(safeTotalPages, Math.round(params.startPage ?? (safeTotalPages >= 3 ? 2 : 1)))
+    );
+    const safeEnd = Math.max(safeStart, Math.min(safeTotalPages, Math.round(params.endPage ?? safeTotalPages)));
+
+    setQuizStudioMode(params.initialMode ?? 'single');
     setQuizSourceId(params.sourceId);
     setQuizSourceTitle(params.sourceTitle);
     setQuizSourceText(params.sourceText);
     setQuizPageImages(params.pageImages ?? []);
+    if (params.pdfBytes !== undefined) {
+      setQuizPdfBytes(params.pdfBytes);
+    }
+    if (params.hasStoredPdf !== undefined) {
+      setQuizSourceHasStoredPdf(params.hasStoredPdf);
+    }
+    setQuizTotalPages(safeTotalPages);
+    setQuizStartPage(safeStart);
+    setQuizEndPage(safeEnd);
     setQuizScope(isAdmin ? params.scope : 'class');
     setQuizClassId(params.classId || selectableClasses[0]?.id || '');
     setQuizQuestionCount(params.count);
+    setQuizDuration(getRecommendedDurationMinutes(params.count));
     setQuizDifficulty(params.difficulty);
+    if (params.suggestedTotalBatchQuestions) {
+      setBatchTotalQuestions(params.suggestedTotalBatchQuestions);
+    }
+    setBatchProgress(null);
     setQuizError(null);
     setQuizModalOpen(true);
+
+    if (params.skipInitialGenerate) {
+      setQuizTitle(`Quiz · ${params.sourceTitle}`.slice(0, 180));
+      setQuizDraftQuestions([]);
+      setQuizSourceEngine(null);
+      return;
+    }
+
     setGeneratingQuiz(true);
     try {
+      let effectiveText = params.sourceText;
+      let effectiveImages = params.pageImages ?? [];
+      let partContext = '';
+
+      if (safeTotalPages > 1) {
+        partContext = `Trang ${safeStart}–${safeEnd} (tổng ${safeTotalPages} trang)`;
+        const pdfBytes = await resolveActivePdfBytes(
+          params.pdfBytes,
+          params.sourceId,
+          params.hasStoredPdf
+        );
+        if (pdfBytes) {
+          const rangeRes = await extractPdfRangeForQuiz({
+            pdfBytes,
+            startPage: safeStart,
+            endPage: safeEnd,
+          });
+          if (rangeRes.text) effectiveText = rangeRes.text;
+          if (rangeRes.samplePageImages.length > 0) effectiveImages = rangeRes.samplePageImages;
+        } else {
+          effectiveText = sliceExtractedTextForPart({
+            fullText: params.sourceText,
+            partIndex: 1,
+            totalParts: 1,
+            startPage: safeStart,
+            endPage: safeEnd,
+          });
+        }
+      }
+
       const res = await generateQuizDraftFromDocument({
         title: params.sourceTitle,
         subject: selectedSubject,
-        contentText: params.sourceText,
+        contentText: effectiveText,
         questionCount: params.count,
         difficulty: params.difficulty,
-        pageImages: params.pageImages,
+        pageImages: effectiveImages,
+        partContext: partContext || undefined,
       });
-      setQuizTitle(res.suggestedTitle);
+      setQuizTitle(
+        safeTotalPages > 1
+          ? `${params.sourceTitle} (Trang ${safeStart}–${safeEnd})`.slice(0, 180)
+          : res.suggestedTitle
+      );
       setQuizDuration(res.durationMinutes);
       setQuizDraftQuestions(res.questions);
       setQuizSourceEngine(res.source);
@@ -280,6 +409,190 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
       setQuizError('Không thể sinh câu hỏi lúc này. Vui lòng thử lại.');
     } finally {
       setGeneratingQuiz(false);
+    }
+  };
+
+  const handleOpenBatchFromStaticPdf = async (pdf: StaticStudyPdfItem) => {
+    if (!isAdmin || loadingStaticPdfUrl) return;
+    setLoadingStaticPdfUrl(pdf.url);
+    try {
+      const resp = await fetch(pdf.url);
+      if (!resp.ok) {
+        setStatusBanner('Không thể tải tệp PDF gốc để tách bộ đề lúc này.');
+        return;
+      }
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      const [pdfjsLib, workerMod] = await Promise.all([
+        import('pdfjs-dist'),
+        import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+      ]);
+      if (pdfjsLib.GlobalWorkerOptions) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
+      }
+      const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(bytes) });
+      const pdfDoc = await loadingTask.promise;
+      const totalPages = pdfDoc.numPages || 1;
+      await loadingTask.destroy().catch(() => undefined);
+
+      // Smart default total question count based on title (50 / 100 / 200)
+      const labelLower = pdf.label.toLowerCase();
+      const suggestedTotal = labelLower.includes('200')
+        ? 200
+        : labelLower.includes('100') && !labelLower.includes('51–100') && !labelLower.includes('101–150')
+        ? 100
+        : labelLower.includes('q01–q50') || labelLower.includes('q51–q100') || labelLower.includes('q101–q150')
+        ? 50
+        : 60;
+
+      const cleanLabel = pdf.label.replace(/\s*\(PDF\)\s*$/i, '').trim();
+      void triggerAiQuizGeneration({
+        sourceId: `static_${pdf.url.split('/').pop()?.replace(/\.pdf$/i, '') ?? 'doc'}`,
+        sourceTitle: cleanLabel,
+        sourceText: `Giáo trình chuẩn HKICO ${cleanLabel} (${totalPages} trang).`,
+        pdfBytes: bytes,
+        hasStoredPdf: false,
+        totalPages,
+        startPage: totalPages >= 3 ? 2 : 1,
+        endPage: totalPages,
+        initialMode: 'batch',
+        suggestedTotalBatchQuestions: suggestedTotal,
+        scope: 'subject',
+        classId: '',
+        count: HKICO_STANDARD_QUESTIONS_PER_EXAM,
+        difficulty: 'intermediate',
+        skipInitialGenerate: true,
+      });
+    } catch {
+      setStatusBanner('Không thể mở tệp PDF này để tách đề. Vui lòng thử lại.');
+    } finally {
+      setLoadingStaticPdfUrl(null);
+    }
+  };
+
+  const handleRunBatchSplitPublish = async () => {
+    if (batchRunning || !canAuthor) return;
+    setQuizError(null);
+
+    const effectiveScope: DocQuizScope = isAdmin ? quizScope : 'class';
+    const chosenClass = selectableClasses.find((c) => c.id === quizClassId);
+    if (effectiveScope === 'class' && !chosenClass) {
+      setQuizError('Vui lòng chọn lớp phụ trách trước khi tách bộ đề.');
+      return;
+    }
+
+    if (batchSplitPlan.length === 0) {
+      setQuizError('Kế hoạch tách đề không hợp lệ. Vui lòng kiểm tra lại số câu và khoảng trang.');
+      return;
+    }
+
+    batchAbortRef.current = false;
+    setBatchRunning(true);
+    const createdQuizzes: DocQuizRecord[] = [];
+    const publishedTitles: string[] = [];
+
+    try {
+      const pdfBytes = await resolveActivePdfBytes();
+
+      for (let i = 0; i < batchSplitPlan.length; i += 1) {
+        if (batchAbortRef.current) break;
+        const part = batchSplitPlan[i];
+        setBatchProgress({
+          done: i,
+          total: batchSplitPlan.length,
+          currentLabel: `Đang soạn ${part.suggestedTitle} (${part.questionCount} câu · ${part.durationMinutes} phút)...`,
+          publishedTitles: [...publishedTitles],
+        });
+
+        let sliceText = '';
+        let sliceImages: string[] = [];
+
+        if (pdfBytes) {
+          const rangeRes = await extractPdfRangeForQuiz({
+            pdfBytes,
+            startPage: part.startPage,
+            endPage: part.endPage,
+          });
+          sliceText = rangeRes.text || quizSourceText;
+          sliceImages = rangeRes.samplePageImages;
+        } else {
+          sliceText = sliceExtractedTextForPart({
+            fullText: quizSourceText,
+            partIndex: part.partIndex,
+            totalParts: part.totalParts,
+            startPage: part.startPage,
+            endPage: part.endPage,
+          });
+          sliceImages = quizPageImages;
+        }
+
+        const draftRes = await generateQuizDraftFromDocument({
+          title: part.suggestedTitle,
+          subject: selectedSubject,
+          contentText: sliceText,
+          questionCount: part.questionCount,
+          difficulty: quizDifficulty,
+          pageImages: sliceImages,
+          partContext: `Đề ${part.partIndex}/${part.totalParts} · ${part.questionRangeLabel}${
+            quizTotalPages > 1 ? ` · Trang ${part.startPage}–${part.endPage}` : ''
+          }`,
+        });
+
+        if (batchAbortRef.current) break;
+
+        const saveRes = await saveDocQuiz({
+          input: {
+            title: part.suggestedTitle,
+            subject: selectedSubject,
+            sourceResourceId: quizSourceId,
+            sourceResourceTitle: quizSourceTitle,
+            scope: effectiveScope,
+            classId: effectiveScope === 'class' ? chosenClass?.id ?? '' : '',
+            classCode: effectiveScope === 'class' ? chosenClass?.classCode ?? '' : '',
+            durationMinutes: part.durationMinutes,
+            questions: draftRes.questions,
+          },
+          authorUid: currentUid,
+          authorName: actorName,
+          authorRole: isAdmin ? 'superadmin' : 'teacher',
+        });
+
+        if (!saveRes.ok) {
+          setQuizError(`Dừng tại Đề ${part.partIndex}/${part.totalParts}: ${saveRes.errorVi}`);
+          break;
+        }
+
+        createdQuizzes.push(saveRes.quiz);
+        publishedTitles.push(saveRes.quiz.title);
+        setBatchProgress({
+          done: i + 1,
+          total: batchSplitPlan.length,
+          currentLabel: `Đã xuất bản ${i + 1}/${batchSplitPlan.length} đề`,
+          publishedTitles: [...publishedTitles],
+        });
+      }
+
+      if (createdQuizzes.length > 0) {
+        const createdIds = new Set(createdQuizzes.map((q) => q.id));
+        const nextList = [
+          ...createdQuizzes.reverse(),
+          ...docQuizzes.filter((q) => !createdIds.has(q.id)),
+        ];
+        onDocQuizzesChanged?.(nextList);
+        onRefreshData?.();
+        setStatusBanner(
+          `Đã tách và xuất bản thành công ${createdQuizzes.length}/${batchSplitPlan.length} đề (${createdQuizzes.reduce(
+            (s, q) => s + q.questions.length,
+            0
+          )} câu) từ "${quizSourceTitle}" vào Kho đề!`
+        );
+        if (!batchAbortRef.current && createdQuizzes.length === batchSplitPlan.length) {
+          setQuizModalOpen(false);
+        }
+      }
+    } catch {
+      setQuizError('Có lỗi kết nối trong quá trình tách bộ đề. Các đề đã tạo trước đó vẫn được lưu an toàn.');
+    } finally {
+      setBatchRunning(false);
     }
   };
 
@@ -386,15 +699,22 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
       );
 
       if (autoGenerateQuiz) {
+        const isBigPdf = (docPdfPages ?? 1) >= 12;
         void triggerAiQuizGeneration({
           sourceId: res.id,
           sourceTitle: cleanTitle,
           sourceText: cleanText,
           pageImages: docSamplePageImages.length > 0 ? docSamplePageImages : docPreviewImg ? [docPreviewImg] : [],
+          pdfBytes: docPdfBytes,
+          hasStoredPdf: hasAttachedPdf,
+          totalPages: docPdfPages ?? 1,
+          initialMode: isBigPdf ? 'batch' : 'single',
+          suggestedTotalBatchQuestions: (docPdfPages ?? 1) >= 40 ? 100 : 60,
           scope: effectiveScope,
           classId: effectiveScope === 'class' ? chosenClass?.id ?? '' : '',
-          count: 8,
+          count: isBigPdf ? HKICO_STANDARD_QUESTIONS_PER_EXAM : 8,
           difficulty: 'intermediate',
+          skipInitialGenerate: isBigPdf,
         });
       }
     } finally {
@@ -543,31 +863,52 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {studyPdfs.map((pdf) => (
-                <button
+                <div
                   key={pdf.url}
-                  type="button"
-                  onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label, undefined, selectedSubject)}
-                  className="flex items-start justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/50 transition-colors cursor-pointer text-left shadow-2xs"
+                  className="flex flex-col justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 hover:border-blue-400 hover:bg-blue-50/40 transition-colors shadow-2xs"
                 >
-                  <span className="flex items-start gap-2 min-w-0">
-                    <FileText className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span className="leading-snug">{pdf.label}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0 mt-0.5">
-                    {pdf.badge && (
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                          pdf.badge === 'Mới thêm'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-blue-50 text-blue-700'
-                        }`}
+                  <button
+                    type="button"
+                    onClick={() => onOpenStudyDoc?.(pdf.url, pdf.label, undefined, selectedSubject)}
+                    className="flex items-start justify-between gap-2.5 text-left cursor-pointer"
+                  >
+                    <span className="flex items-start gap-2 min-w-0">
+                      <FileText className="h-4 w-4 text-blue-700 shrink-0 mt-0.5" aria-hidden="true" />
+                      <span className="leading-snug">{pdf.label}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0 mt-0.5">
+                      {pdf.badge && (
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                            pdf.badge === 'Mới thêm'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-blue-50 text-blue-700'
+                          }`}
+                        >
+                          {pdf.badge}
+                        </span>
+                      )}
+                      <Lock className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+                    </span>
+                  </button>
+                  {isAdmin && (
+                    <div className="flex items-center justify-end border-t border-slate-100 pt-2">
+                      <button
+                        type="button"
+                        disabled={loadingStaticPdfUrl !== null}
+                        onClick={() => void handleOpenBatchFromStaticPdf(pdf)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-900 cursor-pointer disabled:opacity-60"
                       >
-                        {pdf.badge}
-                      </span>
-                    )}
-                    <Lock className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
-                  </span>
-                </button>
+                        {loadingStaticPdfUrl === pdf.url ? (
+                          <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Layers className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {loadingStaticPdfUrl === pdf.url ? 'Đang nạp PDF...' : 'Tách bộ đề 20 câu'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           )}
@@ -713,16 +1054,26 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                               sourceTitle: resItem.title,
                               sourceText: resItem.contentText || resItem.summary,
                               pageImages: resItem.diagramDataUrl ? [resItem.diagramDataUrl] : [],
+                              pdfBytes: null,
+                              hasStoredPdf: Boolean(resItem.hasPdfFile),
+                              totalPages: resItem.pdfPageCount || 1,
+                              initialMode: (resItem.pdfPageCount || 1) >= 12 ? 'batch' : 'single',
+                              suggestedTotalBatchQuestions:
+                                (resItem.pdfPageCount || 1) >= 40 ? 100 : 60,
                               scope: resItem.scope === 'subject' && isAdmin ? 'subject' : 'class',
                               classId: resItem.classId || selectableClasses[0]?.id || '',
-                              count: 8,
+                              count:
+                                (resItem.pdfPageCount || 1) >= 12
+                                  ? HKICO_STANDARD_QUESTIONS_PER_EXAM
+                                  : 8,
                               difficulty: 'intermediate',
+                              skipInitialGenerate: (resItem.pdfPageCount || 1) >= 12,
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1.5 text-xs font-bold text-sky-900 cursor-pointer"
                         >
                           <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-                          {linkedQuiz ? 'Tạo thêm Quiz' : 'Tạo Quiz AI'}
+                          {linkedQuiz ? 'Tạo thêm / Tách đề' : 'Tạo Quiz AI'}
                         </button>
                       )}
 
@@ -762,7 +1113,7 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="rounded-md bg-[#0B2242] px-2 py-0.5 text-[10px] font-bold text-sky-200">
-                          Quiz Tài liệu
+                          {quiz.questions.length === 20 ? 'Đề Chuẩn HKICO' : 'Quiz Tài liệu'}
                         </span>
                         <span className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
                           {quiz.scope === 'subject'
@@ -1158,10 +1509,11 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
             <div className="shrink-0 px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h3 id="quiz-studio-modal-title" className="text-base font-extrabold text-[#0B2242]">
-                  Tạo Đề Quiz tự động từ Tài liệu
+                  Studio Tạo Đề &amp; Tách Bộ Đề HKICO từ Tài liệu
                 </h3>
                 <p className="text-xs text-slate-500 truncate">
                   Nguồn: <strong>{quizSourceTitle}</strong>
+                  {quizTotalPages > 1 ? ` · ${quizTotalPages} trang PDF` : ''}
                   {quizSourceEngine === 'gemini'
                     ? ' · Sinh bằng Gemini AI'
                     : quizSourceEngine === 'fallback'
@@ -1171,163 +1523,515 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
               </div>
               <button
                 type="button"
-                disabled={publishingQuiz}
+                disabled={publishingQuiz || batchRunning}
                 onClick={() => setQuizModalOpen(false)}
                 aria-label="Đóng trình tạo Quiz"
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer disabled:opacity-40"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
+            {/* Mode Switcher Tabs: Single Exam vs Multi-Exam Batch Split (20 Qs/exam) */}
+            <div className="shrink-0 px-5 pt-3 pb-2 border-b border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+              <div role="tablist" aria-label="Chế độ tạo đề" className="inline-flex rounded-xl border border-slate-200 bg-white p-1 gap-1">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={quizStudioMode === 'single'}
+                  disabled={batchRunning}
+                  onClick={() => setQuizStudioMode('single')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                    quizStudioMode === 'single'
+                      ? 'bg-[#0B2242] text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  1 Đề đơn (5–20 câu)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={quizStudioMode === 'batch'}
+                  disabled={batchRunning}
+                  onClick={() => setQuizStudioMode('batch')}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-extrabold transition-colors cursor-pointer ${
+                    quizStudioMode === 'batch'
+                      ? 'bg-[#0B2242] text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  Tách bộ nhiều đề (Chuẩn 20 câu/đề)
+                </button>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Chuẩn hệ thống HKICO: <strong className="text-[#0B2242]">20 câu · 60 phút · thang 100 điểm</strong>
+              </span>
+            </div>
+
             <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Quiz Meta Controls */}
-              <div className="rounded-xl border border-slate-200 bg-[#F6F8FB] p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="sm:col-span-2">
-                  <label htmlFor="quiz-title-input" className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Tên Đề Quiz hiển thị trong Kho đề
-                  </label>
-                  <input
-                    id="quiz-title-input"
-                    type="text"
-                    value={quizTitle}
-                    onChange={(e) => setQuizTitle(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:border-sky-500 focus:outline-none"
-                  />
-                </div>
+              {quizStudioMode === 'batch' ? (
+                <div className="space-y-4">
+                  {/* Presets for 50 / 100 / 200 questions */}
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-[#0B2242]">
+                          Chọn nhanh quy mô tài liệu để tự động tách theo chuẩn 20 câu / đề
+                        </p>
+                        <p className="text-[11px] text-slate-600">
+                          Hệ thống tự chia đều khoảng trang PDF cho từng đề để không bị cắt cụt hay trùng lặp câu hỏi.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: '50 câu → 3 đề', total: 50 },
+                          { label: '100 câu → 5 đề × 20', total: 100 },
+                          { label: '200 câu → 10 đề × 20', total: 200 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.total}
+                            type="button"
+                            disabled={batchRunning}
+                            onClick={() => {
+                              setBatchTotalQuestions(preset.total);
+                              setBatchPerExam(HKICO_STANDARD_QUESTIONS_PER_EXAM);
+                            }}
+                            className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                              batchTotalQuestions === preset.total &&
+                              batchPerExam === HKICO_STANDARD_QUESTIONS_PER_EXAM
+                                ? 'border-[#0B2242] bg-[#0B2242] text-white'
+                                : 'border-sky-200 bg-white text-sky-900 hover:bg-sky-100'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                <div>
-                  <label htmlFor="quiz-count-select" className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Số câu hỏi
-                  </label>
-                  <select
-                    id="quiz-count-select"
-                    value={quizQuestionCount}
-                    onChange={(e) => setQuizQuestionCount(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-                  >
-                    {[5, 8, 10, 15].map((n) => (
-                      <option key={n} value={n}>
-                        {n} câu
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 pt-1">
+                      <div>
+                        <label htmlFor="batch-total-input" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Tổng số câu mục tiêu
+                        </label>
+                        <input
+                          id="batch-total-input"
+                          type="number"
+                          min={20}
+                          max={200}
+                          step={10}
+                          disabled={batchRunning}
+                          value={batchTotalQuestions}
+                          onChange={(e) =>
+                            setBatchTotalQuestions(Math.max(20, Math.min(200, Number(e.target.value) || 20)))
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-sm font-bold text-slate-900 tabular-nums"
+                        />
+                      </div>
 
-                <div>
-                  <label htmlFor="quiz-dur-select" className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Thời lượng
-                  </label>
-                  <select
-                    id="quiz-dur-select"
-                    value={quizDuration}
-                    onChange={(e) => setQuizDuration(Number(e.target.value))}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-                  >
-                    {[10, 15, 20, 30, 45].map((m) => (
-                      <option key={m} value={m}>
-                        {m} phút
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                      <div>
+                        <label htmlFor="batch-per-exam-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Số câu mỗi đề
+                        </label>
+                        <select
+                          id="batch-per-exam-select"
+                          disabled={batchRunning}
+                          value={batchPerExam}
+                          onChange={(e) => setBatchPerExam(Number(e.target.value))}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+                        >
+                          <option value={20}>20 câu · 60 phút (Chuẩn HKICO)</option>
+                          <option value={15}>15 câu · 30 phút</option>
+                          <option value={10}>10 câu · 20 phút</option>
+                        </select>
+                      </div>
 
-                <div>
-                  <label htmlFor="quiz-diff-select" className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Độ khó
-                  </label>
-                  <select
-                    id="quiz-diff-select"
-                    value={quizDifficulty}
-                    onChange={(e) =>
-                      setQuizDifficulty(e.target.value as 'foundation' | 'intermediate' | 'olympiad')
-                    }
-                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-                  >
-                    <option value="foundation">Cơ bản</option>
-                    <option value="intermediate">Trung bình</option>
-                    <option value="olympiad">Nâng cao HKICO</option>
-                  </select>
-                </div>
+                      <div>
+                        <label htmlFor="batch-diff-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Độ khó bộ đề
+                        </label>
+                        <select
+                          id="batch-diff-select"
+                          disabled={batchRunning}
+                          value={quizDifficulty}
+                          onChange={(e) =>
+                            setQuizDifficulty(e.target.value as 'foundation' | 'intermediate' | 'olympiad')
+                          }
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                        >
+                          <option value="foundation">Cơ bản</option>
+                          <option value="intermediate">Trung bình</option>
+                          <option value="olympiad">Nâng cao HKICO</option>
+                        </select>
+                      </div>
 
-                <div>
-                  <label htmlFor="quiz-scope-select" className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Phạm vi xuất bản
-                  </label>
-                  {isAdmin ? (
-                    <select
-                      id="quiz-scope-select"
-                      value={quizScope}
-                      onChange={(e) => setQuizScope(e.target.value as DocQuizScope)}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-                    >
-                      <option value="subject">Kho chung Toàn môn</option>
-                      <option value="class">Riêng 1 lớp</option>
-                    </select>
-                  ) : (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900">
-                      Lớp phụ trách
+                      <div>
+                        <label htmlFor="batch-scope-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Phạm vi xuất bản
+                        </label>
+                        {isAdmin ? (
+                          <select
+                            id="batch-scope-select"
+                            disabled={batchRunning}
+                            value={quizScope}
+                            onChange={(e) => setQuizScope(e.target.value as DocQuizScope)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                          >
+                            <option value="subject">Kho chung Toàn môn</option>
+                            <option value="class">Riêng 1 lớp</option>
+                          </select>
+                        ) : (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900">
+                            Lớp phụ trách
+                          </div>
+                        )}
+                      </div>
+
+                      {(quizScope === 'class' || isTeacher) && (
+                        <div className="sm:col-span-2">
+                          <label htmlFor="batch-class-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Lớp nhận bộ đề
+                          </label>
+                          <select
+                            id="batch-class-select"
+                            disabled={batchRunning}
+                            value={quizClassId}
+                            onChange={(e) => setQuizClassId(e.target.value)}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                          >
+                            <option value="">-- Chọn lớp --</option>
+                            {selectableClasses.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.className} ({c.classCode})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {quizTotalPages > 1 && (
+                        <>
+                          <div>
+                            <label htmlFor="batch-start-page" className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Từ trang PDF (1–{quizTotalPages})
+                            </label>
+                            <input
+                              id="batch-start-page"
+                              type="number"
+                              min={1}
+                              max={quizTotalPages}
+                              disabled={batchRunning}
+                              value={quizStartPage}
+                              onChange={(e) => {
+                                const v = Math.max(1, Math.min(quizTotalPages, Number(e.target.value) || 1));
+                                setQuizStartPage(v);
+                                if (v > quizEndPage) setQuizEndPage(v);
+                              }}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-sm font-bold text-slate-900 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label htmlFor="batch-end-page" className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Đến trang PDF (1–{quizTotalPages})
+                            </label>
+                            <input
+                              id="batch-end-page"
+                              type="number"
+                              min={quizStartPage}
+                              max={quizTotalPages}
+                              disabled={batchRunning}
+                              value={quizEndPage}
+                              onChange={(e) => {
+                                const v = Math.max(quizStartPage, Math.min(quizTotalPages, Number(e.target.value) || quizTotalPages));
+                                setQuizEndPage(v);
+                              }}
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-sm font-bold text-slate-900 tabular-nums"
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Live Batch Progress */}
+                  {batchProgress && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-950">
+                        <span className="inline-flex items-center gap-2">
+                          {batchRunning && <Loader2 className="h-4 w-4 animate-spin text-emerald-700" aria-hidden="true" />}
+                          {batchProgress.currentLabel}
+                        </span>
+                        <span className="font-mono tabular-nums">
+                          {batchProgress.done}/{batchProgress.total} đề
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-emerald-200/80 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-600 transition-[width] duration-300"
+                          style={{
+                            width: `${Math.round((batchProgress.done / Math.max(1, batchProgress.total)) * 100)}%`,
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
-                </div>
 
-                {(quizScope === 'class' || isTeacher) && (
-                  <div>
-                    <label htmlFor="quiz-class-select" className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Lớp nhận đề
-                    </label>
-                    <select
-                      id="quiz-class-select"
-                      value={quizClassId}
-                      onChange={(e) => setQuizClassId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
-                    >
-                      <option value="">-- Chọn lớp --</option>
-                      {selectableClasses.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.className} ({c.classCode})
-                        </option>
-                      ))}
-                    </select>
+                  {/* Preview Table of Split Plan */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                        Lộ trình tách thành {batchSplitPlan.length} đề (Tổng {batchSplitPlan.reduce((s, p) => s + p.questionCount, 0)} câu)
+                      </h4>
+                      <span className="text-[11px] text-slate-500">
+                        Mỗi đề 20 câu tự áp dụng thang chấm HKICO (+4 / -1 / +20 nền)
+                      </span>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {batchSplitPlan.map((part) => {
+                        const isDone = batchProgress && part.partIndex <= batchProgress.done;
+                        return (
+                          <div
+                            key={part.partIndex}
+                            className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 ${
+                              isDone
+                                ? 'border-emerald-300 bg-emerald-50/70'
+                                : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold text-[#0B2242] leading-snug">
+                                {part.suggestedTitle}
+                              </div>
+                              <div className="text-[11px] text-slate-500 font-mono tabular-nums">
+                                {part.questionCount} câu · {part.durationMinutes} phút
+                                {quizTotalPages > 1 ? ` · Trang ${part.startPage}–${part.endPage}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                isDone
+                                  ? 'bg-emerald-600 text-white'
+                                  : part.questionCount === 20
+                                  ? 'bg-[#0B2242] text-sky-200'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {isDone ? 'Đã xuất bản' : part.questionCount === 20 ? 'Chuẩn HKICO' : 'Đề ngắn'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
-
-                <div className="flex items-end">
-                  <button
-                    type="button"
-                    disabled={generatingQuiz}
-                    onClick={() =>
-                      void triggerAiQuizGeneration({
-                        sourceId: quizSourceId,
-                        sourceTitle: quizSourceTitle,
-                        sourceText: quizSourceText,
-                        pageImages: quizPageImages,
-                        scope: quizScope,
-                        classId: quizClassId,
-                        count: quizQuestionCount,
-                        difficulty: quizDifficulty,
-                      })
-                    }
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 text-xs font-extrabold text-sky-900 cursor-pointer disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${generatingQuiz ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    {generatingQuiz ? 'Đang sinh câu hỏi...' : 'Sinh lại bằng AI'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Editable Questions Draft */}
-              {generatingQuiz ? (
-                <div className="py-12 flex flex-col items-center justify-center gap-2 text-sm text-slate-600">
-                  <Loader2 className="h-6 w-6 animate-spin text-sky-600" aria-hidden="true" />
-                  <p className="font-bold text-[#0B2242]">
-                    AI đang phân tích tài liệu &amp; soạn {quizQuestionCount} câu hỏi trắc nghiệm...
-                  </p>
                 </div>
               ) : (
+                <>
+                  {/* Quiz Meta Controls (Single Exam Mode) */}
+                  <div className="rounded-xl border border-slate-200 bg-[#F6F8FB] p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="sm:col-span-2">
+                      <label htmlFor="quiz-title-input" className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Tên Đề Quiz hiển thị trong Kho đề
+                      </label>
+                      <input
+                        id="quiz-title-input"
+                        type="text"
+                        value={quizTitle}
+                        onChange={(e) => setQuizTitle(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="quiz-count-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Số câu hỏi
+                      </label>
+                      <select
+                        id="quiz-count-select"
+                        value={quizQuestionCount}
+                        onChange={(e) => {
+                          const nextCount = Number(e.target.value);
+                          setQuizQuestionCount(nextCount);
+                          setQuizDuration(getRecommendedDurationMinutes(nextCount));
+                        }}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                      >
+                        {[5, 8, 10, 15, 20].map((n) => (
+                          <option key={n} value={n}>
+                            {n === 20 ? '20 câu (Chuẩn HKICO)' : `${n} câu`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="quiz-dur-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Thời lượng
+                      </label>
+                      <select
+                        id="quiz-dur-select"
+                        value={quizDuration}
+                        onChange={(e) => setQuizDuration(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                      >
+                        {[10, 15, 20, 30, 45, 60].map((m) => (
+                          <option key={m} value={m}>
+                            {m === 60 ? '60 phút (Chuẩn HKICO)' : `${m} phút`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="quiz-diff-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Độ khó
+                      </label>
+                      <select
+                        id="quiz-diff-select"
+                        value={quizDifficulty}
+                        onChange={(e) =>
+                          setQuizDifficulty(e.target.value as 'foundation' | 'intermediate' | 'olympiad')
+                        }
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                      >
+                        <option value="foundation">Cơ bản</option>
+                        <option value="intermediate">Trung bình</option>
+                        <option value="olympiad">Nâng cao HKICO</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="quiz-scope-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Phạm vi xuất bản
+                      </label>
+                      {isAdmin ? (
+                        <select
+                          id="quiz-scope-select"
+                          value={quizScope}
+                          onChange={(e) => setQuizScope(e.target.value as DocQuizScope)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                        >
+                          <option value="subject">Kho chung Toàn môn</option>
+                          <option value="class">Riêng 1 lớp</option>
+                        </select>
+                      ) : (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900">
+                          Lớp phụ trách
+                        </div>
+                      )}
+                    </div>
+
+                    {(quizScope === 'class' || isTeacher) && (
+                      <div>
+                        <label htmlFor="quiz-class-select" className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Lớp nhận đề
+                        </label>
+                        <select
+                          id="quiz-class-select"
+                          value={quizClassId}
+                          onChange={(e) => setQuizClassId(e.target.value)}
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900"
+                        >
+                          <option value="">-- Chọn lớp --</option>
+                          {selectableClasses.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.className} ({c.classCode})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {quizTotalPages > 1 && (
+                      <>
+                        <div>
+                          <label htmlFor="single-start-page" className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Từ trang PDF (1–{quizTotalPages})
+                          </label>
+                          <input
+                            id="single-start-page"
+                            type="number"
+                            min={1}
+                            max={quizTotalPages}
+                            value={quizStartPage}
+                            onChange={(e) => {
+                              const v = Math.max(1, Math.min(quizTotalPages, Number(e.target.value) || 1));
+                              setQuizStartPage(v);
+                              if (v > quizEndPage) setQuizEndPage(v);
+                            }}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-sm font-bold text-slate-900 tabular-nums"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="single-end-page" className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Đến trang PDF (1–{quizTotalPages})
+                          </label>
+                          <input
+                            id="single-end-page"
+                            type="number"
+                            min={quizStartPage}
+                            max={quizTotalPages}
+                            value={quizEndPage}
+                            onChange={(e) => {
+                              const v = Math.max(quizStartPage, Math.min(quizTotalPages, Number(e.target.value) || quizTotalPages));
+                              setQuizEndPage(v);
+                            }}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-sm font-bold text-slate-900 tabular-nums"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div className="flex items-end">
+                      <button
+                        type="button"
+                        disabled={generatingQuiz}
+                        onClick={() =>
+                          void triggerAiQuizGeneration({
+                            sourceId: quizSourceId,
+                            sourceTitle: quizSourceTitle,
+                            sourceText: quizSourceText,
+                            pageImages: quizPageImages,
+                            totalPages: quizTotalPages,
+                            startPage: quizStartPage,
+                            endPage: quizEndPage,
+                            initialMode: 'single',
+                            scope: quizScope,
+                            classId: quizClassId,
+                            count: quizQuestionCount,
+                            difficulty: quizDifficulty,
+                          })
+                        }
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 text-xs font-extrabold text-sky-900 cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${generatingQuiz ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        {generatingQuiz
+                          ? 'Đang sinh câu hỏi...'
+                          : quizDraftQuestions.length === 0
+                          ? `Sinh ${quizQuestionCount} câu bằng AI`
+                          : 'Sinh lại bằng AI'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Editable Questions Draft */}
+                  {generatingQuiz ? (
+                    <div className="py-12 flex flex-col items-center justify-center gap-2 text-sm text-slate-600">
+                      <Loader2 className="h-6 w-6 animate-spin text-sky-600" aria-hidden="true" />
+                      <p className="font-bold text-[#0B2242]">
+                        AI đang phân tích tài liệu &amp; soạn {quizQuestionCount} câu hỏi trắc nghiệm...
+                      </p>
+                    </div>
+                  ) : quizDraftQuestions.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-10 px-4 text-center space-y-2">
+                      <p className="text-xs font-semibold text-slate-600">
+                        Chọn số câu (gợi ý <strong>20 câu · 60 phút</strong> chuẩn HKICO) và khoảng trang PDF rồi bấm <strong>Sinh câu hỏi bằng AI</strong>.
+                      </p>
+                    </div>
+                  ) : (
                 <div className="space-y-3.5">
                   {quizDraftQuestions.map((q, idx) => (
                     <div
@@ -1428,6 +2132,8 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
                     </div>
                   ))}
                 </div>
+                  )}
+                </>
               )}
 
               {quizError && (
@@ -1438,32 +2144,79 @@ export const DocumentLibraryAndQuizStudio: React.FC<DocumentLibraryAndQuizStudio
             </div>
 
             <div className="shrink-0 px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600 tabular-nums">
-                Đang có <strong>{quizDraftQuestions.length} câu</strong> · Xuất bản ngay vào mục Tài liệu &amp; Kho đề
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={publishingQuiz}
-                  onClick={() => setQuizModalOpen(false)}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
-                >
-                  Đóng
-                </button>
-                <button
-                  type="button"
-                  disabled={publishingQuiz || generatingQuiz || quizDraftQuestions.length === 0}
-                  onClick={() => void handlePublishQuiz()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
-                >
-                  {publishingQuiz ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  {publishingQuiz ? 'Đang xuất bản...' : 'Xuất bản thành Đề Quiz'}
-                </button>
-              </div>
+              {quizStudioMode === 'batch' ? (
+                <>
+                  <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                    Sẽ tạo <strong>{batchSplitPlan.length} đề</strong> ({batchSplitPlan.reduce((s, p) => s + p.questionCount, 0)} câu) vào mục Tài liệu &amp; Kho đề
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {batchRunning ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          batchAbortRef.current = true;
+                        }}
+                        className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100 cursor-pointer"
+                      >
+                        Dừng sau đề hiện tại
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setQuizModalOpen(false)}
+                        className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        Đóng
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={batchRunning || batchSplitPlan.length === 0}
+                      onClick={() => void handleRunBatchSplitPublish()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
+                    >
+                      {batchRunning ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {batchRunning
+                        ? `Đang tách bộ đề (${batchProgress?.done ?? 0}/${batchSplitPlan.length})...`
+                        : `Tự động tạo & xuất bản bộ ${batchSplitPlan.length} đề`}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="text-xs font-semibold text-slate-600 tabular-nums">
+                    Đang có <strong>{quizDraftQuestions.length} câu</strong>
+                    {quizDraftQuestions.length === 20 ? ' (Chuẩn HKICO · 100 điểm)' : ''} · Xuất bản ngay vào mục Tài liệu &amp; Kho đề
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={publishingQuiz}
+                      onClick={() => setQuizModalOpen(false)}
+                      className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      Đóng
+                    </button>
+                    <button
+                      type="button"
+                      disabled={publishingQuiz || generatingQuiz || quizDraftQuestions.length === 0}
+                      onClick={() => void handlePublishQuiz()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-4 py-2 text-xs font-extrabold text-white cursor-pointer"
+                    >
+                      {publishingQuiz ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      {publishingQuiz ? 'Đang xuất bản...' : 'Xuất bản thành Đề Quiz'}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>

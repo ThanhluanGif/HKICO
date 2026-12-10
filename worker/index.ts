@@ -1013,6 +1013,7 @@ async function handleApiRequest(
       questionCount?: unknown;
       difficulty?: unknown;
       pageImages?: unknown;
+      partContext?: unknown;
     }>(request);
 
     const title = sanitizeContextString(body?.title, 180);
@@ -1021,6 +1022,7 @@ async function handleApiRequest(
         ? (body.subject as CourseSubject)
         : 'blockly';
     const contentText = sanitizeContextString(body?.contentText, 12000);
+    const partContext = sanitizeContextString(body?.partContext, 160);
     const visionPages = sanitizeVisionPageImages(body?.pageImages, 4, 240_000);
     const questionCount = Math.max(3, Math.min(20, Math.round(Number(body?.questionCount) || 8)));
     const difficulty: 'foundation' | 'intermediate' | 'olympiad' =
@@ -1050,12 +1052,15 @@ async function handleApiRequest(
           `Bạn là chuyên gia ra đề Olympic Tin học Quốc tế HKICO môn ${SUBJECT_NAMES[subject]}.`,
           `Dựa trực tiếp vào nội dung văn bản VÀ các hình ảnh trang tài liệu đính kèm (nếu có khối lệnh Scratch/Blockly/Python trong ảnh, hãy đọc kỹ từng khối lệnh và tự mô tả rõ logic trong câu hỏi để học sinh làm bài mà không bị thiếu ngữ cảnh), hãy tạo đúng ${questionCount} câu hỏi trắc nghiệm 4 đáp án (A, B, C, D) bằng tiếng Việt, độ khó: ${diffVi}.`,
           `Tiêu đề tài liệu: "${title}"`,
+          partContext ? `Phạm vi phần đề cần tập trung: ${partContext}` : '',
           contentText
             ? `Nội dung văn bản trích xuất:\n"""${contentText.slice(0, 8500)}"""`
             : `Tài liệu dạng hình ảnh (${visionPages.length} trang mẫu đính kèm).`,
           `Yêu cầu định dạng JSON duy nhất dạng { "questions": [ { "prompt": string, "options": [{"letter":"A","text":string},{"letter":"B","text":string},{"letter":"C","text":string},{"letter":"D","text":string}], "correctAnswer": "A"|"B"|"C"|"D", "topic": "loops"|"lists"|"text"|"logic"|"math"|"variables"|"functions"|"colour_turtle"|"blockly_core", "difficulty": "${difficulty}", "explanationVi": string, "commonMistakeVi": string } ] }.`,
-          `Đảm bảo mỗi câu hỏi tự đầy đủ thông tin để giải được, chỉ có 1 đáp án đúng duy nhất đã kiểm chứng bằng tính toán từng bước, lời giải thích ngắn gọn rõ ràng, không dùng ký tự markdown thô rườm rà.`,
-        ].join('\n');
+          `Đảm bảo mỗi câu hỏi tự đầy đủ thông tin để giải được, không trùng lặp câu hỏi, chỉ có 1 đáp án đúng duy nhất đã kiểm chứng bằng tính toán từng bước, lời giải thích ngắn gọn rõ ràng, không dùng ký tự markdown thô rườm rà.`,
+        ]
+          .filter(Boolean)
+          .join('\n');
 
         const userParts: GeminiContentPart[] = [{ text: promptText }];
         for (const img of visionPages) {
@@ -1102,7 +1107,7 @@ async function handleApiRequest(
       ok: true,
       source: usedGemini ? 'gemini' : 'fallback',
       suggestedTitle: `Quiz · ${title}`.slice(0, 180),
-      durationMinutes: Math.max(10, Math.min(45, questionCount * 2)),
+      durationMinutes: questionCount === 20 ? 60 : Math.max(10, Math.min(45, questionCount * 2)),
       questions: generated.slice(0, questionCount),
     });
   }
