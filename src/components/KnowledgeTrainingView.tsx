@@ -50,6 +50,7 @@ import type {
   StudyDocAccessDecision,
   StudyDocPassPlanId,
 } from '../utils/studyDocAccess';
+import type { StudentAccessPolicy } from '../utils/accessPolicy';
 import {
   BlueprintId,
   CustomExamScoringConfig,
@@ -131,6 +132,7 @@ interface KnowledgeTrainingViewProps {
   getCommonDocAccess?: (subject: CourseSubject) => StudyDocAccessDecision;
   onNotify?: (notif: Omit<AppNotificationItem, 'id'>) => void;
   onRefreshData?: () => void;
+  accessPolicy?: StudentAccessPolicy;
   viewerIdentity?: {
     displayName?: string;
     studentCode?: string;
@@ -177,6 +179,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
   getCommonDocAccess,
   onNotify,
   onRefreshData,
+  accessPolicy,
   viewerIdentity,
 }) => {
   const subjectMeta = SUBJECT_INFO[selectedSubject];
@@ -795,6 +798,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
           bundle={bundle}
           userScope={currentUid || actorId || 'guest'}
           isStaff={isStaff}
+          accessPolicy={accessPolicy}
           onStartChapterPractice={(chapterId) => handleLaunchChapterPractice(chapterId)}
           onOpenCodingLab={(chapterId) => {
             setLabChapterId(chapterId);
@@ -825,6 +829,7 @@ export const KnowledgeTrainingView: React.FC<KnowledgeTrainingViewProps> = ({
             subject={selectedSubject}
             userScope={currentUid || actorId || 'guest'}
             initialChapterId={labChapterId}
+            accessPolicy={accessPolicy}
             onSubmitCodeToCloud={onSubmitCodeToCloud}
           />
         </Suspense>

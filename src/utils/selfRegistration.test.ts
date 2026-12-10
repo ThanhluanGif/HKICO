@@ -18,6 +18,8 @@ test('validateSelfRegistrationInput blocks privileged roles (teacher/superadmin)
     role: 'teacher',
     fullName: 'Nguyen Van A',
     password: 'Password123',
+    phone: '0912345678',
+    acceptedTerms: true,
   });
   assert.equal(resTeacher.ok, false);
 
@@ -25,8 +27,45 @@ test('validateSelfRegistrationInput blocks privileged roles (teacher/superadmin)
     role: 'superadmin',
     fullName: 'Admin Fake',
     password: 'Password123',
+    phone: '0912345678',
+    acceptedTerms: true,
   });
   assert.equal(resAdmin.ok, false);
+});
+
+test('validateSelfRegistrationInput requires phone, school (for student), and acceptedTerms', () => {
+  const missingPhone = validateSelfRegistrationInput({
+    role: 'student',
+    fullName: 'Trần Gia Huy',
+    password: 'Password123',
+    grade: 'Lớp 3',
+    school: 'Tiểu học Dịch Vọng',
+    phone: '',
+    acceptedTerms: true,
+  });
+  assert.equal(missingPhone.ok, false);
+
+  const missingSchool = validateSelfRegistrationInput({
+    role: 'student',
+    fullName: 'Trần Gia Huy',
+    password: 'Password123',
+    grade: 'Lớp 3',
+    school: '',
+    phone: '0912345678',
+    acceptedTerms: true,
+  });
+  assert.equal(missingSchool.ok, false);
+
+  const missingTerms = validateSelfRegistrationInput({
+    role: 'student',
+    fullName: 'Trần Gia Huy',
+    password: 'Password123',
+    grade: 'Lớp 3',
+    school: 'Tiểu học Dịch Vọng',
+    phone: '0912345678',
+    acceptedTerms: false,
+  });
+  assert.equal(missingTerms.ok, false);
 });
 
 test('validateSelfRegistrationInput auto-assigns HKICO 2026 group A/B/C for grades 2-12 and rejects Grade 1', () => {
@@ -35,6 +74,9 @@ test('validateSelfRegistrationInput auto-assigns HKICO 2026 group A/B/C for grad
     fullName: 'Bé Minh An',
     password: 'Password123',
     grade: 'Lớp 1',
+    school: 'Tiểu học SteamLab',
+    phone: '0912345678',
+    acceptedTerms: true,
   });
   assert.equal(g1.ok, false);
 
@@ -43,6 +85,9 @@ test('validateSelfRegistrationInput auto-assigns HKICO 2026 group A/B/C for grad
     fullName: 'Trần Gia Huy',
     password: 'Password123',
     grade: 'Lớp 3',
+    school: 'Tiểu học SteamLab',
+    phone: '0912345678',
+    acceptedTerms: true,
   });
   assert.equal(g3.ok, true);
   if (g3.ok) {
@@ -56,6 +101,8 @@ test('validateSelfRegistrationInput auto-assigns HKICO 2026 group A/B/C for grad
     password: 'Password123',
     grade: 'Lớp 6',
     school: 'THCS Cầu Giấy',
+    phone: '0987654321',
+    acceptedTerms: true,
   });
   assert.equal(g6.ok, true);
   if (g6.ok) {
@@ -68,6 +115,9 @@ test('validateSelfRegistrationInput auto-assigns HKICO 2026 group A/B/C for grad
     fullName: 'Lê Hoàng Nam',
     password: 'Password123',
     grade: 'Lớp 10',
+    school: 'THPT Chuyên',
+    phone: '0901234567',
+    acceptedTerms: true,
   });
   assert.equal(g10.ok, true);
   if (g10.ok) {
@@ -76,12 +126,14 @@ test('validateSelfRegistrationInput auto-assigns HKICO 2026 group A/B/C for grad
   }
 });
 
-test('validateSelfRegistrationInput requires linkedStudentCode for parent role', () => {
+test('validateSelfRegistrationInput requires linkedStudentCode, phone, and terms for parent role', () => {
   const missingCode = validateSelfRegistrationInput({
     role: 'parent',
     fullName: 'Phụ huynh Minh Anh',
     password: 'Password123',
+    phone: '0912345678',
     linkedStudentCode: '',
+    acceptedTerms: true,
   });
   assert.equal(missingCode.ok, false);
 
@@ -91,6 +143,7 @@ test('validateSelfRegistrationInput requires linkedStudentCode for parent role',
     password: 'Password123',
     linkedStudentCode: 'hs-1234',
     phone: '0912345678',
+    acceptedTerms: true,
   });
   assert.equal(validParent.ok, true);
   if (validParent.ok) {

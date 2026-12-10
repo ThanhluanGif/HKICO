@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Code2,
   Compass,
+  Lock,
   Play,
   Presentation,
   Sparkles,
@@ -15,6 +16,10 @@ import {
   Question,
   SUBJECT_INFO,
 } from '../types/exam';
+import {
+  isLessonChapterUnlockedForPolicy,
+  StudentAccessPolicy,
+} from '../utils/accessPolicy';
 import { resolveWorkspaceTheme } from '../utils/hkicoTheme';
 import { filterAttemptsBySubject } from '../utils/scoring';
 import { buildChapterJourneyNodes } from '../utils/studentJourney';
@@ -32,6 +37,7 @@ interface StudentJourneyViewProps {
   onOpenCodeLabForChapter: () => void;
   onStartChapterDrill: (questions: Question[], title: string) => void;
   onStartExam: (examId: number) => void;
+  accessPolicy?: StudentAccessPolicy;
 }
 
 const TRACK_LABELS: Record<CourseSubject, { group: string; grades: string; desc: string }> = {
@@ -63,6 +69,7 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
   onOpenCodeLabForChapter,
   onStartChapterDrill,
   onStartExam,
+  accessPolicy,
 }) => {
   const bundle = SUBJECT_CURRICULUM_BUNDLES[selectedSubject];
   const [selectedChapterId, setSelectedChapterId] = useState<string>(
@@ -84,11 +91,16 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
     [bundle, subjectAttempts]
   );
 
-  const activeChapter = useMemo(() => {
-    return (
-      bundle.chapters.find((c) => c.id === selectedChapterId) ?? bundle.chapters[0] ?? null
-    );
+  const activeChapterIndex = useMemo(() => {
+    const idx = bundle.chapters.findIndex((c) => c.id === selectedChapterId);
+    return idx >= 0 ? idx : 0;
   }, [bundle.chapters, selectedChapterId]);
+
+  const activeChapter = bundle.chapters[activeChapterIndex] ?? null;
+
+  const isActiveChapterLocked = accessPolicy
+    ? !isLessonChapterUnlockedForPolicy(activeChapterIndex, accessPolicy)
+    : false;
 
   const activeNode = useMemo(
     () => journeyNodes.find((n) => n.chapterId === activeChapter?.id) ?? journeyNodes[0] ?? null,
@@ -199,7 +211,13 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
                 <span className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-xs font-bold text-sky-800">
                   Chặng {activeChapter.number} · {SUBJECT_INFO[selectedSubject].label}
                 </span>
-                {activeNode.status === 'mastered' && (
+                {isActiveChapterLocked && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    Chờ xếp lớp mở khóa
+                  </span>
+                )}
+                {!isActiveChapterLocked && activeNode.status === 'mastered' && (
                   <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     Đã chinh phục
@@ -226,60 +244,70 @@ export const StudentJourneyView: React.FC<StudentJourneyViewProps> = ({
           </div>
 
           {/* 3-Step Flow Inside Milestone: Học Slide -> Thực hành Code -> Luyện câu hỏi mốc */}
-          <div className="grid gap-3 sm:grid-cols-3 pt-1">
-            <button
-              type="button"
-              onClick={onOpenSlidesForChapter}
-              className={`flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-sky-300 hover:bg-sky-50/50 text-left transition-colors cursor-pointer ${
-                isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold text-sky-700">Bước 1 · Lý thuyết</div>
-                <div className="text-sm font-extrabold text-[#0B2242]">Xem Slide bài giảng</div>
-              </div>
-              <Presentation className="h-5 w-5 text-sky-600 shrink-0" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenCodeLabForChapter}
-              className={`flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-emerald-300 hover:bg-emerald-50/50 text-left transition-colors cursor-pointer ${
-                isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold text-emerald-700">Bước 2 · Thực hành</div>
-                <div className="text-sm font-extrabold text-[#0B2242]">Mở Code Lab</div>
-              </div>
-              <Code2 className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const qs = bundle.chapterQuestionsMap[activeChapter.id] ?? [];
-                if (qs.length > 0) {
-                  onStartChapterDrill(
-                    qs,
-                    `Chặng ${activeChapter.number}: ${activeChapter.title}`
-                  );
-                }
-              }}
-              disabled={(bundle.chapterQuestionsMap[activeChapter.id] ?? []).length === 0}
-              className={`flex items-center justify-between gap-3 rounded-xl bg-[#0B2242] hover:bg-[#13427A] disabled:opacity-50 text-left text-white transition-colors cursor-pointer ${
-                isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold text-sky-300">Bước 3 · Vượt mốc</div>
-                <div className="text-sm font-extrabold">
-                  Luyện {(bundle.chapterQuestionsMap[activeChapter.id] ?? []).length} câu chặng này
+          {isActiveChapterLocked ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900 flex items-center gap-2.5">
+              <Lock className="h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
+              <span>
+                Tài khoản tự đăng ký đang ở gói <strong>Trải nghiệm</strong> (mở <strong>Chặng 1</strong>).
+                Liên hệ Giáo viên hoặc Ban Quản trị xếp lớp để mở toàn bộ lộ trình chặng này.
+              </span>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-3 pt-1">
+              <button
+                type="button"
+                onClick={onOpenSlidesForChapter}
+                className={`flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-sky-300 hover:bg-sky-50/50 text-left transition-colors cursor-pointer ${
+                  isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-sky-700">Bước 1 · Lý thuyết</div>
+                  <div className="text-sm font-extrabold text-[#0B2242]">Xem Slide bài giảng</div>
                 </div>
-              </div>
-              <Play className="h-5 w-5 text-sky-300 shrink-0" aria-hidden="true" />
-            </button>
-          </div>
+                <Presentation className="h-5 w-5 text-sky-600 shrink-0" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenCodeLabForChapter}
+                className={`flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 hover:border-emerald-300 hover:bg-emerald-50/50 text-left transition-colors cursor-pointer ${
+                  isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-emerald-700">Bước 2 · Thực hành</div>
+                  <div className="text-sm font-extrabold text-[#0B2242]">Mở Code Lab</div>
+                </div>
+                <Code2 className="h-5 w-5 text-emerald-600 shrink-0" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const qs = bundle.chapterQuestionsMap[activeChapter.id] ?? [];
+                  if (qs.length > 0) {
+                    onStartChapterDrill(
+                      qs,
+                      `Chặng ${activeChapter.number}: ${activeChapter.title}`
+                    );
+                  }
+                }}
+                disabled={(bundle.chapterQuestionsMap[activeChapter.id] ?? []).length === 0}
+                className={`flex items-center justify-between gap-3 rounded-xl bg-[#0B2242] hover:bg-[#13427A] disabled:opacity-50 text-left text-white transition-colors cursor-pointer ${
+                  isYoungLearner ? 'min-h-[64px] p-4' : 'p-3.5'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-sky-300">Bước 3 · Vượt mốc</div>
+                  <div className="text-sm font-extrabold">
+                    Luyện {(bundle.chapterQuestionsMap[activeChapter.id] ?? []).length} câu chặng này
+                  </div>
+                </div>
+                <Play className="h-5 w-5 text-sky-300 shrink-0" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </section>
       )}
 

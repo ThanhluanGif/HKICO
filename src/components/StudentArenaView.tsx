@@ -23,6 +23,7 @@ import {
   SUBJECT_INFO,
 } from '../types/exam';
 import { fetchArenaStandingsClient } from '../services/sprint3Service';
+import type { StudentAccessPolicy } from '../utils/accessPolicy';
 import { evaluateStudentStreakAndBadges } from '../utils/streakAndBadges';
 import { DashboardView } from './DashboardView';
 
@@ -54,6 +55,7 @@ interface StudentArenaViewProps {
   anonymizeContestNames?: boolean;
   kudos?: StudentKudoDoc[];
   equippedTitleName?: string | null;
+  accessPolicy?: StudentAccessPolicy;
 }
 
 type ArenaTabId = 'exams' | 'season' | 'clan';

@@ -105,6 +105,10 @@ import {
   evaluateCommonStudyDocAccess,
   StudyDocAccessDecision,
 } from './utils/studyDocAccess';
+import {
+  isExamUnlockedForPolicy,
+  resolveStudentAccessPolicy,
+} from './utils/accessPolicy';
 import { AuthGateView } from './components/AuthGateView';
 import { resolveWorkspaceTheme } from './utils/hkicoTheme';
 import type {
@@ -599,6 +603,11 @@ export function App() {
     [selectedSubject]
   );
 
+  const studentAccessPolicy = useMemo(
+    () => resolveStudentAccessPolicy(currentUser),
+    [currentUser]
+  );
+
   const getCommonDocAccess = useCallback(
     (subject: CourseSubject): StudyDocAccessDecision => {
       if (!currentUser) {
@@ -607,6 +616,16 @@ export function App() {
           isGuest: true,
           subject,
         });
+      }
+      if (studentAccessPolicy.isTrial) {
+        return {
+          allowed: false,
+          reason: 'requires_course_or_coins',
+          expiresAt: null,
+          remainingMs: null,
+          isTimedAccess: false,
+          labelVi: 'Khóa PDF gốc ở chế độ trải nghiệm — Xếp lớp để mở khóa toàn bộ tài liệu',
+        };
       }
       if (currentUser.role === 'parent' && allowedSubjects.includes(subject)) {
         return {
@@ -627,7 +646,7 @@ export function App() {
         classSubject: userClass?.subject,
       });
     },
-    [allowedSubjects, classesList, currentUser]
+    [allowedSubjects, classesList, currentUser, studentAccessPolicy.isTrial]
   );
 
   // Auth & Role Data Loading
@@ -826,6 +845,13 @@ export function App() {
   const handleStartExam = (examId: number, mode: ExamMode) => {
     const paper = EXAMS.find((e) => e.id === examId);
     if (!paper) return;
+    if (studentAccessPolicy.isTrial) {
+      const sameSubjectExams = EXAMS.filter((e) => e.subject === paper.subject);
+      const idx = sameSubjectExams.findIndex((e) => e.id === paper.id);
+      if (!isExamUnlockedForPolicy(idx, studentAccessPolicy)) {
+        return;
+      }
+    }
     const totalSeconds = mode === 'mock' ? paper.durationMinutes * 60 : null;
     const session: ActiveExamSession = {
       examId: paper.id,
@@ -1554,6 +1580,7 @@ export function App() {
             onOpenStudyDoc={handleOpenStudyDoc}
             getCommonDocAccess={getCommonDocAccess}
             onRefreshData={() => void loadRoleData(currentUser, true)}
+            accessPolicy={studentAccessPolicy}
             viewerIdentity={{
               displayName: currentUser.displayName,
               studentCode: currentUser.accountCode,
@@ -1617,6 +1644,7 @@ export function App() {
             grade={currentUser.grade}
             exams={EXAMS}
             attempts={attempts}
+            accessPolicy={studentAccessPolicy}
             onOpenSlidesForChapter={() => {
               setKnowledgeSubTabHint('slides');
               handleSelectTab('knowledge');
@@ -1656,6 +1684,7 @@ export function App() {
             spacedReview={spacedReviewSummary}
             kudos={studentKudos}
             wallet={studentWallet}
+            accessPolicy={studentAccessPolicy}
             onWalletChange={async (next) => {
               setStudentWallet(next);
               await saveOwnVirtualWallet(currentUser.uid, next);
@@ -1774,6 +1803,7 @@ export function App() {
             anonymizeContestNames={featureSettings.anonymizeContestNames}
             kudos={studentKudos}
             equippedTitleName={equippedTitleLabel}
+            accessPolicy={studentAccessPolicy}
             onStartExam={handleStartExam}
             onStartAssignedExam={handleStartAssignedExam}
             onResumeSession={() => {

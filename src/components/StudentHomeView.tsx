@@ -11,6 +11,8 @@ import {
   Flame,
   Gift,
   Heart,
+  Lock,
+  MessageSquare,
   Play,
   RotateCcw,
   Sparkles,
@@ -30,6 +32,10 @@ import {
   UserAccountDoc,
 } from '../types/exam';
 import { loadCompletedLabIds } from '../utils/codingLabEngine';
+import {
+  isExamUnlockedForPolicy,
+  type StudentAccessPolicy,
+} from '../utils/accessPolicy';
 import {
   claimDailyQuestChest,
   evaluateDailyQuests,
@@ -64,6 +70,7 @@ interface StudentHomeViewProps {
   spacedReview: SpacedReviewSummary;
   kudos: StudentKudoDoc[];
   wallet?: StudentVirtualWalletState;
+  accessPolicy?: StudentAccessPolicy;
   onWalletChange?: (next: StudentVirtualWalletState) => Promise<void> | void;
   onResumeSession: () => void;
   onDiscardSession: () => void;
@@ -89,6 +96,7 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   spacedReview,
   kudos,
   wallet: walletProp,
+  accessPolicy,
   onWalletChange,
   onResumeSession,
   onDiscardSession,
@@ -110,6 +118,14 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
   const subjectExams = useMemo(
     () => exams.filter((e) => e.subject === selectedSubject),
     [exams, selectedSubject]
+  );
+
+  const unlockedSubjectExams = useMemo(
+    () =>
+      accessPolicy
+        ? subjectExams.filter((_, idx) => isExamUnlockedForPolicy(idx, accessPolicy))
+        : subjectExams,
+    [subjectExams, accessPolicy]
   );
 
   const subjectAttempts = useMemo(
@@ -191,10 +207,10 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
         activeAssignments,
         spacedReview,
         attempts: subjectAttempts,
-        subjectExams,
+        subjectExams: unlockedSubjectExams,
         subject: selectedSubject,
       }),
-    [activeSession, activeAssignments, spacedReview, subjectAttempts, subjectExams, selectedSubject]
+    [activeSession, activeAssignments, spacedReview, subjectAttempts, unlockedSubjectExams, selectedSubject]
   );
 
   const handleTriggerPrimaryCta = () => {
@@ -223,6 +239,31 @@ export const StudentHomeView: React.FC<StudentHomeViewProps> = ({
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 space-y-6">
+      {/* TRIAL STUDENT UPGRADE BANNER (Self-registered, waiting for class placement) */}
+      {accessPolicy?.isTrial && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 text-xs sm:text-sm text-amber-950">
+          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+            <Lock className="mt-0.5 h-4 w-4 text-amber-700 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="font-extrabold text-[#0B2242]">
+                {accessPolicy.labelVi} — Mở sẵn 2 đề đầu · Bài giảng 1 · 2 bài Code Lab
+              </p>
+              <p className="text-xs text-amber-900 mt-0.5 leading-relaxed">
+                {accessPolicy.upgradeHintVi}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('messages')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0B2242] hover:bg-[#13427A] px-3.5 py-2 text-xs font-bold text-white shrink-0 cursor-pointer"
+          >
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+            Nhắn Ban Quản trị xếp lớp
+          </button>
+        </section>
+      )}
+
       {/* HERO: "HÔM NAY HỌC GÌ?" + 1-CLICK CONTINUE CTA */}
       <section className="rounded-3xl bg-gradient-to-br from-[#0B2242] via-[#0F315E] to-[#13427A] p-5 sm:p-7 text-white shadow-[0_12px_36px_-12px_rgba(11,34,66,0.28)]">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">

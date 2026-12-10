@@ -21,6 +21,7 @@ export interface SelfRegistrationInput {
   school?: string;
   phone?: string;
   linkedStudentCode?: string;
+  acceptedTerms?: boolean;
 }
 
 export interface ValidatedSelfRegistration {
@@ -112,18 +113,38 @@ export function validateSelfRegistrationInput(
     .slice(0, BLUEPRINT_LIMITS.schoolMaxLength);
 
   const rawPhone = String(raw.phone ?? '').trim();
-  let phone = '';
-  if (rawPhone) {
-    if (!validatePhone(rawPhone)) {
-      return {
-        ok: false,
-        errorVi: 'Số điện thoại chưa đúng định dạng (ví dụ: 0912345678).',
-      };
-    }
-    phone = normalizePhone(rawPhone);
+  if (!rawPhone) {
+    return {
+      ok: false,
+      errorVi:
+        role === 'student'
+          ? 'Vui lòng nhập Số điện thoại liên hệ (của phụ huynh hoặc học sinh) để xếp lớp.'
+          : 'Vui lòng nhập Số điện thoại liên hệ của Phụ huynh.',
+    };
+  }
+  if (!validatePhone(rawPhone)) {
+    return {
+      ok: false,
+      errorVi: 'Số điện thoại chưa đúng định dạng (ví dụ: 0912345678).',
+    };
+  }
+  const phone = normalizePhone(rawPhone);
+
+  if (raw.acceptedTerms !== true) {
+    return {
+      ok: false,
+      errorVi:
+        'Vui lòng tích chọn đồng ý Điều khoản sử dụng và Chính sách bảo mật trước khi tạo tài khoản.',
+    };
   }
 
   if (role === 'student') {
+    if (school.length < 2) {
+      return {
+        ok: false,
+        errorVi: 'Vui lòng nhập tên Trường học đang theo học (tối thiểu 2 ký tự).',
+      };
+    }
     const resolved = resolveHkico2026GroupByGrade(raw.grade);
     if (!resolved.isEligibleHkico2026 || !resolved.group || !resolved.gradeNumber) {
       return {

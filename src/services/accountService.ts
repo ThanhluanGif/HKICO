@@ -174,6 +174,7 @@ export function mapUserDoc(uid: string, data: Record<string, unknown>): UserAcco
     linkedStudentAccountId: String(data.linkedStudentUid ?? data.linkedStudentAccountId ?? ''),
     linkedStudentCode: String(data.linkedStudentCode ?? ''),
     linkedStudentName: String(data.linkedStudentName ?? ''),
+    createdByUid: String(data.createdByUid ?? ''),
     notes: String(data.notes ?? ''),
     lastActiveAt: optionalTsToIso(data.lastActiveAt),
     loginCount:
@@ -698,6 +699,7 @@ export interface SelfRegisterClientInput {
   school?: string;
   phone?: string;
   linkedStudentCode?: string;
+  acceptedTerms?: boolean;
 }
 
 export interface SelfRegisterClientResult {

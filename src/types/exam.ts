@@ -682,6 +682,7 @@ export interface UserAccountDoc {
   linkedStudentAccountId?: string;
   linkedStudentCode?: string;
   linkedStudentName?: string;
+  createdByUid?: string;
   notes?: string;
   lastActiveAt?: string;
   loginCount?: number;

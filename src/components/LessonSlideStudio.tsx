@@ -12,6 +12,7 @@ import {
   GraduationCap,
   LayoutGrid,
   Lightbulb,
+  Lock,
   Maximize2,
   Minimize2,
   Play,
@@ -33,6 +34,10 @@ import {
 } from '../utils/lessonSlideDeck';
 import { getHkicoGroupBySubject } from '../utils/knowledgeGraph';
 import { HKICO_GROUP_THEMES } from '../utils/hkicoTheme';
+import {
+  isLessonChapterUnlockedForPolicy,
+  type StudentAccessPolicy,
+} from '../utils/accessPolicy';
 import { QuestionFigureGallery } from './QuestionFigureGallery';
 import { ZoomableImageLightbox } from './ZoomableImageLightbox';
 
@@ -40,6 +45,7 @@ interface LessonSlideStudioProps {
   bundle: SubjectCurriculumBundle;
   userScope?: string;
   isStaff?: boolean;
+  accessPolicy?: StudentAccessPolicy;
   onStartChapterPractice: (chapterId: string, chapterTitle: string) => void;
   onOpenCodingLab?: (chapterId: string) => void;
   onOpenStudyPdf?: (pdfUrl: string, title: string, page?: number) => void;
@@ -52,6 +58,7 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
   bundle,
   userScope = 'guest',
   isStaff = false,
+  accessPolicy,
   onStartChapterPractice,
   onOpenCodingLab,
   onOpenStudyPdf,
@@ -185,7 +192,17 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
     };
   }, [isFullscreen, zoomedFigure]);
 
+  const [trialLockNotice, setTrialLockNotice] = useState<string | null>(null);
+
   const selectLesson = (chapterId: string) => {
+    const idx = decks.findIndex((d) => d.chapterId === chapterId);
+    if (accessPolicy && !isLessonChapterUnlockedForPolicy(idx, accessPolicy)) {
+      setTrialLockNotice(
+        `Chế độ trải nghiệm mở sẵn Bài 1. Nhắn Thầy/Cô hoặc Ban Quản trị SteamLab TL xếp lớp để mở khóa toàn bộ ${decks.length} bài giảng!`
+      );
+      return;
+    }
+    setTrialLockNotice(null);
     setSelectedChapterId(chapterId);
     setSlideIndex(0);
   };
@@ -988,10 +1005,20 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
           />
         </div>
 
+        {trialLockNotice && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900 leading-relaxed">
+            {trialLockNotice}
+          </div>
+        )}
+
         <div className="space-y-1.5">
           {filteredDecks.map((deck) => {
             const active = deck.chapterId === activeDeck.chapterId;
             const done = progress.completedChapterIds.includes(deck.chapterId);
+            const idx = decks.findIndex((d) => d.chapterId === deck.chapterId);
+            const unlocked = accessPolicy
+              ? isLessonChapterUnlockedForPolicy(idx, accessPolicy)
+              : true;
             return (
               <button
                 key={deck.chapterId}
@@ -1000,24 +1027,28 @@ export const LessonSlideStudio: React.FC<LessonSlideStudioProps> = ({
                 className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                   active
                     ? 'border-[#0B2242] bg-[#0B2242] text-white'
-                    : 'border-slate-200/80 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                    : unlocked
+                    ? 'border-slate-200/80 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50'
+                    : 'border-slate-200/70 bg-slate-50/70 text-slate-500 hover:border-amber-200'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`font-mono text-[11px] font-bold ${
-                      active ? 'text-sky-300' : 'text-slate-500'
+                      active ? 'text-sky-300' : unlocked ? 'text-slate-500' : 'text-amber-700'
                     }`}
                   >
                     Bài {deck.chapterNumber} · {deck.slides.length} slide
                   </span>
-                  {done && (
+                  {!unlocked ? (
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                  ) : done ? (
                     <CheckCircle2
                       className={`h-3.5 w-3.5 shrink-0 ${
                         active ? 'text-emerald-300' : 'text-emerald-600'
                       }`}
                     />
-                  )}
+                  ) : null}
                 </div>
                 <p className="mt-0.5 text-xs font-bold leading-snug line-clamp-2">
                   {deck.title.replace(/^Chương\s+\d+:\s*/i, '')}

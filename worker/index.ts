@@ -556,6 +556,7 @@ async function handleApiRequest(
       school?: string;
       phone?: string;
       linkedStudentCode?: string;
+      acceptedTerms?: boolean;
     }>(request);
     if (!payload) {
       return jsonResponse({ ok: false, errorVi: 'Dữ liệu đăng ký không hợp lệ.' }, 400);
@@ -568,6 +569,7 @@ async function handleApiRequest(
       school: payload.school,
       phone: payload.phone,
       linkedStudentCode: payload.linkedStudentCode,
+      acceptedTerms: Boolean(payload.acceptedTerms),
     });
     return jsonResponse(res, res.ok ? 200 : res.status);
   }

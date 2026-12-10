@@ -257,6 +257,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   const [regLinkedStudentCode, setRegLinkedStudentCode] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
+  const [regAcceptedTerms, setRegAcceptedTerms] = useState(false);
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [regBusy, setRegBusy] = useState(false);
   const [regError, setRegError] = useState<string | null>(null);
@@ -382,6 +383,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       school: regSchool,
       phone: regPhone,
       linkedStudentCode: regRole === 'parent' ? regLinkedStudentCode : '',
+      acceptedTerms: regAcceptedTerms,
     });
 
     if (!validation.ok) {
@@ -398,6 +400,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
       school: validation.data.school,
       phone: validation.data.phone,
       linkedStudentCode: validation.data.linkedStudentCode,
+      acceptedTerms: true,
     });
     setRegBusy(false);
 
@@ -1166,10 +1169,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                               htmlFor="reg-grade"
                               className="mb-1 block text-xs font-semibold text-slate-700"
                             >
-                              Khối lớp (HKICO 2026)
+                              Khối lớp (HKICO 2026) <span className="text-rose-600">*</span>
                             </label>
                             <select
                               id="reg-grade"
+                              required
                               value={regGrade}
                               onChange={(e) => setRegGrade(e.target.value)}
                               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-medium text-slate-900 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-100"
@@ -1184,24 +1188,44 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
 
                           <div>
                             <label
+                              htmlFor="reg-student-phone"
+                              className="mb-1 block text-xs font-semibold text-slate-700"
+                            >
+                              SĐT liên hệ / Phụ huynh <span className="text-rose-600">*</span>
+                            </label>
+                            <input
+                              id="reg-student-phone"
+                              type="tel"
+                              required
+                              value={regPhone}
+                              onChange={(e) => setRegPhone(e.target.value)}
+                              placeholder="0912345678"
+                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-100"
+                            />
+                          </div>
+
+                          <div className="sm:col-span-2">
+                            <label
                               htmlFor="reg-school"
                               className="mb-1 block text-xs font-semibold text-slate-700"
                             >
-                              Trường học <span className="font-normal text-slate-400">(tuỳ chọn)</span>
+                              Trường học đang theo học <span className="text-rose-600">*</span>
                             </label>
                             <input
                               id="reg-school"
                               type="text"
+                              required
+                              minLength={2}
                               value={regSchool}
                               onChange={(e) => setRegSchool(e.target.value)}
-                              placeholder="Ví dụ: THCS Cầu Giấy"
+                              placeholder="Ví dụ: Tiểu học Dịch Vọng / THCS Cầu Giấy"
                               className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none focus:ring-2 focus:ring-sky-100"
                             />
                           </div>
 
                           {liveGradeResolution.group && (
                             <div
-                              className={`sm:col-span-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                              className={`sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
                                 SAMPLE_CHALLENGES[liveGradeResolution.group].accentBorder
                               } ${SAMPLE_CHALLENGES[liveGradeResolution.group].accentBg} ${
                                 SAMPLE_CHALLENGES[liveGradeResolution.group].accentText
@@ -1211,9 +1235,8 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                                 Tự động xếp: Nhóm {liveGradeResolution.group} ·{' '}
                                 {SAMPLE_CHALLENGES[liveGradeResolution.group].languageLabel}
                               </span>
-                              <span className="font-mono text-[11px] tabular-nums">
-                                {SAMPLE_CHALLENGES[liveGradeResolution.group].examCount} đề /{' '}
-                                {SAMPLE_CHALLENGES[liveGradeResolution.group].questionCount} câu
+                              <span className="text-[11px] font-medium">
+                                Trải nghiệm 2 đề đầu + Bài 1 + 2 bài Code Lab (xếp lớp mở toàn bộ)
                               </span>
                             </div>
                           )}
@@ -1225,7 +1248,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                               htmlFor="reg-linked-student"
                               className="mb-1 block text-xs font-semibold text-slate-700"
                             >
-                              Mã học sinh của con
+                              Mã học sinh của con <span className="text-rose-600">*</span>
                             </label>
                             <input
                               id="reg-linked-student"
@@ -1245,11 +1268,12 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                               htmlFor="reg-phone"
                               className="mb-1 block text-xs font-semibold text-slate-700"
                             >
-                              Số điện thoại <span className="font-normal text-slate-400">(tuỳ chọn)</span>
+                              Số điện thoại liên hệ <span className="text-rose-600">*</span>
                             </label>
                             <input
                               id="reg-phone"
                               type="tel"
+                              required
                               value={regPhone}
                               onChange={(e) => setRegPhone(e.target.value)}
                               placeholder="0912345678"
@@ -1316,9 +1340,41 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                         </div>
                       </div>
 
+                      {/* Terms & Privacy Consent */}
+                      <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          required
+                          checked={regAcceptedTerms}
+                          onChange={(e) => setRegAcceptedTerms(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-slate-300 text-sky-600"
+                        />
+                        <span className="leading-relaxed">
+                          Tôi xác nhận thông tin trên là chính xác và đồng ý với{' '}
+                          <a
+                            href="/dieu-khoan-su-dung"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-sky-700 underline"
+                          >
+                            Điều khoản sử dụng
+                          </a>{' '}
+                          &amp;{' '}
+                          <a
+                            href="/chinh-sach-bao-mat"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-sky-700 underline"
+                          >
+                            Chính sách bảo mật
+                          </a>{' '}
+                          của SteamLab TL.
+                        </span>
+                      </label>
+
                       <button
                         type="submit"
-                        disabled={regBusy}
+                        disabled={regBusy || !regAcceptedTerms}
                         className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 py-2.5 px-4 text-sm font-bold text-white hover:bg-sky-800 active:scale-[0.98] disabled:opacity-60 transition-colors cursor-pointer"
                       >
                         <UserPlus className="h-4 w-4" aria-hidden="true" />

@@ -51,6 +51,10 @@ import {
 } from '../utils/blocklyLabAdapter';
 import { getHkicoGroupBySubject } from '../utils/knowledgeGraph';
 import { HKICO_GROUP_THEMES } from '../utils/hkicoTheme';
+import {
+  isCodeLabExerciseUnlockedForPolicy,
+  type StudentAccessPolicy,
+} from '../utils/accessPolicy';
 import { markDailyCodeLabDone } from '../utils/dailyQuests';
 import { BlocklyDemoWorkspace } from './BlocklyDemoWorkspace';
 
@@ -58,6 +62,7 @@ interface CodingPracticeLabProps {
   subject: CourseSubject;
   userScope?: string;
   initialChapterId?: string | null;
+  accessPolicy?: StudentAccessPolicy;
   onSubmitCodeToCloud?: (payload: {
     exerciseId: string;
     exerciseTitle: string;
@@ -104,6 +109,7 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
   subject,
   userScope = 'guest',
   initialChapterId,
+  accessPolicy,
   onSubmitCodeToCloud,
 }) => {
   const [cloudSavedId, setCloudSavedId] = useState<string | null>(null);
@@ -263,6 +269,14 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
   };
 
   const openExerciseInWorkspace = (exId: string) => {
+    const idx = allExercises.findIndex((e) => e.id === exId);
+    if (accessPolicy && !isCodeLabExerciseUnlockedForPolicy(idx, accessPolicy)) {
+      setAiNotice({
+        message: `Chế độ trải nghiệm mở sẵn ${accessPolicy.maxCodeLabExercises} bài Code Lab đầu. Xếp lớp tại SteamLab TL để mở khóa toàn bộ kho thực hành & AI tạo đề!`,
+        isError: true,
+      });
+      return;
+    }
     setSelectedId(exId);
     setViewMode('workspace');
   };
@@ -276,6 +290,14 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
   };
 
   const handleGenerateAiExercises = async (overrideTopicId?: string, autoOpenFirst = false) => {
+    if (accessPolicy && !accessPolicy.canUseAiExerciseGenerator) {
+      setAiNotice({
+        message:
+          'Tính năng AI tự sinh bài tập thực hành mở khóa khi tài khoản được xếp lớp chính thức tại SteamLab TL.',
+        isError: true,
+      });
+      return;
+    }
     const targetTopic = overrideTopicId ?? aiTopicId;
     setAiBusy(true);
     setAiNotice(null);
@@ -753,10 +775,16 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
             <div className="divide-y divide-slate-100">
               {filteredExercises.map((ex) => {
                 const isDone = completedIds.includes(ex.id);
+                const idx = allExercises.findIndex((item) => item.id === ex.id);
+                const isUnlocked = accessPolicy
+                  ? isCodeLabExerciseUnlockedForPolicy(idx, accessPolicy)
+                  : true;
                 return (
                   <div
                     key={ex.id}
-                    className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
+                    className={`py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3 group ${
+                      isUnlocked ? '' : 'opacity-75'
+                    }`}
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <span
@@ -815,18 +843,24 @@ export const CodingPracticeLab: React.FC<CodingPracticeLabProps> = ({
                           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => openExerciseInWorkspace(ex.id)}
-                        className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap ${
-                          isDone
-                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                            : 'bg-[#0B2242] text-white hover:bg-[#133463]'
-                        }`}
-                      >
-                        {isDone ? 'Làm lại' : 'Làm bài ngay'}
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
+                      {isUnlocked ? (
+                        <button
+                          type="button"
+                          onClick={() => openExerciseInWorkspace(ex.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap ${
+                            isDone
+                              ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                              : 'bg-[#0B2242] text-white hover:bg-[#133463]'
+                          }`}
+                        >
+                          {isDone ? 'Làm lại' : 'Làm bài ngay'}
+                          <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 whitespace-nowrap">
+                          Chờ xếp lớp
+                        </span>
+                      )}
                     </div>
                   </div>
                 );

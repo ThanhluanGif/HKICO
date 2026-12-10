@@ -280,17 +280,28 @@ export const AdminView: React.FC<AdminViewProps> = ({
     [questionReports]
   );
 
+  const pendingSelfRegisteredCount = useMemo(
+    () =>
+      students.filter((s) => s.createdByUid === 'self_register' && !(s.classId || '').trim())
+        .length,
+    [students]
+  );
+
   const filteredStudents = useMemo(() => {
     const q = studentSearch.trim().toLowerCase();
     return students.filter((s) => {
-      if (studentClassFilter !== 'all' && (s.classId || '') !== studentClassFilter) {
+      if (studentClassFilter === '__self_pending__') {
+        if (s.createdByUid !== 'self_register' || (s.classId || '').trim()) return false;
+      } else if (studentClassFilter !== 'all' && (s.classId || '') !== studentClassFilter) {
         return false;
       }
       if (!q) return true;
       return (
         s.displayName.toLowerCase().includes(q) ||
         (s.accountCode || s.studentCode).toLowerCase().includes(q) ||
-        (s.classCode || '').toLowerCase().includes(q)
+        (s.classCode || '').toLowerCase().includes(q) ||
+        (s.phone || '').toLowerCase().includes(q) ||
+        (s.school || '').toLowerCase().includes(q)
       );
     });
   }, [students, studentSearch, studentClassFilter]);
@@ -1322,6 +1333,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
                 className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-700"
               >
                 <option value="all">Tất cả lớp</option>
+                <option value="__self_pending__">
+                  Chờ xếp lớp · Tự đăng ký ({pendingSelfRegisteredCount})
+                </option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.classCode} — {c.className}
@@ -1592,10 +1606,18 @@ export const AdminView: React.FC<AdminViewProps> = ({
                           {st.accountCode || st.studentCode}
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-semibold text-slate-900">{st.displayName}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-semibold text-slate-900">{st.displayName}</span>
+                            {st.createdByUid === 'self_register' && !(st.classId || '').trim() && (
+                              <span className="rounded bg-amber-50 border border-amber-200 px-1.5 py-0 text-[10px] font-bold text-amber-800">
+                                Tự ĐK · Chờ xếp lớp
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-slate-500">
                             {st.grade}
                             {st.school ? ` · ${st.school}` : ''}
+                            {st.phone ? ` · SĐT: ${st.phone}` : ''}
                           </div>
                         </td>
                         <td className="px-4 py-3 text-xs">
